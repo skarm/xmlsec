@@ -151,6 +151,9 @@ type Transform struct {
 	XPath []XPathExpression `json:"xpath,omitempty"`
 	// Stylesheet is complete XSLT 1.0 source for an XSLT transform.
 	Stylesheet []byte `json:"stylesheet,omitempty"`
+	// ExceptURIs identifies EncryptedData elements to leave encrypted in a
+	// W3C XML or binary Decryption Transform.
+	ExceptURIs []string `json:"except_uris,omitempty"`
 }
 
 // Step records a completed transform or implicit conversion and its input and output
@@ -339,6 +342,7 @@ func CloneTransforms(ts []Transform) []Transform {
 	for i := range out {
 		out[i].InclusivePrefixes = append([]string(nil), out[i].InclusivePrefixes...)
 		out[i].Stylesheet = append([]byte(nil), out[i].Stylesheet...)
+		out[i].ExceptURIs = append([]string(nil), out[i].ExceptURIs...)
 		out[i].XPath = append([]XPathExpression(nil), out[i].XPath...)
 
 		for j := range out[i].XPath {

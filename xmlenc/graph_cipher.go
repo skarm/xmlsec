@@ -1,6 +1,7 @@
 package xmlenc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/transformxml"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
 	"github.com/skarm/xmlsec/internal/xmlchar"
@@ -67,19 +69,32 @@ func (g *keyGraph) referenceOptions(maximum int) (reference.Options, error) {
 	}
 
 	allowed := g.options.CipherTransforms
+	xmlLimits := g.profile.decryption.XMLLimits
+	outputLimit := min(maximum, g.remaining.MaxBytes)
+
+	var extension reference.ExtensionProcessor
+
+	if processing := g.profile.decryption.CipherProcessing; processing != nil {
+		if len(allowed) != 0 {
+			return reference.Options{}, ErrPolicy
+		}
+
+		allowed, extension = processing.AllowedTransforms, processing.Extension
+		xmlLimits = processing.XMLLimits
+		outputLimit = g.remaining.MaxBytes
+	}
+
 	if len(allowed) == 0 {
 		allowed = []string{reference.Base64, c14n.Canonical10}
 	}
 
 	for _, algorithm := range allowed {
-		switch algorithm {
-		case reference.Base64, c14n.Canonical10, c14n.Canonical10WithComments, c14n.Canonical11, c14n.Canonical11WithComments, c14n.Exclusive, c14n.ExclusiveWithComments:
-		default:
+		if !allowCipherTransform(algorithm, extension) {
 			return reference.Options{}, ErrPolicy
 		}
 	}
 
-	return reference.Options{AllowedTransforms: allowed, MaxTransforms: maximumCipherReferenceTransforms, MaxInputBytes: g.remaining.MaxBytes, MaxOutputBytes: min(maximum, g.remaining.MaxBytes), MaxProducedBytes: g.remaining.MaxBytes, MaxNodeVisits: g.remaining.MaxNodes, XMLLimits: g.profile.decryption.XMLLimits}, nil
+	return reference.Options{AllowedTransforms: allowed, Extension: extension, IDRules: graphIDRules(g.options.IDRules), MaxTransforms: maximumCipherReferenceTransforms, MaxInputBytes: g.remaining.MaxBytes, MaxOutputBytes: outputLimit, MaxProducedBytes: g.remaining.MaxBytes, MaxNodeVisits: g.remaining.MaxNodes, XMLLimits: xmlLimits}, nil
 }
 
 func (g *keyGraph) cipherPlan(doc *graphDocument, data document.Element, maximum int) (*graphCipherPlan, error) {
@@ -109,9 +124,11 @@ func (g *keyGraph) cipherPlan(doc *graphDocument, data document.Element, maximum
 		return nil, ErrFormat
 	}
 
+	p.local = p.uri == "" || strings.HasPrefix(p.uri, "#")
+
 	var err error
 
-	p.transforms, err = graphCipherTransforms(child)
+	p.transforms, err = graphCipherTransforms(g.ctx, child)
 	if err != nil {
 		return nil, err
 	}
@@ -121,8 +138,8 @@ func (g *keyGraph) cipherPlan(doc *graphDocument, data document.Element, maximum
 		return nil, err
 	}
 
-	if err := reference.ValidateTransforms(p.transforms, options); err != nil {
-		return nil, errors.Join(ErrPolicy, err)
+	if err := prepareCipherTransforms(g.ctx, p.transforms, options, p.local); err != nil {
+		return nil, err
 	}
 
 	if err := g.authorizeCipher(p); err != nil {
@@ -133,8 +150,7 @@ func (g *keyGraph) cipherPlan(doc *graphDocument, data document.Element, maximum
 }
 
 func (g *keyGraph) authorizeCipher(p *graphCipherPlan) error {
-	if p.uri == "" || strings.HasPrefix(p.uri, "#") {
-		p.local = true
+	if p.local {
 		if _, _, err := p.document.resolver.Target(g.ctx, p.uri); err != nil {
 			return errors.Join(ErrFormat, err)
 		}
@@ -158,7 +174,8 @@ func (g *keyGraph) authorizeCipher(p *graphCipherPlan) error {
 		return ErrPolicy
 	}
 
-	if len(p.transforms) > 1 || len(p.transforms) == 1 && p.transforms[0].Algorithm != reference.Base64 {
+	if g.profile.decryption.CipherProcessing == nil &&
+		(len(p.transforms) > 1 || len(p.transforms) == 1 && p.transforms[0].Algorithm != reference.Base64) {
 		return ErrPolicy
 	}
 
@@ -199,20 +216,19 @@ func (g *keyGraph) readCipher(plan *graphCipherPlan) ([]byte, error) {
 			return nil, err
 		}
 
-		output, err := reference.Process(g.ctx, resolved.Data(), plan.transforms, options)
+		value, report, err := processReferencedCiphertext(g.ctx, plan.maximum, func(dst io.Writer) (*reference.Report, error) {
+			return reference.Write(g.ctx, dst, resolved.Data(), plan.transforms, options)
+		})
 		if err != nil {
-			if g.ctx.Err() != nil {
-				return nil, g.ctx.Err()
-			}
-
-			return nil, errors.Join(ErrFormat, err)
-		}
-
-		if err := g.charge(output.NodeVisits(), output.ProducedBytes()); err != nil {
 			return nil, err
 		}
 
-		return output.Bytes(), nil
+		if err := g.charge(report.NodeVisits(), report.ProducedBytes()); err != nil {
+			clear(value)
+			return nil, err
+		}
+
+		return value, nil
 	}
 
 	if g.remaining.MaxResources < 1 || g.remaining.MaxBytes < 1 {
@@ -220,7 +236,12 @@ func (g *keyGraph) readCipher(plan *graphCipherPlan) ([]byte, error) {
 	}
 
 	g.remaining.MaxResources--
+
 	external := *g.profile.decryption.External
+	if g.profile.decryption.CipherProcessing != nil && len(plan.transforms) != 0 {
+		return g.readProcessedExternalCipher(plan, &external)
+	}
+
 	original := external.Resolver
 	actual := 0
 	external.Resolver = resource.ResolverFunc(func(ctx context.Context, uri string) (io.ReadCloser, error) {
@@ -252,7 +273,41 @@ func (g *keyGraph) readCipher(plan *graphCipherPlan) ([]byte, error) {
 	return value, nil
 }
 
-func graphCipherTransforms(child document.Element) ([]reference.Transform, error) {
+func (g *keyGraph) readProcessedExternalCipher(plan *graphCipherPlan, external *ExternalCipherReference) ([]byte, error) {
+	limit := min(external.MaxBytes, g.remaining.MaxBytes)
+
+	raw, err := readCipherResource(g.ctx, external, limit, limit, false)
+	if err != nil {
+		return nil, err
+	}
+
+	defer clear(raw)
+
+	if err := g.charge(0, len(raw)); err != nil {
+		return nil, err
+	}
+
+	options, err := g.referenceOptions(plan.maximum)
+	if err != nil {
+		return nil, err
+	}
+
+	value, report, err := processReferencedCiphertext(g.ctx, plan.maximum, func(dst io.Writer) (*reference.Report, error) {
+		return reference.WriteReader(g.ctx, dst, bytes.NewReader(raw), plan.transforms, options)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if err := g.charge(report.NodeVisits(), report.ProducedBytes()); err != nil {
+		clear(value)
+		return nil, err
+	}
+
+	return value, nil
+}
+
+func graphCipherTransforms(ctx context.Context, child document.Element) ([]reference.Transform, error) {
 	if len(child.Children()) == 0 {
 		return nil, nil
 	}
@@ -267,9 +322,13 @@ func graphCipherTransforms(child document.Element) ([]reference.Transform, error
 		return nil, ErrFormat
 	}
 
+	if len(transforms.Children()) > maximumCipherReferenceTransforms {
+		return nil, ErrPolicy
+	}
+
 	result := make([]reference.Transform, 0, len(transforms.Children()))
 	for _, item := range transforms.Children() {
-		transform, err := graphCipherTransform(item)
+		transform, err := graphCipherTransform(ctx, item)
 		if err != nil {
 			return nil, err
 		}
@@ -280,12 +339,23 @@ func graphCipherTransforms(child document.Element) ([]reference.Transform, error
 	return result, nil
 }
 
-func graphCipherTransform(item document.Element) (reference.Transform, error) {
+func graphCipherTransform(ctx context.Context, item document.Element) (reference.Transform, error) {
 	if item.Name() != elementName(SignatureNamespace, lexicon.DSigElementTransform) || !exactAttributes(item, lexicon.SecurityAttrAlgorithm) || !graphStructuralText(item) {
 		return reference.Transform{}, ErrFormat
 	}
 
 	t := reference.Transform{Algorithm: attributeValue(item, lexicon.SecurityAttrAlgorithm)}
+	if reference.IsExtension(t.Algorithm) {
+		doc, node := tree.Unwrap(item)
+
+		program, err := transformxml.ParseProgram(ctx, node, doc)
+		if err != nil {
+			return reference.Transform{}, errors.Join(ErrFormat, err)
+		}
+
+		return program, nil
+	}
+
 	if len(item.Children()) == 0 {
 		return t, nil
 	}

@@ -6,6 +6,7 @@
 //
 // [NewSameDocumentResolver] indexes the application-selected ID attribute;
 // [NewSameDocumentResolverWithRules] supports explicit per-element ID rules.
+// [NewSameDocumentResolverWithOptions] enables additional XPointer schemes.
 // Resolution accepts the bounded same-document URI and XPointer forms
 // documented by [SameDocumentResolver.Resolve]. It applies their
 // comment-selection rules without inferring IDs from schemas or fetching
@@ -35,6 +36,11 @@
 // [PrepareTransforms] approves extension programs before chain execution or
 // resource resolution; [ValidateTransforms] checks configuration and parameter
 // structure only.
+//
+// [DecryptXML] and [DecryptBinary] require an exact AllowedTransforms entry
+// and an application-owned [DecryptionProcessor] to select trusted keys and
+// resources. XML replacement produces derived coverage. Reference processing
+// alone does not establish that the resulting plaintext is authentic.
 //
 // Budgets bound input, intermediate/output bytes, transforms and node visits.
 // Built-ins perform no network or filesystem access. Extension implementations

@@ -57,6 +57,7 @@ const (
 	nameHelp         = "help"
 
 	scopeBytes      = "bytes"
+	scopeEXI        = "exi"
 	scopeDocument   = "document"
 	transportDirect = "direct"
 	nameRequest     = "request"

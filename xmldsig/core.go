@@ -57,6 +57,9 @@ type SignatureOptions struct {
 	IDAttribute document.Name
 	// AdditionalIDRules adds explicit same-document ID attributes to the application rule.
 	AdditionalIDRules []reference.IDAttributeRule
+	// AllowXPointerSchemes enables the bounded scheme-based pointer forms in
+	// [reference.SameDocumentOptions] for same-document Reference URIs.
+	AllowXPointerSchemes bool
 	// Policy sets permitted signature and digest algorithms and key and processing limits.
 	Policy Policy
 	// AllowedCanonicalizationMethods is independent of Reference transforms.
@@ -416,7 +419,7 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 		return nil, fmt.Errorf("%w: SignedInfo children/reference count", ErrStructure)
 	}
 
-	plan := &corePlan{sig: sig, si: si, sv: sv, policy: p, processing: opt.Processing}
+	plan := &corePlan{sig: sig, si: si, sv: sv, policy: p, processing: opt.Processing, allowXPointerSchemes: opt.AllowXPointerSchemes}
 	plan.processing.Signature = selected // caller cannot override the containing Signature
 	plan.processing.IDRules = coreIDRules(opt)
 
@@ -451,7 +454,7 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 		return nil, err
 	}
 
-	plan.resolver, err = reference.NewSameDocumentResolverWithRules(ctx, doc, plan.processing.IDRules)
+	plan.resolver, err = plan.sameDocumentResolver(ctx, doc)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReference, err)
 	}
@@ -465,7 +468,7 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 		return nil, err
 	}
 
-	plan.graph, err = prepareManifestGraph(ctx, doc, plan, opt.Manifests, template, report)
+	plan.graph, err = prepareManifestGraph(ctx, doc, plan, opt.Manifests, template, report, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -618,19 +621,26 @@ type coreReference struct {
 }
 
 type corePlan struct {
-	sig        *tree.Node
-	si         *tree.Node
-	sv         *tree.Node
-	method     string
-	spec       signatureSpec
-	cm         reference.Transform
-	value      []byte
-	refs       []coreReference
-	resolver   *reference.SameDocumentResolver
-	policy     Policy
-	processing reference.Options
-	external   *resourceSession
-	graph      *manifestGraph
+	sig                  *tree.Node
+	si                   *tree.Node
+	sv                   *tree.Node
+	method               string
+	spec                 signatureSpec
+	cm                   reference.Transform
+	value                []byte
+	refs                 []coreReference
+	resolver             *reference.SameDocumentResolver
+	policy               Policy
+	processing           reference.Options
+	allowXPointerSchemes bool
+	external             *resourceSession
+	graph                *manifestGraph
+}
+
+func (plan *corePlan) sameDocumentResolver(ctx context.Context, doc *document.Document) (*reference.SameDocumentResolver, error) {
+	return reference.NewSameDocumentResolverWithOptions(ctx, doc, reference.SameDocumentOptions{
+		IDRules: plan.processing.IDRules, AllowXPointerSchemes: plan.allowXPointerSchemes,
+	})
 }
 
 func (plan *corePlan) prepareReferences(ctx context.Context, doc *document.Document, nodes []*tree.Node, opt SignatureOptions, template bool, report *VerificationReport) error {
@@ -762,6 +772,10 @@ func parseTransform(ctx context.Context, tr *tree.Node, doc *document.Document) 
 		return parseProgramTransform(ctx, tr, doc)
 	}
 
+	if reference.IsDecryptionTransform(algorithm) {
+		return parseDecryptionTransform(tr, algorithm)
+	}
+
 	if canonicalAlgorithm(algorithm) {
 		return parseCanonicalTransform(tr, lexicon.DSigElementTransform)
 	}
@@ -797,13 +811,16 @@ type coreBudget struct {
 	visits int
 }
 
-func newCoreBudget(p *corePlan) *coreBudget {
-	v := p.processing.MaxNodeVisits
-	if v == 0 {
-		v = reference.DefaultOptions().MaxNodeVisits
+func coreVisitLimit(p *corePlan) int {
+	if p.processing.MaxNodeVisits == 0 {
+		return reference.DefaultOptions().MaxNodeVisits
 	}
 
-	return &coreBudget{p.policy.MaxCanonicalBytes, v}
+	return p.processing.MaxNodeVisits
+}
+
+func newCoreBudget(p *corePlan) *coreBudget {
+	return &coreBudget{p.policy.MaxCanonicalBytes, coreVisitLimit(p) - p.graph.pointerVisits}
 }
 
 func (b *coreBudget) write(ctx context.Context, dst io.Writer, data reference.Data, ts []reference.Transform, opt reference.Options) (*reference.Report, error) {

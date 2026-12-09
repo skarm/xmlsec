@@ -12,8 +12,9 @@ import (
 )
 
 // DecryptBytesWithKeyGraph decrypts exactly selected EncryptedData using the
-// explicitly authorized key graph. Type, MimeType and Encoding are advisory:
-// bytes are returned unchanged, without transcoding, decompressing or recursion.
+// explicitly authorized key graph. Type is advisory unless OctetStreamType
+// selects EXIType. Bytes are returned unchanged, without transcoding,
+// decompressing or recursion.
 // KeyInfo and reference labels confer no trust. Authentication of the sender
 // and application context remains the caller's responsibility.
 func DecryptBytesWithKeyGraph(ctx context.Context, doc *document.Document, selected document.Element, options KeyGraphOptions) ([]byte, error) {
@@ -133,6 +134,11 @@ func decryptGraph(ctx context.Context, doc *document.Document, selected document
 	}
 
 	p := g.profile
+
+	typ, err = selectPlaintextType(typ, p.options)
+	if err != nil {
+		return nil, profile{}, err
+	}
 
 	if typ != "" && attributeValue(selected, lexicon.SecurityAttrType) != typ {
 		return nil, profile{}, ErrFormat

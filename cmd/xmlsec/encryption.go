@@ -31,7 +31,7 @@ func runEncryption(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	output := fs.String(flagNameOut, stdioPath, "output XML or decrypted plaintext (CBC is unauthenticated)")
 	keyFile := fs.String(flagNameKey, "", "RSA public/private key or raw symmetric key file")
 	transport := fs.String(flagNameTransport, nameRSA, "key transport: rsa, wrap or direct")
-	scope := fs.String(flagNameScope, scopeBytes, "plaintext scope: bytes, document, element or content")
+	scope := fs.String(flagNameScope, scopeBytes, "plaintext scope: bytes, exi, document, element or content")
 	algorithm := fs.String(flagNameAlgorithm, xmlenc.AES256GCM, "data encryption algorithm URI")
 	allowLegacy := fs.Bool(flagNameAllowLegacyData, false, "explicitly permit unauthenticated CBC and legacy TripleDES key wrap; denied in FIPS mode")
 	wrap := fs.String(flagNameWrapAlgorithm, xmlenc.AES256KeyWrap, "symmetric key wrap algorithm URI")
@@ -151,7 +151,9 @@ func (c encryptionCommand) run(ctx context.Context, stdin io.Reader, stdout io.W
 		return c.externalize(ctx, stdin, stdout)
 	}
 
-	wholeInput := c.scope == scopeBytes || c.scope == scopeDocument
+	byteInput := c.scope == scopeBytes || c.scope == scopeEXI
+
+	wholeInput := byteInput || c.scope == scopeDocument
 	if wholeInput && c.command == nameEncrypt && c.id != "" {
 		return usageError("-id requires -scope element or content for encryption")
 	}
@@ -167,7 +169,7 @@ func (c encryptionCommand) run(ctx context.Context, stdin io.Reader, stdout io.W
 	}
 	defer closeKey()
 
-	if c.command == nameEncrypt && c.scope == scopeBytes {
+	if c.command == nameEncrypt && byteInput {
 		raw, err := readInputContext(ctx, c.input, stdin, min(execution(ctx).xml.MaxBytes, c.maximum))
 		if err != nil {
 			return err
@@ -197,7 +199,7 @@ func (c encryptionCommand) run(ctx context.Context, stdin io.Reader, stdout io.W
 		}
 	}
 
-	if c.command == nameDecrypt && c.scope == scopeBytes {
+	if c.command == nameDecrypt && byteInput {
 		raw, err := operations.decryptBytes(doc)
 		if err != nil {
 			return err
@@ -222,8 +224,12 @@ func (c encryptionCommand) options(ctx context.Context) (encryptionOptions, erro
 		decryption: xmlenc.DecryptOptions{XMLLimits: execution(ctx).xml},
 	}
 
-	if c.scope != scopeBytes && c.scope != scopeDocument && c.scope != scopeElement && c.scope != "content" {
-		return opt, usageError("-scope must be bytes, document, element or content")
+	if c.scope != scopeBytes && c.scope != scopeEXI && c.scope != scopeDocument && c.scope != scopeElement && c.scope != "content" {
+		return opt, usageError("-scope must be bytes, exi, document, element or content")
+	}
+
+	if c.scope == scopeEXI {
+		opt.rsa.OctetStreamType = xmlenc.EXIType
 	}
 
 	if c.maximum < 1 || c.maximum > cliMaxPlaintextBytes {
@@ -351,7 +357,7 @@ func (c encryptionCommand) operations(ctx context.Context, opt encryptionOptions
 	closeKey = func() { clear(secret) }
 
 	cipher := xmlenc.CipherOptions{
-		DataAlgorithm: c.algorithm, AllowLegacy: c.allowLegacy, MaxPlaintextBytes: c.maximum,
+		DataAlgorithm: c.algorithm, OctetStreamType: opt.rsa.OctetStreamType, AllowLegacy: c.allowLegacy, MaxPlaintextBytes: c.maximum,
 	}
 	if c.transport == transportDirect {
 		return directOperations(ctx, secret, xmlenc.SymmetricOptions{Data: cipher, KeyName: c.keyName}, opt.decryption), closeKey, nil

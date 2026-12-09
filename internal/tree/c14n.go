@@ -71,6 +71,26 @@ func Exclusive(ctx context.Context, w io.Writer, d *Document, start *Node, opt E
 // start selects a full subtree (nil start = full document), without materializing
 // expanded namespace nodes. Both paths use the same processing implementation.
 func Canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *NodeSet, opt CanonicalOptions) error {
+	return canonical(ctx, w, d, start, set, opt, nil, false)
+}
+
+// CanonicalWithReplacement streams a selection in document order, allowing an
+// explicitly replaced visible element to emit different content. A replaced
+// element's own attributes, namespace declarations and descendants are omitted.
+// The callback borrows the bounded canonical output writer within the call.
+func CanonicalWithReplacement(ctx context.Context, w io.Writer, set NodeSet, opt CanonicalOptions, replace func(*Node, io.Writer) (bool, error)) error {
+	return canonical(ctx, w, set.doc, nil, &set, opt, replace, false)
+}
+
+// CanonicalReplacementContent canonicalizes the contents of a synthetic fragment
+// wrapper. The wrapper supplies namespace and xml:* context but is outside the
+// output selection. Each apex element explicitly undeclares an absent default
+// namespace so the fragment can be inserted under an unrelated default binding.
+func CanonicalReplacementContent(ctx context.Context, w io.Writer, d *Document, opt CanonicalOptions, replace func(*Node, io.Writer) (bool, error)) error {
+	return canonical(ctx, w, d, nil, nil, opt, replace, true)
+}
+
+func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *NodeSet, opt CanonicalOptions, replace func(*Node, io.Writer) (bool, error), content bool) error {
 	if ctx == nil || nilcheck.IsNil(w) || d == nil || d.root == nil {
 		return fmt.Errorf("%w: nil canonicalization input", ErrMalformed)
 	}
@@ -107,7 +127,9 @@ func Canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 	}
 
 	var parent *Node
-	if start != nil {
+	if content {
+		parent = d.root
+	} else if start != nil {
 		parent = start.Parent
 	} else if d.contextual {
 		parent = d.root.Parent
@@ -115,11 +137,14 @@ func Canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 
 	writer := canonicalWriter{
 		ctx: ctx, opt: opt, inclusive: inclusive,
-		sel:   canonicalSelection{doc: d, start: start, set: set},
-		out:   streamio.Writer{Context: ctx, Target: w, Limit: int64(opt.MaxBytes), LimitError: fmt.Errorf("%w: output bytes", ErrLimit)},
-		scope: newNamespaceContext(parent),
+		sel:     canonicalSelection{doc: d, start: start, set: set, content: content},
+		out:     streamio.Writer{Context: ctx, Target: w, Limit: int64(opt.MaxBytes), LimitError: fmt.Errorf("%w: output bytes", ErrLimit)},
+		scope:   newNamespaceContext(parent),
+		replace: replace,
 	}
-	if start != nil {
+	if content {
+		err = writer.writeReplacementContent(d.root)
+	} else if start != nil {
 		err = writer.visit(start, canonicalFrame{}, 0)
 	} else {
 		err = writer.writeDocument(d)
@@ -227,13 +252,18 @@ func canonicalInclusivePrefixes(prefixes []string) (map[string]struct{}, error) 
 }
 
 type canonicalSelection struct {
-	doc   *Document
-	start *Node
-	set   *NodeSet
+	doc     *Document
+	start   *Node
+	set     *NodeSet
+	content bool
 }
 
 func (s canonicalSelection) has(n *Node) bool {
 	if n == nil {
+		return false
+	}
+
+	if s.content && n == s.doc.root {
 		return false
 	}
 
@@ -290,6 +320,7 @@ type canonicalWriter struct {
 	inclusive map[string]struct {
 		// Attributes are emitted before children, so one buffer serves the walk.
 	}
+	replace func(*Node, io.Writer) (bool, error)
 
 	attrs          []Attribute
 	namespaceNames []string
@@ -383,11 +414,28 @@ func (w *canonicalWriter) visit(n *Node, frame canonicalFrame, depth int) error 
 
 	visible := w.sel.set == nil || w.sel.has(n)
 	if n.Kind == ElementNode {
+		if visible && w.replace != nil {
+			replaced, err := w.replace(n, &w.out)
+			if replaced || err != nil {
+				return err
+			}
+		}
+
 		return w.visitElement(n, frame, visible, depth)
 	}
 
 	if visible {
 		w.writeLeaf(n)
+	}
+
+	return w.err
+}
+
+func (w *canonicalWriter) writeReplacementContent(wrapper *Node) error {
+	for _, n := range wrapper.Children {
+		if err := w.visit(n, canonicalFrame{}, 0); err != nil {
+			return err
+		}
 	}
 
 	return w.err
@@ -434,7 +482,11 @@ func (w *canonicalWriter) visitElement(n *Node, frame canonicalFrame, visible bo
 	}
 
 	utilized := w.utilizedPrefixes(n, visible)
+
 	toRender := w.namespaceDeclarations(selected, utilized, frame, visible)
+	if w.sel.content && depth == 0 && selected[""] == "" {
+		toRender[""] = ""
+	}
 
 	if err := w.writeElementStart(n, visible, toRender); err != nil {
 		return err

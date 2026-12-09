@@ -48,43 +48,15 @@ func (g *keyGraph) validateAgreementBinding(binding KeyGraphKey) error {
 }
 
 func (g *keyGraph) agreementEncryptedPlan(node graphNode, fields graphEncryptedFields, algorithm string, size int) (*graphKeyPlan, error) {
-	name, err := graphAgreementName(fields.keyInfo)
+	transport, err := g.graphAgreementTransport(fields.keyInfo, algorithm, size, false)
 	if err != nil {
 		return nil, err
-	}
-
-	binding, exists := g.bindings[graphBinding{name, algorithm}]
-	if !exists || nilcheck.IsNil(binding.ECDHRecipient) {
-		return nil, ErrPolicy
-	}
-
-	options, err := g.graphAgreementOptions(binding)
-	if err != nil {
-		return nil, err
-	}
-
-	transport, err := ecdhDecryptKeyTransport(g.ctx, binding.ECDHRecipient, options, size)
-	if err != nil {
-		return nil, err
-	}
-
-	if transport.algorithm != algorithm {
-		return nil, ErrPolicy
 	}
 
 	if fields.method.Valid() {
 		if err := checkEncryptionMethod(g.ctx, fields.method, algorithm, transport.keyBits, false); err != nil {
 			return nil, err
 		}
-	}
-
-	info, err := graphAgreementInfo(fields.keyInfo)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := transport.checkKeyInfo(g.ctx, info); err != nil {
-		return nil, err
 	}
 
 	cipher, err := g.cipherPlan(node.document, fields.cipherData, transport.wrappedBytes)
@@ -95,19 +67,79 @@ func (g *keyGraph) agreementEncryptedPlan(node graphNode, fields graphEncryptedF
 	return &graphKeyPlan{algorithm: algorithm, keyBytes: size, cipher: cipher, unwrap: transport.unwrap}, nil
 }
 
-func graphAgreementName(info document.Element) (string, error) {
+func (g *keyGraph) graphAgreementTransport(info document.Element, algorithm string, size int, direct bool) (keyTransport, error) {
+	name, method, err := graphAgreementMetadata(info)
+	if err != nil {
+		return keyTransport{}, err
+	}
+
+	binding, exists := g.bindings[graphBinding{name, algorithm}]
+	if !exists {
+		return keyTransport{}, ErrPolicy
+	}
+
+	var transport keyTransport
+
+	switch method {
+	case ECDHES:
+		if direct || nilcheck.IsNil(binding.ECDHRecipient) {
+			return keyTransport{}, ErrPolicy
+		}
+
+		options, err := g.graphAgreementOptions(binding)
+		if err != nil {
+			return keyTransport{}, err
+		}
+
+		transport, err = ecdhDecryptKeyTransport(g.ctx, binding.ECDHRecipient, options, size)
+		if err != nil {
+			return keyTransport{}, err
+		}
+	case DHES, DHLegacy:
+		options, err := graphDHOptions(binding, g.profile.options, direct)
+		if err != nil {
+			return keyTransport{}, err
+		}
+
+		transport, err = dhDecryptTransport(g.ctx, g.profile, binding.DHRecipient, options, size)
+		if err != nil {
+			return keyTransport{}, err
+		}
+	default:
+		return keyTransport{}, ErrPolicy
+	}
+
+	if transport.algorithm != algorithm {
+		return keyTransport{}, ErrPolicy
+	}
+
+	structural, err := graphAgreementInfo(info)
+	if err != nil {
+		return keyTransport{}, err
+	}
+
+	if err := transport.checkKeyInfo(g.ctx, structural); err != nil {
+		return keyTransport{}, err
+	}
+
+	if err := g.chargePBKDF2(transport.pbkdf2Work); err != nil {
+		return keyTransport{}, err
+	}
+
+	return transport, nil
+}
+
+func graphAgreementMetadata(info document.Element) (name, algorithm string, err error) {
 	if !graphAttributes(info, lexicon.SecurityAttrID) || !graphStructuralText(info) {
-		return "", ErrFormat
+		return "", "", ErrFormat
 	}
 
 	methods, err := childElements(info, elementName(Namespace, nameAgreementMethod))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	if attributeValue(methods[0], lexicon.SecurityAttrAlgorithm) != ECDHES {
-		return "", ErrPolicy
-	}
+	algorithm = attributeValue(methods[0], lexicon.SecurityAttrAlgorithm)
 
 	for _, child := range methods[0].Children() {
 		if child.Name() != elementName(Namespace, nameRecipientKeyInfo) {
@@ -116,12 +148,14 @@ func graphAgreementName(info document.Element) (string, error) {
 
 		for _, hint := range child.Children() {
 			if hint.Name() == elementName(SignatureNamespace, lexicon.DSigElementKeyName) {
-				return graphNameText(hint)
+				name, err := graphNameText(hint)
+
+				return name, algorithm, err
 			}
 		}
 	}
 
-	return "", nil
+	return "", algorithm, nil
 }
 
 func graphHasAgreement(info document.Element) bool {

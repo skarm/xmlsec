@@ -69,12 +69,14 @@ type EncryptedKeyOptions struct {
 	Properties *document.Document
 }
 
-// DerivedKeyOptions supplies ConcatKDF metadata and key relationships. MasterKeyName
+// DerivedKeyOptions supplies derivation metadata and key relationships. MasterKeyName
 // identifies the master by an exact application label. Building this metadata does
 // not resolve, derive, store or publish secret material.
 type DerivedKeyOptions struct {
-	// Parameters supplies the explicit ConcatKDF context to encode.
+	// Parameters supplies the ConcatKDF context. Leave it zero to select PBKDF2.
 	Parameters ConcatKDFParameters
+	// PBKDF2 selects a password-derivation context instead of ConcatKDF.
+	PBKDF2 *PBKDF2Parameters
 	// ID supplies an optional XML Id for the DerivedKey element.
 	ID string
 	// Recipient supplies an optional recipient label without establishing identity.
@@ -88,7 +90,8 @@ type DerivedKeyOptions struct {
 }
 
 // EncryptKey wraps rawKey into standalone EncryptedKey. The recipient supplies
-// exactly one RSA PublicKey, ECDHPublicKey (with AES key wrap) or symmetric Secret.
+// exactly one RSA PublicKey, ECDHPublicKey or DHPublicKey with AES key wrap,
+// or symmetric Secret.
 // Raw keys are 16/24/32 bytes. TripleDES wrap accepts only a 24-byte TripleDES
 // key under explicit legacy policy and adjusts its DES parity as RFC3217 requires.
 func EncryptKey(ctx context.Context, rawKey []byte, recipient KeyGraphKey, options EncryptedKeyOptions) (*document.Document, error) {
@@ -165,7 +168,7 @@ func EncryptKey(ctx context.Context, rawKey []byte, recipient KeyGraphKey, optio
 	return graphGeneratedDocument(ctx, root)
 }
 
-// BuildDerivedKey produces a standalone XMLENC1.1 DerivedKey with ConcatKDF.
+// BuildDerivedKey produces a standalone XMLENC1.1 DerivedKey.
 func BuildDerivedKey(ctx context.Context, options DerivedKeyOptions) (*document.Document, error) {
 	if ctx == nil {
 		return nil, ErrPolicy
@@ -180,7 +183,7 @@ func BuildDerivedKey(ctx context.Context, options DerivedKeyOptions) (*document.
 		return nil, err
 	}
 
-	method, err := encodeConcatKDFParameters(ctx, options.Parameters)
+	method, err := encodeDerivedKeyMethod(ctx, options)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +212,29 @@ func BuildDerivedKey(ctx context.Context, options DerivedKeyOptions) (*document.
 	return graphGeneratedDocument(ctx, root)
 }
 
+func encodeDerivedKeyMethod(ctx context.Context, options DerivedKeyOptions) (*tree.Node, error) {
+	if options.PBKDF2 == nil {
+		return encodeConcatKDFParameters(ctx, options.Parameters)
+	}
+
+	if options.Parameters.Hash != 0 || options.Parameters.AllowLegacy {
+		return nil, ErrPolicy
+	}
+
+	for _, field := range concatKDFFields(options.Parameters) {
+		if len(field.value) != 0 {
+			return nil, ErrPolicy
+		}
+	}
+
+	return encodePBKDF2Parameters(ctx, *options.PBKDF2)
+}
+
 func graphGenerateKey(ctx context.Context, recipient KeyGraphKey, raw []byte, options EncryptedKeyOptions, method *tree.Node) ([]byte, *tree.Node, error) {
+	if recipient.DHPublicKey != nil || recipient.DHRecipient != nil || recipient.DH != nil {
+		return graphGenerateDHKey(ctx, recipient, raw, options)
+	}
+
 	if recipient.ECDHPublicKey == nil {
 		if recipient.ECDHRecipient != nil || recipient.ECDH != nil {
 			return nil, nil, ErrPolicy

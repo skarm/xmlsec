@@ -72,7 +72,9 @@ func encodeProfile(ctx context.Context, wrapped, encrypted []byte, p profile, ty
 	setAttribute(method, lexicon.SecurityAttrAlgorithm, p.options.DataAlgorithm)
 	appendChild(root, method)
 
-	if p.direct == nil {
+	if p.transport.directAgreement {
+		appendChild(root, p.transport.keyInfo)
+	} else if p.direct == nil {
 		keyInfo := newElement(SignatureNamespace, lexicon.PrefixDSig, lexicon.DSigElementKeyInfo)
 		encryptedKey := encryptedElement(nameEncryptedKey)
 		keyMethod := encryptedElement(nameEncryptionMethod)
@@ -273,6 +275,16 @@ func decodeProfile(ctx context.Context, doc *document.Document, typ string, p pr
 		return nil, nil, err
 	}
 
+	if p.transport.directAgreement {
+		if err := p.transport.checkKeyInfo(ctx, children[1]); err != nil {
+			return nil, nil, err
+		}
+
+		data, err := decodeCipherData(ctx, children[2], p.options.MaxPlaintextBytes+p.data.overhead(), p.decryption)
+
+		return nil, data, err
+	}
+
 	keyInfo, err := childElements(children[1], elementName(Namespace, nameEncryptedKey))
 	if err != nil || !exactAttributes(children[1]) {
 		return nil, nil, ErrFormat
@@ -320,7 +332,7 @@ func decodeProfile(ctx context.Context, doc *document.Document, typ string, p pr
 		return nil, nil, ErrDecrypt
 	}
 
-	data, err := decodeCipherData(ctx, children[2], p.options.MaxPlaintextBytes+p.data.overhead(), p.decryption.External)
+	data, err := decodeCipherData(ctx, children[2], p.options.MaxPlaintextBytes+p.data.overhead(), p.decryption)
 	if err != nil {
 		return nil, nil, err
 	}

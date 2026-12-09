@@ -57,9 +57,14 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
   [metadata trust](https://docs.oasis-open.org/security/saml/Post2.0/sstc-metadata-iop-os.html)
 - SAML 2.0 [Conformance](https://docs.oasis-open.org/security/saml/v2.0/saml-conformance-2.0-os.pdf)
   and [Approved Errata 05](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html)
-- [XML Encryption 1.1](https://www.w3.org/TR/xmlenc-core1/): bounded GCM/CBC,
-  OAEP, key wrap, ConcatKDF/ECDH and selected Element/Content replacement;
-  algorithm availability and default security policy are tracked separately
+- [XML Encryption 1.1](https://www.w3.org/TR/xmlenc-core1/) covers the selected
+  GCM/CBC, OAEP, key wrap, ECDH and finite-field DH, ConcatKDF and PBKDF2 profiles.
+  The APIs provide Element/Content replacement, EXI octet protection and
+  explicit CipherReference transforms.
+- [Decryption Transform for XML Signature](https://www.w3.org/TR/xmlenc-decrypt/)
+  covers opt-in XML and binary modes with an application-selected decryptor.
+- [XPointer Framework](https://www.w3.org/TR/xptr-framework/) covers optional
+  scheme fallback, `element()`, `xmlns()` and bounded `xpointer()` child paths.
 - [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.html): RSA-OAEP and PKCS#1 encodings
 - [RFC 5208](https://www.rfc-editor.org/rfc/rfc5208.html),
   [RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html) and

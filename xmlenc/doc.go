@@ -28,7 +28,10 @@
 //
 // # Select what to encrypt
 //
-// Bytes APIs preserve arbitrary bytes. Document APIs encrypt the complete root
+// Bytes APIs preserve arbitrary bytes and can explicitly label pre-encoded EXI
+// with [CipherOptions.OctetStreamType]. EXI mode checks the header's distinguishing
+// bits and preserves the stream verbatim. The application supplies the EXI codec.
+// Document APIs encrypt the complete root
 // element, excluding document-level comments and processing instructions.
 // [EncryptElement] replaces one selected element; [EncryptContent] replaces all
 // children of the selected parent while leaving that parent's attributes
@@ -49,12 +52,19 @@
 // [ExternalizeCiphertext] returns a new envelope and owned ciphertext for the
 // application to store. Reading CipherReference requires [DecryptOptions.External]
 // with an exact absolute URI and a bounded [CipherResolver]. The resolver returns
-// raw bytes or Base64 when the reference specifies that transform.
+// raw bytes or Base64 by default. [CipherReferenceProcessing] permits additional
+// bounded transform chains. XPath, XPath Filter 2 and XSLT require approval of
+// each exact program before resolving ciphertext.
 // The strict entry points keep wrapped keys inline. Explicit key-graph entry
 // points additionally support nested, retrieved, derived and external key
 // relationships under [KeyGraphOptions]. External key resources and ciphertext
 // have separate permissions. References and key names grant no I/O permission
-// or trust. Resolvers and readers must honor cancellation.
+// or trust. Resolvers and readers must honor cancellation. Password-derived keys
+// require [PBKDF2Parameters] and a directly bound application password.
+// [ECDHOptions.PBKDF2] can also derive a wrapping key from the ECDH shared secret.
+// [DHOptions] selects finite-field parameters pinned by the recipient's key.
+// Derivation can use ConcatKDF, PBKDF2 or the XML Encryption legacy KDF.
+// Finite-field DH is disabled in Go FIPS mode.
 //
 // GCM authentication does not establish sender identity or signature coverage;
 // anyone with a recipient's public key can create an RSA-transport envelope.
@@ -69,7 +79,6 @@
 // [RSAOptions.OAEP] field prevent this transport. Decryptors
 // receive rsa.PKCS1v15DecryptOptions with SessionKeyLen for implicit rejection.
 // Applications must authenticate ciphertext before invoking this legacy path.
-// Finite-field DH, PBKDF2 and EXI are not implemented.
 //
 // # Storage requirements
 //

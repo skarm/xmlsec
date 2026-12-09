@@ -481,7 +481,7 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 	}
 
 	for _, tr := range r.Transforms {
-		if reference.IsExtension(tr.Algorithm) {
+		if reference.IsExtension(tr.Algorithm) || reference.IsDecryptionTransform(tr.Algorithm) {
 			if err := reference.ValidateTransformParameters(tr); err != nil {
 				return nil, err
 			}
@@ -514,6 +514,8 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 				if err := appendProgramParameters(ctx, t, tr); err != nil {
 					return nil, err
 				}
+			} else if reference.IsDecryptionTransform(tr.Algorithm) {
+				appendDecryptionParameters(t, tr.ExceptURIs)
 			}
 
 			add(ts, t)

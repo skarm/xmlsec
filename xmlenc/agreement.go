@@ -56,6 +56,9 @@ type ECDHOptions struct {
 	// and PartyVInfo = 00 || SHA-256(recipient's uncompressed public point).
 	// These defaults bind keys/algorithms, not authenticated party identities.
 	KDF *ConcatKDFParameters
+	// PBKDF2 explicitly selects exact PBKDF2 parameters with the full ECDH shared
+	// secret as input. KeyBytes must match KeyAlgorithm. KDF must be nil.
+	PBKDF2 *PBKDF2Parameters
 	// RecipientKeyName is an optional exact untrusted hint, limited to 1024 bytes.
 	// If configured, received RecipientKeyInfo must contain the same KeyName.
 	// XML hints never select a recipient, algorithm, KDF or trust source.
@@ -211,6 +214,7 @@ type contextualAgreement interface {
 type agreementParameters struct {
 	options     ECDHOptions
 	kdf         ConcatKDFParameters
+	pbkdf2Work  int
 	curve       ecdh.Curve
 	curveURI    string
 	secretBytes int
@@ -257,6 +261,25 @@ func agreementProfile(ctx context.Context, recipient *ecdh.PublicKey, options EC
 		return profile{}, agreementParameters{}, ErrPolicy
 	}
 
+	parameters := agreementParameters{options: options, curve: curve, curveURI: uri, secretBytes: width, kekBytes: kekBytes}
+	if options.PBKDF2 != nil {
+		if options.KDF != nil || options.PBKDF2.KeyBytes != kekBytes {
+			return profile{}, agreementParameters{}, ErrPolicy
+		}
+
+		_, work, err := options.PBKDF2.validate()
+		if err != nil {
+			return profile{}, agreementParameters{}, err
+		}
+
+		pbkdf2 := *options.PBKDF2
+		pbkdf2.Salt = bytes.Clone(pbkdf2.Salt)
+		parameters.options.PBKDF2 = &pbkdf2
+		parameters.pbkdf2Work = work
+
+		return p, parameters, ctx.Err()
+	}
+
 	kdf := ConcatKDFParameters{}
 
 	if options.KDF == nil {
@@ -282,7 +305,17 @@ func agreementProfile(ctx context.Context, recipient *ecdh.PublicKey, options EC
 		return profile{}, agreementParameters{}, err
 	}
 
-	return p, agreementParameters{options: options, kdf: kdf, curve: curve, curveURI: uri, secretBytes: width, kekBytes: kekBytes}, nil
+	parameters.kdf = kdf
+
+	return p, parameters, nil
+}
+
+func (p agreementParameters) deriveKEK(ctx context.Context, secret []byte) ([]byte, error) {
+	if p.options.PBKDF2 != nil {
+		return DerivePBKDF2Key(ctx, secret, *p.options.PBKDF2)
+	}
+
+	return DeriveConcatKey(ctx, secret, p.kekBytes*keyOctetBits, p.kdf)
 }
 
 func agreementCurve(curve ecdh.Curve) (ecdh.Curve, string, int) {
@@ -329,7 +362,7 @@ func ecdhEncryptProfile(ctx context.Context, recipient *ecdh.PublicKey, options 
 	}
 	defer clear(secret)
 
-	kek, err := DeriveConcatKey(ctx, secret, parameters.kekBytes*keyOctetBits, parameters.kdf)
+	kek, err := parameters.deriveKEK(ctx, secret)
 	if err != nil {
 		return profile{}, err
 	}
@@ -384,6 +417,7 @@ func ecdhDecryptKeyTransport(ctx context.Context, recipient ECDHRecipient, optio
 
 	transport := keyTransport{
 		algorithm: parameters.options.KeyAlgorithm, wrappedBytes: keyBytes + keyWrapBlockBytes, keyBits: parameters.kekBytes * keyOctetBits,
+		pbkdf2Work: parameters.pbkdf2Work,
 		checkKeyInfo: func(ctx context.Context, info document.Element) error {
 			var err error
 
@@ -419,7 +453,7 @@ func ecdhDecryptKeyTransport(ctx context.Context, recipient ECDHRecipient, optio
 				return nil, ErrDecrypt
 			}
 
-			kek, err := DeriveConcatKey(ctx, secret, parameters.kekBytes*keyOctetBits, parameters.kdf)
+			kek, err := parameters.deriveKEK(ctx, secret)
 			if err != nil {
 				return nil, err
 			}
@@ -438,7 +472,16 @@ func ecdhDecryptKeyTransport(ctx context.Context, recipient ECDHRecipient, optio
 }
 
 func encodeAgreement(ctx context.Context, originator, recipient *ecdh.PublicKey, p agreementParameters) (*tree.Node, error) {
-	kdf, err := encodeConcatKDFParameters(ctx, p.kdf)
+	var (
+		kdf *tree.Node
+		err error
+	)
+	if p.options.PBKDF2 != nil {
+		kdf, err = encodePBKDF2Parameters(ctx, *p.options.PBKDF2)
+	} else {
+		kdf, err = encodeConcatKDFParameters(ctx, p.kdf)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -515,13 +558,8 @@ func decodeAgreement(ctx context.Context, info document.Element, recipient *ecdh
 		return nil, err
 	}
 
-	actual, err := decodeConcatKDFParameters(ctx, children[0])
-	if err != nil {
+	if err := p.checkKDF(ctx, children[0]); err != nil {
 		return nil, err
-	}
-
-	if !sameConcatKDFParameters(actual, p.kdf) {
-		return nil, ErrFormat
 	}
 
 	sender, err := decodeAgreementKey(ctx, children[1], p)
@@ -538,6 +576,32 @@ func decodeAgreement(ctx context.Context, info document.Element, recipient *ecdh
 	}
 
 	return sender, ctx.Err()
+}
+
+func (p agreementParameters) checkKDF(ctx context.Context, method document.Element) error {
+	if p.options.PBKDF2 != nil {
+		actual, err := decodePBKDF2Parameters(ctx, method)
+		if err != nil {
+			return err
+		}
+
+		if !samePBKDF2Parameters(actual, *p.options.PBKDF2) {
+			return ErrFormat
+		}
+
+		return nil
+	}
+
+	actual, err := decodeConcatKDFParameters(ctx, method)
+	if err != nil {
+		return err
+	}
+
+	if !sameConcatKDFParameters(actual, p.kdf) {
+		return ErrFormat
+	}
+
+	return nil
 }
 
 // Originator names are bounded untrusted hints. Only the required direct point

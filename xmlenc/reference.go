@@ -1,6 +1,7 @@
 package xmlenc
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
+	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/resource"
 )
 
@@ -42,8 +44,9 @@ type CipherResolverFunc = resource.ResolverFunc
 // ExternalCipherReference permits one exact absolute ciphertext URI. The strict
 // entry points keep wrapped keys inline and deny empty/same-document URIs;
 // KeyGraphOptions separately enables bounded key relationships and local cipher
-// references. External ciphertext is raw bytes or one XMLDSig base64 transform,
-// without fragments or arbitrary transform programs. Resolving bytes asserts no trust:
+// references. External ciphertext is raw bytes or one XMLDSig base64 transform
+// by default. [CipherReferenceProcessing] can authorize additional transforms.
+// External ciphertext URIs exclude fragments. Resolving bytes asserts no trust:
 // plaintext is returned only after the selected cipher and resource checks.
 // GCM authenticates ciphertext; explicit legacy CBC remains unauthenticated.
 type ExternalCipherReference struct {
@@ -150,7 +153,7 @@ func normalizeExternal(p ExternalCipherReference, maxCiphertext int) (ExternalCi
 	return p, nil
 }
 
-func decodeCipherData(ctx context.Context, data document.Element, maxBytes int, external *ExternalCipherReference) ([]byte, error) {
+func decodeCipherData(ctx context.Context, data document.Element, maxBytes int, options DecryptOptions) ([]byte, error) {
 	if !exactAttributes(data) || len(data.Children()) != 1 {
 		return nil, ErrFormat
 	}
@@ -164,8 +167,13 @@ func decodeCipherData(ctx context.Context, data document.Element, maxBytes int, 
 		return nil, ErrFormat
 	}
 
+	external := options.External
 	if external == nil || attributeValue(child, lexicon.SecurityAttrURI) != external.URI {
 		return nil, ErrPolicy
+	}
+
+	if options.CipherProcessing != nil && len(child.Children()) != 0 {
+		return readProcessedCipherReference(ctx, child, maxBytes, external, options.CipherProcessing)
 	}
 
 	base64Transform := false
@@ -194,6 +202,40 @@ func decodeCipherData(ctx context.Context, data document.Element, maxBytes int, 
 	}
 
 	return readCipherResource(ctx, external, limit, maxBytes, base64Transform)
+}
+
+func readProcessedCipherReference(ctx context.Context, child document.Element, maxBytes int, external *ExternalCipherReference, policy *CipherReferenceProcessing) ([]byte, error) {
+	if !graphStructuralText(child) {
+		return nil, ErrFormat
+	}
+
+	transforms, err := graphCipherTransforms(ctx, child)
+	if err != nil {
+		return nil, err
+	}
+
+	processing := reference.Options{
+		AllowedTransforms: policy.AllowedTransforms, Extension: policy.Extension,
+		MaxTransforms: maximumCipherReferenceTransforms, MaxInputBytes: external.MaxBytes, XMLLimits: policy.XMLLimits,
+		MaxOutputBytes: maximumCipherDocumentBytes, MaxProducedBytes: maximumCipherDocumentBytes,
+	}
+
+	if err := prepareCipherTransforms(ctx, transforms, processing, false); err != nil {
+		return nil, err
+	}
+
+	raw, err := readCipherResource(ctx, external, external.MaxBytes, external.MaxBytes, false)
+	if err != nil {
+		return nil, err
+	}
+
+	defer clear(raw)
+
+	output, _, err := processReferencedCiphertext(ctx, maxBytes, func(dst io.Writer) (*reference.Report, error) {
+		return reference.WriteReader(ctx, dst, bytes.NewReader(raw), transforms, processing)
+	})
+
+	return output, err
 }
 
 func readCipherResource(ctx context.Context, p *ExternalCipherReference, limit, maximum int, decode bool) (out []byte, err error) {

@@ -53,10 +53,7 @@ func (p *transformPipeline) run(dst io.Writer, transforms []Transform) (*Report,
 		case tr.Algorithm == XSLT:
 			err = p.xslt(tr, i)
 		default:
-			err = p.nodes(i, tr.Algorithm)
-			if err == nil {
-				p.value, err = p.processor.apply(p.ctx, p.value, tr)
-			}
+			err = p.applyNodes(tr, i)
 		}
 
 		if err != nil {
@@ -105,6 +102,24 @@ func (p *transformPipeline) run(dst io.Writer, transforms []Transform) (*Report,
 	p.processor.out.size = int(writer.Written)
 
 	return p.processor.completed(p.ctx)
+}
+
+func (p *transformPipeline) applyNodes(tr Transform, i int) error {
+	if err := p.nodes(i, tr.Algorithm); err != nil {
+		return err
+	}
+
+	value, err := p.processor.apply(p.ctx, p.value, tr)
+	if err != nil {
+		return err
+	}
+
+	p.value = value
+	if value.kind == OctetStream {
+		p.reader = p.input(bytes.NewReader(value.octets), p.processor.opt.MaxOutputBytes)
+	}
+
+	return nil
 }
 
 func (p *transformPipeline) finishSteps() {

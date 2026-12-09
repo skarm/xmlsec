@@ -10,8 +10,8 @@ import (
 	"github.com/skarm/xmlsec/document"
 )
 
-// DecryptBytes accepts standalone, untyped EncryptedData and an explicit RSA
-// recipient. An inline EncryptedKey selects no trust source or key.
+// DecryptBytes accepts standalone EncryptedData for the selected byte type
+// and an explicit RSA recipient. Inline EncryptedKey grants no trust.
 func DecryptBytes(ctx context.Context, doc *document.Document, recipient crypto.Decrypter, options RSAOptions, decryption DecryptOptions) ([]byte, error) {
 	p, err := rsaDecryptProfile(ctx, options, recipient, decryption)
 	if err != nil {
@@ -33,7 +33,8 @@ func DecryptDocument(ctx context.Context, doc *document.Document, recipient cryp
 	return decryptDocument(ctx, doc, p)
 }
 
-// DecryptBytesWithKeyWrap accepts untyped EncryptedData and the explicit KEK.
+// DecryptBytesWithKeyWrap accepts EncryptedData for the selected byte type
+// and the explicit KEK.
 // Both Algorithm values must match the caller's options exactly.
 func DecryptBytesWithKeyWrap(ctx context.Context, doc *document.Document, kek []byte, options KeyWrapOptions, decryption DecryptOptions) ([]byte, error) {
 	p, err := keyWrapDecryptProfile(ctx, kek, options, decryption)
@@ -91,6 +92,11 @@ func decrypt(ctx context.Context, doc *document.Document, p profile, typ string)
 		return nil, err
 	}
 
+	typ, err := selectPlaintextType(typ, p.options)
+	if err != nil {
+		return nil, err
+	}
+
 	wrapped, data, err := decodeProfile(ctx, doc, typ, p)
 	if err != nil {
 		return nil, err
@@ -139,7 +145,7 @@ func decrypt(ctx context.Context, doc *document.Document, p profile, typ string)
 
 func openData(ctx context.Context, data []byte, p profile, block cipher.Block, badKey bool) ([]byte, error) {
 	plaintext, err := p.data.open(ctx, data, block, badKey)
-	if err == nil && len(plaintext) > p.options.MaxPlaintextBytes {
+	if err == nil && (len(plaintext) > p.options.MaxPlaintextBytes || !validSelectedOctets(plaintext, p.options)) {
 		clear(plaintext)
 		return nil, ErrDecrypt
 	}

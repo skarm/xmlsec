@@ -6,12 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"strings"
 
-	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
@@ -252,11 +252,11 @@ func resourceBaseURI(value string) (*url.URL, error) {
 }
 
 // Program fingerprints exclude runtime expression handles. Even identical
-// approved programs can make different execution decisions for two References;
-// their results cannot be shared across references or signing/self-check passes.
+// approved programs and decryption callbacks can make different execution decisions
+// for two References and must run on each reference.
 func cacheableExternalTransforms(transforms []reference.Transform) bool {
 	for _, tr := range transforms {
-		if reference.IsExtension(tr.Algorithm) {
+		if reference.IsExtension(tr.Algorithm) || reference.IsDecryptionTransform(tr.Algorithm) {
 			return false
 		}
 	}
@@ -314,7 +314,7 @@ func externalURI(uri string) bool { return uri != "" && !strings.HasPrefix(uri, 
 
 // processCoreTask is shared by generation and verification. Node identity is
 // preserved only for the supported same-document provenance-preserving chain.
-func processCoreTask(ctx context.Context, doc *document.Document, p *corePlan, b *coreBudget, task *coreTask) (*reference.Report, ReferenceResult, error) {
+func processCoreTask(ctx context.Context, p *corePlan, b *coreBudget, task *coreTask) (*reference.Report, ReferenceResult, error) {
 	ref := task.ref
 	if task.external {
 		ref.uri = task.resourceURI
@@ -326,26 +326,11 @@ func processCoreTask(ctx context.Context, doc *document.Document, p *corePlan, b
 
 	rr := ReferenceResult{uri: ref.uri, typeURI: ref.typeURI, digestMethod: ref.method, transforms: ref.transforms}
 
-	var (
-		data     reference.Data
-		resolved reference.Resolved
-	)
-
-	var err error
-
-	resolver := p.resolver
-
-	if task.scope != nil {
-		doc = task.scope.doc
-		resolver = task.scope.resolver
-	}
-
-	resolved, err = resolver.Resolve(ctx, ref.uri)
+	resolved, err := task.selection.Resolve(ctx)
 	if err != nil {
 		return nil, rr, err
 	}
 
-	data = resolved.Data()
 	rr.target = resolved.Target()
 
 	h, err := hashForDigest(ref.method)
@@ -357,48 +342,62 @@ func processCoreTask(ctx context.Context, doc *document.Document, p *corePlan, b
 
 	writer, captured := manifestOutputWriter(digest, p.graph.policy.AllowTransformed && transformedManifestEdge(task))
 
-	out, err := b.write(ctx, writer, data, ref.transforms, p.processing)
+	out, err := b.write(ctx, writer, resolved.Data(), ref.transforms, p.processing)
 	if err != nil {
 		return nil, rr, err
 	}
 
-	rr.processed, rr.resolver, rr.processing, rr.digest = out, resolver, p.processing, digest.Sum(nil)
+	rr.processed, rr.selection, rr.processing, rr.digest = out, task.selection, p.processing, digest.Sum(nil)
 	if captured != nil {
 		rr.manifestInput = captured.Bytes()
 	}
 
-	rr.coverageDoc, rr.coverageRoot, rr.coverageExclude = coreCoverage(doc, p.sig, resolved, out)
+	rr.coverageDoc, rr.coverageRoot, rr.coverageExclude = coreCoverage(task.scope.doc, p.sig, resolved, out)
 
 	return out, rr, nil
 }
 
-func taskTarget(ctx context.Context, scope *manifestScope, p *corePlan, r coreReference) (*tree.Node, bool, string, error) {
-	if externalURI(r.uri) {
-		uri, err := p.external.referenceURI(scope, r)
+func (b *manifestGraphBuilder) resolveTarget(task *coreTask) error {
+	ref := task.ref
+	if externalURI(ref.uri) {
+		task.external = true
+		session := b.plan.external
+
+		uri, err := session.referenceURI(task.scope, ref)
 		if err != nil {
-			return nil, true, "", err
+			return err
 		}
 
-		if err := p.external.permits(uri); err != nil {
-			return nil, true, uri, err
+		task.resourceURI = uri
+		if err := session.permits(uri); err != nil {
+			return err
 		}
 
-		if err := validateDetachedTransforms(r.transforms, p.processing); err != nil {
-			return nil, true, uri, err
+		return validateDetachedTransforms(ref.transforms, b.plan.processing)
+	}
+
+	selection, pinned := b.pinned[ref.digestNode]
+	if !pinned {
+		var err error
+
+		selection, err = task.scope.resolver.Select(b.ctx, ref.uri, *b.remainingVisits)
+		*b.remainingVisits -= selection.NodeVisits()
+
+		if errors.Is(err, reference.ErrLimit) {
+			return processingError(err)
 		}
 
-		return nil, true, uri, nil
+		if err != nil {
+			return err
+		}
 	}
 
-	e, whole, err := scope.resolver.Target(ctx, r.uri)
-	if err != nil {
-		return nil, false, "", err
+	task.selection = selection
+	_, task.target = tree.Unwrap(selection.Target())
+
+	if selection.WholeDocument() {
+		task.target = tree.Root(task.scope.doc)
 	}
 
-	_, n := tree.Unwrap(e)
-	if whole {
-		n = tree.Root(scope.doc)
-	}
-
-	return n, false, "", nil
+	return nil
 }

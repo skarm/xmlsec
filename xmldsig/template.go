@@ -157,7 +157,7 @@ func signTemplate(ctx context.Context, doc *document.Document, selected document
 		return nil, err
 	}
 
-	budget, err := fillTemplateDigests(ctx, out, plan)
+	budget, err := fillTemplateDigests(ctx, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +343,7 @@ func remapOptions(from, to *document.Document, opt SignatureOptions) (SignatureO
 	return opt, nil
 }
 
-func fillTemplateDigests(ctx context.Context, out *document.Document, plan *corePlan) (*coreBudget, error) {
+func fillTemplateDigests(ctx context.Context, plan *corePlan) (*coreBudget, error) {
 	order, err := plan.graph.signingOrder(ctx, plan)
 	if err != nil {
 		return nil, err
@@ -352,7 +352,7 @@ func fillTemplateDigests(ctx context.Context, out *document.Document, plan *core
 	budget := newCoreBudget(plan)
 
 	for _, task := range order {
-		_, checked, err := processCoreTask(ctx, out, plan, budget, task)
+		_, checked, err := processCoreTask(ctx, plan, budget, task)
 		if err != nil {
 			return nil, task.wrap(stageProcess, err)
 		}

@@ -80,6 +80,21 @@ authenticating the Manifest does not alone verify its children.
 `AllowTransformed` follows approved, authenticated output as derived XML; its
 coverage never establishes coverage of original nodes.
 
+Set `SignatureOptions.AllowXPointerSchemes` to enable `element()` positions and
+namespace-qualified `xpointer()` child paths. For example,
+`#xmlns(p=urn:records)xpointer(/p:records/p:record[2])` selects the second
+`p:record` child. Reference and Manifest child paths must select exactly one
+element.
+
+For signatures over data that will be encrypted, allow `reference.DecryptXML`
+or `reference.DecryptBinary` in `SignatureOptions.Processing.AllowedTransforms`
+and supply `Processing.Decryption`. The callback authorizes the selected
+`EncryptedData`, chooses its key and observes the supplied plaintext limit.
+`xmlenc.DecryptForSignatureWithKey` provides authenticated inline AES-GCM for an
+explicit data key. Set `reference.Transform.ExceptURIs` for items that must stay
+encrypted. XML mode requires `c14n.Canonical10` and records derived coverage.
+When using the enveloped-signature transform, put it before XML decryption.
+
 External resources use complete allowlisted URIs, including fragments. A resolver
 must return the identified octets or selected standalone XML, not silently ignore
 a fragment. `ExternalReferences.BaseURI` enables relative URI/XML Base resolution;
@@ -251,6 +266,38 @@ P-256/P-384/P-521 and fresh ephemeral keys. Explicit key-graph APIs resolve
 bounded nested/retrieved/derived keys. Key-document access and external ciphertext
 have separate policies. Labels and received key descriptions confer no trust.
 `ExternalizeCiphertext` returns XML and ciphertext without I/O.
+
+Select `xmlenc.CipherOptions{OctetStreamType: xmlenc.EXIType}` for an existing
+EXI stream. The RSA APIs expose the same selection in `xmlenc.RSAOptions`.
+The CLI uses `-scope exi`. Its input and output are the original EXI octets.
+An EXI codec belongs to the calling application.
+
+Set `DecryptOptions.CipherProcessing` to the exact required transform algorithms
+and an extension such as a `transform.Engine` with the exact XPath, XPath Filter 2
+or XSLT programs approved in its configuration. Authorize the external ciphertext
+URI separately with `DecryptOptions.External`. Same-document references are
+available through the key-graph APIs. Include `c14n.Canonical10` in the allowlist
+when a node set feeds XSLT or is the final result of the chain.
+`CipherReferenceProcessing.XMLLimits` bounds the reference processor's XML-to-node-set
+conversions. Configure the extension's own parser and execution budgets separately.
+
+For password-derived keys, configure `KeyGraphOptions.PBKDF2` with the expected
+parameters and bind the password as a `KeyGraphKey` with algorithm `xmlenc.PBKDF2`
+and the expected `MasterKeyName`. The derived key size must match the algorithm
+that consumes it. Use a unique salt for each independently derived key.
+Set `ECDHOptions.PBKDF2` to use the fixed-width ECDH shared secret as KDF input
+and require an exact PBKDF2 match during agreement processing. `ECDHOptions.KDF`
+remains the option for ConcatKDF.
+
+For finite-field agreement, create or import a recipient key with
+`xmlenc.DH2048` or `xmlenc.DH3072`. Use `EncryptBytesWithDH` and
+`DecryptBytesWithDH` for octets. Document, Element and Content entry points apply
+the corresponding XML serialization and restoration. `DHOptions.Direct` derives
+the GCM data key. The default derives a KEK for AES-256 Key Wrap. Select the KDF
+with `DHOptions.KDF`, `DHOptions.PBKDF2` or `DHOptions.LegacyKDF`. Both sides
+use the same parameters and recipient. SHA-1 in the legacy KDF requires
+`DHLegacyKDFParameters.AllowSHA1`. Agreement with a recipient's public key
+provides no sender authentication.
 
 ## SAML and transformations
 

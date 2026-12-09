@@ -539,7 +539,12 @@ func verifyEnvelopedReferences(ctx context.Context, refs []parsedReference, reso
 			return err
 		}
 
-		resolved, err := resolver.Resolve(ctx, ref.uri)
+		selection, err := resolver.Select(ctx, ref.uri, 0)
+		if err != nil {
+			return &ReferenceError{i, ref.uri, nameResolve, err}
+		}
+
+		resolved, err := selection.Resolve(ctx)
 		if err != nil {
 			return &ReferenceError{i, ref.uri, nameResolve, err}
 		}
@@ -562,7 +567,7 @@ func verifyEnvelopedReferences(ctx context.Context, refs []parsedReference, reso
 			return &ReferenceError{i, ref.uri, stageDigest, ErrDigest}
 		}
 
-		result.references = append(result.references, ReferenceResult{uri: ref.uri, digestMethod: ref.digestMethod, target: tree.Wrap(d, ref.target), processed: processed, resolver: resolver, processing: processing, digest: digest.Sum(nil), transforms: ref.transforms})
+		result.references = append(result.references, ReferenceResult{uri: ref.uri, digestMethod: ref.digestMethod, target: tree.Wrap(d, ref.target), processed: processed, selection: selection, processing: processing, digest: digest.Sum(nil), transforms: ref.transforms})
 	}
 
 	return nil
@@ -592,8 +597,8 @@ type ReferenceResult struct {
 	target document.Element
 	// processed retains immutable transform execution diagnostics.
 	processed *reference.Report
-	// resolver retains the same-document snapshot and ID index for approved replay.
-	resolver *reference.SameDocumentResolver
+	// selection pins the same-document target and comment rules for replay.
+	selection reference.SameDocumentSelection
 	// external retains the authorized source and raw-byte binding for external
 	// replay.
 	external *referenceSource
@@ -679,11 +684,7 @@ func (r ReferenceResult) WriteDigestInput(ctx context.Context, dst io.Writer) (i
 		remaining = max(1, remaining)
 		_, err = r.external.write(ctx, &writer, r.transforms, r.processing, &remaining, &resources)
 	} else {
-		if r.resolver == nil {
-			return 0, ErrPolicy
-		}
-
-		resolved, resolveErr := r.resolver.Resolve(ctx, r.uri)
+		resolved, resolveErr := r.selection.Resolve(ctx)
 		if resolveErr != nil {
 			return 0, resolveErr
 		}
@@ -723,8 +724,8 @@ func (r ReferenceResult) Steps() []reference.Step { return r.processed.Steps() }
 // WriteCanonicalizedInput replays the approved transforms once and checks the
 // original signed digest while writing a timestamp input. Final octets are
 // unchanged; a final node set is serialized with method instead of the implicit
-// XMLDSig Canonical XML 1.0 conversion. Resolvers and extension transforms are
-// each invoked once. External raw-resource identity, Close and all work bounds
+// XMLDSig Canonical XML 1.0 conversion. External resolvers and extension
+// transforms are each invoked once. External raw-resource identity, Close and all work bounds
 // remain checked. On error dst may contain bytes that must be discarded.
 func (r ReferenceResult) WriteCanonicalizedInput(ctx context.Context, dst io.Writer, method reference.Transform) (int64, error) {
 	if ctx == nil || nilcheck.IsNil(dst) || r.processed == nil {
@@ -753,11 +754,7 @@ func (r ReferenceResult) WriteCanonicalizedInput(ctx context.Context, dst io.Wri
 
 		_, err = r.external.writeOutputs(ctx, digest, &writer, method, r.transforms, r.processing, &remaining, &resources)
 	} else {
-		if r.resolver == nil {
-			return 0, ErrPolicy
-		}
-
-		resolved, resolveErr := r.resolver.Resolve(ctx, r.uri)
+		resolved, resolveErr := r.selection.Resolve(ctx)
 		if resolveErr != nil {
 			return 0, resolveErr
 		}

@@ -27,6 +27,9 @@ const (
 type Options struct {
 	// Extension is an optional application-trusted, resource-bounded processor.
 	Extension ExtensionProcessor
+	// Decryption is an explicit application decryptor for the W3C decryption
+	// transforms. The transform URI must also be on AllowedTransforms.
+	Decryption DecryptionProcessor `json:"-"`
 	// IDRules supplies ID attributes for XPath id(); high-level XMLDSig overrides them consistently.
 	IDRules []IDAttributeRule
 	// AllowedTransforms selects permitted transform URIs. Nil uses the built-in
@@ -119,7 +122,7 @@ func normalize(opt Options) (Options, error) {
 	}
 
 	for _, a := range opt.AllowedTransforms {
-		if !isC14N(a) && a != Base64 && a != EnvelopedSignature && !IsExtension(a) {
+		if !isC14N(a) && a != Base64 && a != EnvelopedSignature && !IsExtension(a) && !IsDecryptionTransform(a) {
 			return opt, fmt.Errorf("%w: algorithm %q", ErrUnsupported, a)
 		}
 	}
@@ -154,7 +157,15 @@ func validate(ctx context.Context, ts []Transform, opt Options) error {
 			return &StepError{i, t.Algorithm, fmt.Errorf("%w: no extension processor", ErrPolicy)}
 		}
 
-		if !isC14N(t.Algorithm) && t.Algorithm != Base64 && t.Algorithm != EnvelopedSignature && !IsExtension(t.Algorithm) {
+		if IsDecryptionTransform(t.Algorithm) && nilcheck.IsNil(opt.Decryption) {
+			return &StepError{i, t.Algorithm, fmt.Errorf("%w: no authorized decryption processor", ErrPolicy)}
+		}
+
+		if t.Algorithm == DecryptXML && !allowed(opt, c14n.Canonical10) {
+			return &StepError{i, t.Algorithm, fmt.Errorf("%w: XML decryption requires Canonical XML 1.0", ErrPolicy)}
+		}
+
+		if !isC14N(t.Algorithm) && t.Algorithm != Base64 && t.Algorithm != EnvelopedSignature && !IsExtension(t.Algorithm) && !IsDecryptionTransform(t.Algorithm) {
 			return &StepError{i, t.Algorithm, ErrUnsupported}
 		}
 

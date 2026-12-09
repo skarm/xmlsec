@@ -32,6 +32,9 @@ type keyTransport struct {
 	oaep         OAEPParameters
 	keyInfo      *tree.Node
 	checkKeyInfo func(context.Context, document.Element) error
+	pbkdf2Work   int
+	// directAgreement derives the data key without a wrapped key.
+	directAgreement bool
 }
 
 type profile struct {
@@ -55,6 +58,10 @@ func normalize(ctx context.Context, options CipherOptions) (profile, error) {
 
 	if options.DataAlgorithm == "" {
 		options.DataAlgorithm = AES256GCM
+	}
+
+	if options.OctetStreamType != "" && options.OctetStreamType != EXIType {
+		return profile{}, ErrPolicy
 	}
 
 	data, err := dataAlgorithm(options.DataAlgorithm, options.AllowLegacy)
@@ -96,6 +103,15 @@ func normalizeDecryption(ctx context.Context, cipherOptions CipherOptions, optio
 		}
 
 		options.External = &external
+	}
+
+	if options.CipherProcessing != nil {
+		processing, err := normalizeCipherProcessing(*options.CipherProcessing)
+		if err != nil {
+			return profile{}, err
+		}
+
+		options.CipherProcessing = &processing
 	}
 
 	p.decryption = options

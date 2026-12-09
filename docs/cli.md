@@ -113,10 +113,11 @@ xmlsec encryption decrypt -transport direct -key data.key -scope element \
   -in encrypted.xml -out restored.xml
 ```
 
-Transports are `rsa`, `wrap`, `direct`; scopes are `bytes`, `document`, `element`,
-`content`. Decryption requires the configured algorithms, OAEP parameters and key
-hint. `encryption externalize` returns CipherReference XML plus ciphertext;
-reading it requires an exact URI/path resource entry.
+Transports are `rsa`, `wrap`, `direct`. Scopes are `bytes`, `exi`, `document`,
+`element` and `content`. Use `exi` to protect or recover an already encoded
+Efficient XML Interchange stream. Decryption requires the configured algorithms,
+OAEP parameters and key hint. `encryption externalize` returns CipherReference
+XML plus ciphertext. Reading it requires an exact URI/path resource entry.
 
 CBC/TripleDES need `-allow-legacy-data` and exact algorithm flags. CBC does not
 authenticate plaintext; establish ciphertext integrity before using it.

@@ -7,6 +7,7 @@ import (
 	"crypto/fips140"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -473,6 +474,14 @@ func TestEncryptionScopesAndTransports(t *testing.T) {
 		for _, scope := range []string{scopeBytes, scopeDocument, scopeElement, "content"} {
 			t.Run(transport+"/"+scope, func(t *testing.T) { testEncryptionRoundtrip(t, dir, source, transport, scope, private, public, secret) })
 		}
+		t.Run(transport+"/"+scopeEXI, func(t *testing.T) {
+			// Schema-less EXI encoding of <cipher-test>EXI round trip</cipher-test>.
+			stream, err := hex.DecodeString("804318da5c1a195c8b5d195cdd31045584920726f756e6420747269700")
+			if err != nil {
+				t.Fatal(err)
+			}
+			testEncryptionRoundtrip(t, dir, stream, transport, scopeEXI, private, public, secret)
+		})
 	}
 
 	encrypted := cli(t, source, nameEncrypt, flagKey, secret, "-transport", transportDirect, "-scope", scopeElement, "-id", "payload")
@@ -640,7 +649,7 @@ func testEncryptionRoundtrip(t *testing.T, dir string, source []byte, transport,
 	signed := cli(t, source, args...)
 
 	restored := cli(t, signed, nameEncryption, nameDecrypt, flagKey, decKey, "-transport", transport, "-scope", scope)
-	if scope == scopeBytes {
+	if scope == scopeBytes || scope == scopeEXI {
 		if !bytes.Equal(source, restored) {
 			t.Fatal("raw bytes changed")
 		}

@@ -124,21 +124,40 @@ rejected. The supported profiles below define the scope of interoperability.
   P-256/P-384/P-521 ECDH-ES/ConcatKDF paths. Bytes, documents, Element and Content
   replacement are supported. OAEP hashes/label/key hints must match caller policy;
   SHA-1/RSAOAEP10 require separate permission.
+- Finite-field XML Encryption DH uses pinned 2048- and 3072-bit safe primes from
+  RFC 7919 with a 160-bit XML Encryption generator. It supports the legacy KDF
+  and explicit ConcatKDF or PBKDF2 for direct GCM keys and AES Key Wrap.
+  The provider receives only validated public keys. Go FIPS mode disables these
+  DH operations. The RFC 7919 TLS group generator differs from this profile's.
 - CBC/TripleDES data encryption and TripleDES Key Wrap are explicit legacy modes,
   disabled by default and in FIPS mode. CBC plaintext is unauthenticated.
   Bounded key graphs can resolve nested/retrieved/derived keys; key-document and
   ciphertext resources have separate policies. RSA PKCS#1 v1.5 requires explicit
   `KeyTransportAlgorithm: xmlenc.RSA15`, `AllowLegacy` and prior ciphertext
   authentication; this transport is available in the RSA APIs, not key graphs.
-  Finite-field DH, XMLENC PBKDF2 and EXI remain unsupported.
+- XMLENC PBKDF2 is an explicit key-graph option with caller-pinned parameters
+  and a password bound by `MasterKeyName`. Salt, iteration count and total HMAC
+  work are bounded. PBKDF2 is also available as an explicitly selected KDF for
+  ECDH-ES. SHA-1 requires explicit legacy permission outside FIPS mode.
+- XMLENC `#EXI` protects an existing Efficient XML Interchange octet stream.
+  The byte APIs and CLI preserve those octets and validate the distinguishing
+  header bits. The application supplies the EXI codec.
 - The standalone RFC 5649 AES Key Wrap with Padding APIs handle key material
   from 1 byte to 64 KiB. XML Encryption 1.1 reserves the padded identifiers
   in a non-normative appendix, and the XML entry points reject them.
 
-General key-manager/HSM management, XMLDSig decryption transforms, arbitrary
-XPointer and CipherReference XPath/XSLT pipelines are unsupported. The URI profile
-accepts `#xpointer(/)` and `#xpointer(id(...))`. See the [API guide](usage.md) for
-trust, coverage and resource configuration.
+- XMLDSig references and Manifest entries can opt into bounded XPointer schemes
+  including `element()`, `xmlns()` and single-element `xpointer()` child paths.
+  The default URI profile accepts `#xpointer(/)` and `#xpointer(id(...))`.
+- XMLDSig decryption transforms accept an explicit application decryptor and
+  report XML replacement as derived coverage. The symmetric XML Encryption
+  adapter accepts authenticated GCM ciphertext with caller-selected keys.
+- `CipherReference` on authorized external resources and local key-graph
+  resources can run bounded XPath, XPath Filter 2 and XSLT under exact program
+  approval. The default retains the built-in transforms.
+
+General key-manager and hardware-device management remain outside the selected
+profile. See the [API guide](usage.md) for trust, coverage and resource configuration.
 
 ## Unicode normalization
 

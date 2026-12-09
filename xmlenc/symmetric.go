@@ -33,7 +33,7 @@ func EncryptBytesWithKey(ctx context.Context, plaintext, key []byte, options Sym
 	return encrypt(ctx, plaintext, p)
 }
 
-// DecryptBytesWithKey decrypts untyped EncryptedData with an explicit symmetric
+// DecryptBytesWithKey decrypts EncryptedData of the selected byte type with an explicit symmetric
 // data key and exact caller-selected algorithm and KeyName. It returns no plaintext
 // on cipher, format, budget or cancellation failure. GCM authenticates before
 // returning plaintext; permitted CBC plaintext has no authentication.
@@ -199,7 +199,7 @@ func decodeDirectProfile(ctx context.Context, root document.Element, p profile) 
 		}
 	}
 
-	data, err := decodeCipherData(ctx, children[len(children)-1], p.options.MaxPlaintextBytes+p.data.overhead(), p.decryption.External)
+	data, err := decodeCipherData(ctx, children[len(children)-1], p.options.MaxPlaintextBytes+p.data.overhead(), p.decryption)
 
 	return nil, data, err
 }

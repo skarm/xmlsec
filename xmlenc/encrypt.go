@@ -12,7 +12,8 @@ import (
 	"github.com/skarm/xmlsec/internal/tree"
 )
 
-// EncryptBytes creates standalone EncryptedData without a Type attribute.
+// EncryptBytes creates standalone EncryptedData for opaque bytes or an
+// explicitly selected, already encoded EXI stream.
 func EncryptBytes(ctx context.Context, plaintext []byte, recipient *rsa.PublicKey, options RSAOptions) (*document.Document, error) {
 	p, err := rsaEncryptProfile(ctx, options, recipient)
 	if err != nil {
@@ -120,7 +121,12 @@ func encryptOwned(ctx context.Context, plaintext, storage []byte, p profile, typ
 		return nil, err
 	}
 
-	if len(plaintext) > p.options.MaxPlaintextBytes {
+	typ, err := selectPlaintextType(typ, p.options)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(plaintext) > p.options.MaxPlaintextBytes || !validSelectedOctets(plaintext, p.options) {
 		return nil, ErrPolicy
 	}
 

@@ -171,6 +171,7 @@ func normalizeManifestPolicy(p ManifestPolicy) (ManifestPolicy, error) {
 }
 
 type coreTask struct {
+	selection   reference.SameDocumentSelection
 	ref         coreReference
 	target      *tree.Node
 	external    bool
@@ -219,6 +220,7 @@ type manifestGraph struct {
 	byNode         map[*tree.Node]*manifestPlan
 	active         map[*tree.Node]struct{}
 	externalScopes map[manifestResourceKey]*manifestScope
+	pointerVisits  int
 }
 
 // signingOrder handles dependencies between ALL mutable digest placeholders,
@@ -271,12 +273,14 @@ func verifyDirect(g *manifestGraph, check func(*coreTask) error, report *Verific
 // manifestGraphBuilder keeps the recursive traversal's inputs and partial graph.
 // Registration precedes child parsing so reports and cycle checks retain order.
 type manifestGraphBuilder struct {
-	ctx      context.Context
-	doc      *document.Document
-	plan     *corePlan
-	graph    *manifestGraph
-	template bool
-	report   *VerificationReport
+	ctx             context.Context
+	doc             *document.Document
+	plan            *corePlan
+	graph           *manifestGraph
+	template        bool
+	report          *VerificationReport
+	remainingVisits *int
+	pinned          map[*tree.Node]reference.SameDocumentSelection
 }
 
 func (b *manifestGraphBuilder) buildReference(ref coreReference, owner *manifestPlan, index, depth int) (*coreTask, error) {
@@ -297,10 +301,7 @@ func (b *manifestGraphBuilder) buildReference(ref coreReference, owner *manifest
 
 	b.graph.tasks = append(b.graph.tasks, t)
 
-	var err error
-
-	t.target, t.external, t.resourceURI, err = taskTarget(b.ctx, t.scope, b.plan, ref)
-	if err != nil {
+	if err := b.resolveTarget(t); err != nil {
 		return nil, t.wrap(nameResolve, err)
 	}
 
@@ -503,6 +504,7 @@ func transformedManifestEdge(t *coreTask) bool {
 // Generation validates complete discovered graphs before asking a private signer
 // to authorize the newly filled SignedInfo. The check uses its own node/octet
 // processing budget and the same bounded, immutable resource evidence cache.
+// Earlier pointer visits also count against this phase's node budget.
 func validateGeneratedManifests(ctx context.Context, doc *document.Document, p *corePlan) error {
 	if !p.graph.policy.AllowExternal && !p.graph.policy.AllowTransformed {
 		return nil
@@ -530,9 +532,19 @@ func validateGeneratedManifests(ctx context.Context, doc *document.Document, p *
 		report.References[i] = ReferenceReport{Index: i, URI: task.ref.uri, Status: NotChecked}
 	}
 
+	pinned := &pinnedSelections{
+		byDigest: make(map[*tree.Node]reference.SameDocumentSelection, len(p.graph.tasks)),
+		visits:   p.graph.pointerVisits,
+	}
+	for _, task := range p.graph.tasks {
+		if !task.external && task.scope.doc == doc {
+			pinned.byDigest[task.ref.digestNode] = task.selection
+		}
+	}
+
 	var err error
 
-	check.graph, err = prepareManifestGraph(ctx, doc, &check, p.graph.policy, false, report)
+	check.graph, err = prepareManifestGraph(ctx, doc, &check, p.graph.policy, false, report, pinned)
 	if err != nil {
 		return err
 	}
@@ -540,7 +552,12 @@ func validateGeneratedManifests(ctx context.Context, doc *document.Document, p *
 	return check.graph.verify(ctx, doc, &check, newCoreBudget(&check), &SignatureResult{doc: doc}, report)
 }
 
-func prepareManifestGraph(ctx context.Context, doc *document.Document, p *corePlan, policy ManifestPolicy, template bool, report *VerificationReport) (*manifestGraph, error) {
+type pinnedSelections struct {
+	byDigest map[*tree.Node]reference.SameDocumentSelection
+	visits   int
+}
+
+func prepareManifestGraph(ctx context.Context, doc *document.Document, p *corePlan, policy ManifestPolicy, template bool, report *VerificationReport, pinned *pinnedSelections) (*manifestGraph, error) {
 	policy, err := normalizeManifestPolicy(policy)
 	if err != nil {
 		return nil, err
@@ -552,7 +569,13 @@ func prepareManifestGraph(ctx context.Context, doc *document.Document, p *corePl
 		p.external.captureTransformed = policy.AllowTransformed
 	}
 
-	builder := manifestGraphBuilder{ctx: ctx, doc: doc, plan: p, graph: g, template: template, report: report}
+	remaining := coreVisitLimit(p)
+	builder := manifestGraphBuilder{ctx: ctx, doc: doc, plan: p, graph: g, template: template, report: report, remainingVisits: &remaining}
+
+	if pinned != nil {
+		remaining -= pinned.visits
+		builder.pinned = pinned.byDigest
+	}
 
 	for i, ref := range p.refs {
 		t, err := builder.buildReference(ref, nil, i, 1)
@@ -562,6 +585,8 @@ func prepareManifestGraph(ctx context.Context, doc *document.Document, p *corePl
 
 		g.direct = append(g.direct, t)
 	}
+
+	g.pointerVisits = coreVisitLimit(p) - remaining
 
 	return g, nil
 }
@@ -675,7 +700,7 @@ func (v *manifestVerifier) checkReferenceAt(t *coreTask, depth int) error {
 		}
 	}
 
-	processed, rr, err := processCoreTask(v.ctx, v.doc, v.plan, v.budget, t)
+	processed, rr, err := processCoreTask(v.ctx, v.plan, v.budget, t)
 	if err != nil {
 		return v.fail(t, stageProcess, err)
 	}
@@ -818,7 +843,7 @@ func (v *manifestVerifier) attachExternalManifest(t *coreTask, rr ReferenceResul
 
 		v.budget.visits -= 2 * set.Len()
 
-		resolver, err := reference.NewSameDocumentResolverWithRules(v.ctx, doc, v.plan.processing.IDRules)
+		resolver, err := v.plan.sameDocumentResolver(v.ctx, doc)
 		if err != nil {
 			return fmt.Errorf("%w: Manifest ID scope: %w", ErrReference, err)
 		}
@@ -832,7 +857,7 @@ func (v *manifestVerifier) attachExternalManifest(t *coreTask, rr ReferenceResul
 	edge.scope = scope
 	edge.target = tree.Root(scope.doc)
 
-	builder := manifestGraphBuilder{ctx: v.ctx, doc: v.doc, plan: v.plan, graph: g, report: v.report}
+	builder := manifestGraphBuilder{ctx: v.ctx, doc: v.doc, plan: v.plan, graph: g, report: v.report, remainingVisits: &v.budget.visits}
 	if err := builder.attachManifest(&edge, depth); err != nil {
 		return err
 	}

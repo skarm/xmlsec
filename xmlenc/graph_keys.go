@@ -54,6 +54,18 @@ type graphPlanID struct {
 	keyBytes  int
 }
 
+// XML Encryption gives explicit master labels meaning within one document.
+type graphDerivedMasterID struct {
+	document *graphDocument
+	name     string
+}
+
+type graphDerivedMaster struct {
+	concat bool
+	pbkdf2 bool
+	first  []byte
+}
+
 type graphKeyPlan struct {
 	algorithm string
 	keyBytes  int
@@ -62,6 +74,8 @@ type graphKeyPlan struct {
 	provider  crypto.Decrypter
 	oaep      OAEPParameters
 	kdf       *ConcatKDFParameters
+	pbkdf2    *PBKDF2Parameters
+	master    graphDerivedMasterID
 	wrapped   []byte
 	cipher    *graphCipherPlan
 	value     []byte
@@ -413,12 +427,22 @@ func (g *keyGraph) wrappedEncryptedPlan(node graphNode, fields graphEncryptedFie
 func (g *keyGraph) encryptionAlgorithm(fields graphEncryptedFields) (string, error) {
 	if fields.method.Valid() {
 		algorithm := attributeValue(fields.method, lexicon.SecurityAttrAlgorithm)
-		if _, exists := g.methods[algorithm]; !exists || algorithm == ConcatKDF {
+		if _, exists := g.methods[algorithm]; !exists || graphDerivationAlgorithm(algorithm) {
 			return "", ErrPolicy
 		}
 
 		return algorithm, nil
 	}
+
+	if graphHasAgreement(fields.keyInfo) {
+		name, _, err := graphAgreementMetadata(fields.keyInfo)
+		if err != nil {
+			return "", err
+		}
+
+		return g.algorithmForNames([]string{name})
+	}
+
 	// Omitting EncryptionMethod requires an unambiguous application choice.
 	names := []string{""}
 	if fields.keyInfo.Valid() {
@@ -443,7 +467,7 @@ func (g *keyGraph) algorithmForNames(names []string) (string, error) {
 	selected := ""
 
 	for identity := range g.bindings {
-		if !graphKeyAlgorithm(identity.algorithm) || identity.algorithm == ConcatKDF {
+		if !graphKeyAlgorithm(identity.algorithm) || graphDerivationAlgorithm(identity.algorithm) {
 			continue
 		}
 
@@ -465,7 +489,7 @@ func (g *keyGraph) algorithmForNames(names []string) (string, error) {
 	}
 
 	for algorithm := range g.methods {
-		if algorithm == ConcatKDF {
+		if graphDerivationAlgorithm(algorithm) {
 			continue
 		}
 
@@ -538,6 +562,81 @@ func (g *keyGraph) rsaMaterial(info document.Element, algorithm string) (KeyGrap
 }
 
 func (g *keyGraph) derivedPlan(node graphNode, size, depth int) (*graphKeyPlan, error) {
+	if g.options.ConcatKDF == nil && g.options.PBKDF2 == nil || !sessionKeySize(size) ||
+		!graphAttributes(node.element(), lexicon.SecurityAttrID, lexicon.SecurityAttrType, attrRecipient) {
+		return nil, ErrPolicy
+	}
+
+	method, master, err := graphDerivationFields(node)
+	if err != nil {
+		return nil, err
+	}
+
+	var algorithm string
+	if method.Valid() {
+		algorithm = attributeValue(method, lexicon.SecurityAttrAlgorithm)
+	} else {
+		// With no encoded method, the application must select exactly one.
+		switch {
+		case g.options.ConcatKDF != nil && g.options.PBKDF2 == nil:
+			algorithm = ConcatKDF
+		case g.options.PBKDF2 != nil && g.options.ConcatKDF == nil:
+			algorithm = PBKDF2
+		}
+	}
+
+	if _, exists := g.methods[algorithm]; !exists || !graphDerivationAlgorithm(algorithm) {
+		return nil, ErrPolicy
+	}
+
+	var plan *graphKeyPlan
+	if algorithm == PBKDF2 {
+		plan, err = g.derivedPBKDF2Plan(method, master, size)
+	} else {
+		plan, err = g.derivedConcatPlan(node, method, master, size, depth)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if master != "" && g.options.ConcatKDF != nil && g.options.PBKDF2 != nil {
+		plan.master = graphDerivedMasterID{document: node.document, name: master}
+		g.recordDerivedMaster(plan.master, algorithm)
+	}
+
+	return plan, nil
+}
+
+func (g *keyGraph) recordDerivedMaster(id graphDerivedMasterID, algorithm string) {
+	if g.derivedMasters == nil {
+		g.derivedMasters = make(map[graphDerivedMasterID]graphDerivedMaster)
+	}
+
+	master := g.derivedMasters[id]
+	master.concat = master.concat || algorithm == ConcatKDF
+	master.pbkdf2 = master.pbkdf2 || algorithm == PBKDF2
+	g.derivedMasters[id] = master
+}
+
+func (g *keyGraph) validateDerivedMaster(id graphDerivedMasterID, input []byte) error {
+	master := g.derivedMasters[id]
+	if !master.concat || !master.pbkdf2 {
+		return nil
+	}
+
+	if master.first == nil {
+		// The input is already owned and cleared by the graph.
+		master.first = input
+		g.derivedMasters[id] = master
+	} else if subtle.ConstantTimeCompare(master.first, input) != 1 {
+		return ErrDecrypt
+	}
+
+	return nil
+}
+
+func graphDerivationFields(node graphNode) (method document.Element, master string, err error) {
 	// DerivedKey grammar positions select derivation parameters and
 	// distinguish the derived-key label from the master-key lookup label.
 	const (
@@ -547,24 +646,19 @@ func (g *keyGraph) derivedPlan(node graphNode, size, depth int) (*graphKeyPlan, 
 		masterKeyNamePosition        = 3
 	)
 
-	if _, exists := g.methods[ConcatKDF]; g.options.ConcatKDF == nil || !exists || !sessionKeySize(size) || !graphAttributes(node.element(), lexicon.SecurityAttrID, lexicon.SecurityAttrType, attrRecipient) {
-		return nil, ErrPolicy
-	}
-
-	method, master := document.Element{}, ""
 	position := -1
 	positions := map[document.Name]int{elementName(Namespace11, nameKeyDerivationMethod): derivationMethodPosition, elementName(Namespace, nameReferenceList): derivedReferenceListPosition, elementName(Namespace11, nameDerivedKeyName): derivedKeyNamePosition, elementName(Namespace11, nameMasterKeyName): masterKeyNamePosition}
 
 	for _, raw := range node.node.Children {
 		if raw.Kind == tree.TextNode && !xmlSpace(raw.Data) {
-			return nil, ErrFormat
+			return document.Element{}, "", ErrFormat
 		}
 	}
 
 	for _, child := range node.element().Children() {
 		index, known := positions[child.Name()]
 		if !known || index <= position {
-			return nil, ErrFormat
+			return document.Element{}, "", ErrFormat
 		}
 
 		position = index
@@ -573,18 +667,26 @@ func (g *keyGraph) derivedPlan(node graphNode, size, depth int) (*graphKeyPlan, 
 			method = child
 		case derivedReferenceListPosition:
 			if _, err := graphReferences(child); err != nil {
-				return nil, err
+				return document.Element{}, "", err
 			}
 		case derivedKeyNamePosition, masterKeyNamePosition:
 			name, err := graphNameText(child)
 			if err != nil {
-				return nil, err
+				return document.Element{}, "", err
 			}
 
 			if index == masterKeyNamePosition {
 				master = name
 			}
 		}
+	}
+
+	return method, master, nil
+}
+
+func (g *keyGraph) derivedConcatPlan(node graphNode, method document.Element, master string, size, depth int) (*graphKeyPlan, error) {
+	if g.options.ConcatKDF == nil {
+		return nil, ErrPolicy
 	}
 
 	expected := *g.options.ConcatKDF
@@ -613,6 +715,38 @@ func (g *keyGraph) derivedPlan(node graphNode, size, depth int) (*graphKeyPlan, 
 	}
 
 	return &graphKeyPlan{algorithm: ConcatKDF, sources: []*graphKeyPlan{key}, keyBytes: size, kdf: &expected, dependencyDepth: masterDepth + key.dependencyDepth}, nil
+}
+
+func (g *keyGraph) derivedPBKDF2Plan(method document.Element, master string, size int) (*graphKeyPlan, error) {
+	expected := g.options.PBKDF2
+	if expected == nil || expected.KeyBytes != size {
+		return nil, ErrPolicy
+	}
+
+	if method.Valid() {
+		actual, err := decodePBKDF2Parameters(g.ctx, method)
+		if err != nil || !samePBKDF2Parameters(actual, *expected) {
+			return nil, errors.Join(ErrPolicy, err)
+		}
+	}
+
+	key, err := g.namedMaterial(master, PBKDF2, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	_, work, err := expected.validate()
+	if err != nil {
+		return nil, err
+	}
+
+	if work > g.remaining.MaxPBKDF2Work {
+		return nil, graphLimitError()
+	}
+
+	g.remaining.MaxPBKDF2Work -= work
+
+	return &graphKeyPlan{algorithm: PBKDF2, sources: []*graphKeyPlan{key}, keyBytes: size, pbkdf2: expected}, nil
 }
 
 func (g *keyGraph) prepareKey(plan *graphKeyPlan, visited map[*graphKeyPlan]struct{}) error {
@@ -672,6 +806,10 @@ func (g *keyGraph) runKey(plan *graphKeyPlan) ([]byte, error) {
 		}
 	}
 
+	if err := g.validateDerivedMaster(plan.master, input); err != nil {
+		return nil, err
+	}
+
 	var (
 		value []byte
 		err   error
@@ -682,6 +820,8 @@ func (g *keyGraph) runKey(plan *graphKeyPlan) ([]byte, error) {
 		value = input
 	case plan.algorithm == ConcatKDF:
 		value, err = DeriveConcatKey(g.ctx, input, plan.keyBytes*keyOctetBits, *plan.kdf)
+	case plan.algorithm == PBKDF2:
+		value, err = DerivePBKDF2Key(g.ctx, input, *plan.pbkdf2)
 	case rsaOAEPAlgorithm(plan.algorithm):
 		parameters := &rsa.OAEPOptions{Hash: plan.oaep.Hash, MGFHash: plan.oaep.MGFHash, Label: bytes.Clone(plan.oaep.Label)}
 		if provider, ok := plan.provider.(contextualDecrypter); ok {
@@ -873,6 +1013,10 @@ func (b *graphSources) keyInfo(info document.Element) error {
 
 	if !graphAttributes(info, lexicon.SecurityAttrID) || len(info.Children()) == 0 || !graphStructuralText(info) {
 		return ErrFormat
+	}
+
+	if graphHasAgreement(info) {
+		return b.directDH(info)
 	}
 
 	for _, child := range info.Children() {

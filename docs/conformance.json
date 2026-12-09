@@ -209,6 +209,28 @@
       }
     },
     {
+      "id": "XMLDSIG-DECRYPTION-TRANSFORM",
+      "title": "Decryption Transform for XML Signature",
+      "edition": "Recommendation 2002-12-10",
+      "source": "https://www.w3.org/TR/2002/REC-xmlenc-decrypt-20021210",
+      "errata": {
+        "sources": [
+          "https://www.w3.org/Encryption/2002/12-xmlenc-decrypt-errata"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "notes": "The published erratum corrects step references in the Section 3.3 example.",
+        "items": [
+          {
+            "id": "E01",
+            "disposition": "informative",
+            "clause": "3.3",
+            "reason": "Editorial example line numbers. Processing rules are unchanged."
+          }
+        ]
+      }
+    },
+    {
       "id": "XMLENC11",
       "title": "XML Encryption Syntax and Processing",
       "edition": "1.1, Recommendation 2013-04-11",
@@ -3264,7 +3286,8 @@
         "RFC9231",
         "RFC3986",
         "XMLBASE",
-        "RFC2045"
+        "RFC2045",
+        "XMLDSIG-DECRYPTION-TRANSFORM"
       ],
       "scope_ids": [
         "DSIG-CREATE",
@@ -3277,7 +3300,9 @@
         "HMAC-SHA2",
         "PSS-PARAMETERS",
         "KEYINFO-X509DATA",
-        "DSIG-REQUIRED-ALGORITHMS"
+        "DSIG-REQUIRED-ALGORITHMS",
+        "DSIG-XPOINTER-SCHEMES",
+        "DSIG-DECRYPTION-TRANSFORMS"
       ],
       "package_docs": [
         "xmldsig/doc.go",
@@ -3687,6 +3712,20 @@
           "unmapped_clauses": [],
           "reason": "Reviewed signature schema/processing, required and optional algorithm families, PI/comment/security duties, Filter2, Base64, selected XML Base/URI grammar and processing dependencies, including separate application/encryption roles. Complete inventory does not assert implemented behavior or completed local/independent evidence.",
           "closure": ""
+        },
+        {
+          "document": "XMLDSIG-DECRYPTION-TRANSFORM",
+          "modes": [
+            "generate",
+            "verify"
+          ],
+          "requirements": [
+            "N-DSIG-DECRYPTION-XML",
+            "N-DSIG-DECRYPTION-BINARY"
+          ],
+          "unmapped_clauses": [],
+          "reason": "Maps the two bounded operational transform modes, including common exception syntax. Examples and security considerations inform the tests and external application-policy boundaries.",
+          "closure": ""
         }
       ]
     },
@@ -3711,14 +3750,17 @@
         "XMLENC-ELEMENT",
         "XMLENC-CONTENT",
         "XMLENC-CIPHER-REFERENCE",
-        "AES-KWP-BYTES"
+        "AES-KWP-BYTES",
+        "XMLENC-PBKDF2",
+        "XMLENC-EXI",
+        "XMLENC-FINITE-FIELD-DH"
       ],
       "package_docs": [
         "xmlenc/doc.go"
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "The required algorithm roles and explicit bounded key graph are implemented with separate secure defaults/legacy permissions and independent controls. Explicit RSA-v1.5 is available in the RSA entry points with implicit-rejection provider options and prior ciphertext authentication. Optional finite-field DH, PBKDF2, EXI, reserved XML AES-KWP identifiers, DTD-aware preprocessing and general/complete optional transform programs remain outside the selected core. Timing-oracle resistance is not certified by equal errors or dummy keys. This is not an unrestricted XMLENC certification claim.",
+      "gap": "The required algorithm roles and explicit bounded key graph are implemented with separate secure defaults/legacy permissions and independent controls. Explicit RSA-v1.5 is available in the RSA entry points with implicit-rejection provider options and prior ciphertext authentication. Reserved XML AES-KWP identifiers, DTD-aware preprocessing, general optional transform programs and native EXI codecs remain outside the selected core. Pinned finite-field DH, explicit PBKDF2, selected CipherReference programs and protected EXI octet streams are covered under their own policies. Timing-oracle resistance is not certified by equal errors or dummy keys. This is not an unrestricted XMLENC certification claim.",
       "closure": "Retain exact caller-selected algorithms, no implicit I/O, generic cryptographic failures and CBC integrity/key-separation requirements; close optional extension records only when those features and their own proof obligations are selected.",
       "matrix": [
         {
@@ -10331,14 +10373,116 @@
     },
     {
       "id": "XMLENC-CIPHER-REFERENCE",
-      "notes": "Exact absolute URI through application-owned resolver, no implicit I/O, raw or one ds:base64 transform in xenc:Transforms, readers closed, pre-transform and decoded byte limits. Inline EncryptedKey only; no same-document URI/arbitrary programs. ExternalizeCiphertext returns immutable snapshot and owned raw data. Authentication and typed XML restoration remain mandatory.",
+      "notes": "Application-owned resolver with an exact external URI and separate key-resource permissions. The default retains raw or Base64 external octets. An exact algorithm allowlist and an application-owned processor approve the exact XPath, XPath Filter 2 and XSLT programs before ciphertext access. Supports resolver-pinned external resources and same-document key-graph resources. Enveloped signatures and arbitrary extension algorithms are outside the profile.",
       "source": "https://www.w3.org/TR/xmlenc-core1/#sec-CipherReference",
       "status": "implemented-restricted",
       "tests": [
         "xmlenc/reference_test.go",
+        "xmlenc/cipher_processing_test.go",
+        "tests/interop/cipher_reference_programs_test.go",
         "tests/interop/encryption_test.go"
       ],
-      "title": "Bounded explicit external ciphertext resources"
+      "title": "Bounded explicit CipherReference resources and transforms",
+      "implementation": [
+        "xmlenc/cipher_processing.go",
+        "xmlenc/reference.go",
+        "xmlenc/graph_cipher.go",
+        "internal/transformxml/transforms.go"
+      ]
+    },
+    {
+      "id": "XMLENC-FINITE-FIELD-DH",
+      "title": "Pinned finite-field XML Encryption key agreement",
+      "source": "https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/#sec-DHKeyAgreement",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xmlenc/dh.go",
+        "xmlenc/dh_key.go",
+        "xmlenc/dh_wire.go",
+        "xmlenc/graph_dh.go",
+        "xmlenc/graph_agreement.go"
+      ],
+      "tests": [
+        "xmlenc/dh_test.go"
+      ],
+      "notes": "XML Encryption finite-field DH with exact 2048- and 3072-bit safe primes from RFC 7919 and a 160-bit generator 2^159. The TLS parameters use a different generator. Approved public values are group-checked; the shared secret preserves modulus width. Supports direct AES-GCM keys or AES Key Wrap, with Legacy KDF, ConcatKDF or explicit PBKDF2. Go FIPS disables these operations. Strict CryptoBinary fields accept an exact P/Q/Generator sequence or an application-pinned group, with Public mandatory. Domain-parameter seeds/counters, alternate groups, certificate identification and retrieved DH keys are outside the profile."
+    },
+    {
+      "id": "DSIG-DECRYPTION-TRANSFORMS",
+      "title": "Opt-in XMLDSig XML and binary decryption transforms",
+      "source": "https://www.w3.org/TR/2002/REC-xmlenc-decrypt-20021210",
+      "status": "implemented-restricted",
+      "implementation": [
+        "reference/decryption.go",
+        "reference/decryption_fragment.go",
+        "internal/tree/c14n.go",
+        "xmldsig/decryption.go",
+        "xmlenc/signature_decryption.go"
+      ],
+      "tests": [
+        "reference/decryption_test.go",
+        "xmldsig/decryption_test.go"
+      ],
+      "notes": "Both XML and binary modes require an exact transform permission and an application-owned decryptor. XML mode replaces Element/Content, handles bounded super-encryption and reports derived coverage. Exceptions select bounded XPointer child paths or IDs. Recursive non-barename resolution and arbitrary XPath are outside the profile. The provided symmetric adapter supports inline AES-GCM."
+    },
+    {
+      "id": "DSIG-XPOINTER-SCHEMES",
+      "title": "Bounded XPointer scheme selection for XML signatures",
+      "source": "https://www.w3.org/TR/2003/REC-xptr-framework-20030325/",
+      "status": "implemented-restricted",
+      "implementation": [
+        "reference/xpointer.go",
+        "reference/same_document.go",
+        "xmldsig/core.go",
+        "xmldsig/manifest.go"
+      ],
+      "tests": [
+        "reference/xpointer_test.go",
+        "xmldsig/xpointer_test.go",
+        "tests/interop/xpointer_test.go"
+      ],
+      "notes": "Optional XPointer Framework fallback, element() and xmlns() plus bounded child paths that select one element for a Reference or Manifest. XPath axes, functions outside the supported root/id forms and ranges remain outside this profile."
+    },
+    {
+      "id": "XMLENC-PBKDF2",
+      "title": "Explicit XML Encryption password derivation in bounded key graphs",
+      "source": "https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/#sec-PBKDF2",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xmlenc/pbkdf2.go",
+        "xmlenc/graph_keys.go",
+        "xmlenc/graph_state.go",
+        "xmlenc/graph_generate.go",
+        "xmlenc/agreement.go",
+        "xmlenc/dh.go",
+        "xmlenc/dh_wire.go"
+      ],
+      "tests": [
+        "xmlenc/pbkdf2_test.go",
+        "tests/interop/xmlenc_pbkdf2_test.go",
+        "xmlenc/agreement_pbkdf2_test.go",
+        "tests/interop/xmlenc_ecdh_pbkdf2_test.go",
+        "xmlenc/dh_test.go"
+      ],
+      "notes": "Specified salt, exact iterations and consumer key length, HMAC-SHA-2 PRFs and opt-in legacy HMAC-SHA1. The caller pins a directly bound password by MasterKeyName. OtherSource, password key graphs and nonapproved PRFs are outside this profile. An explicit AgreementMethod may use PBKDF2 with the entire fixed-width ECDH-ES or finite-field DH shared secret."
+    },
+    {
+      "id": "XMLENC-EXI",
+      "title": "Typed protection of pre-encoded EXI streams",
+      "source": "https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/#sec-Type-Parameters",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xmlenc/exi.go",
+        "xmlenc/encrypt.go",
+        "xmlenc/decrypt.go",
+        "xmlenc/graph_decrypt.go",
+        "cmd/xmlsec/encryption.go"
+      ],
+      "tests": [
+        "xmlenc/exi_test.go",
+        "cmd/xmlsec/run_test.go"
+      ],
+      "notes": "Opt-in Type handling for a pre-encoded EXI stream, with distinguishing-bit checks and exact octet preservation. The application supplies the codec and any surrounding XML fragment replacement."
     },
     {
       "id": "KEY-PBES2",
@@ -12190,12 +12334,17 @@
         "apis": [
           "xmlenc.ECDHOptions",
           "xmlenc.EncryptBytesWithECDH",
-          "xmlenc.DecryptBytesWithECDH"
+          "xmlenc.DecryptBytesWithECDH",
+          "xmlenc.DHOptions"
         ],
         "code": [
           "xmlenc/agreement.go",
           "xmlenc/codec.go",
-          "xmlenc/graph_agreement.go"
+          "xmlenc/graph_agreement.go",
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go"
         ]
       },
       "tests": {
@@ -12225,6 +12374,18 @@
           {
             "file": "xmlenc/reference_test.go",
             "name": "TestKeyGraphECDHComposition"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestKeyGraphECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
           }
         ],
         "negative": [
@@ -12251,6 +12412,18 @@
           {
             "file": "xmlenc/reference_test.go",
             "name": "TestKeyGraphECDHComposition"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestKeyGraphECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
           }
         ]
       },
@@ -12272,10 +12445,15 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecECDHKeyGraph"
+          },
+          {
+            "file": "tests/interop/xmlenc_ecdh_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2OpenSSL"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "tests/interop/xmlenc_ecdh_pbkdf2_test.go"
         ],
         "reason": "Ready xmlsec1 verifies81 curve/data/KEK/KDF tuples, plus selected CBC directions. Ready OpenSSL pkeyutl preserves a fixed32-byte shared secret with a zero prefix and SSKDF verifies SHA-256/SHA-1 multiround results. External/nested ECDH graph composition is independently exercised; recipient/algorithm/KDF metadata remains caller-bound before private operations."
       },
@@ -76800,34 +76978,254 @@
         "reason": "Applies to the selected signature role and operation when the corresponding construct/algorithm is selected. Normative implementation availability and application policy remain separate; restrictions do not remove mandatory duties."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "reference.NewSameDocumentResolverWithOptions",
+          "reference.SameDocumentResolver.Select",
+          "xmldsig.SignTemplate",
+          "xmldsig.VerifySignature"
+        ],
+        "code": [
+          "reference/xpointer.go",
+          "reference/same_document.go",
+          "xmldsig/core.go",
+          "xmldsig/manifest.go",
+          "xmldsig/resources.go"
+        ]
       },
       "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "reference/xpointer_test.go",
+            "name": "TestXPointerSchemeTargets"
+          },
+          {
+            "file": "xmldsig/xpointer_test.go",
+            "name": "TestCoreXPointerSchemeReference"
+          },
+          {
+            "file": "xmldsig/xpointer_test.go",
+            "name": "TestExternalManifestXPointerScope"
+          }
+        ],
+        "negative": [
+          {
+            "file": "reference/xpointer_test.go",
+            "name": "TestXPointerSchemeFallbackAndLimits"
+          },
+          {
+            "file": "reference/xpointer_test.go",
+            "name": "TestXPointerSharedVisitBudget"
+          },
+          {
+            "file": "reference/xpointer_test.go",
+            "name": "TestXPointerPinnedSelectionBudget"
+          },
+          {
+            "file": "xmldsig/xpointer_test.go",
+            "name": "TestCoreXPointerAggregateBudget"
+          }
+        ]
+      },
+      "interop": {
         "status": "pending",
-        "reason": "No obligation-specific positive/negative tests are currently mapped. The implementation/input and evidence gap remains explicit.",
-        "positive": [],
-        "negative": []
+        "tests": [
+          {
+            "file": "tests/interop/xpointer_test.go",
+            "name": "TestXPointerLibXML2"
+          }
+        ],
+        "fixtures": [],
+        "reason": "Seven fragments are checked against libxml2, including namespace bindings, element positions and scheme fallback."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
+        }
+      },
+      "gap": "Optional XPointer Framework fallback, element() and xmlns() plus bounded child paths that select one element for a Reference or Manifest. Path walks share the operation budget, and each processed reference retains the selected snapshot. XPath axes, functions outside the supported root/id forms and ranges remain outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-DSIG-DECRYPTION-XML",
+      "statement": "Apply bounded XML-mode decryption and return a parsed node set after Canonical XML 1.0 with replacement.",
+      "norm": {
+        "document": "XMLDSIG-DECRYPTION-TRANSFORM",
+        "clause": "2; 3.1",
+        "level": "MUST",
+        "source": "https://www.w3.org/TR/2002/REC-xmlenc-decrypt-20021210",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xmldsig",
+        "role": "signature implementation",
+        "mode": "verify",
+        "status": "applicable",
+        "reason": "The transform and the decryptor are explicitly selected for the operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "reference.Process",
+          "reference.DecryptionProcessor",
+          "xmldsig.VerifySignature",
+          "xmldsig.VerifyDetached",
+          "xmlenc.DecryptForSignatureWithKey"
+        ],
+        "code": [
+          "reference/decryption.go",
+          "reference/decryption_fragment.go",
+          "internal/tree/c14n.go",
+          "xmldsig/decryption.go",
+          "xmlenc/signature_decryption.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionXMLModeW3CExample"
+          },
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionXMLContextFromSparseSelection"
+          },
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionXMLContentAndNamespaceReset"
+          },
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionXMLCommentSelection"
+          },
+          {
+            "file": "xmldsig/decryption_test.go",
+            "name": "TestSignatureWithXMLDecryptionTransform"
+          }
+        ],
+        "negative": [
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionNeedsOptInAndValidXML"
+          },
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionBudgetsAndCancellation"
+          },
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionPlaintextByteLimitExcludesWrapper"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Existing stage-4 and algorithm corpora cover the documented intersection; additional individual-clause combinations need separately mapped independent evidence."
+        "reason": "Local tests replay the W3C worked example. Independent XML-mode exchange remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The named behavior is unimplemented."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility policy supplies missing syntax or processing."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "No implementation is provided for this optional format or required processing boundary.",
-      "closure": "Implement the named behavior when expanding the selected profile, then add exact positive/negative and independent evidence without weakening default policy."
+      "gap": "Both XML and binary modes require an exact transform permission and an application-owned decryptor. XML mode replaces Element/Content, handles bounded super-encryption and reports derived coverage. Exceptions select bounded XPointer child paths or IDs. Recursive non-barename resolution and arbitrary XPath are outside the profile. The provided symmetric adapter supports inline AES-GCM.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-DSIG-DECRYPTION-BINARY",
+      "statement": "Decrypt selected ciphertext in document order and concatenate plaintext octets, honoring same-document exceptions.",
+      "norm": {
+        "document": "XMLDSIG-DECRYPTION-TRANSFORM",
+        "clause": "2; 4.1",
+        "level": "MUST",
+        "source": "https://www.w3.org/TR/2002/REC-xmlenc-decrypt-20021210",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xmldsig",
+        "role": "signature implementation",
+        "mode": "verify",
+        "status": "applicable",
+        "reason": "The transform and the decryptor are explicitly selected for the operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "reference.Process",
+          "reference.DecryptionProcessor",
+          "xmldsig.VerifySignature",
+          "xmldsig.VerifyDetached",
+          "xmlenc.DecryptForSignatureWithKey"
+        ],
+        "code": [
+          "reference/decryption.go",
+          "reference/decryption_fragment.go",
+          "internal/tree/c14n.go",
+          "xmldsig/decryption.go",
+          "xmlenc/signature_decryption.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionBinaryDocumentOrderAndChaining"
+          },
+          {
+            "file": "xmldsig/decryption_test.go",
+            "name": "TestDetachedSignatureWithBinaryDecryptionTransform"
+          },
+          {
+            "file": "xmldsig/decryption_test.go",
+            "name": "TestBinaryDecryptionExternalVector"
+          }
+        ],
+        "negative": [
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionBudgetsAndCancellation"
+          },
+          {
+            "file": "reference/decryption_test.go",
+            "name": "TestDecryptionNeedsOptInAndValidXML"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Fixed independent vector combines libxml2 canonicalization, an OpenSSL signature and published AES-GCM ciphertext. Broader independent protocol exchange remains open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
+        }
+      },
+      "gap": "Both XML and binary modes require an exact transform permission and an application-owned decryptor. XML mode replaces Element/Content, handles bounded super-encryption and reports derived coverage. Exceptions select bounded XPointer child paths or IDs. Recursive non-barename resolution and arbitrary XPath are outside the profile. The provided symmetric adapter supports inline AES-GCM.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-DSIG-EC-EXPLICIT",
@@ -83726,11 +84124,15 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing",
+          "xmlenc.DecryptBytesWithKey"
         ],
         "code": [
           "xmlenc/graph_cipher.go",
-          "xmlenc/reference.go"
+          "xmlenc/reference.go",
+          "xmlenc/cipher_processing.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -83744,6 +84146,10 @@
           {
             "file": "xmlenc/decrypt_bytes_test.go",
             "name": "TestKeyGraphImplicitCanonicalization"
+          },
+          {
+            "file": "xmlenc/cipher_processing_test.go",
+            "name": "TestCipherReferenceApprovedPrograms"
           }
         ],
         "negative": [
@@ -83754,6 +84160,10 @@
           {
             "file": "xmlenc/reference_test.go",
             "name": "TestKeyGraphCipherPolicySeparation"
+          },
+          {
+            "file": "xmlenc/cipher_processing_test.go",
+            "name": "TestCipherReferenceApprovedPrograms"
           }
         ]
       },
@@ -83767,12 +84177,16 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecImplicitCipherCanonicalization"
+          },
+          {
+            "file": "tests/interop/cipher_reference_programs_test.go",
+            "name": "TestCipherReferenceProgramsNative"
           }
         ],
         "fixtures": [
           "tests/interop/encryption_test.go"
         ],
-        "reason": "Actual ready-tool comparisons verify required Base64 and implicit Canonical XML1.0 paths. The graph validates ordered built-in transform descriptions and explicitly selected canonicalization prefixes before private operations."
+        "reason": "Native libxml2 and libxslt select the same ciphertext octets for XPath and XSLT. The full XML Encryption path and XPath Filter 2 coverage are exercised locally."
       },
       "policy": {
         "default": {
@@ -83784,7 +84198,7 @@
           "reason": "Only documented feature-specific algorithm/resource options apply; no general compatibility mode supplies missing behavior."
         }
       },
-      "gap": "The bounded profile excludes XPath/XSLT/enveloped/extension programs and external XML node-set canonicalization pipelines. Optional explicit C14N variants have code routing but no complete per-variant graph-path fixture matrix.",
+      "gap": "An exact algorithm allowlist and an application-owned processor approve the exact XPath, XPath Filter 2 and XSLT programs before ciphertext access. Supports resolver-pinned external resources and same-document key-graph resources. Enveloped signatures and arbitrary extension algorithms are outside the profile.",
       "closure": "Keep optional general programs and explicit variant graph fixtures as backlog; required Base64 and implicit Canonical XML1.0 conversion are verified independently."
     },
     {
@@ -84753,34 +85167,115 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DerivePBKDF2Key",
+          "xmlenc.KeyGraphOptions",
+          "xmlenc.DerivedKeyOptions",
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.ECDHOptions",
+          "xmlenc.DHOptions"
+        ],
+        "code": [
+          "xmlenc/pbkdf2.go",
+          "xmlenc/graph_keys.go",
+          "xmlenc/graph_state.go",
+          "xmlenc/graph_generate.go",
+          "xmlenc/agreement.go",
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2KnownVector"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2LegacyDefaultPRF"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestKeyGraphECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2Policy"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2RejectsBeforeCiphertextIO"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2WrappingKeyAndBudget"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2SharedMasterName"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestKeyGraphECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/xmlenc_pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2OpenSSL"
+          },
+          {
+            "file": "tests/interop/xmlenc_ecdh_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2OpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "OpenSSL independently derives the same octets for all five selected PRFs. XML graph syntax and policy are exercised by the local tests. The OpenSSL ECDH/PBKDF2/AES-KW vector also confirms leading-zero input in the ECDH agreement path."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The optional PBKDF2 XML parameter sequence, salt alternatives, iteration count, KeyLength and PRF children have no decoder/encoder.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "Specified salt, exact iterations and consumer key length, HMAC-SHA-2 PRFs and opt-in legacy HMAC-SHA1. The caller pins a directly bound password by MasterKeyName. OtherSource, password key graphs and nonapproved PRFs are outside this profile. Explicit ECDH-ES and DH-ES AgreementMethod forms use the full fixed-width shared secret instead of a bound password.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-SCHEMA-AlgorithmIdentifierType",
@@ -84800,34 +85295,63 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DerivePBKDF2Key",
+          "xmlenc.KeyGraphOptions",
+          "xmlenc.DerivedKeyOptions",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/pbkdf2.go",
+          "xmlenc/graph_keys.go",
+          "xmlenc/graph_state.go",
+          "xmlenc/graph_generate.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2LegacyDefaultPRF"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2RejectsBeforeCiphertextIO"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/xmlenc_pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2OpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "OpenSSL checks the HMAC-derived octets. XML identifier parsing is covered locally."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The optional PBKDF2 algorithm identifier URI and extension-parameter representation have no decoder/encoder.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "The selected PBKDF2 and parameter-free HMAC algorithm identifier syntax is supported, including the legacy HMAC-SHA1 default. Generic extension payloads are outside the profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-SCHEMA-PRFAlgorithmIdentifierType",
@@ -84847,34 +85371,63 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DerivePBKDF2Key",
+          "xmlenc.KeyGraphOptions",
+          "xmlenc.DerivedKeyOptions",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/pbkdf2.go",
+          "xmlenc/graph_keys.go",
+          "xmlenc/graph_state.go",
+          "xmlenc/graph_generate.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2LegacyDefaultPRF"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2RejectsBeforeCiphertextIO"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/xmlenc_pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2OpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "OpenSSL checks the HMAC-derived octets. XML identifier parsing is covered locally."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The optional PBKDF2 PRF identifier/default and extension-parameter representation have no decoder/encoder.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "The selected PBKDF2 and parameter-free HMAC algorithm identifier syntax is supported, including the legacy HMAC-SHA1 default. Generic extension payloads are outside the profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-SCHEMA-MGFType",
@@ -85095,34 +85648,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The optional finite-field DH XML key-value sequence/cardinality and Base64 integer representation have no decoder/encoder.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "Strict CryptoBinary fields accept an exact P/Q/Generator sequence or an application-pinned group, with Public mandatory. Domain-parameter seeds/counters, alternate groups, certificate identification and retrieved DH keys are outside the profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-NAMESPACE",
@@ -85476,11 +86073,15 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing",
+          "xmlenc.DecryptBytesWithKey"
         ],
         "code": [
           "xmlenc/graph_cipher.go",
-          "xmlenc/reference.go"
+          "xmlenc/reference.go",
+          "xmlenc/cipher_processing.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -85494,6 +86095,10 @@
           {
             "file": "xmlenc/decrypt_bytes_test.go",
             "name": "TestKeyGraphImplicitCanonicalization"
+          },
+          {
+            "file": "xmlenc/cipher_processing_test.go",
+            "name": "TestCipherReferenceApprovedPrograms"
           }
         ],
         "negative": [
@@ -85504,6 +86109,10 @@
           {
             "file": "xmlenc/reference_test.go",
             "name": "TestKeyGraphCipherPolicySeparation"
+          },
+          {
+            "file": "xmlenc/cipher_processing_test.go",
+            "name": "TestCipherReferenceApprovedPrograms"
           }
         ]
       },
@@ -85517,12 +86126,16 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecImplicitCipherCanonicalization"
+          },
+          {
+            "file": "tests/interop/cipher_reference_programs_test.go",
+            "name": "TestCipherReferenceProgramsNative"
           }
         ],
         "fixtures": [
           "tests/interop/encryption_test.go"
         ],
-        "reason": "Actual ready-tool comparisons verify required Base64 and implicit Canonical XML1.0 paths. The graph validates ordered built-in transform descriptions and explicitly selected canonicalization prefixes before private operations."
+        "reason": "Native libxml2 and libxslt select the same ciphertext octets for XPath and XSLT. The full XML Encryption path and XPath Filter 2 coverage are exercised locally."
       },
       "policy": {
         "default": {
@@ -85534,7 +86147,7 @@
           "reason": "Only documented feature-specific algorithm/resource options apply; no general compatibility mode supplies missing behavior."
         }
       },
-      "gap": "The bounded profile excludes XPath/XSLT/enveloped/extension programs and external XML node-set canonicalization pipelines. Optional explicit C14N variants have code routing but no complete per-variant graph-path fixture matrix.",
+      "gap": "An exact algorithm allowlist and an application-owned processor approve the exact XPath, XPath Filter 2 and XSLT programs before ciphertext access. Supports resolver-pinned external resources and same-document key-graph resources. Enveloped signatures and arbitrary extension algorithms are outside the profile.",
       "closure": "Keep optional general programs and explicit variant graph fixtures as backlog; required Base64 and implicit Canonical XML1.0 conversion are verified independently."
     },
     {
@@ -86649,7 +87262,7 @@
     },
     {
       "id": "N-ENC-EXI",
-      "statement": "Implement the optional EXI plaintext type and its corresponding serialization.",
+      "statement": "Use the optional EXI Type to identify and protect already serialized Efficient XML Interchange octets.",
       "norm": {
         "document": "XMLENC11",
         "clause": "4.2",
@@ -86665,34 +87278,59 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.EncryptBytesWithKey",
+          "xmlenc.DecryptBytesWithKey",
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherOptions"
+        ],
+        "code": [
+          "xmlenc/exi.go",
+          "xmlenc/encrypt.go",
+          "xmlenc/decrypt.go",
+          "xmlenc/graph_decrypt.go",
+          "cmd/xmlsec/encryption.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/exi_test.go",
+            "name": "TestEXIOctetStream"
+          },
+          {
+            "file": "cmd/xmlsec/run_test.go",
+            "name": "TestEncryptionScopesAndTransports"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/exi_test.go",
+            "name": "TestEXIOctetStreamPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "An EXIficient 1.0.7 encoded and decoded stream is preserved verbatim by local tests. Independent XML Encryption exchange for this Type remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "Optional EXI plaintext serialization/deserialization and its Type marker are not implemented; XML Element/Content and opaque byte APIs are separate.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "Opt-in Type handling for a pre-encoded EXI stream, with distinguishing-bit checks and exact octet preservation. The application supplies the codec and any surrounding XML fragment replacement.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-UNKNOWN-TYPE",
@@ -88627,34 +89265,115 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DerivePBKDF2Key",
+          "xmlenc.KeyGraphOptions",
+          "xmlenc.DerivedKeyOptions",
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.ECDHOptions",
+          "xmlenc.DHOptions"
+        ],
+        "code": [
+          "xmlenc/pbkdf2.go",
+          "xmlenc/graph_keys.go",
+          "xmlenc/graph_state.go",
+          "xmlenc/graph_generate.go",
+          "xmlenc/agreement.go",
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2KnownVector"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2LegacyDefaultPRF"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestKeyGraphECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2Policy"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2RejectsBeforeCiphertextIO"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2WrappingKeyAndBudget"
+          },
+          {
+            "file": "xmlenc/pbkdf2_test.go",
+            "name": "TestKeyGraphPBKDF2SharedMasterName"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/agreement_pbkdf2_test.go",
+            "name": "TestKeyGraphECDHPBKDF2"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/xmlenc_pbkdf2_test.go",
+            "name": "TestXMLENCPBKDF2OpenSSL"
+          },
+          {
+            "file": "tests/interop/xmlenc_ecdh_pbkdf2_test.go",
+            "name": "TestECDHPBKDF2OpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "OpenSSL independently derives the same octets for all five selected PRFs. XML graph syntax and policy are exercised by the local tests. The OpenSSL ECDH/PBKDF2/AES-KW vector also confirms leading-zero input in the ECDH agreement path."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "Optional PBKDF2 derivation, iteration/work bound, salt/PRF selection and XML parameter serialization are not implemented.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "Specified salt, exact iterations and consumer key length, HMAC-SHA-2 PRFs and opt-in legacy HMAC-SHA1. The caller pins a directly bound password by MasterKeyName. OtherSource, password key graphs and nonapproved PRFs are outside this profile. Explicit ECDH-ES and DH-ES AgreementMethod forms use the full fixed-width shared secret instead of a bound password.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-OAEP-OLD-MGF",
@@ -89174,34 +89893,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "Optional finite-field DH P/Q/Generator/Public values, Seed/PgenCounter and associated number encodings are absent.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "Strict CryptoBinary fields accept an exact P/Q/Generator sequence or an application-pinned group, with Public mandatory. Domain-parameter seeds/counters, alternate groups, certificate identification and retrieved DH keys are outside the profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-DH-SECRET",
@@ -89221,34 +89984,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The leading-zero shared-secret/KDF duty is conditional on selecting optional finite-field DH. That feature has no public operation or implementation; required ECDH is tracked separately.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "XML Encryption finite-field DH with exact 2048- and 3072-bit safe primes from RFC 7919 and a 160-bit generator 2^159. The TLS parameters use a different generator. Approved public values are group-checked; the shared secret preserves modulus width. Supports direct AES-GCM keys or AES Key Wrap, with Legacy KDF, ConcatKDF or explicit PBKDF2. Go FIPS disables these operations.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-DH-EXPLICIT-KDF",
@@ -89268,34 +90075,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "Optional finite-field DH with explicit KDF has no public operation, parameter binding or key-size enforcement.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "XML Encryption finite-field DH with exact 2048- and 3072-bit safe primes from RFC 7919 and a 160-bit generator 2^159. The TLS parameters use a different generator. Approved public values are group-checked; the shared secret preserves modulus width. Supports direct AES-GCM keys or AES Key Wrap, with Legacy KDF, ConcatKDF or explicit PBKDF2. Go FIPS disables these operations.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-DH-LEGACY-KDF",
@@ -89315,34 +90166,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The legacy SHA-1 derivation duty is conditional on selecting optional legacy finite-field DH. That agreement/KDF pair is not implemented.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "XML Encryption finite-field DH with exact 2048- and 3072-bit safe primes from RFC 7919 and a 160-bit generator 2^159. The TLS parameters use a different generator. Approved public values are group-checked; the shared secret preserves modulus width. Supports direct AES-GCM keys or AES Key Wrap, with Legacy KDF, ConcatKDF or explicit PBKDF2. Go FIPS disables these operations. The counter is two uppercase hexadecimal UTF-8 bytes as in W3C Example 40. An independently computed SHA-1 value differs from the printed digest in Example 41.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-ECDH-KEYVALUE",
@@ -90840,34 +91735,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The optional legacy finite-field DH algorithm URI and its prescribed KDF/key-value processing are not implemented.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "XML Encryption finite-field DH with exact 2048- and 3072-bit safe primes from RFC 7919 and a 160-bit generator 2^159. The TLS parameters use a different generator. Approved public values are group-checked; the shared secret preserves modulus width. Supports direct AES-GCM keys or AES Key Wrap, with Legacy KDF, ConcatKDF or explicit PBKDF2. Go FIPS disables these operations.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-ALGORITHM-DH-EXPLICIT",
@@ -90887,34 +91826,78 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmlenc.DHOptions",
+          "xmlenc.GenerateDHKey",
+          "xmlenc.NewDHPublicKey",
+          "xmlenc.EncryptBytesWithDH",
+          "xmlenc.DecryptBytesWithDH",
+          "xmlenc.EncryptKey",
+          "xmlenc.DecryptBytesWithKeyGraph"
+        ],
+        "code": [
+          "xmlenc/dh.go",
+          "xmlenc/dh_key.go",
+          "xmlenc/dh_wire.go",
+          "xmlenc/graph_dh.go",
+          "xmlenc/graph_agreement.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected processing profile.",
+        "positive": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHKnownAnswer"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHIndependentDecryption"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHRoundtripProfiles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHMalformedWirePrecedesPrivateOperation"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHDegenerateProviderSecret"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHGraphWrappingBudget"
+          },
+          {
+            "file": "xmlenc/dh_test.go",
+            "name": "TestDHFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "Fixed Python modular-arithmetic/KDF and OpenSSL AES-GCM vectors test all three KDFs, an exact leading zero shared secret and decryption through the strict and graph APIs. Complete independent XML Encryption peer coverage remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "The named profile requires explicit application selection with its own limits."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit policy apply."
         }
       },
-      "gap": "The optional explicit-KDF finite-field DH algorithm URI, AgreementMethod parameters and derived key handling are not implemented.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "XML Encryption finite-field DH with exact 2048- and 3072-bit safe primes from RFC 7919 and a 160-bit generator 2^159. The TLS parameters use a different generator. Approved public values are group-checked; the shared secret preserves modulus width. Supports direct AES-GCM keys or AES Key Wrap, with Legacy KDF, ConcatKDF or explicit PBKDF2. Go FIPS disables these operations.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-ENC-ALGORITHM-AES128WRAP",
@@ -94061,10 +95044,14 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing"
         ],
         "code": [
-          "xmlenc/graph_cipher.go"
+          "xmlenc/graph_cipher.go",
+          "xmlenc/cipher_processing.go",
+          "xmlenc/reference.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -94098,15 +95085,15 @@
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "Additional external pipelines require an explicit CipherReferenceProcessing allowlist. The local graph default keeps implicit Canonical XML 1.0."
         },
         "compatibility": {
           "status": "unavailable",
           "reason": "No compatibility option supplies absent algorithm or syntax behavior."
         }
       },
-      "gap": "The graph routes explicitly allowed built-in C14N10 through the reference engine for local node sets. External canonicalization/parameter variant graph fixtures are not yet independently mapped; general transform programs remain disabled.",
+      "gap": "Explicitly authorized canonicalization routes through the reference processor for local graph and external ciphertext. Independent per-variant external path and parameter fixtures remain open.",
       "closure": "Add exact optional per-variant graph fixtures before claiming their complete XMLENC path; a canonicalizer or signature reference test alone is not that path."
     },
     {
@@ -94130,10 +95117,14 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing"
         ],
         "code": [
-          "xmlenc/graph_cipher.go"
+          "xmlenc/graph_cipher.go",
+          "xmlenc/cipher_processing.go",
+          "xmlenc/reference.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -94150,15 +95141,15 @@
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "Additional external pipelines require an explicit CipherReferenceProcessing allowlist. The local graph default keeps implicit Canonical XML 1.0."
         },
         "compatibility": {
           "status": "unavailable",
           "reason": "No compatibility option supplies absent algorithm or syntax behavior."
         }
       },
-      "gap": "The graph routes explicitly allowed built-in C14N10-COMMENTS through the reference engine for local node sets. External canonicalization/parameter variant graph fixtures are not yet independently mapped; general transform programs remain disabled.",
+      "gap": "Explicitly authorized canonicalization routes through the reference processor for local graph and external ciphertext. Independent per-variant external path and parameter fixtures remain open.",
       "closure": "Add exact optional per-variant graph fixtures before claiming their complete XMLENC path; a canonicalizer or signature reference test alone is not that path."
     },
     {
@@ -94182,10 +95173,14 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing"
         ],
         "code": [
-          "xmlenc/graph_cipher.go"
+          "xmlenc/graph_cipher.go",
+          "xmlenc/cipher_processing.go",
+          "xmlenc/reference.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -94202,15 +95197,15 @@
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "Additional external pipelines require an explicit CipherReferenceProcessing allowlist. The local graph default keeps implicit Canonical XML 1.0."
         },
         "compatibility": {
           "status": "unavailable",
           "reason": "No compatibility option supplies absent algorithm or syntax behavior."
         }
       },
-      "gap": "The graph routes explicitly allowed built-in C14N11 through the reference engine for local node sets. External canonicalization/parameter variant graph fixtures are not yet independently mapped; general transform programs remain disabled.",
+      "gap": "Explicitly authorized canonicalization routes through the reference processor for local graph and external ciphertext. Independent per-variant external path and parameter fixtures remain open.",
       "closure": "Add exact optional per-variant graph fixtures before claiming their complete XMLENC path; a canonicalizer or signature reference test alone is not that path."
     },
     {
@@ -94234,10 +95229,14 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing"
         ],
         "code": [
-          "xmlenc/graph_cipher.go"
+          "xmlenc/graph_cipher.go",
+          "xmlenc/cipher_processing.go",
+          "xmlenc/reference.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -94254,15 +95253,15 @@
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "Additional external pipelines require an explicit CipherReferenceProcessing allowlist. The local graph default keeps implicit Canonical XML 1.0."
         },
         "compatibility": {
           "status": "unavailable",
           "reason": "No compatibility option supplies absent algorithm or syntax behavior."
         }
       },
-      "gap": "The graph routes explicitly allowed built-in C14N11-COMMENTS through the reference engine for local node sets. External canonicalization/parameter variant graph fixtures are not yet independently mapped; general transform programs remain disabled.",
+      "gap": "Explicitly authorized canonicalization routes through the reference processor for local graph and external ciphertext. Independent per-variant external path and parameter fixtures remain open.",
       "closure": "Add exact optional per-variant graph fixtures before claiming their complete XMLENC path; a canonicalizer or signature reference test alone is not that path."
     },
     {
@@ -94286,10 +95285,14 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing"
         ],
         "code": [
-          "xmlenc/graph_cipher.go"
+          "xmlenc/graph_cipher.go",
+          "xmlenc/cipher_processing.go",
+          "xmlenc/reference.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -94306,15 +95309,15 @@
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "Additional external pipelines require an explicit CipherReferenceProcessing allowlist. The local graph default keeps implicit Canonical XML 1.0."
         },
         "compatibility": {
           "status": "unavailable",
           "reason": "No compatibility option supplies absent algorithm or syntax behavior."
         }
       },
-      "gap": "The graph routes explicitly allowed built-in EXCLUSIVE through the reference engine for local node sets. External canonicalization/parameter variant graph fixtures are not yet independently mapped; general transform programs remain disabled.",
+      "gap": "Explicitly authorized canonicalization routes through the reference processor for local graph and external ciphertext. Independent per-variant external path and parameter fixtures remain open.",
       "closure": "Add exact optional per-variant graph fixtures before claiming their complete XMLENC path; a canonicalizer or signature reference test alone is not that path."
     },
     {
@@ -94338,10 +95341,14 @@
         "status": "limited",
         "apis": [
           "xmlenc.KeyGraphOptions",
-          "xmlenc.DecryptBytesWithKeyGraph"
+          "xmlenc.DecryptBytesWithKeyGraph",
+          "xmlenc.CipherReferenceProcessing"
         ],
         "code": [
-          "xmlenc/graph_cipher.go"
+          "xmlenc/graph_cipher.go",
+          "xmlenc/cipher_processing.go",
+          "xmlenc/reference.go",
+          "internal/transformxml/transforms.go"
         ]
       },
       "tests": {
@@ -94358,15 +95365,15 @@
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "opt-in",
+          "reason": "Additional external pipelines require an explicit CipherReferenceProcessing allowlist. The local graph default keeps implicit Canonical XML 1.0."
         },
         "compatibility": {
           "status": "unavailable",
           "reason": "No compatibility option supplies absent algorithm or syntax behavior."
         }
       },
-      "gap": "The graph routes explicitly allowed built-in EXCLUSIVE-COMMENTS through the reference engine for local node sets. External canonicalization/parameter variant graph fixtures are not yet independently mapped; general transform programs remain disabled.",
+      "gap": "Explicitly authorized canonicalization routes through the reference processor for local graph and external ciphertext. Independent per-variant external path and parameter fixtures remain open.",
       "closure": "Add exact optional per-variant graph fixtures before claiming their complete XMLENC path; a canonicalizer or signature reference test alone is not that path."
     },
     {

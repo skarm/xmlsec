@@ -76,8 +76,9 @@ func Write(ctx context.Context, dst io.Writer, input Data, transforms []Transfor
 }
 
 type processor struct {
-	opt Options
-	out Report
+	opt         Options
+	out         Report
+	decryptions int
 }
 
 func (p *processor) run(ctx context.Context, dst io.Writer, input Data, transforms []Transform) (*Report, error) {
@@ -131,6 +132,13 @@ func (p *processor) apply(ctx context.Context, in Data, tr Transform) (Data, err
 	)
 
 	switch tr.Algorithm {
+	case DecryptXML, DecryptBinary:
+		out, err = p.applyDecryption(ctx, in.nodes, tr)
+		if err != nil {
+			return Data{}, err
+		}
+
+		p.out.canonicalization = ""
 	case XPath, XPathFilter2, XSLT:
 		out, err = p.opt.Extension.Apply(ctx, tr, in, ExtensionContext{Signature: p.opt.Signature, IDRules: cloneRules(p.opt.IDRules)})
 		if err != nil {

@@ -49,15 +49,17 @@ var errGraphKeyUnavailable = errors.New("no configured key for this graph path")
 // Name is an untrusted XML label matched with whitespace preserved. Algorithm is
 // an explicit restriction and is never inferred from key length.
 //
-// Supply exactly one of Secret, Decrypter, PublicKey, ECDHRecipient or ECDHPublicKey.
+// Supply exactly one of Secret, Decrypter, PublicKey, ECDHRecipient, ECDHPublicKey,
+// DHRecipient or DHPublicKey.
 // Public keys are accepted only for EncryptKey and cannot decrypt a graph. When
-// Algorithm selects ConcatKDF, Secret supplies the master secret.
+// Algorithm selects ConcatKDF, Secret supplies the master secret. For PBKDF2,
+// Secret supplies application-owned password octets.
 type KeyGraphKey struct {
 	// Name is the exact key label to match in XML, including whitespace.
 	Name string
 	// Algorithm is the application-selected key algorithm URI.
 	Algorithm string
-	// Secret supplies a symmetric key or ConcatKDF master secret, as selected by Algorithm.
+	// Secret supplies a symmetric key, ConcatKDF master secret or PBKDF2 password.
 	Secret []byte
 	// Decrypter supplies the private RSA operation for key unwrapping.
 	Decrypter crypto.Decrypter
@@ -73,6 +75,13 @@ type KeyGraphKey struct {
 	// ECDH optionally selects exact KDF and ECDH leaf parameters. Its Data field must be
 	// zero.
 	ECDH *ECDHOptions
+	// DHPublicKey is accepted only by EncryptKey for finite-field DH with AES key wrap.
+	DHPublicKey *DHPublicKey
+	// DHRecipient supplies the finite-field private-key operation.
+	DHRecipient DHRecipient
+	// DH optionally fixes the DH key-derivation parameters. Its Data field must
+	// be zero. Name and Algorithm fix the recipient hint and consumer cipher.
+	DH *DHOptions
 }
 
 // KeyGraphLimits bounds one operation across loaded documents and key dependencies.
@@ -87,6 +96,9 @@ type KeyGraphLimits struct {
 	MaxBytes int
 	// MaxResources bounds external key resources. Zero selects 8.
 	MaxResources int
+	// MaxPBKDF2Work bounds total HMAC evaluations across key-derivation plans.
+	// Zero selects the hard ceiling of 4,000,000 evaluations.
+	MaxPBKDF2Work int
 }
 
 // KeyGraphResources authorizes exact absolute URIs for external key documents.
@@ -108,9 +120,8 @@ type KeyGraphResources struct {
 // KeyGraphOptions enables bounded XMLENC key relationships explicitly.
 // Strict decryption entry points do not enable this profile. Data fixes the
 // expected data cipher and OAEP parameters. KeyAlgorithms permits additional exact
-// key-method URIs alongside those bound in Keys. Nil ConcatKDF denies DerivedKey;
-// a non-nil context must match the declared algorithm and party bitstrings before
-// derivation.
+// key-method URIs alongside those bound in Keys. Each derivation method requires
+// a separately configured context that matches the declared parameters.
 type KeyGraphOptions struct {
 	// Data selects the expected data cipher and plaintext budget.
 	Data CipherOptions
@@ -123,9 +134,13 @@ type KeyGraphOptions struct {
 	Keys []KeyGraphKey
 	// KeyAlgorithms permits additional exact key algorithm URIs beyond those bound in Keys.
 	KeyAlgorithms []string
-	// ConcatKDF supplies the exact expected derivation context. Nil denies DerivedKey
-	// processing.
+	// ConcatKDF supplies the exact expected concatenation context. Nil denies
+	// the ConcatKDF form of DerivedKey.
 	ConcatKDF *ConcatKDFParameters
+	// PBKDF2 supplies the exact expected password derivation context. Nil denies
+	// the PBKDF2 form of DerivedKey. The password must come from a direct Secret
+	// binding with Algorithm PBKDF2 and the same MasterKeyName.
+	PBKDF2 *PBKDF2Parameters
 	// External optionally authorizes external key documents. Nil denies them.
 	External *KeyGraphResources
 	// KeyURIs explicitly supplies standalone key candidates, including external
@@ -141,7 +156,8 @@ type KeyGraphOptions struct {
 	IDRules []reference.IDAttributeRule
 	// CipherTransforms permits only built-in base64/canonicalization transforms.
 	// Empty enables Base64 and the mandatory implicit Canonical XML 1.0 conversion.
-	// XPath, XSLT, enveloped signatures and application extension programs are denied.
+	// Use Decryption.CipherProcessing for approved XPath and XSLT instead
+	// of setting this field. Enveloped signatures are never cipher transforms.
 	CipherTransforms []string
 	// Limits bounds the complete graph operation. Zero fields select defaults.
 	Limits KeyGraphLimits
@@ -192,6 +208,8 @@ type keyGraph struct {
 	active map[graphPlanID]struct{}
 	// plans caches completed key-resolution plans by their full identity.
 	plans map[graphPlanID]*graphKeyPlan
+	// derivedMasters tracks shared master labels when both KDFs are enabled.
+	derivedMasters map[graphDerivedMasterID]graphDerivedMaster
 	// baseURI optionally enables trusted relative resource URI resolution.
 	baseURI *url.URL
 	// remaining shares cumulative work budgets across the complete graph operation.
@@ -231,6 +249,22 @@ func newKeyGraph(ctx context.Context, doc *document.Document, options KeyGraphOp
 	if options.ConcatKDF != nil {
 		parameters := cloneGraphKDF(*options.ConcatKDF)
 		options.ConcatKDF = &parameters
+	}
+
+	if options.PBKDF2 != nil {
+		parameters := *options.PBKDF2
+
+		_, work, err := parameters.validate()
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if work > limits.MaxPBKDF2Work {
+			return nil, nil, graphLimitError()
+		}
+
+		parameters.Salt = bytes.Clone(parameters.Salt)
+		options.PBKDF2 = &parameters
 	}
 
 	if options.External != nil {
@@ -298,6 +332,27 @@ func (g *keyGraph) configure() error {
 		g.methods[algorithm] = struct{}{}
 	}
 
+	if err := g.configureBindings(); err != nil {
+		return err
+	}
+
+	if g.options.ConcatKDF != nil {
+		if _, err := encodeConcatKDFParameters(g.ctx, *g.options.ConcatKDF); err != nil {
+			return err
+		}
+
+		probe, err := DeriveConcatKey(g.ctx, []byte{1}, concatKDFValidationOutputBits, *g.options.ConcatKDF)
+		clear(probe)
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return g.configureExternal()
+}
+
+func (g *keyGraph) configureBindings() error {
 	for _, binding := range g.options.Keys {
 		identity := graphBinding{binding.Name, binding.Algorithm}
 		if len(binding.Name) > maximumKeyNameBytes || !utf8.ValidString(binding.Name) || binding.Algorithm == "" {
@@ -320,7 +375,18 @@ func (g *keyGraph) configure() error {
 				agreement.KDF = &parameters
 			}
 
+			if agreement.PBKDF2 != nil {
+				parameters := *agreement.PBKDF2
+				parameters.Salt = bytes.Clone(parameters.Salt)
+				agreement.PBKDF2 = &parameters
+			}
+
 			binding.ECDH = &agreement
+		}
+
+		if binding.DH != nil {
+			agreement := cloneDHOptions(*binding.DH)
+			binding.DH = &agreement
 		}
 
 		g.bindings[identity] = binding
@@ -329,20 +395,7 @@ func (g *keyGraph) configure() error {
 		}
 	}
 
-	if g.options.ConcatKDF != nil {
-		if _, err := encodeConcatKDFParameters(g.ctx, *g.options.ConcatKDF); err != nil {
-			return err
-		}
-
-		probe, err := DeriveConcatKey(g.ctx, []byte{1}, concatKDFValidationOutputBits, *g.options.ConcatKDF)
-		clear(probe)
-
-		if err != nil {
-			return err
-		}
-	}
-
-	return g.configureExternal()
+	return nil
 }
 
 func (g *keyGraph) configureExternal() error {
@@ -373,8 +426,12 @@ func (g *keyGraph) configureExternal() error {
 }
 
 func (g *keyGraph) validateBinding(binding KeyGraphKey) error {
-	if binding.ECDHPublicKey != nil {
+	if binding.ECDHPublicKey != nil || binding.DHPublicKey != nil {
 		return ErrPolicy
+	}
+
+	if binding.DHRecipient != nil || binding.DH != nil {
+		return g.validateDHBinding(binding)
 	}
 
 	if binding.ECDHRecipient != nil || binding.ECDH != nil {
@@ -404,6 +461,14 @@ func (g *keyGraph) validateBinding(binding KeyGraphKey) error {
 
 	if binding.Algorithm == ConcatKDF {
 		if len(binding.Secret) > maximumGraphSecretBytes {
+			return ErrPolicy
+		}
+
+		return nil
+	}
+
+	if binding.Algorithm == PBKDF2 {
+		if !validPBKDF2Password(binding.Secret) {
 			return ErrPolicy
 		}
 
@@ -447,6 +512,16 @@ func (g *keyGraph) charge(nodes, octets int) error {
 
 	g.remaining.MaxNodes -= nodes
 	g.remaining.MaxBytes -= octets
+
+	return nil
+}
+
+func (g *keyGraph) chargePBKDF2(work int) error {
+	if work > g.remaining.MaxPBKDF2Work {
+		return graphLimitError()
+	}
+
+	g.remaining.MaxPBKDF2Work -= work
 
 	return nil
 }
@@ -627,6 +702,14 @@ func normalizeGraphLimits(limits KeyGraphLimits) (KeyGraphLimits, error) {
 		limits.MaxResources = defaultGraphResources
 	}
 
+	if limits.MaxPBKDF2Work == 0 {
+		limits.MaxPBKDF2Work = maximumPBKDF2Work
+	}
+
+	if limits.MaxPBKDF2Work < 1 || limits.MaxPBKDF2Work > maximumPBKDF2Work {
+		return KeyGraphLimits{}, ErrPolicy
+	}
+
 	if limits.MaxDepth < 1 || limits.MaxDepth > maximumGraphDepth || limits.MaxNodes < 1 || limits.MaxNodes > maximumGraphNodes || limits.MaxBytes < 1 || limits.MaxBytes > maximumGraphBytes || limits.MaxResources < 1 || limits.MaxResources > maximumGraphResources {
 		return KeyGraphLimits{}, ErrPolicy
 	}
@@ -650,7 +733,11 @@ func graphWrappingKeyBytes(algorithm string) int {
 }
 
 func graphKeyAlgorithm(algorithm string) bool {
-	return rsaOAEPAlgorithm(algorithm) || graphWrappingKeyBytes(algorithm) != 0 || algorithm == ConcatKDF
+	return rsaOAEPAlgorithm(algorithm) || graphWrappingKeyBytes(algorithm) != 0 || graphDerivationAlgorithm(algorithm)
+}
+
+func graphDerivationAlgorithm(algorithm string) bool {
+	return algorithm == ConcatKDF || algorithm == PBKDF2
 }
 
 func graphLimitError() error { return errors.Join(ErrPolicy, document.ErrLimit) }

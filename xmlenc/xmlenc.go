@@ -67,6 +67,8 @@ const (
 	ElementType = Namespace + "Element"
 	// ContentType identifies plaintext representing an XML element's content.
 	ContentType = Namespace + "Content"
+	// EXIType identifies an already serialized Efficient XML Interchange stream.
+	EXIType = Namespace11 + "EXI"
 )
 
 var (
@@ -94,6 +96,10 @@ type CipherOptions struct {
 	// DataAlgorithm selects the expected data cipher; empty selects AES256GCM.
 	// Decryption rejects ciphertext declaring a different algorithm.
 	DataAlgorithm string
+	// OctetStreamType is empty for ordinary opaque bytes or EXIType for an
+	// encoded EXI stream. The byte APIs preserve the stream without encoding
+	// or decoding its body. The XML document/element/content APIs require zero.
+	OctetStreamType string
 	// MaxPlaintextBytes bounds plaintext bytes; default 8 MiB, maximum 32 MiB.
 	MaxPlaintextBytes int
 }
@@ -103,6 +109,8 @@ type CipherOptions struct {
 type RSAOptions struct {
 	// DataAlgorithm selects the data cipher as in [CipherOptions.DataAlgorithm].
 	DataAlgorithm string
+	// OctetStreamType selects the byte representation, as in CipherOptions.
+	OctetStreamType string
 	// MaxPlaintextBytes bounds plaintext as in [CipherOptions.MaxPlaintextBytes].
 	MaxPlaintextBytes int
 	// AllowLegacy permits explicitly selected legacy CBC ciphers and RSA15.
@@ -120,7 +128,7 @@ type RSAOptions struct {
 
 func (o RSAOptions) cipherOptions() CipherOptions {
 	return CipherOptions{
-		DataAlgorithm: o.DataAlgorithm, MaxPlaintextBytes: o.MaxPlaintextBytes, AllowLegacy: o.AllowLegacy,
+		DataAlgorithm: o.DataAlgorithm, OctetStreamType: o.OctetStreamType, MaxPlaintextBytes: o.MaxPlaintextBytes, AllowLegacy: o.AllowLegacy,
 	}
 }
 
@@ -130,6 +138,9 @@ type DecryptOptions struct {
 	// External permits one exact application-selected CipherReference URI on
 	// decryption. Nil denies external ciphertext; no implicit I/O is performed.
 	External *ExternalCipherReference
+	// CipherProcessing selects a CipherReference transform policy. Nil keeps
+	// the default raw/Base64 external profile and the key graph's built-ins.
+	CipherProcessing *CipherReferenceProcessing
 	// XMLLimits bounds decrypted XML. Zero uses document defaults, and the
 	// byte limit is capped by the selected plaintext budget.
 	XMLLimits document.Limits

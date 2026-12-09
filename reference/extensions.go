@@ -95,6 +95,14 @@ func IsExtension(a string) bool { return a == XPath || a == XPathFilter2 || a ==
 // ValidateTransformParameters checks structure only: it does not approve a
 // program, execute it or require a backend. Builders may use this function.
 func ValidateTransformParameters(t Transform) error {
+	if IsDecryptionTransform(t.Algorithm) {
+		return validateDecryptionParameters(t)
+	}
+
+	if len(t.ExceptURIs) != 0 {
+		return fmt.Errorf("%w: decryption exceptions on another transform", ErrInput)
+	}
+
 	if !IsExtension(t.Algorithm) {
 		if len(t.XPath) != 0 || len(t.Stylesheet) != 0 {
 			return fmt.Errorf("%w: foreign transform parameters", ErrInput)
@@ -154,7 +162,7 @@ func checkedStylesheet(ctx context.Context, t Transform) (*document.Document, er
 		stylesheetVersion10        = "1.0"
 	)
 
-	if len(t.InclusivePrefixes) != 0 || len(t.XPath) != 0 || len(t.Stylesheet) == 0 || len(t.Stylesheet) > maximumStylesheetBytes {
+	if len(t.InclusivePrefixes) != 0 || len(t.XPath) != 0 || len(t.ExceptURIs) != 0 || len(t.Stylesheet) == 0 || len(t.Stylesheet) > maximumStylesheetBytes {
 		return nil, fmt.Errorf("%w: stylesheet size/parameters", ErrInput)
 	}
 
