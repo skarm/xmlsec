@@ -259,19 +259,35 @@ func normalizeOCSP(o OCSPOptions) (OCSPOptions, error) {
 }
 
 func verifyOCSPData(ctx context.Context, verification *ocspVerification, at time.Time, o OCSPOptions) (OCSPReport, error) {
-	report := OCSPReport{Signature: NotChecked}
-	p := &verification.parsed
+	report, err := authenticateOCSPResponder(ctx, verification, at, o)
+	if err != nil {
+		return report, err
+	}
 
-	responder, dependencies, status, err := selectOCSPResponder(ctx, *p, verification.issuer, at, o, verification.authorization)
+	chosen, err := matchingOCSPEntry(ctx, verification.parsed.entries, verification.certificate, verification.issuer)
+	if err != nil {
+		return report, err
+	}
 
-	report.Signature = status
+	recordAuthenticatedOCSPEntry(&report, verification, chosen, at)
+
+	if err := validateOCSPEntry(verification.parsed.produced, at, chosen, o); err != nil {
+		return report, err
+	}
+
+	return report, ctx.Err()
+}
+
+func authenticateOCSPResponder(ctx context.Context, verification *ocspVerification, at time.Time, o OCSPOptions) (OCSPReport, error) {
+	responder, dependencies, status, err := selectOCSPResponder(ctx, verification.parsed, verification.issuer, at, o, verification.authorization, verification.expectedResponder)
+
+	report := OCSPReport{Signature: status}
 	if err != nil {
 		return report, err
 	}
 
 	verification.responder = responder
 	verification.dependencies = dependencies
-
 	report.Authorization = OCSPAuthorityIssuer
 
 	if !bytes.Equal(responder.Raw, verification.issuer.Raw) {
@@ -283,43 +299,33 @@ func verifyOCSPData(ctx context.Context, verification *ocspVerification, at time
 		}
 	}
 
-	chosen, err := matchingOCSPEntry(ctx, p.entries, verification.certificate, verification.issuer)
-	if err != nil {
-		return report, err
-	}
+	return report, nil
+}
 
-	report.recordEntry(p.produced, chosen)
+func recordAuthenticatedOCSPEntry(report *OCSPReport, verification *ocspVerification, entry *singleResponse, at time.Time) {
+	report.recordEntry(verification.parsed.produced, entry)
 
 	if verification.source == nil {
 		verification.source = &ocspSource{owned: verification.response}
 	}
 
-	report.evidence = appendOCSPEvidence(report.evidence, dependencies...)
-	report.evidence = appendOCSPEvidence(report.evidence, newOCSPEvidence(verification, chosen, at))
-
-	if err := validateOCSPEntry(p.produced, at, chosen, o); err != nil {
-		return report, err
-	}
-
-	if err = ctx.Err(); err != nil {
-		return report, err
-	}
-
-	return report, nil
+	report.evidence = appendOCSPEvidence(report.evidence, verification.dependencies...)
+	report.evidence = appendOCSPEvidence(report.evidence, newOCSPEvidence(verification, entry, at))
 }
 
 type ocspVerification struct {
-	authorization *ocspResponderEvidence
-	dependencies  []*VerifiedEvidence
-	source        *ocspSource
-	response      []byte
-	parsed        parsedOCSP
-	certificate   *x509.Certificate
-	issuer        *x509.Certificate
-	responder     *x509.Certificate
+	expectedResponder *x509.Certificate
+	authorization     *ocspResponderEvidence
+	dependencies      []*VerifiedEvidence
+	source            *ocspSource
+	response          []byte
+	parsed            parsedOCSP
+	certificate       *x509.Certificate
+	issuer            *x509.Certificate
+	responder         *x509.Certificate
 }
 
-func selectOCSPResponder(ctx context.Context, p parsedOCSP, issuer *x509.Certificate, at time.Time, options OCSPOptions, revocation *ocspResponderEvidence) (*x509.Certificate, []*VerifiedEvidence, Status, error) {
+func selectOCSPResponder(ctx context.Context, p parsedOCSP, issuer *x509.Certificate, at time.Time, options OCSPOptions, revocation *ocspResponderEvidence, expectedResponder *x509.Certificate) (*x509.Certificate, []*VerifiedEvidence, Status, error) {
 	var (
 		selected     *x509.Certificate
 		dependencies []*VerifiedEvidence
@@ -329,18 +335,9 @@ func selectOCSPResponder(ctx context.Context, p parsedOCSP, issuer *x509.Certifi
 
 	var failure error
 
-	candidates := append([]*x509.Certificate{issuer}, p.certs...)
-	for _, authority := range options.Authorities {
-		if !bytes.Equal(authority.IssuerCertificateDER, issuer.Raw) {
-			continue
-		}
-
-		candidate, err := x509cert.ParseDefault(authority.ResponderCertificateDER)
-		if err != nil {
-			return nil, nil, status, ErrPolicy
-		}
-
-		candidates = append(candidates, candidate)
+	candidates, err := ocspResponderCandidates(p, issuer, options, expectedResponder)
+	if err != nil {
+		return nil, nil, status, err
 	}
 
 	for _, candidate := range candidates {
@@ -392,6 +389,30 @@ func selectOCSPResponder(ctx context.Context, p parsedOCSP, issuer *x509.Certifi
 	}
 
 	return selected, dependencies, status, nil
+}
+
+func ocspResponderCandidates(p parsedOCSP, issuer *x509.Certificate, options OCSPOptions, expected *x509.Certificate) ([]*x509.Certificate, error) {
+	// An intended responder certificate is an out-of-band candidate. It still
+	// has to identify the response signer and pass the same authorization checks.
+	if expected != nil {
+		return []*x509.Certificate{expected}, nil
+	}
+
+	candidates := append([]*x509.Certificate{issuer}, p.certs...)
+	for _, authority := range options.Authorities {
+		if !bytes.Equal(authority.IssuerCertificateDER, issuer.Raw) {
+			continue
+		}
+
+		candidate, err := x509cert.ParseDefault(authority.ResponderCertificateDER)
+		if err != nil {
+			return nil, ErrPolicy
+		}
+
+		candidates = append(candidates, candidate)
+	}
+
+	return candidates, nil
 }
 
 func matchingOCSPEntry(ctx context.Context, entries []singleResponse, certificate, issuer *x509.Certificate) (*singleResponse, error) {
@@ -459,9 +480,17 @@ func (r *OCSPReport) recordEntry(produced time.Time, s *singleResponse) {
 	r.RevocationReason = s.reason
 }
 
-func validateOCSPEntry(produced, at time.Time, s *singleResponse, o OCSPOptions) error {
+func validateOCSPFreshness(produced, at time.Time, s *singleResponse, o OCSPOptions) error {
 	if produced.After(at.Add(o.ClockSkew)) || produced.Before(at.Add(-o.MaxAge-o.ClockSkew)) || s.this.After(at.Add(o.ClockSkew)) || s.this.Before(at.Add(-o.MaxAge-o.ClockSkew)) || produced.Before(s.this.Add(-o.ClockSkew)) || !s.next.IsZero() && (!s.next.After(s.this) || !at.Before(s.next.Add(o.ClockSkew)) || produced.After(s.next.Add(o.ClockSkew))) {
 		return fmt.Errorf("%w: stale/future OCSP evidence", ErrUnavailable)
+	}
+
+	return nil
+}
+
+func validateOCSPEntry(produced, at time.Time, s *singleResponse, o OCSPOptions) error {
+	if err := validateOCSPFreshness(produced, at, s, o); err != nil {
+		return err
 	}
 
 	if s.status == OCSPRevoked {

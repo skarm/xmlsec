@@ -134,7 +134,24 @@ imprint, with configured TSA trust, policies and revocation. `UnverifiedInfo`
 authenticates nothing. Verified assertions retain the signed time/accuracy and
 exact token binding; they do not alone establish validity after TSA expiry.
 OCSP verification selects an exact CertID and authorized responder. Only fresh,
-authenticated GOOD is success; stale/revoked diagnostics are not successful results.
+authenticated GOOD is acceptance in `pki.VerifyOCSP`.
+
+For a signed or multi-certificate transaction, use `pki.CreateOCSPRequestMessage`
+and `pki.ParseOCSPRequestMessage`. The latter returns inspection data until a
+trusted requester certificate is selected and its signature verified. Provide
+targets in request order to `pki.VerifyOCSPBatch`. Its results can carry GOOD,
+REVOKED or UNKNOWN status, so check each `Report().Status` explicitly. The
+application verifies its signed data and establishes certificate-chain trust
+before requesting OCSP status.
+
+Use `ocsphttp.NewClient` from `github.com/skarm/xmlsec/pki/ocsphttp` for explicit
+HTTP retrieval. Configure the responder endpoint out of band or select it from
+certificate AIA against an exact endpoint allowlist. The application owns the
+network and TLS policy of its HTTP client. Pin an expected signing certificate
+when the endpoint has a designated responder identity. `ocsphttp.NewResponder` takes an
+application-owned status source, clock and signer. A service accepting signed
+requests also supplies its requester-authorization policy. Select
+`pki.OCSPRFC9919` on both wire endpoints for that lightweight profile.
 
 Use `history.NewValidator` from `github.com/skarm/xmlsec/pki/history` to verify a
 certificate at an explicit past time using archival evidence outside XAdES.

@@ -46,7 +46,22 @@
 // [OCSPOptions.Authorities] explicitly binds local responder certificates to
 // exact issuer certificates. Embedded certificates cannot create that authority.
 // Unknown noncritical extensions are ignored; unknown critical meaning fails.
-// Signed/batch requests and an OCSP server are outside this selected profile.
+//
+// [CreateOCSPRequestMessage] and [ParseOCSPRequestMessage] handle bounded signed
+// and multi-certificate transactions. [OCSPRequestMessage.VerifySignature]
+// checks the original TBS bytes and binds the requestor name to an explicitly
+// supplied certificate. The relying application decides whether to trust that
+// certificate and authorize the request. Embedded certificates are hints.
+//
+// [CreateOCSPBatchResponse] checks each supplied target and the responder's
+// authority before signing. [VerifyOCSPBatch] authenticates every requested
+// CertID and returns its fresh assertion, including revoked or unknown
+// statuses. Inspect each [OCSPResult.Report] before accepting its certificate.
+// The [ocsphttp subpackage] implements explicit HTTP retrieval and a responder
+// with an application-supplied status source. For [OCSPRFC9919], request CertIDs
+// use SHA-256, response validity requires a signed nextUpdate, and new responders
+// use the SHA-1 byKey identifier mandated by RFC 6960. Go FIPS policy disallows
+// that identifier. The existing offline verification APIs perform no HTTP.
 //
 // [OCSPResult.Evidence] retains the original authenticated response assertion and
 // any CRL dependencies used to authorize its delegated signer. [OCSPReport.Evidence]
@@ -100,4 +115,5 @@
 // parsing. Network access stays separate.
 //
 // [history subpackage]: https://pkg.go.dev/github.com/skarm/xmlsec/pki/history
+// [ocsphttp subpackage]: https://pkg.go.dev/github.com/skarm/xmlsec/pki/ocsphttp
 package pki

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"io"
@@ -192,14 +193,22 @@ func prepareOCSPResponse(ctx context.Context, requestDER, certificateDER, issuer
 		return nil, ErrCertificate
 	}
 
-	if t.Hash == 0 {
-		t.Hash = crypto.SHA256
+	if !ocspIssuanceTimesValid(t.ProducedAt, t.ThisUpdate, t.NextUpdate, OCSPRFC6960) {
+		return nil, ErrPolicy
 	}
 
-	if returned1, matched := createOCSPResponseIsZero(&t); matched {
-		return nil, returned1
+	entry, err := encodeOCSPResponseEntry(r.id, t)
+	if err != nil {
+		return nil, err
 	}
 
+	options := OCSPBatchResponseOptions{ProducedAt: t.ProducedAt, Hash: t.Hash, RSAPSS: t.RSAPSS}
+
+	return signOCSPResponse(ctx, [][]byte{entry}, r.nonce, responder, signer, !bytes.Equal(responder.Raw, issuer.Raw), options)
+}
+
+// encodeOCSPResponseEntry encodes one already matched CertID and its status.
+func encodeOCSPResponseEntry(id certID, t OCSPResponseTemplate) ([]byte, error) {
 	var st []byte
 
 	switch t.Status {
@@ -234,7 +243,7 @@ func prepareOCSPResponse(ctx context.Context, requestDER, certificateDER, issuer
 		return nil, e
 	}
 
-	f := [][]byte{encodeCertID(r.id), st, tu}
+	f := [][]byte{encodeCertID(id), st, tu}
 
 	if !t.NextUpdate.IsZero() {
 		nt, e := genTime(t.NextUpdate)
@@ -245,40 +254,53 @@ func prepareOCSPResponse(ctx context.Context, requestDER, certificateDER, issuer
 		f = append(f, der.Ctx(0, nt))
 	}
 
-	pa, e := genTime(t.ProducedAt)
-	if e != nil {
-		return nil, e
+	return der.Seq(f...), nil
+}
+
+// signOCSPResponse shares the streaming envelope with the single-entry issuer.
+func signOCSPResponse(ctx context.Context, entries [][]byte, nonce []byte, responder *x509.Certificate, signer crypto.Signer, embedResponder bool, options OCSPBatchResponseOptions) ([][]byte, error) {
+	if options.Hash == 0 {
+		options.Hash = crypto.SHA256
 	}
 
-	rd := [][]byte{der.Ctx(1, responder.RawSubject), pa, der.Seq(der.Seq(f...))}
-	if len(r.nonce) > 0 {
-		rd = append(rd, der.Ctx(1, nonceExtensions(r.nonce)))
+	produced, err := genTime(options.ProducedAt)
+	if err != nil {
+		return nil, err
 	}
 
-	tbs := der.Seq(rd...)
-
-	alg, e := signature.Select(responder.PublicKey, t.Hash, t.RSAPSS)
-	if e != nil {
-		return nil, e
+	responderID, err := profileOCSPResponderID(options.Profile, responder)
+	if err != nil {
+		return nil, err
 	}
 
-	value, e := signature.Sign(ctx, signer, alg, tbs)
-	if e != nil {
-		return nil, e
+	responseData := [][]byte{responderID, produced, der.Seq(entries...)}
+	if len(nonce) > 0 {
+		responseData = append(responseData, der.Ctx(1, nonceExtensions(nonce)))
 	}
 
-	bv, _ := asn1.Marshal(asn1.BitString{Bytes: value, BitLength: len(value) * certificateOctetBits})
+	tbs := der.Seq(responseData...)
 
-	bs := [][]byte{tbs, signature.EncAlgorithm(alg), bv}
-	if !bytes.Equal(responder.Raw, issuer.Raw) {
-		bs = append(bs, frameOCSP(ocspExplicit0Tag, frameOCSP(ocspSequenceTag, [][]byte{responder.Raw}))...)
+	algorithm, err := signature.Select(responder.PublicKey, options.Hash, options.RSAPSS)
+	if err != nil {
+		return nil, err
 	}
 
-	success, _ := asn1.Marshal(asn1.Enumerated(0))
+	value, err := signature.Sign(ctx, signer, algorithm, tbs)
+	if err != nil {
+		return nil, err
+	}
 
-	response := frameOCSP(ocspSequenceTag, append([][]byte{der.OID(oidOCSPBasic())}, frameOCSP(asn1.TagOctetString, frameOCSP(ocspSequenceTag, bs))...))
+	signatureValue, _ := asn1.Marshal(asn1.BitString{Bytes: value, BitLength: len(value) * certificateOctetBits})
 
-	return frameOCSP(ocspSequenceTag, append([][]byte{success}, frameOCSP(ocspExplicit0Tag, response)...)), nil
+	basic := [][]byte{tbs, signature.EncAlgorithm(algorithm), signatureValue}
+	if embedResponder {
+		basic = append(basic, frameOCSP(ocspExplicit0Tag, frameOCSP(ocspSequenceTag, [][]byte{responder.Raw}))...)
+	}
+
+	status, _ := asn1.Marshal(asn1.Enumerated(0))
+	response := frameOCSP(ocspSequenceTag, append([][]byte{der.OID(oidOCSPBasic())}, frameOCSP(asn1.TagOctetString, frameOCSP(ocspSequenceTag, basic))...))
+
+	return frameOCSP(ocspSequenceTag, append([][]byte{status}, frameOCSP(ocspExplicit0Tag, response)...)), nil
 }
 
 func frameOCSP(tag byte, parts [][]byte) [][]byte {
@@ -288,12 +310,4 @@ func frameOCSP(tag byte, parts [][]byte) [][]byte {
 	}
 
 	return append([][]byte{der.Header(tag, size)}, parts...)
-}
-
-func createOCSPResponseIsZero(t *OCSPResponseTemplate) (returned1 error, matched bool) {
-	if t.ProducedAt.IsZero() || t.ThisUpdate.IsZero() || t.ProducedAt.Before(t.ThisUpdate) || !t.NextUpdate.IsZero() && (!t.NextUpdate.After(t.ThisUpdate) || t.ProducedAt.After(t.NextUpdate)) {
-		return ErrPolicy, true
-	}
-
-	return
 }

@@ -117,6 +117,17 @@ The portable suite needs OpenSSL 3+, JDK 21+, a C compiler, pkg-config and libxm
 headers. Optional checks skip when unconfigured; tests never install dependencies.
 Known disagreements are recorded in [compatibility](compatibility.md#known-oracle-differences).
 
+### OCSP interoperability
+
+The RFC 9919 Appendix B request and response are checked by the ordinary
+`pki` suite. On a host with OpenSSL, run the signed and batched transaction
+exchange and the loopback HTTP exchange:
+
+```sh
+go test -tags=interop -count=1 ./tests/interop \
+  -run '^TestOCSP(SignedBatchRequest|BatchResponse|HTTP)OpenSSL$' -args -suite=portable
+```
+
 ### SAML interoperability
 
 The `opensaml` suite uses OpenSAML 5.2.3 from the pinned Shibboleth distribution.

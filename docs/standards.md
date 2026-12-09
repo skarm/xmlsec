@@ -38,6 +38,7 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
 - [RFC 6211](https://www.rfc-editor.org/rfc/rfc6211.html): Algorithm Identifier Protection
 - [RFC 5035](https://www.rfc-editor.org/rfc/rfc5035.html): ESSCertIDv2
 - [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960.html) and [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654.html): OCSP and nonce
+- [RFC 9919](https://www.rfc-editor.org/rfc/rfc9919.html): explicitly selected lightweight OCSP wire, freshness and HTTP caching profile
 - [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161.html) and [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816.html): timestamps
 - [ETSI EN 319 132-1 V1.3.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31913201/01.03.01_60/en_31913201v010301p.pdf): XAdES properties
 - [ETSI EN 319 102-1 V1.4.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf): bounded historical-validation workflow; complete EN processing remains unsupported

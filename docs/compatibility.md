@@ -55,6 +55,12 @@ rejected. The supported profiles below define the scope of interoperability.
 - PKIX with explicit roots/time and offline complete/scoped/indirect/base-delta
   CRLs. OCSP selects an exact CertID and authorized responder. Required missing
   evidence fails without fetching. Acquisition metadata grants no trust or PoE.
+- Opt-in OCSP transactions support signed and batched RFC 6960 requests and
+  authenticated responses. `pki/ocsphttp` provides explicit HTTP GET/POST
+  retrieval and an application-backed responder. RFC 9919 uses SHA-256 CertIDs,
+  signed freshness, and HTTP caching. Its responder requires a SHA-1 `byKey`
+  identifier, which Go FIPS mode disallows. Status lookup, requester trust and
+  clock accuracy are application responsibilities.
 - Standalone historical certificate validation through `pki/history`, using exact
   DER certificates and CRLs or OCSP responses covered by validated RFC 3161 tokens.
   The caller supplies the past validation time, observation time and offline TSA

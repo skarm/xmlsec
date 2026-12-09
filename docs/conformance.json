@@ -1932,6 +1932,21 @@
       }
     },
     {
+      "id": "RFC9919",
+      "title": "The Lightweight Online Certificate Status Protocol (OCSP) Profile for High-Volume Environments",
+      "edition": "RFC 9919, July 2026",
+      "source": "https://www.rfc-editor.org/rfc/rfc9919.html",
+      "errata": {
+        "sources": [
+          "https://www.rfc-editor.org/info/rfc9919/"
+        ],
+        "review": "partial",
+        "notes": "The published July 2026 text and Appendix B are pinned. The separate errata endpoint was unavailable for this review.",
+        "reviewed_on": "2026-12-10",
+        "items": []
+      }
+    },
+    {
       "id": "RFC9879",
       "title": "Use of PBMAC1 in PKCS #12",
       "edition": "RFC 9879",
@@ -6752,7 +6767,7 @@
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "Selected current-time complete/scoped/indirect/base-delta CRL processing and mandatory UTF8/Printable DN matching have finite local and ready-OpenSSL evidence; original signed DER remains intact. General configurable path policy, optional legacy name encodings, wider algorithms and full RFC-wide independent certification remain unclaimed. Broader OCSP services/transaction forms and historical expired-target validation are separate roles; per-record limits remain explicit.",
+      "gap": "Selected current-time complete/scoped/indirect/base-delta CRL processing and mandatory UTF8/Printable DN matching have finite local and ready-OpenSSL evidence; original signed DER remains intact. General configurable path policy, optional legacy name encodings, wider algorithms and full RFC-wide independent certification remain unclaimed. Signed and batched OCSP transactions and the optional HTTP transport have their own bounded entry points. Lightweight HTTP and historical expired-target validation are separate roles.",
       "closure": "Close every linked applicable implementation/evidence gap before expanding the conformance claim; a complete inventory does not imply full standards implementation.",
       "matrix": [
         {
@@ -6949,6 +6964,52 @@
           "unmapped_clauses": [],
           "reason": "Reviewed certificate/CRL fields and path/revocation processing, selected RFC10007 update, OCSP syntax/authorization/freshness/extension/algorithm and updated nonce-role contracts. Separate certificate/CRL issuer duties and unimplemented OCSP services/forms remain explicit.",
           "closure": ""
+        }
+      ]
+    },
+    {
+      "id": "pki-ocsp-lightweight",
+      "title": "RFC 9919 lightweight online OCSP",
+      "role": "lightweight OCSP client and responder",
+      "modes": [
+        "online"
+      ],
+      "documents": [
+        "RFC9919"
+      ],
+      "scope_ids": [
+        "OCSP-LIGHTWEIGHT-HTTP"
+      ],
+      "package_docs": [
+        "pki/doc.go",
+        "pki/ocsphttp/http.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "The bounded client and responder cover the mapped wire, freshness and caching duties. Complete errata review, broader independent HTTP peer evidence and deployment recommendations are open.",
+      "closure": "Review independent online peers and remaining deployment guidance before expanding the claim.",
+      "matrix": [
+        {
+          "document": "RFC9919",
+          "modes": [
+            "online"
+          ],
+          "requirements": [
+            "N-OCSP-9919-REQUEST",
+            "N-OCSP-9919-RESPONSE",
+            "N-OCSP-9919-AIA-PREFLIGHT",
+            "N-OCSP-9919-TIMES",
+            "N-OCSP-9919-NONCE",
+            "N-OCSP-9919-HTTP",
+            "N-OCSP-9919-CLIENT-CACHE",
+            "N-OCSP-9919-RESPONDER-CACHE"
+          ],
+          "unmapped_clauses": [
+            "7.3 TLS stapling integration",
+            "8.4 deployment-level request metering"
+          ],
+          "reason": "The selected runtime exposes a direct HTTP client and responder with explicit application trust, time and status interfaces.",
+          "closure": "Review TLS stapling and deployment-level rate controls as separate integrations."
         }
       ]
     },
@@ -9896,6 +9957,26 @@
         "pki/verify_ocsp_test.go"
       ],
       "title": "Current-time offline OCSP"
+    },
+    {
+      "id": "OCSP-LIGHTWEIGHT-HTTP",
+      "status": "implemented-subset",
+      "implementation": [
+        "pki/ocsp_batch.go",
+        "pki/ocsp_profile.go",
+        "pki/ocsphttp"
+      ],
+      "limitations": "Explicit HTTP client and application-backed responder. Issuer and requester trust, clock accuracy and deployment policies are supplied by the caller. Go FIPS policy excludes SHA-1 byKey.",
+      "standards": [
+        "RFC9919",
+        "RFC6960",
+        "RFC9654"
+      ],
+      "tests": [
+        "pki/ocsp_profile_internal_test.go",
+        "pki/ocsphttp/http_test.go"
+      ],
+      "title": "Lightweight online OCSP transactions"
     },
     {
       "id": "RFC3161-TSA",
@@ -772651,34 +772732,67 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "pki.CreateOCSPRequestMessage",
+          "pki.ParseOCSPRequestMessage",
+          "pki.OCSPRequestMessage.VerifySignature",
+          "pki/ocsphttp.NewResponder"
+        ],
+        "code": [
+          "pki/ocsp_request_message.go",
+          "pki/ocsphttp/responder.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Tests check exact signed request bytes, requestor identity binding, and HTTP authorization with caller-supplied requester trust.",
+        "positive": [
+          {
+            "file": "pki/ocsp_request_message_test.go",
+            "name": "TestOCSPRequestMessageSignedMultipleTargets"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsp_request_message_test.go",
+            "name": "TestOCSPRequestMessageSignedMultipleTargets"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "tests": [
+          {
+            "file": "tests/interop/ocsp_transaction_test.go",
+            "name": "TestOCSPSignedBatchRequestOpenSSL"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/ocsp_transaction_test.go"
+        ],
+        "reason": "OpenSSL and Go exchange signed two-entry requests and independently verify the signed TBS bytes. Wider requester name forms and algorithms remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Use the transaction API and provide a signing credential or an explicit requester authorization policy."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
         }
       },
-      "gap": "The selected offline SHA2/single-certificate API does not implement this legacy, additional-authority, transaction or transport form. It stays unavailable rather than policy-enabled.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The selected certificate-based signature profile uses bounded DER and explicit requester authority. Wider algorithms and independent clause evidence remain open.",
+      "closure": "Extend independent signed request and certificate matching witnesses for the supported signature profile."
     },
     {
       "id": "N-OCSP-6960-MULTIPLE",
@@ -772700,49 +772814,65 @@
       "implementation": {
         "status": "limited",
         "apis": [
-          "pki.VerifyOCSP",
-          "pki.CreateOCSPRequest"
+          "pki.CreateOCSPRequestMessage",
+          "pki.CreateOCSPBatchResponse",
+          "pki.VerifyOCSPBatch"
         ],
         "code": [
-          "pki/ocsp.go",
-          "pki/ocsp_parse.go",
+          "pki/ocsp_request_message.go",
+          "pki/ocsp_batch.go",
           "pki/ocsp_verify.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "Executable controls establish the listed branches of this selected profile; this does not claim every optional form or complete independent clause coverage.",
+        "reason": "Positive cases exercise multiple requested certificates and fresh good or revoked results. Negative cases exercise missing and mismatched identifiers and authorization.",
         "positive": [
           {
-            "file": "pki/ocsp_test.go",
-            "name": "TestOCSPMultipleEntrySelection"
+            "file": "pki/ocsp_request_message_test.go",
+            "name": "TestOCSPRequestMessageSignedMultipleTargets"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchAuthenticationAndMatching"
           }
         ],
         "negative": [
           {
-            "file": "pki/ocsp_test.go",
-            "name": "TestOCSPMultipleEntrySelection"
+            "file": "pki/ocsp_request_message_test.go",
+            "name": "TestOCSPRequestMessageSignedMultipleTargets"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchAuthenticationAndMatching"
           }
         ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "The listed independent controls ran successfully for their explicit selected inputs. Complete per-clause independent positive/negative coverage is not claimed; same-name OpenSSL responder selection is diagnostic, with a separate exact trusted-signer intervention."
+        "tests": [
+          {
+            "file": "tests/interop/ocsp_transaction_test.go",
+            "name": "TestOCSPBatchResponseOpenSSL"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/ocsp_transaction_test.go"
+        ],
+        "reason": "OpenSSL and Go independently authenticate and match a two-entry batch containing both good and revoked certificates. Wider authorization combinations remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The bounded transaction APIs bind every requested identifier and use trusted caller-supplied issuers."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
         }
       },
-      "gap": "Independent per-clause coverage remains partial. Verifier selects from up to 64 status entries. Request parsing/generation remains one unsigned request; batch request/response issuance is outside selected offline client scope.",
-      "closure": "Retain the stated selected-profile boundary; extend independent clause vectors before claiming full standard-wide conformance."
+      "gap": "The batch API supports up to 64 distinct CertIDs with targets in request order. Broader independent batch response combinations remain open.",
+      "closure": "Add independent batch vectors across selected issuer and responder configurations."
     },
     {
       "id": "N-OCSP-6960-LOCAL-RESPONDER-TRUST",
@@ -772834,49 +772964,73 @@
       "implementation": {
         "status": "limited",
         "apis": [
-          "evidence/collect.NewHTTP",
-          "evidence/collect.HTTP.Collect",
-          "pki.VerifyOCSP"
+          "pki/ocsphttp.NewRequest",
+          "pki/ocsphttp.NewClient",
+          "pki/ocsphttp.NewResponder"
         ],
         "code": [
-          "evidence/collect/http.go",
-          "pki/ocsp_verify.go"
+          "pki/ocsphttp/http.go",
+          "pki/ocsphttp/client.go",
+          "pki/ocsphttp/responder.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "The collector sends caller-supplied OCSP request bytes with application/ocsp-request, retains the response bound to the exact request, and rejects collection outside the configured allowlist.",
+        "reason": "HTTP cases check escaped Base64 GET, DER POST, media types, request budgets and configured routing.",
         "positive": [
           {
-            "file": "evidence/collect/http_test.go",
-            "name": "TestCollectorSnapshotsRequestAndSourcePolicy"
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestNewRequestTransportProfile"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderHTTPTransport"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
           }
         ],
         "negative": [
           {
-            "file": "evidence/collect/http_test.go",
-            "name": "TestCollectorSnapshotsRequestAndSourcePolicy"
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestNewRequestTransportProfile"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderHTTPTransport"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
           }
         ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "Independent evidence for the remaining clause cases is open."
+        "tests": [
+          {
+            "file": "tests/interop/ocsp_http_test.go",
+            "name": "TestOCSPHTTPOpenSSL"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/ocsp_http_test.go"
+        ],
+        "reason": "OpenSSL and Go exchange GET and POST request and response representations on loopback. Wider independent endpoint and cache combinations remain open."
       },
       "policy": {
         "default": {
-          "status": "forbidden",
-          "reason": "Offline certificate and OCSP verification never initiates transport."
+          "status": "opt-in",
+          "reason": "Explicit client or responder configuration selects the OCSP HTTP transport."
         },
         "compatibility": {
-          "status": "opt-in",
-          "reason": "Configure the separate allowlisted HTTP evidence collector explicitly."
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
         }
       },
-      "gap": "The opt-in collector handles OCSP POST acquisition and caller-constructed GET URLs. Generic HTTP acquisition leaves OCSP response MIME validation, GET encoding, responder cache semantics and offline cryptographic verification to separate operations.",
-      "closure": "Add dedicated OCSP GET encoding and HTTP response/cache conformance checks if a complete transport is selected."
+      "gap": "The transport operates against explicitly selected endpoints and application-owned status, transport and trust settings.",
+      "closure": "Extend independent HTTP exchanges for the selected bounded transport profile."
     },
     {
       "id": "N-OCSP-9654-ENCODING",
@@ -772996,6 +773150,10 @@
           {
             "file": "pki/ocsp_test.go",
             "name": "TestOCSPNonceSizeAndCancellation"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestNewRequestRejectsLegacyShortNonce"
           }
         ]
       },
@@ -773246,34 +773404,753 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "pki.ParseOCSPRequestMessage",
+          "pki.MarshalOCSPError",
+          "pki/ocsphttp.Responder.ServeHTTP"
+        ],
+        "code": [
+          "pki/ocsp_request_message.go",
+          "pki/ocsp_batch.go",
+          "pki/ocsphttp/responder.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Invalid nonce sizes result in an unsigned malformedRequest response at the HTTP responder.",
+        "positive": [
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPUnsignedProtocolError"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPUnsignedProtocolError"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent malformed nonce transport fixtures remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Explicit client or responder configuration selects the OCSP HTTP transport."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
         }
       },
-      "gap": "The bounded parser/encoder rejects invalid nonce lengths with a library error. It does not generate the required network protocol failure response on behalf of a complete responder service.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "This behavior is provided by the explicit HTTP responder for complete, bounded request bodies.",
+      "closure": "Check nonce failures against independent HTTP responder/client fixtures."
+    },
+    {
+      "id": "N-OCSP-9919-REQUEST",
+      "statement": "Use one SHA-256 CertID and omit per-entry extensions in outgoing lightweight requests. Handle unsigned requestorName without granting it trust.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "3.1",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-3.1",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki.CreateOCSPRequestMessage",
+          "pki.ValidateOCSPClientRequestProfile",
+          "pki.ValidateOCSPRequestProfile"
+        ],
+        "code": [
+          "pki/ocsp_profile.go",
+          "pki/ocsp_batch.go",
+          "pki/ocsp_request_message.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPLightweightRequestPolicy"
+          },
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPLightweightRequestPolicy"
+          },
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          }
+        ],
+        "fixtures": [
+          "pki/ocsp_profile_internal_test.go"
+        ],
+        "reason": "The published B.4 request matches byte for byte. Additional independent malformed and legacy cases remain open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "The profile requester uses one SHA-256 CertID. Responders also accept the legacy SHA-1 identifier when requested.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-RESPONSE",
+      "statement": "Use signed BasicOCSPResponse with byKey for the new responder and verify the signature, responder authority and exact requested certificate. Return unauthorized when no authoritative status is available.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "3.2.1-3.2.3; 8.2-8.3",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-3.2",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki.VerifyOCSPBatch",
+          "pki.CreateOCSPBatchResponse",
+          "pki/ocsphttp.NewClient",
+          "pki/ocsphttp.NewResponder"
+        ],
+        "code": [
+          "pki/ocsp_profile.go",
+          "pki/ocsp_batch.go",
+          "pki/ocsp_verify.go",
+          "pki/ocsphttp/responder.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchAuthenticationAndMatching"
+          },
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPOutOfBandResponderCertificate"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchAuthenticationAndMatching"
+          },
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPOutOfBandResponderCertificate"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          }
+        ],
+        "fixtures": [
+          "pki/ocsp_profile_internal_test.go"
+        ],
+        "reason": "The unchanged Appendix B.5 delegated byKey response verifies. Independently issued error and other responder authority fixtures remain open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "The configured status source supplies authoritative assertions. Go FIPS enforcement disallows the required SHA-1 byKey locator. The verification profile also processes supported byName peer responses.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-AIA-PREFLIGHT",
+      "statement": "Select an OCSP endpoint through AIA or explicit configuration and check certificate linkage before transport.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "4",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-4",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki/ocsphttp.SelectAIAEndpoint",
+          "pki/ocsphttp.Client.Fetch",
+          "pki.ValidateOCSPClientTargets"
+        ],
+        "code": [
+          "pki/ocsphttp/http.go",
+          "pki/ocsphttp/client.go",
+          "pki/ocsphttp/responder.go",
+          "pki/ocsp_profile.go",
+          "pki/ocsp_batch.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientAuthenticatedCache"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestClientExpectedResponder"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientAuthenticatedCache"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestClientExpectedResponder"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Independent deployment evidence remains open for additional trust and AIA settings."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "AIA selection uses exact configured endpoints. The application establishes signed-data validity and certificate-chain trust.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-TIMES",
+      "statement": "Require signed nextUpdate and use the signed thisUpdate/nextUpdate window with an accurate supplied clock.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "3.2.4; 5; 8.1",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-5",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki.VerifyOCSPBatch",
+          "pki.CreateOCSPBatchResponse"
+        ],
+        "code": [
+          "pki/ocsp_profile.go",
+          "pki/ocsp_batch.go",
+          "pki/ocsp_parse.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPLightweightFreshness"
+          },
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchLightweightTimeAndNonce"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPLightweightFreshness"
+          },
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchLightweightTimeAndNonce"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPPublishedLightweightResponse"
+          }
+        ],
+        "fixtures": [
+          "pki/ocsp_profile_internal_test.go"
+        ],
+        "reason": "Published B.5 covers pre-production and inclusive expiration. Additional independent negative fixtures remain open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "The signed window accepts pre-production and an inclusive nextUpdate. Optional local limits can shorten accepted freshness.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-NONCE",
+      "statement": "Validate requested nonces, ignore unsolicited ones and enforce configured knowledge of responder nonce support.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "3.1.1; 5; 8.1",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-8.1",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki.VerifyOCSPBatch",
+          "pki.CreateOCSPBatchResponse"
+        ],
+        "code": [
+          "pki/ocsp_profile.go",
+          "pki/ocsp_batch.go",
+          "pki/ocsp_request_message.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPLightweightNoncePolicy"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchLightweightTimeAndNonce"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsp_profile_internal_test.go",
+            "name": "TestOCSPLightweightNoncePolicy"
+          },
+          {
+            "file": "pki/ocsp_batch_test.go",
+            "name": "TestOCSPBatchLightweightTimeAndNonce"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Independent nonce policy combinations remain open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "A missing expected nonce falls back to signed times except when the responder is configured to support it. A present mismatch is rejected.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-HTTP",
+      "statement": "Use escaped standard Base64 GET for encoded URLs up to 255 bytes and support both GET and POST framing.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "6",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-6",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki/ocsphttp.NewRequest",
+          "pki/ocsphttp.NewClient",
+          "pki/ocsphttp.NewResponder"
+        ],
+        "code": [
+          "pki/ocsphttp/http.go",
+          "pki/ocsphttp/client.go",
+          "pki/ocsphttp/responder.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestNewRequestTransportProfile"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderHTTPTransport"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestNewRequestTransportProfile"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderHTTPTransport"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [
+          {
+            "file": "tests/interop/ocsp_http_test.go",
+            "name": "TestOCSPHTTPOpenSSL"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/ocsp_http_test.go"
+        ],
+        "reason": "OpenSSL and Go exchange GET and POST request and response representations on loopback. Wider independent endpoint and cache combinations remain open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "HTTP transport is explicit and bounded by configured endpoint, request limits and media types.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-CLIENT-CACHE",
+      "statement": "Cache authenticated authoritative responses locally and treat HTTP metadata as refresh guidance within signed freshness.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "7.1; 7.2; 8.5",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-7.1",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki/ocsphttp.Client.Fetch"
+        ],
+        "code": [
+          "pki/ocsphttp/cache.go",
+          "pki/ocsphttp/http.go",
+          "pki/ocsphttp/client.go",
+          "pki/ocsphttp/responder.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientAuthenticatedCache"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientStaleProxyRetry"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestClientCacheHTTPFreshnessAndVary"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestClientUncacheableRefreshDiscardsPrior"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientAuthenticatedCache"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientStaleProxyRetry"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestClientHTTPFailures"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestClientCacheHTTPFreshnessAndVary"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestClientUncacheableRefreshDiscardsPrior"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Independent shared-proxy and client cache evidence remains open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "The client bounds its local cache and rechecks the signed response when reused. Expired signed data can trigger a single bypass request.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
+    },
+    {
+      "id": "N-OCSP-9919-RESPONDER-CACHE",
+      "statement": "Use cache metadata for authoritative responses and avoid cache suppression on those responses.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "6; 7.1-7.2",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-7.2",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "pki/ocsphttp.NewResponder",
+          "pki/ocsphttp.Responder.ServeHTTP"
+        ],
+        "code": [
+          "pki/ocsphttp/cache.go",
+          "pki/ocsphttp/http.go",
+          "pki/ocsphttp/client.go",
+          "pki/ocsphttp/responder.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "The named cases exercise the bounded clause behavior. See the documented limits and pending independent cases.",
+        "positive": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderHTTPTransport"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestResponderPrivateCacheAndConditionalGET"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestResponderFreshnessBoundaries"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderHTTPTransport"
+          },
+          {
+            "file": "pki/ocsphttp/http_test.go",
+            "name": "TestResponderProtocolStatuses"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestResponderPrivateCacheAndConditionalGET"
+          },
+          {
+            "file": "pki/ocsphttp/policy_test.go",
+            "name": "TestResponderFreshnessBoundaries"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Independent HTTP cache validation across deployed proxies remains open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Explicitly select the lightweight RFC 9919 profile. The default PKIX verifier stays offline."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "The HTTP responder relies on the application for authoritative status and clock input. External shared proxy and deployment behavior remains open.",
+      "closure": "Complete independent positive and negative checks for the remaining clause cases."
     },
     {
       "id": "N-PKI-10007-CRL-SIGNING-USAGE",

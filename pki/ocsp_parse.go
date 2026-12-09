@@ -335,7 +335,7 @@ func ocspResponseBytes(b []byte, maximum int) ([]byte, error) {
 			return nil, ErrEvidence
 		}
 
-		return nil, fmt.Errorf("%w: OCSP response status %d", ErrUnavailable, status)
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, OCSPResponseError(status))
 	}
 
 	if len(fields) != responseMaximumFields {
