@@ -162,7 +162,8 @@ func header(e document.Element, local string, at time.Time, l Limits) (string, t
 	}
 
 	t, err := profile.ParseTime(xmlutil.Attr(e, nameIssueInstant))
-	if err != nil || t.After(at.Add(l.ClockSkew)) || t.Before(at.Add(-l.MaxMessageAge-l.ClockSkew)) {
+	// The oldest timestamp is exclusive, matching replay entry expiration.
+	if err != nil || t.After(at.Add(l.ClockSkew)) || !t.After(at.Add(-l.MaxMessageAge-l.ClockSkew)) {
 		return "", time.Time{}, ErrConditions
 	}
 
