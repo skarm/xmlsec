@@ -72,6 +72,7 @@ const (
 	// These two success statuses require an attached timestamp token.
 	statusGranted         = 0
 	statusGrantedWithMods = 1
+	statusRejection       = 2
 	// Highest recognized PKIStatus; unsuccessful statuses return ResponseError.
 	statusRevocationNotification = 5
 )
@@ -79,14 +80,17 @@ const (
 // TSTInfo context tags and Accuracy component tags belong to different ASN.1
 // structures. Their equal numeric values do not make them interchangeable.
 const (
-	infoTSANameTag          = 0
-	infoExtensionsTag       = 1
-	accuracyMillisTag       = 0
-	accuracyMicrosTag       = 1
-	infoRequiredFields      = 5
-	infoMaximumFields       = 10
-	responseStatusFields    = 1
-	responseWithTokenFields = 2
+	infoTSANameTag       = 0
+	infoExtensionsTag    = 1
+	requestExtensionsTag = 0
+	accuracyMillisTag    = 0
+	accuracyMicrosTag    = 1
+	infoRequiredFields   = 5
+	infoMaximumFields    = 10
+	// A two-field Extension has a SEQUENCE header, an OID and an OCTET STRING.
+	minimumEncodedExtensionBytes = 7
+	responseStatusFields         = 1
+	responseWithTokenFields      = 2
 )
 
 var (
@@ -98,6 +102,9 @@ var (
 	ErrBinding = errors.New("timestamp imprint, policy or nonce mismatch")
 	// ErrTrust reports timestamp TSA trust/usage check failed.
 	ErrTrust = errors.New("timestamp TSA trust/usage check failed")
+
+	errRequestVersion   = fmt.Errorf("%w: unsupported timestamp request version", ErrFormat)
+	errRequestExtension = fmt.Errorf("%w: unsupported timestamp request extension", ErrFormat)
 )
 
 // Imprint identifies timestamped data by its hash algorithm and raw digest.
@@ -180,6 +187,8 @@ type RequestOptions struct {
 type Request struct {
 	// raw owns the complete encoded timestamp request.
 	raw []byte
+	// encodedImprint borrows the exact DER MessageImprint value from raw for issuance.
+	encodedImprint []byte
 	// imprint retains the requested message digest and algorithm.
 	imprint Imprint
 	// policy is the requested TSA policy OID, if supplied.
@@ -470,8 +479,13 @@ func (i *Info) parseOptionalFields(fields []asn1.RawValue) error {
 	}
 
 	if index < len(fields) && der.Is(fields[index], asn1.ClassContextSpecific, infoExtensionsTag, true) {
-		if err := validateInfoExtensions(fields[index]); err != nil {
+		critical, err := validateExtensions(fields[index], maximumInfoExtensions)
+		if err != nil {
 			return err
+		}
+
+		if critical {
+			return ErrPolicy
 		}
 
 		index++
@@ -625,7 +639,7 @@ func encodeImprint(m Imprint) []byte {
 func parseOwnedRequest(b []byte) (*Request, error) {
 	const (
 		requestRequiredFields = 2
-		requestMaximumFields  = 5
+		requestMaximumFields  = 6
 	)
 
 	if len(b) > maximumRequestBytes {
@@ -642,9 +656,13 @@ func parseOwnedRequest(b []byte) (*Request, error) {
 		return nil, ErrFormat
 	}
 
-	var ver int
-	if der.Decode(f[0], &ver) != nil || ver != timestampVersion {
+	var version *big.Int
+	if der.Decode(f[0], &version) != nil || version == nil {
 		return nil, ErrFormat
+	}
+
+	if !version.IsInt64() || version.Int64() != timestampVersion {
+		return nil, errRequestVersion
 	}
 
 	m, e := parseImprint(f[1])
@@ -652,38 +670,54 @@ func parseOwnedRequest(b []byte) (*Request, error) {
 		return nil, e
 	}
 
-	r := &Request{raw: b, imprint: m}
-
-	i := requestRequiredFields
-	if i < len(f) && der.Is(f[i], asn1.ClassUniversal, asn1.TagOID, false) {
-		if der.Decode(f[i], &r.policy) != nil {
-			return nil, ErrFormat
-		}
-
-		i++
-	}
-
-	if i < len(f) && der.Is(f[i], asn1.ClassUniversal, asn1.TagInteger, false) {
-		if der.Decode(f[i], &r.nonce) != nil || r.nonce == nil || r.nonce.Sign() <= 0 || r.nonce.BitLen() > maximumNonceBits {
-			return nil, ErrFormat
-		}
-
-		i++
-	}
-
-	if i < len(f) && der.Is(f[i], asn1.ClassUniversal, asn1.TagBoolean, false) {
-		if der.Decode(f[i], &r.certReq) != nil || !r.certReq {
-			return nil, ErrFormat
-		}
-
-		i++
-	}
-
-	if i != len(f) {
-		return nil, ErrFormat
+	r := &Request{raw: b, encodedImprint: f[1].FullBytes, imprint: m}
+	if err := r.parseOptionalFields(f[requestRequiredFields:]); err != nil {
+		return nil, err
 	}
 
 	return r, nil
+}
+
+func (r *Request) parseOptionalFields(fields []asn1.RawValue) error {
+	i := 0
+	if i < len(fields) && der.Is(fields[i], asn1.ClassUniversal, asn1.TagOID, false) {
+		if der.Decode(fields[i], &r.policy) != nil {
+			return ErrFormat
+		}
+
+		i++
+	}
+
+	if i < len(fields) && der.Is(fields[i], asn1.ClassUniversal, asn1.TagInteger, false) {
+		if der.Decode(fields[i], &r.nonce) != nil || r.nonce == nil || r.nonce.Sign() <= 0 || r.nonce.BitLen() > maximumNonceBits {
+			return ErrFormat
+		}
+
+		i++
+	}
+
+	if i < len(fields) && der.Is(fields[i], asn1.ClassUniversal, asn1.TagBoolean, false) {
+		if der.Decode(fields[i], &r.certReq) != nil || !r.certReq {
+			return ErrFormat
+		}
+
+		i++
+	}
+
+	if i+1 == len(fields) && der.Is(fields[i], asn1.ClassContextSpecific, requestExtensionsTag, true) {
+		maxExtensions := len(fields[i].Bytes) / minimumEncodedExtensionBytes
+		if _, err := validateExtensions(fields[i], maxExtensions); err != nil {
+			return err
+		}
+
+		return errRequestExtension
+	}
+
+	if i != len(fields) {
+		return ErrFormat
+	}
+
+	return nil
 }
 
 func encodeTime(t time.Time) ([]byte, error) {
@@ -784,32 +818,33 @@ func parseAccuracy(v asn1.RawValue) (time.Duration, error) {
 	return total, nil
 }
 
-func validateInfoExtensions(v asn1.RawValue) error {
+func validateExtensions(v asn1.RawValue, maximum int) (bool, error) {
 	const (
 		extensionRequiredFields = 2
 		extensionWithCritical   = 3
 	)
 
-	xs, err := der.Children(v)
-	if err != nil || len(xs) < 1 || len(xs) > maximumInfoExtensions {
-		return ErrFormat
+	xs, err := der.ChildrenLimit(v, maximum)
+	if err != nil || len(xs) < 1 {
+		return false, ErrFormat
 	}
 
+	hasCritical := false
 	seen := make(map[string]struct{}, len(xs))
 
 	for _, x := range xs {
 		fields, e := der.Sequence(x, extensionRequiredFields, extensionWithCritical)
 		if e != nil {
-			return ErrFormat
+			return false, ErrFormat
 		}
 
 		var oid asn1.ObjectIdentifier
 		if der.Decode(fields[0], &oid) != nil {
-			return ErrFormat
+			return false, ErrFormat
 		}
 
 		if _, exists := seen[oid.String()]; exists {
-			return ErrFormat
+			return false, ErrFormat
 		}
 
 		seen[oid.String()] = struct{}{}
@@ -817,18 +852,18 @@ func validateInfoExtensions(v asn1.RawValue) error {
 		if len(fields) == extensionWithCritical {
 			var critical bool
 			if der.Decode(fields[1], &critical) != nil || !critical {
-				return ErrFormat
+				return false, ErrFormat
 			}
 
-			return ErrPolicy
+			hasCritical = true
 		}
 
-		if !der.Is(fields[1], asn1.ClassUniversal, asn1.TagOctetString, false) {
-			return ErrFormat
+		if !der.Is(fields[len(fields)-1], asn1.ClassUniversal, asn1.TagOctetString, false) {
+			return false, ErrFormat
 		}
 	}
 
-	return nil
+	return hasCritical, nil
 }
 
 func parseResponseValue(v asn1.RawValue) (*Response, error) {

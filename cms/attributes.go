@@ -432,7 +432,8 @@ func parseAttributes(v asn1.RawValue, tag, maximum int) ([]Attribute, error) {
 
 		key := o.String()
 
-		if _, exists := seen[key]; exists || !attributePlacement(o, tag) {
+		_, duplicate := seen[key]
+		if !attributePlacement(o, tag) || duplicate && !o.Equal(oidCountersignature()) {
 			return nil, ErrSyntax
 		}
 

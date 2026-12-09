@@ -1,6 +1,5 @@
-// Package cms creates, parses and verifies a bounded CMS SignedData profile
-// based on RFC 5652, with definite-length generation and DER signed attributes.
-// It supports attached and detached content and explicit signer certificates.
+// Package cms implements bounded RFC 5652 content formats with DER generation
+// and explicit support for selected BER input forms.
 //
 // # Sign and inspect
 //
@@ -51,7 +50,34 @@
 // return ErrUnsupported when they are present. Ordinary Verify binds only the
 // first signer certificate and does not claim PKIX or ESS path-policy validation.
 //
+// # Countersignatures
+//
+// [SignedData.Countersign] adds a countersignature over the immediate parent's
+// signature OCTET STRING value. Use [SignedData.VerifyCountersignature] with
+// the authenticated parent result, selected countersigner certificate and any
+// required trust settings. Verification of SignedData checks primary signers.
+// Follow each requested countersignature path explicitly, including nested
+// countersignatures.
+//
+// # Other content types
+//
+// [Digest] and [DigestedData.Check] provide a SHA-2 content digest check for
+// attached or detached content. The digest offers no sender authentication.
+// [Authenticate] and [AuthenticatedData.Verify] provide a SHA-2 HMAC profile
+// with RSA-OAEP key transport. The verifier fixes the MAC input mode for each
+// operation. A MAC proves possession of a transported key; use SignedData for
+// sender identity.
+//
+// [Envelop] encrypts for multiple certificate-bound RSA-OAEP recipients.
+// [Encrypt] uses an externally managed AES key. Both use CBC for confidentiality
+// and allow detached ciphertext. Authenticate the full CMS encoding and any
+// detached ciphertext before calling the respective DecryptUnauthenticated method.
+//
+// Each content type has a strict DER parser and a separate BER entry point for
+// selected sequence wrappers and constructed content OCTET STRINGs. Protected
+// attribute encodings must remain DER. Alternate CMS recipient mechanisms,
+// originator information and generic BER normalization are outside these profiles.
+//
 // [Limits] bounds bytes and collections; zero fields use the documented
-// defaults. The package performs no implicit resource fetching and is not a
-// general CMS/BER processor or certificate store.
+// defaults. Resources and trust anchors come from the caller.
 package cms

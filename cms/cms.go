@@ -30,12 +30,12 @@ const (
 var (
 	// ErrUnsupported reports a semantic feature outside the selected CMS profile.
 	ErrUnsupported = errors.New("unsupported CMS feature")
-	// ErrSyntax reports invalid or unsupported CMS SignedData.
-	ErrSyntax = errors.New("invalid or unsupported CMS SignedData")
+	// ErrSyntax reports invalid CMS syntax.
+	ErrSyntax = errors.New("invalid CMS syntax")
 	// ErrPolicy reports CMS policy violation.
 	ErrPolicy = errors.New("CMS policy violation")
-	// ErrSignature reports CMS signature or content digest mismatch.
-	ErrSignature = errors.New("CMS signature or content digest mismatch")
+	// ErrSignature reports a CMS signature, MAC or content digest mismatch.
+	ErrSignature = errors.New("CMS signature, MAC or content digest mismatch")
 	// ErrTrust reports failure of an explicitly requested signer PKIX/revocation check.
 	ErrTrust = errors.New("CMS signer trust policy failed")
 	// ErrCertificate reports CMS signer certificate binding mismatch.
@@ -51,7 +51,8 @@ type Limits struct {
 	// MaxContentBytes bounds content independently of the container size.
 	// Zero selects the smaller of 12 MiB and MaxBytes.
 	MaxContentBytes int
-	// MaxCertificates bounds embedded certificates; zero selects 32, with a maximum of 128.
+	// MaxCertificates bounds embedded certificates or key-transport recipients;
+	// zero selects 32, with a maximum of 128.
 	MaxCertificates int
 	// MaxSigners bounds signer infos; zero selects 16, with a maximum of 32.
 	MaxSigners int

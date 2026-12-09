@@ -293,8 +293,10 @@ func (e *signedDataEncoder) signerCertificate(s Signer) (*x509.Certificate, erro
 }
 
 func (e *signedDataEncoder) signedAttributes(s Signer, c *x509.Certificate, digestAI, algAI []byte) ([]byte, error) {
-	d := e.contentDigests[s.Hash]
-	attrs := []Attribute{{oidContentType(), [][]byte{e.contentType}}, {oidMessageDigest(), [][]byte{der.Octets(d)}}}
+	attrs := []Attribute{{oidMessageDigest(), [][]byte{der.Octets(e.contentDigests[s.Hash])}}}
+	if len(e.contentType) > 0 {
+		attrs = append(attrs, Attribute{oidContentType(), [][]byte{e.contentType}})
+	}
 
 	if !s.OmitCertificateBinding {
 		a, err := CertificateBindingAttribute(c.Raw)

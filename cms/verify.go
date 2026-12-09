@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -61,6 +62,11 @@ type SignerResult struct {
 	hash crypto.Hash
 	// algorithm is the normalized authenticated signature algorithm OID.
 	algorithm string
+	// signatureValue owns the exact authenticated SignatureValue octets.
+	signatureValue []byte
+	// countersignatureParent binds counter verification to the exact SignerInfo
+	// from which this result was derived, without retaining its container.
+	countersignatureParent [sha256.Size]byte
 }
 
 // CertificateDER returns an owned copy of the certificate DER.
@@ -80,6 +86,10 @@ func (r SignerResult) SignatureHash() crypto.Hash { return r.hash }
 // SignatureAlgorithmOID returns the normalized authenticated signature OID.
 // In particular, rsaEncryption plus SHA-256 is reported as sha256WithRSAEncryption.
 func (r SignerResult) SignatureAlgorithmOID() string { return r.algorithm }
+
+// SignatureValue returns an owned copy of the exact verified signature OCTET
+// STRING value. Verifying a signer does not authenticate its countersignatures.
+func (r SignerResult) SignatureValue() []byte { return bytes.Clone(r.signatureValue) }
 
 // Result is returned only after every signer and the content have been checked.
 // Accessors return copies; a Result alone makes no claim about PKIX trust.
@@ -260,19 +270,24 @@ func (s *SignedData) verifySigner(ctx context.Context, p parsedSigner, cert *x50
 		return SignerResult{}, ErrPolicy
 	}
 
+	return s.verifySignerDigest(ctx, p, cert, h, digests[h], s.contentType, opt)
+}
+
+// A nil content type selects the countersignature attribute rules.
+func (s *SignedData) verifySignerDigest(ctx context.Context, p parsedSigner, cert *x509.Certificate, h crypto.Hash, digest []byte, contentType asn1.ObjectIdentifier, opt VerifyOptions) (SignerResult, error) {
 	algorithm, err := normalizeSignature(p.alg, h)
 	if err != nil {
 		return SignerResult{}, err
 	}
 
 	if len(p.signed) == 0 {
-		if !s.contentType.Equal(oidData()) {
+		if contentType != nil && !contentType.Equal(oidData()) {
 			return SignerResult{}, ErrSyntax
 		}
 
-		err = signature.VerifyDigest(cert.PublicKey, algorithm, digests[h], p.sig)
+		err = signature.VerifyDigest(cert.PublicKey, algorithm, digest, p.sig)
 	} else {
-		if err = verifyContentDigest(p.signed, s.contentType, digests[h]); err != nil {
+		if err = verifyContentDigest(p.signed, contentType, digest); err != nil {
 			return SignerResult{}, err
 		}
 
@@ -310,7 +325,12 @@ func (s *SignedData) verifySigner(ctx context.Context, p parsedSigner, cert *x50
 		}
 	}
 
-	return SignerResult{certificate: cert.Raw, signed: p.signed, bound: bound, hash: h, algorithm: algorithm.Algorithm.String()}, nil
+	result := SignerResult{certificate: cert.Raw, signed: p.signed, bound: bound, hash: h, algorithm: algorithm.Algorithm.String(), signatureValue: bytes.Clone(p.sig)}
+	if len(p.countersignatures) > 0 {
+		result.countersignatureParent = sha256.Sum256(p.raw)
+	}
+
+	return result, nil
 }
 
 func parseVerificationCertificates(ctx context.Context, expected [][]byte) ([]*x509.Certificate, error) {
@@ -404,14 +424,16 @@ func normalizeSignature(aid pkix.AlgorithmIdentifier, h crypto.Hash) (pkix.Algor
 }
 
 func verifyContentDigest(attrs []Attribute, contentType asn1.ObjectIdentifier, want []byte) error {
-	ct, ok, err := attributeValue(attrs, oidContentType())
-	if err != nil || !ok {
-		return ErrSyntax
-	}
+	if contentType != nil {
+		ct, ok, err := attributeValue(attrs, oidContentType())
+		if err != nil || !ok {
+			return ErrSyntax
+		}
 
-	var oid asn1.ObjectIdentifier
-	if der.Unmarshal(ct, &oid) != nil || !oid.Equal(contentType) {
-		return ErrSignature
+		var oid asn1.ObjectIdentifier
+		if der.Unmarshal(ct, &oid) != nil || !oid.Equal(contentType) {
+			return ErrSignature
+		}
 	}
 
 	md, ok, err := attributeValue(attrs, oidMessageDigest())

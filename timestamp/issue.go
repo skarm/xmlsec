@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/x509cert"
+	"github.com/skarm/xmlsec/internal/x509name"
 )
 
 const (
@@ -54,6 +56,8 @@ type IssueOptions struct {
 	// Ordering asserts that this TSA's tokens can be ordered by GenTime.
 	Ordering bool
 	// OmitTSAName omits the TSTInfo tsa name derived from the signer's certificate.
+	// The hint is also omitted when the subject DN is empty or outside the
+	// verifier's directory-name processing profile.
 	OmitTSAName bool
 	// RSAPSS selects fixed-parameter RSA-PSS for an RSA key.
 	RSAPSS bool
@@ -79,7 +83,7 @@ func WriteResponse(ctx context.Context, dst io.Writer, requestDER []byte, signer
 		return 0, ErrPolicy
 	}
 
-	if ctx == nil || o.SerialNumber == nil || o.SerialNumber.Sign() <= 0 || o.SerialNumber.BitLen() > maximumSerialBits || len(der.OID(o.Policy)) == 0 || len(tsaCertificateDER) > maximumCertificateBytes {
+	if ctx == nil || !validTimestampSerial(o.SerialNumber) || len(der.OID(o.Policy)) == 0 || len(tsaCertificateDER) > maximumCertificateBytes {
 		return 0, ErrPolicy
 	}
 
@@ -101,7 +105,15 @@ func WriteResponse(ctx context.Context, dst io.Writer, requestDER []byte, signer
 		return 0, ErrTrust
 	}
 
-	if e = checkTSACertificate(c, o.GenTime); e != nil {
+	return writeParsedResponse(ctx, dst, q, signer, c, o)
+}
+
+func validTimestampSerial(serial *big.Int) bool {
+	return serial != nil && serial.Sign() > 0 && serial.BitLen() <= maximumSerialBits
+}
+
+func writeParsedResponse(ctx context.Context, dst io.Writer, q *Request, signer crypto.Signer, c *x509.Certificate, o IssueOptions) (int64, error) {
+	if e := checkTSACertificate(c, o.GenTime); e != nil {
 		return 0, e
 	}
 
@@ -116,7 +128,7 @@ func WriteResponse(ctx context.Context, dst io.Writer, requestDER []byte, signer
 		return 0, e
 	}
 
-	f := [][]byte{der.Int(timestampVersion), der.OID(o.Policy), encodeImprint(q.imprint), serial, gen}
+	f := [][]byte{der.Int(timestampVersion), der.OID(o.Policy), q.encodedImprint, serial, gen}
 	if o.Accuracy != nil {
 		a, e := encodeAccuracy(*o.Accuracy)
 		if e != nil {
@@ -136,11 +148,18 @@ func WriteResponse(ctx context.Context, dst io.Writer, requestDER []byte, signer
 		f = append(f, b)
 	}
 
-	if !o.OmitTSAName {
-		f = append(f, der.Ctx(infoTSANameTag, der.Ctx(lexicon.GeneralNameDirectory, c.RawSubject)))
+	if !o.OmitTSAName && len(c.Subject.Names) != 0 {
+		matches, err := x509name.EqualOrExact(ctx, c.RawSubject, c.RawSubject)
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+
+		if err == nil && matches {
+			f = append(f, der.Ctx(infoTSANameTag, der.Ctx(lexicon.GeneralNameDirectory, c.RawSubject)))
+		}
 	}
 
-	opt := cms.SignOptions{ContentType: TSTInfoOID(), OmitCertificates: !q.certReq}
+	opt := cms.SignOptions{ContentType: TSTInfoOID(), OmitCertificates: !q.certReq, Limits: cms.Limits{MaxContentBytes: maximumInfoBytes}}
 	if q.certReq {
 		opt.ExtraCertificates = o.ExtraCertificates
 	}

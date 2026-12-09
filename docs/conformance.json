@@ -7015,7 +7015,7 @@
     },
     {
       "id": "cms",
-      "title": "Bounded SignedData",
+      "title": "Bounded CMS content profiles",
       "role": "CMS implementation",
       "modes": [
         "parse",
@@ -7037,7 +7037,7 @@
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "Additional CMS content types/certificate/revocation choices, countersignatures, general BER, ESS path/policy semantics and complete local/independent per-clause evidence remain open. The selected SignedData API is not a general CMS/BER implementation.",
+      "gap": "Additional certificate and revocation choices, recipient mechanisms, general BER, ESS path/policy semantics and complete independent per-clause evidence remain open.",
       "closure": "Close every linked applicable implementation/evidence gap before expanding the conformance claim; a complete inventory does not imply full standards implementation.",
       "matrix": [
         {
@@ -7153,8 +7153,8 @@
     },
     {
       "id": "timestamp",
-      "title": "RFC 3161/5816 tokens",
-      "role": "timestamp verifier",
+      "title": "RFC 3161/5816 tokens and TSA",
+      "role": "timestamp authority and verifier",
       "modes": [
         "verify",
         "issue"
@@ -7172,7 +7172,7 @@
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "Complete TSA clock/serial/key-custody/error-response services, optional protocol adapters, wider names/extensions/time encodings, ESS path/policy semantics and complete local/independent evidence remain open. Current-time token verification does not implement historical AdES.",
+      "gap": "The authority delegates trusted time, durable serial allocation, key custody and HTTP deployment to the caller. Optional non-HTTP transport adapters, wider names/extensions/time encodings, ESS path/policy semantics and complete independent evidence remain open.",
       "closure": "Close every linked applicable implementation/evidence gap before expanding the conformance claim; a complete inventory does not imply full standards implementation.",
       "matrix": [
         {
@@ -7227,7 +7227,7 @@
             "N-TIMESTAMP-RFC3161-EID2932"
           ],
           "unmapped_clauses": [],
-          "reason": "Reviewed requester/TSA obligations, request/response/TSTInfo fields, nonce/imprint/policy/certificate/time bindings, optional transports, RFC5816 updates and shared ESS rules. Caller-supplied issuance assertions and missing complete service behavior remain explicit applicable gaps.",
+          "reason": "Reviewed requester/TSA obligations, request/response/TSTInfo fields, nonce/imprint/policy/certificate/time bindings, optional transports, RFC5816 updates and shared ESS rules. The authority supplies DER and HTTP issuance. Deployment trust, durable serial allocation, wider extensions and other transports remain explicit gaps.",
           "closure": ""
         },
         {
@@ -7244,7 +7244,7 @@
             "N-TSA-5816-VERIFY-BINDING"
           ],
           "unmapped_clauses": [],
-          "reason": "Reviewed requester/TSA obligations, request/response/TSTInfo fields, nonce/imprint/policy/certificate/time bindings, optional transports, RFC5816 updates and shared ESS rules. Caller-supplied issuance assertions and missing complete service behavior remain explicit applicable gaps.",
+          "reason": "Reviewed requester/TSA obligations, request/response/TSTInfo fields, nonce/imprint/policy/certificate/time bindings, optional transports, RFC5816 updates and shared ESS rules. The authority supplies DER and HTTP issuance. Deployment trust, durable serial allocation, wider extensions and other transports remain explicit gaps.",
           "closure": ""
         },
         {
@@ -7270,7 +7270,7 @@
             "N-TIMESTAMP-RFC5035-EID2364"
           ],
           "unmapped_clauses": [],
-          "reason": "Reviewed requester/TSA obligations, request/response/TSTInfo fields, nonce/imprint/policy/certificate/time bindings, optional transports, RFC5816 updates and shared ESS rules. Caller-supplied issuance assertions and missing complete service behavior remain explicit applicable gaps.",
+          "reason": "Reviewed requester/TSA obligations, request/response/TSTInfo fields, nonce/imprint/policy/certificate/time bindings, optional transports, RFC5816 updates and shared ESS rules. The authority supplies DER and HTTP issuance. Deployment trust, durable serial allocation, wider extensions and other transports remain explicit gaps.",
           "closure": ""
         }
       ]
@@ -9926,7 +9926,7 @@
         "internal/der",
         "internal/signature"
       ],
-      "limitations": "Default definite-length parsing/generation with strict signedAttrs. Explicit ParseBER accepts selected indefinite wrappers and constructed content, normalizing only those fields. Other BER forms, full CMS and countersignatures remain unsupported.",
+      "limitations": "Strict signed attributes and selected opt-in BER. Explicit bounded countersignature attachment and verification. Additional certificate/revocation choices and general BER remain unsupported.",
       "standards": [
         "RFC5652 5",
         "RFC6211",
@@ -9936,7 +9936,8 @@
       "tests": [
         "cms/cms_test.go",
         "tests/integration/evidence/evidence_test.go",
-        "tests/interop/evidence_test.go"
+        "tests/interop/evidence_test.go",
+        "cms/countersignature_test.go"
       ],
       "title": "Bounded CMS SignedData"
     },
@@ -9983,7 +9984,7 @@
       "implementation": [
         "timestamp"
       ],
-      "limitations": "Imprint/nonce/policy/ESS/EKU/current PKIX; no trusted clock/service or historical POE implementation.",
+      "limitations": "Explicit clock, key custody and durable serial allocation are application responsibilities. Direct DER and HTTP POST issuance, selected current-time PKIX verification and no full historical proof recovery.",
       "standards": [
         "RFC3161",
         "RFC5816"
@@ -9991,9 +9992,12 @@
       "status": "implemented-subset",
       "tests": [
         "timestamp/timestamp_test.go",
-        "tests/integration/evidence/evidence_test.go"
+        "tests/integration/evidence/evidence_test.go",
+        "timestamp/tsa_test.go",
+        "timestamp/tsa_http_test.go",
+        "tests/interop/timestamp_http_test.go"
       ],
-      "title": "RFC 3161/5816 timestamp tokens"
+      "title": "RFC 3161/5816 timestamp tokens and TSA"
     },
     {
       "id": "XADES-SIGNATURE-TIMESTAMP",
@@ -10126,21 +10130,23 @@
     },
     {
       "id": "CMS-ALGORITHM-PROTECTION",
-      "notes": "Exact digest/signature identifiers modulo supported equivalent parameter encodings; distinct RSA OIDs rejected even when the cryptographic operation is compatible.",
+      "notes": "Exact supported digest/signature or digest/MAC identifiers modulo equivalent parameter encodings. Uses the RFC 6211 published OID.",
       "source": "https://www.rfc-editor.org/rfc/rfc6211.html#section-3.1",
       "status": "implemented-restricted",
       "tests": [
-        "cms/cms_test.go"
+        "cms/cms_test.go",
+        "cms/content_profiles_test.go"
       ],
       "title": "CMS AlgorithmIdentifier protection"
     },
     {
       "id": "CMS-ATTRIBUTE-PROFILE",
-      "notes": "Known signed-only attributes rejected in unsignedAttrs; countersignature rejected in signedAttrs. One SigningTime, UTC seconds, UTCTime 1950-2049; asserted time never establishes trust. Unknown/countersignature semantics are not validated.",
+      "notes": "Signed-only attributes rejected in unsignedAttrs. Countersignatures bind the authenticated parent signature value. One SigningTime expresses UTC seconds and grants no trust.",
       "source": "https://www.rfc-editor.org/rfc/rfc5652.html#section-11",
       "status": "implemented-restricted",
       "tests": [
-        "cms/cms_test.go"
+        "cms/cms_test.go",
+        "cms/countersignature_test.go"
       ],
       "title": "Signed attribute placement and SigningTime syntax"
     },
@@ -14411,7 +14417,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected public operation within the bounded profile."
@@ -33294,54 +33300,75 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected role and operation. Missing mandatory behavior remains applicable; optional duties retain their normative level."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
         "status": "limited",
         "apis": [
-          "timestamp.IssueResponse"
+          "timestamp.IssueResponse",
+          "timestamp.NewTSA",
+          "timestamp.TSA.Respond"
         ],
         "code": [
+          "timestamp/tsa.go",
+          "timestamp/format.go",
           "timestamp/issue.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "The named tests establish their stated implementation subset. They do not establish every case of the linked normative clause; the remaining boundary is recorded in gap/closure.",
+        "reason": "The named cases exercise the selected profile.",
         "positive": [
           {
-            "file": "timestamp/timestamp_test.go",
-            "name": "TestRoundTripAndBindings"
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondPreservesImprintEncoding"
           }
         ],
         "negative": [
           {
-            "file": "timestamp/timestamp_test.go",
-            "name": "TestTSAUsageAndPolicy"
+            "file": "timestamp/tsa_test.go",
+            "name": "TestNewTSARejectsInvalidConfig"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSAOperationalFailureResponses"
           }
         ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Existing component checks cover the stated implementation subset; independent clause-specific evidence remains in the closure criterion."
+        "reason": "OpenSSL issued certReq on/off queries and verified the returned tokens."
       },
       "policy": {
         "default": {
-          "status": "enabled",
-          "reason": "Available only within the documented bounded API; explicit resource, algorithm and trust policies still apply."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
           "status": "not-applicable",
-          "reason": "No general compatibility switch supplies missing behavior. Feature-specific policies are separate."
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "Complete request/response status, accuracy, extension, transport and algorithm inventories; policy-controlled issuer behavior remains distinct from verification.",
-      "closure": "Complete the named clause cases, add missing implementation where applicable, and verify positive/negative and independent cases under the selected role."
+      "gap": "SHA-2 imprint handling, exact request imprint/policy/nonce binding and explicit clock, key and serial dependencies. Optional request extensions and additional TSA transport adapters are outside the profile.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-CERTIFICATE-V2",
@@ -33355,7 +33382,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected role and operation. Missing mandatory behavior remains applicable; optional duties retain their normative level."
@@ -33417,7 +33444,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected role and operation. Missing mandatory behavior remains applicable; optional duties retain their normative level."
@@ -107642,12 +107669,18 @@
         "apis": [
           "cms.Parse",
           "cms.Sign",
-          "cms.SignedData.Verify"
+          "cms.SignedData.Verify",
+          "cms.ParseDigestedData",
+          "cms.ParseAuthenticatedData",
+          "cms.ParseEnvelopedData",
+          "cms.ParseEncryptedData"
         ],
         "code": [
           "cms/parse.go",
           "cms/sign.go",
-          "cms/verify.go"
+          "cms/verify.go",
+          "cms/content_info.go",
+          "cms/content_ber.go"
         ]
       },
       "tests": {
@@ -107657,6 +107690,14 @@
           {
             "file": "cms/cms_test.go",
             "name": "TestCMSRoundTrip"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSDigestedData"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedData"
           }
         ],
         "negative": [
@@ -107682,7 +107723,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The supported CMS profiles validate an explicit ContentInfo type and bounded content. Further content types, arbitrary BER and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -107747,7 +107788,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -107812,7 +107853,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -107877,7 +107918,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -107942,7 +107983,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108064,7 +108105,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108129,7 +108170,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108194,7 +108235,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108259,7 +108300,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108393,7 +108434,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108458,7 +108499,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108523,7 +108564,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108591,7 +108632,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108656,7 +108697,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108721,7 +108762,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108786,7 +108827,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108851,7 +108892,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -108916,7 +108957,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -109068,7 +109109,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -109133,7 +109174,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -109270,7 +109311,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -109338,7 +109379,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -109406,7 +109447,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER, countersignatures and complete local/independent per-field evidence remain open.",
+      "gap": "The selected SignedData API handles bounded DER and explicit BER wrapper/content forms, SHA2 RSA/ECDSA/PSS, selected certificate identifiers and DER attributes. Other certificate/revocation choices, arbitrary BER and complete local and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -109427,44 +109468,72 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.SignedData.Countersign",
+          "cms.SignedData.CountersignatureCount",
+          "cms.SignedData.VerifyCountersignature",
+          "cms.SignerResult.SignatureValue"
+        ],
+        "code": [
+          "cms/countersignature.go",
+          "cms/countersignature_sign.go",
+          "cms/verify.go"
+        ]
       },
       "tests": {
         "status": "partial",
-        "reason": "The cited local checks cover only their stated subset; additional obligation-specific cases remain in gap/closure.",
+        "reason": "The named cases exercise the selected profile.",
         "positive": [
           {
-            "file": "cms/cms_test.go",
-            "name": "TestCMSRoundTrip"
+            "file": "cms/countersignature_test.go",
+            "name": "TestCMSCountersignatureNestedRoundTrip"
+          },
+          {
+            "file": "cms/countersignature_test.go",
+            "name": "TestCMSCountersignatureRepeatedAttributesAndDirectSignatures"
+          },
+          {
+            "file": "cms/countersignature_test.go",
+            "name": "TestCMSCountersignatureExplicitTrust"
           }
         ],
         "negative": [
           {
-            "file": "cms/cms_test.go",
-            "name": "TestCMSMultiplePolicyAndMutation"
+            "file": "cms/countersignature_test.go",
+            "name": "TestCMSCountersignatureRejectsMalformedAndExcessiveValues"
+          },
+          {
+            "file": "cms/countersignature_test.go",
+            "name": "TestCMSCountersignatureRejectsRotatedProviderKey"
           }
         ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "tests": [
+          {
+            "file": "cms/countersignature_test.go",
+            "name": "TestCMSCountersignatureDotNetFixture"
+          }
+        ],
+        "fixtures": [
+          "cms/testdata/countersignature-dotnet.der"
+        ],
+        "reason": ".NET SignedCms generated both signer identifier forms and independently checked SHA-256 and SHA-384 countersignatures."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "The specified behavior is unimplemented in this selected role/API.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicit validation over the authenticated immediate parent signature value, with bounded nesting and supported CMS signers.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-5652-BER-SIGNED-ATTRS",
@@ -109568,12 +109637,20 @@
         "status": "implemented",
         "apis": [
           "cms.ParseBER",
-          "cms.ParseBERReader"
+          "cms.ParseBERReader",
+          "cms.ParseDigestedDataBER",
+          "cms.ParseAuthenticatedDataBER",
+          "cms.ParseEncryptedDataBER",
+          "cms.ParseEnvelopedDataBER"
         ],
         "code": [
           "cms/ber.go",
           "internal/ber/ber.go",
-          "cms/verify.go"
+          "cms/verify.go",
+          "cms/content_info.go",
+          "cms/content_ber.go",
+          "cms/authenticated.go",
+          "cms/authenticated_parse.go"
         ]
       },
       "tests": {
@@ -109587,6 +109664,18 @@
           {
             "file": "cms/cms_test.go",
             "name": "TestCMSBERDetached"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSDigestedDataBER"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataBERTampering"
+          },
+          {
+            "file": "cms/encrypted_internal_test.go",
+            "name": "TestCMSEncryptedDataSyntaxAndBER"
           }
         ],
         "negative": [
@@ -109601,6 +109690,10 @@
           {
             "file": "cms/cms_test.go",
             "name": "TestCMSBERNormalizedBudget"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataBERTampering"
           }
         ]
       },
@@ -109610,22 +109703,26 @@
           {
             "file": "tests/interop/evidence_test.go",
             "name": "TestCMSBEROpenSSL"
+          },
+          {
+            "file": "tests/interop/cms_encryption_test.go",
+            "name": "TestCMSEnvelopedDataOpenSSL"
           }
         ],
         "fixtures": [],
-        "reason": "The listed independent controls ran successfully for their explicit selected inputs. Complete per-clause independent positive/negative coverage is not claimed; same-name OpenSSL responder selection is diagnostic, with a separate exact trusted-signer intervention."
+        "reason": "OpenSSL streams selected SignedData and EnvelopedData inputs. Other independent combinations and full clause coverage remain open."
       },
       "policy": {
         "default": {
           "status": "forbidden",
-          "reason": "Parse/ParseReader retain the selected strict definite DER encoding contract."
+          "reason": "Default CMS parsers use strict DER."
         },
         "compatibility": {
           "status": "opt-in",
-          "reason": "ParseBER/ParseBERReader explicitly select bounded wrapper/content BER support; indefinite SignerInfos/certificate bags and other BER forms remain absent."
+          "reason": "Explicit BER parsers normalize selected envelopes and octet carriers. Protected attributes and untouched fields must remain DER."
         }
       },
-      "gap": "Independent per-clause coverage remains partial. Selected constructed/indefinite envelope/content wrappers and OCTET STRINGs only; no arbitrary BER SignerInfo/certificate bag support. Signed attribute bytes must remain original strict DER.",
+      "gap": "Selected constructed and indefinite content wrappers and OCTET STRINGs. SignerInfo and certificate bags have no arbitrary BER support. Protected attributes retain their original DER.",
       "closure": "Retain the stated selected-profile boundary; extend independent clause vectors before claiming full standard-wide conformance."
     },
     {
@@ -109733,34 +109830,64 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.Envelop",
+          "cms.ParseEnvelopedData",
+          "cms.ParseEnvelopedDataBER",
+          "cms.EnvelopedData.DecryptUnauthenticated"
+        ],
+        "code": [
+          "cms/enveloped.go",
+          "cms/encrypted.go",
+          "cms/recipient.go",
+          "cms/content_info.go",
+          "cms/content_ber.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "cms/enveloped_internal_test.go",
+            "name": "TestCMSEnvelopedDataRecipients"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/enveloped_internal_test.go",
+            "name": "TestCMSEnvelopedDataRecipientPolicy"
+          },
+          {
+            "file": "cms/enveloped_internal_test.go",
+            "name": "TestCMSEnvelopedDataSyntax"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/cms_encryption_test.go",
+            "name": "TestCMSEnvelopedDataOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL and Go recover the same content, including strict DER and streaming BER."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "This CMS content/certificate form is outside the selected SignedData implementation and has no corresponding public CMS operation.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "RSA-OAEP SHA-256/MGF1-SHA-256 and AES-CBC with bounded issuer/serial and SKI recipients. Other recipient choices, originatorInfo and unprotected attributes are unsupported. CBC provides confidentiality.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-5652-DIGESTED",
@@ -109780,34 +109907,62 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.Digest",
+          "cms.ParseDigestedData",
+          "cms.ParseDigestedDataBER",
+          "cms.DigestedData.Check"
+        ],
+        "code": [
+          "cms/digested.go",
+          "cms/content_info.go",
+          "cms/content_ber.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSDigestedData"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSDigestedDataBER"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSDigestedDataRejectsInvalidInput"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/cms_content_profile_test.go",
+            "name": "TestCMSDigestedDataOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL and Go verify each other’s DER DigestedData with independently computed SHA-2 digests."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "This CMS content/certificate form is outside the selected SignedData implementation and has no corresponding public CMS operation.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "SHA-256, SHA-384 and SHA-512 digests for attached and detached content. This role provides no sender authentication.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-5652-ENCRYPTED",
@@ -109827,34 +109982,66 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.Encrypt",
+          "cms.ParseEncryptedData",
+          "cms.ParseEncryptedDataBER",
+          "cms.EncryptedData.DecryptUnauthenticated"
+        ],
+        "code": [
+          "cms/encrypted.go",
+          "cms/content_info.go",
+          "cms/content_ber.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "cms/encrypted_internal_test.go",
+            "name": "TestCMSEncryptedDataRoundTrip"
+          },
+          {
+            "file": "cms/encrypted_internal_test.go",
+            "name": "TestCMSEncryptedDataSyntaxAndBER"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/encrypted_internal_test.go",
+            "name": "TestCMSEncryptedDataFailures"
+          },
+          {
+            "file": "cms/encrypted_internal_test.go",
+            "name": "TestCMSCBCPaddingAllLengths"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/cms_encryption_test.go",
+            "name": "TestCMSEncryptedDataOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL and Go decrypt each other’s DER EncryptedData using an externally supplied AES key."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "This CMS content/certificate form is outside the selected SignedData implementation and has no corresponding public CMS operation.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Attached or detached AES-CBC with a caller-managed AES key. Unprotected attributes are unsupported.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-5652-AUTHENTICATED",
@@ -109874,34 +110061,68 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.Authenticate",
+          "cms.ParseAuthenticatedData",
+          "cms.ParseAuthenticatedDataBER",
+          "cms.AuthenticatedData.Verify"
+        ],
+        "code": [
+          "cms/authenticated.go",
+          "cms/authenticated_parse.go",
+          "cms/recipient.go",
+          "cms/content_info.go",
+          "cms/content_ber.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedData"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataBERTampering"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataRejectsFailures"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataAlgorithmProtection"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/cms_content_profile_test.go",
+            "name": "TestCMSAuthenticatedDataOpenSSLKeysAndMAC"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL decodes the wire type and independently checks RSA-OAEP and HMAC. Go checks a container assembled with OpenSSL’s RSA-OAEP and HMAC output."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "This CMS content/certificate form is outside the selected SignedData implementation and has no corresponding public CMS operation.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "RSA-OAEP key transport and HMAC-SHA-256/384/512, with an explicit MAC mode and optional detached content. OriginatorInfo and other recipient choices are unsupported. MAC verification proves key possession.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-5652-ATTRIBUTE-CERTIFICATES",
@@ -110364,46 +110585,77 @@
       "norm": {
         "document": "RFC6211",
         "clause": "3",
-        "level": "normative",
+        "level": "MUST",
         "source": "https://www.rfc-editor.org/rfc/rfc6211.html#section-3",
         "errata": []
       },
       "applies": {
         "profile": "cms",
-        "role": "CMS authenticated-data processor",
-        "mode": "parse",
-        "status": "not-applicable",
-        "reason": "The selected profile implements SignedData; AuthenticatedData processing is a distinct CMS MAC/recipient role and is separately recorded as unavailable."
+        "role": "CMS implementation",
+        "mode": "verify",
+        "status": "applicable",
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "not-applicable",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.Authenticate",
+          "cms.ParseAuthenticatedData",
+          "cms.ParseAuthenticatedDataBER",
+          "cms.AuthenticatedData.Verify"
+        ],
+        "code": [
+          "cms/authenticated.go",
+          "cms/authenticated_parse.go"
+        ]
       },
       "tests": {
-        "status": "not-applicable",
-        "reason": "The selected profile implements SignedData; AuthenticatedData processing is a distinct CMS MAC/recipient role and is separately recorded as unavailable.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedData"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataBERTampering"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataRejectsFailures"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataAlgorithmProtection"
+          }
+        ]
       },
       "interop": {
-        "status": "not-applicable",
-        "tests": [],
+        "status": "pending",
+        "tests": [
+          {
+            "file": "tests/interop/cms_content_profile_test.go",
+            "name": "TestCMSAuthenticatedDataOpenSSLKeysAndMAC"
+          }
+        ],
         "fixtures": [],
-        "reason": "The selected profile implements SignedData; AuthenticatedData processing is a distinct CMS MAC/recipient role and is separately recorded as unavailable."
+        "reason": "OpenSSL independently verifies HMAC over the original DER authenticated attribute SET bytes."
       },
       "policy": {
         "default": {
-          "status": "not-applicable",
-          "reason": "The selected profile implements SignedData; AuthenticatedData processing is a distinct CMS MAC/recipient role and is separately recorded as unavailable."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
           "status": "not-applicable",
-          "reason": "The selected profile implements SignedData; AuthenticatedData processing is a distinct CMS MAC/recipient role and is separately recorded as unavailable."
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "",
-      "closure": ""
+      "gap": "When authenticated attributes are present, the MAC covers their original DER SET OF encoding and the message-digest attribute binds the content octets. RFC 6211 AlgorithmIdentifier protection uses the published OID and is enforced when present.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-5035-V2-OID",
@@ -111212,7 +111464,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111282,7 +111534,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111352,7 +111604,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111422,7 +111674,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111492,7 +111744,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111562,7 +111814,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111632,7 +111884,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111702,7 +111954,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111784,7 +112036,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111854,7 +112106,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111924,7 +112176,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -111991,7 +112243,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112038,7 +112290,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112093,7 +112345,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112108,7 +112360,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112163,7 +112415,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112178,7 +112430,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112233,7 +112485,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112248,7 +112500,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112303,7 +112555,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112318,7 +112570,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112410,7 +112662,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112465,7 +112717,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112480,7 +112732,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112535,7 +112787,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112550,7 +112802,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112605,7 +112857,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112620,7 +112872,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112675,7 +112927,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112690,7 +112942,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112745,7 +112997,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112760,7 +113012,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112815,7 +113067,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112830,7 +113082,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112885,7 +113137,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112900,7 +113152,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -112955,7 +113207,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -112970,7 +113222,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113025,7 +113277,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113040,7 +113292,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113095,7 +113347,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113110,7 +113362,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113165,7 +113417,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113180,7 +113432,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113235,7 +113487,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113250,7 +113502,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113305,7 +113557,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113320,7 +113572,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113375,7 +113627,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113390,7 +113642,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113445,7 +113697,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113460,7 +113712,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113515,7 +113767,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113530,7 +113782,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113585,7 +113837,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113600,7 +113852,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113608,11 +113860,13 @@
       "implementation": {
         "status": "implemented",
         "apis": [
-          "timestamp.Verifier.VerifyToken"
+          "timestamp.Verifier.VerifyToken",
+          "timestamp.TSA.Respond"
         ],
         "code": [
           "timestamp/verify.go",
-          "internal/x509name/name.go"
+          "internal/x509name/name.go",
+          "timestamp/issue.go"
         ]
       },
       "tests": {
@@ -113622,6 +113876,10 @@
           {
             "file": "timestamp/timestamp_test.go",
             "name": "TestTimestampSemanticDirectoryName"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondOmitsEmptySubjectHint"
           }
         ],
         "negative": [
@@ -113647,7 +113905,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Independent per-clause coverage remains partial. DirectoryName uses mandatory bounded semantic DN matching and exact validated optional-encoding fallback; unrelated names reject without weakening signed TSA certificate/ESS hash/serial checks.",
+      "gap": "Independent per-clause coverage remains partial. DirectoryName uses mandatory bounded semantic DN matching and exact validated optional-encoding fallback; unrelated names reject without weakening signed TSA certificate/ESS hash/serial checks. Issuance omits the optional hint when the subject is empty or outside the directory-name profile.",
       "closure": "Retain the stated selected-profile boundary; extend independent clause vectors before claiming full standard-wide conformance."
     },
     {
@@ -113662,7 +113920,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113717,7 +113975,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time/serial encodings, complete TSA service behavior and independent per-field evidence remain open.",
+      "gap": "The bounded request/token/response API supports selected SHA2 imprints, strict DER, nonce/policy/certificate binding and current-time PKIX. Additional GeneralName/extension forms, broader time and serial encodings, optional transports and independent per-field evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -113732,7 +113990,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -113824,40 +114082,69 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.Respond"
+        ],
+        "code": [
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondPreservesImprintEncoding"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestNewTSARejectsInvalidConfig"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSAOperationalFailureResponses"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Broader independent per-clause evidence remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "IssueResponse is a bounded encoder with caller-supplied clock, serial and key. It does not implement a complete TSA service, durable serial allocation, key-custody assurance or protocol error-response/extension workflow.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The configured provider supplies trusted UTC time. Invalid or unavailable time produces timeNotAvailable. Clock operations and accuracy guarantees are external.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-3161-SERIAL-UNIQUENESS",
@@ -113871,40 +114158,65 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.Respond"
+        ],
+        "code": [
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondConcurrentlyReservesDistinctSerials"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestNewTSARejectsInvalidConfig"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSAOperationalFailureResponses"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Broader independent per-clause evidence remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "IssueResponse is a bounded encoder with caller-supplied clock, serial and key. It does not implement a complete TSA service, durable serial allocation, key-custody assurance or protocol error-response/extension workflow.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The service requires an external durable unique positive serial allocator. The application owns atomicity across replicas, restarts and key rotation.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-3161-EXCLUSIVE-KEY",
@@ -113918,40 +114230,69 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.Respond"
+        ],
+        "code": [
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondPreservesImprintEncoding"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestNewTSARejectsInvalidConfig"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSAOperationalFailureResponses"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Broader independent per-clause evidence remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "IssueResponse is a bounded encoder with caller-supplied clock, serial and key. It does not implement a complete TSA service, durable serial allocation, key-custody assurance or protocol error-response/extension workflow.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The application attests to key exclusivity and maintains key custody. The service validates key and certificate matching, the signing algorithm and critical exclusive timestamp EKU.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-3161-FAILURE-ISSUANCE",
@@ -113965,40 +114306,74 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.Respond"
+        ],
+        "code": [
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondPreservesImprintEncoding"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestNewTSARejectsInvalidConfig"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSAOperationalFailureResponses"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL decoded a badAlg failure with no token."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "IssueResponse is a bounded encoder with caller-supplied clock, serial and key. It does not implement a complete TSA service, durable serial allocation, key-custody assurance or protocol error-response/extension workflow.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The service returns bounded DER rejection responses for invalid inputs or unavailable time and generic system failure for issuer errors.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-3161-EXTENSION-ISSUANCE",
@@ -114012,40 +114387,61 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.Respond"
+        ],
+        "code": [
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondPreservesImprintEncoding"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Broader independent per-clause evidence remains open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "IssueResponse is a bounded encoder with caller-supplied clock, serial and key. It does not implement a complete TSA service, durable serial allocation, key-custody assurance or protocol error-response/extension workflow.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "This profile supports no request extensions. Unrecognized critical and noncritical extensions are rejected before issuance.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-3161-ISSUE-IMPRINT",
@@ -114059,7 +114455,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114070,12 +114466,14 @@
           "timestamp.ParseRequest",
           "timestamp.ParseResponse",
           "timestamp.Verifier.VerifyToken",
-          "timestamp.IssueResponse"
+          "timestamp.IssueResponse",
+          "timestamp.TSA.Respond"
         ],
         "code": [
           "timestamp/format.go",
           "timestamp/verify.go",
-          "timestamp/issue.go"
+          "timestamp/issue.go",
+          "timestamp/tsa.go"
         ]
       },
       "tests": {
@@ -114085,6 +114483,10 @@
           {
             "file": "timestamp/timestamp_test.go",
             "name": "TestRoundTripAndBindings"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
           }
         ],
         "negative": [
@@ -114100,9 +114502,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL verified tokens returned from an independent HTTP request. Broader independent inputs remain open."
       },
       "policy": {
         "default": {
@@ -114114,7 +114521,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The encoder validates/binds supplied values and selected certificate usage. Trusted clock, durable uniqueness and the complete TSA extension/error protocol remain separate missing service duties.",
+      "gap": "The authority binds the request using the selected SHA-2 profile and caller-configured policies. The application supplies trusted time, durable unique serials and key custody.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -114129,7 +114536,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114140,12 +114547,14 @@
           "timestamp.ParseRequest",
           "timestamp.ParseResponse",
           "timestamp.Verifier.VerifyToken",
-          "timestamp.IssueResponse"
+          "timestamp.IssueResponse",
+          "timestamp.TSA.Respond"
         ],
         "code": [
           "timestamp/format.go",
           "timestamp/verify.go",
-          "timestamp/issue.go"
+          "timestamp/issue.go",
+          "timestamp/tsa.go"
         ]
       },
       "tests": {
@@ -114155,6 +114564,10 @@
           {
             "file": "timestamp/timestamp_test.go",
             "name": "TestRoundTripAndBindings"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
           }
         ],
         "negative": [
@@ -114170,9 +114583,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL verified tokens returned from an independent HTTP request. Broader independent inputs remain open."
       },
       "policy": {
         "default": {
@@ -114184,7 +114602,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The encoder validates/binds supplied values and selected certificate usage. Trusted clock, durable uniqueness and the complete TSA extension/error protocol remain separate missing service duties.",
+      "gap": "The authority binds the request using the selected SHA-2 profile and caller-configured policies. The application supplies trusted time, durable unique serials and key custody.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -114199,7 +114617,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114210,12 +114628,14 @@
           "timestamp.ParseRequest",
           "timestamp.ParseResponse",
           "timestamp.Verifier.VerifyToken",
-          "timestamp.IssueResponse"
+          "timestamp.IssueResponse",
+          "timestamp.TSA.Respond"
         ],
         "code": [
           "timestamp/format.go",
           "timestamp/verify.go",
-          "timestamp/issue.go"
+          "timestamp/issue.go",
+          "timestamp/tsa.go"
         ]
       },
       "tests": {
@@ -114225,6 +114645,10 @@
           {
             "file": "timestamp/timestamp_test.go",
             "name": "TestRoundTripAndBindings"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
           }
         ],
         "negative": [
@@ -114240,9 +114664,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL verified tokens returned from an independent HTTP request. Broader independent inputs remain open."
       },
       "policy": {
         "default": {
@@ -114254,7 +114683,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The encoder validates/binds supplied values and selected certificate usage. Trusted clock, durable uniqueness and the complete TSA extension/error protocol remain separate missing service duties.",
+      "gap": "The authority binds the request using the selected SHA-2 profile and caller-configured policies. The application supplies trusted time, durable unique serials and key custody.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -114269,7 +114698,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114280,12 +114709,14 @@
           "timestamp.ParseRequest",
           "timestamp.ParseResponse",
           "timestamp.Verifier.VerifyToken",
-          "timestamp.IssueResponse"
+          "timestamp.IssueResponse",
+          "timestamp.TSA.Respond"
         ],
         "code": [
           "timestamp/format.go",
           "timestamp/verify.go",
-          "timestamp/issue.go"
+          "timestamp/issue.go",
+          "timestamp/tsa.go"
         ]
       },
       "tests": {
@@ -114295,6 +114726,10 @@
           {
             "file": "timestamp/timestamp_test.go",
             "name": "TestRoundTripAndBindings"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSARespondBindsPolicyAndRequest"
           }
         ],
         "negative": [
@@ -114310,9 +114745,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL verified tokens returned from an independent HTTP request. Broader independent inputs remain open."
       },
       "policy": {
         "default": {
@@ -114324,7 +114764,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "The encoder validates/binds supplied values and selected certificate usage. Trusted clock, durable uniqueness and the complete TSA extension/error protocol remain separate missing service duties.",
+      "gap": "The authority binds the request using the selected SHA-2 profile and caller-configured policies. The application supplies trusted time, durable unique serials and key custody.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -114339,7 +114779,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114386,7 +114826,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114433,7 +114873,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114480,40 +114920,67 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
-        "mode": "verify",
+        "role": "timestamp authority and verifier",
+        "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.ServeHTTP"
+        ],
+        "code": [
+          "timestamp/tsa_http.go",
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_http_test.go",
+            "name": "TestTSAHTTPPOST"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_http_test.go",
+            "name": "TestTSAHTTPFramingFailures"
+          },
+          {
+            "file": "timestamp/tsa_http_test.go",
+            "name": "TestTSAHTTPCancellationStopsBeforeReadingOrSigning"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "An OpenSSL loopback exchange verified both certReq modes and the badAlg protocol rejection."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "Transport is an application-supplied callback over DER bytes. The library bounds/closes/verifies its response, but does not supply this network/MIME/file protocol adapter.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "HTTP POST accepts bounded DER queries and emits application/timestamp-reply for protocol responses, including rejections. The application owns the HTTP server and a client transport.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TSA-5816-CERT-REQUEST",
@@ -114527,7 +114994,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114568,9 +115035,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL generated certReq on/off queries and verified the service’s ESSCertIDv2 token. Additional certificate identifier forms remain open."
       },
       "policy": {
         "default": {
@@ -114597,7 +115069,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114638,9 +115110,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL generated certReq on/off queries and verified the service’s ESSCertIDv2 token. Additional certificate identifier forms remain open."
       },
       "policy": {
         "default": {
@@ -114667,7 +115144,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114708,9 +115185,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL generated certReq on/off queries and verified the service’s ESSCertIDv2 token. Additional certificate identifier forms remain open."
       },
       "policy": {
         "default": {
@@ -114737,7 +115219,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -114778,9 +115260,14 @@
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL generated certReq on/off queries and verified the service’s ESSCertIDv2 token. Additional certificate identifier forms remain open."
       },
       "policy": {
         "default": {
@@ -851217,49 +851704,76 @@
       "statement": "Return application/timestamp-reply for a valid HTTP timestamp response or an HTTP error.",
       "norm": {
         "document": "RFC3161",
-        "clause": "3.6",
+        "clause": "3.4",
         "level": "MUST",
-        "source": "https://www.rfc-editor.org/rfc/rfc3161.html",
+        "source": "https://www.rfc-editor.org/rfc/rfc3161.html#section-3.4",
         "errata": [
           "eid1879"
         ]
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "issue",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "timestamp.NewTSA",
+          "timestamp.TSA.ServeHTTP"
+        ],
+        "code": [
+          "timestamp/tsa_http.go",
+          "timestamp/tsa.go",
+          "timestamp/format.go",
+          "timestamp/issue.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "timestamp/tsa_http_test.go",
+            "name": "TestTSAHTTPPOST"
+          }
+        ],
+        "negative": [
+          {
+            "file": "timestamp/tsa_http_test.go",
+            "name": "TestTSAHTTPFramingFailures"
+          },
+          {
+            "file": "timestamp/tsa_http_test.go",
+            "name": "TestTSAHTTPCancellationStopsBeforeReadingOrSigning"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTimestampHTTPOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "An OpenSSL loopback exchange verified both certReq modes and the badAlg protocol rejection."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "The package does not supply an HTTP timestamp service or its corrected response media-type/error protocol.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "HTTP POST accepts bounded DER queries and emits application/timestamp-reply for protocol responses, including rejections. The application owns the HTTP server and a client transport.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-TIMESTAMP-RFC3161-EID2931",
@@ -851275,7 +851789,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -851328,7 +851842,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -851726,7 +852240,7 @@
       },
       "applies": {
         "profile": "timestamp",
-        "role": "timestamp verifier",
+        "role": "timestamp authority and verifier",
         "mode": "verify",
         "status": "applicable",
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
@@ -851919,7 +852433,7 @@
       "norm": {
         "document": "RFC5652",
         "clause": "9.2",
-        "level": "MAY",
+        "level": "MUST",
         "source": "https://www.rfc-editor.org/rfc/rfc5652.html",
         "errata": [
           "eid6250"
@@ -851930,37 +852444,68 @@
         "role": "CMS implementation",
         "mode": "verify",
         "status": "applicable",
-        "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
+        "reason": "Applies to the selected explicit processing role and operation."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "cms.Authenticate",
+          "cms.ParseAuthenticatedData",
+          "cms.ParseAuthenticatedDataBER",
+          "cms.AuthenticatedData.Verify"
+        ],
+        "code": [
+          "cms/authenticated.go",
+          "cms/authenticated_parse.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The named cases exercise the selected profile.",
+        "positive": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedData"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataBERTampering"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataRejectsFailures"
+          },
+          {
+            "file": "cms/content_profiles_test.go",
+            "name": "TestCMSAuthenticatedDataAlgorithmProtection"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/cms_content_profile_test.go",
+            "name": "TestCMSAuthenticatedDataOpenSSLKeysAndMAC"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL independently verifies HMAC over the original DER authenticated attribute SET bytes."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Callers select the explicit operation and supply any required deployment dependencies."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "AuthenticatedData and attribute-certificate choices are optional CMS content forms and are unimplemented by the SignedData codec.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "When authenticated attributes are present, the MAC covers their original DER SET OF encoding and the message-digest attribute binds the content octets. RFC 6211 AlgorithmIdentifier protection uses the published OID and is enforced when present.",
+      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
     },
     {
       "id": "N-CMS-RFC5652-EID6546",
@@ -852008,7 +852553,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "AuthenticatedData and attribute-certificate choices are optional CMS content forms and are unimplemented by the SignedData codec.",
+      "gap": "AttributeCertificateV1 and its corrected ASN.1 import are outside the supported certificate choices.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864481,10 +865026,20 @@
         ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Local generation and verification cover multiple signers and selected mutations.",
+        "positive": [
+          {
+            "file": "cms/cms_test.go",
+            "name": "TestCMSMultiplePolicyAndMutation"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/cms_test.go",
+            "name": "TestCMSMultiplePolicyAndMutation"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
@@ -864502,7 +865057,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864553,7 +865108,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864583,10 +865138,20 @@
         ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Local generation and verification cover multiple signers and selected mutations.",
+        "positive": [
+          {
+            "file": "cms/cms_test.go",
+            "name": "TestCMSMultiplePolicyAndMutation"
+          }
+        ],
+        "negative": [
+          {
+            "file": "cms/cms_test.go",
+            "name": "TestCMSMultiplePolicyAndMutation"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
@@ -864604,7 +865169,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864655,7 +865220,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864706,7 +865271,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864757,7 +865322,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {
@@ -864808,7 +865373,7 @@
           "reason": "No general compatibility switch supplies missing normative behavior."
         }
       },
-      "gap": "Only the closed DER SignedData single-signer profile is generated. General BER/content/algorithm/attribute combinations and complete independent generation evidence remain open.",
+      "gap": "DER SignedData generation supports one or more signers within the configured limits. Broader BER, algorithm and attribute combinations and complete independent generation evidence remain open.",
       "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
     },
     {

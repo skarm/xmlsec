@@ -65,10 +65,22 @@ rejected. The supported profiles below define the scope of interoperability.
   DER certificates and CRLs or OCSP responses covered by validated RFC 3161 tokens.
   The caller supplies the past validation time, observation time and offline TSA
   trust evidence. The operation reports certificate acceptance at the requested time.
-- CMS SignedData and RFC 3161/5816 timestamps. Trusted CMS operations check all
-  signer policies. Optional ESS multi-certificate path restrictions are rejected.
-  Selected BER envelopes/content are opt-in; signed attributes remain DER.
-  General BER and other CMS content types are unsupported.
+- CMS SignedData includes bounded, explicitly verified nested countersignatures.
+  Trusted operations check all selected signer policies and reject optional ESS
+  multi-certificate path restrictions. DigestedData supports SHA-2.
+  AuthenticatedData supports SHA-2 HMAC and RSA-OAEP key transport.
+  EnvelopedData supports the same key transport with AES-CBC, and EncryptedData
+  uses AES-CBC with caller-managed keys. The CBC formats provide confidentiality.
+  The application authenticates the full CMS encoding and any detached ciphertext
+  before decrypting.
+  BER input is opt-in for selected envelopes and payload octet strings. Signed
+  and authenticated attributes require DER. General BER, alternative recipient
+  mechanisms and attribute certificates remain unsupported.
+- The RFC 3161/5816 TSA issues responses over HTTP POST or through a DER API.
+  The application supplies trusted time, durable unique serial allocation,
+  signing key custody and HTTP server policy. TSA certificates must permit
+  digitalSignature and carry a critical, timeStamping-only EKU. The service
+  rejects request extensions and supports SHA-2 message imprints.
 - Closed XAdES current-time basic/T/LT/LTA and separate with-time B-T profiles;
   the latter uses direct complete signer CRLs without historical recovery.
   Baseline-format APIs cover additional topologies/properties without granting

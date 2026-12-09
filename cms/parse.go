@@ -56,6 +56,8 @@ type SignedData struct {
 	detached bool
 	// signers retains parsed, unauthenticated signer descriptions.
 	signers []parsedSigner
+	// countersignatureCount tracks the total nested SignerInfos in the container.
+	countersignatureCount int
 	// certificates holds embedded DER candidates without establishing trust.
 	certificates [][]byte
 	// limits retains the normalized parsing and verification budgets.
@@ -63,15 +65,17 @@ type SignedData struct {
 }
 
 type parsedSigner struct {
-	issuer      []byte
-	serial      *big.Int
-	ski         []byte
-	digest      pkix.AlgorithmIdentifier
-	alg         pkix.AlgorithmIdentifier
-	signed      []Attribute
-	unsigned    []Attribute
-	signedInput []byte
-	sig         []byte
+	raw               []byte
+	issuer            []byte
+	serial            *big.Int
+	ski               []byte
+	digest            pkix.AlgorithmIdentifier
+	alg               pkix.AlgorithmIdentifier
+	signed            []Attribute
+	unsigned          []Attribute
+	signedInput       []byte
+	sig               []byte
+	countersignatures []parsedSigner
 }
 
 // Parse copies a bounded definite-length container and validates supported DER
@@ -206,6 +210,8 @@ func (s *SignedData) parseSigners(ctx context.Context, value asn1.RawValue, dige
 		wanted = signedDataVersion3
 	}
 
+	remainingCountersignatures := maximumCountersignatures
+
 	for _, rv := range si {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -214,6 +220,10 @@ func (s *SignedData) parseSigners(ctx context.Context, value asn1.RawValue, dige
 		p, e := parseSigner(rv, s.limits)
 		if e != nil {
 			return e
+		}
+
+		if err := p.parseCountersignatures(ctx, s.limits, 0, &remainingCountersignatures); err != nil {
+			return err
 		}
 
 		h, e := signature.Hash(p.digest, false)
@@ -235,6 +245,8 @@ func (s *SignedData) parseSigners(ctx context.Context, value asn1.RawValue, dige
 	if version != wanted {
 		return fmt.Errorf("%w: version", ErrSyntax)
 	}
+
+	s.countersignatureCount = maximumCountersignatures - remainingCountersignatures
 
 	return nil
 }
@@ -417,7 +429,7 @@ func parseSigner(v asn1.RawValue, l Limits) (parsedSigner, error) {
 		return parsedSigner{}, ErrSyntax
 	}
 
-	p := parsedSigner{}
+	p := parsedSigner{raw: v.FullBytes}
 
 	if der.Is(f[1], asn1.ClassContextSpecific, 0, false) {
 		if version != signerSubjectKeyIDVersion || len(f[1].Bytes) < 1 || len(f[1].Bytes) > maximumSubjectKeyIDBytes {

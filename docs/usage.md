@@ -22,8 +22,8 @@ Use `go doc ./<package>` for full signatures/options and the runnable
 `document.Name{Space, Local}` uses namespace URIs, not prefixes. `transform.Name`
 aliases it. Filesystem/HTTP access requires configured `resource` adapters and
 allowlists; resolution grants no trust. `resource.TypedReader` can provide MIME
-and charset metadata. Context-aware key providers use `AdaptContextSigner`,
-`AdaptContextDecrypter` or `AdaptContextECDHRecipient`.
+and charset metadata. Context-aware signers use `AdaptContextSigner`. XML
+Encryption provides `AdaptContextDecrypter` and `AdaptContextECDHRecipient`.
 
 ## XML and canonicalization
 
@@ -128,11 +128,36 @@ CMS `Parse` is unauthenticated. `Verify` checks supplied signer certificates;
 `VerifyWithTrust` also applies explicit PKIX/revocation policy to every signer.
 Selected BER wrappers require `ParseBER` / `ParseBERReader`; signed attributes
 remain strict DER. Normalized output does not replay the original BER.
+Authenticate the parent or otherwise establish that its signature value is
+authorized before calling `SignedData.Countersign`. To verify a countersignature,
+pass the authenticated immediate parent and the explicitly selected countersigner
+certificate to `SignedData.VerifyCountersignature`. Paths index signers and
+countersignatures in the parsed encoding's order.
+
+`Digest` and `ParseDigestedData` provide a content digest check with no sender
+authentication. `Authenticate` and `ParseAuthenticatedData` provide an HMAC
+whose key is wrapped separately for each recipient. The verifier selects
+authenticated attributes by default and can explicitly configure direct MAC for
+id-data. Authenticate recipient certificates before creating AuthenticatedData or
+EnvelopedData.
+Use `Envelop` for recipient key transport or `Encrypt` with an externally managed
+AES key. Authenticate the full CMS encoding and any detached ciphertext before
+calling `DecryptUnauthenticated`. The corresponding `Parse*BER` functions enable
+selected BER input for these four content types. CMS RSA key transport calls
+the supplied `crypto.Decrypter` synchronously and checks the context around the call.
 
 Timestamp verification binds a response to its request or a token to its expected
 imprint, with configured TSA trust, policies and revocation. `UnverifiedInfo`
 authenticates nothing. Verified assertions retain the signed time/accuracy and
 exact token binding; they do not alone establish validity after TSA expiry.
+Use `timestamp.NewTSA` for direct DER request and response processing or mount
+the result as an HTTP POST handler. Configure a dedicated signer and its
+timeStamping certificate, an authoritative clock, and a serial allocator that
+reserves unique values across replicas, restarts and key rotation. Valid
+protocol requests receive timestamp replies. Protocol rejections use the same
+reply media type and carry a failure bit. The application configures its HTTP
+server, TLS, access controls and resource limits.
+
 OCSP verification selects an exact CertID and authorized responder. Only fresh,
 authenticated GOOD is acceptance in `pki.VerifyOCSP`.
 

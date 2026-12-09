@@ -1,9 +1,7 @@
 package cms
 
 import (
-	"bytes"
 	"context"
-	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
@@ -88,12 +86,7 @@ func ParseBERReader(ctx context.Context, src io.Reader, l Limits) (*SignedData, 
 
 // parseBER borrows input only during normalization; the result owns its DER.
 func parseBER(ctx context.Context, input []byte, l Limits) (*SignedData, error) {
-	root, err := ber.Read(ctx, input, ber.Limits{MaxBytes: l.MaxBytes, MaxDepth: maximumBERDepth, MaxNodes: maximumBERNodes})
-	if err != nil {
-		return nil, cmsBERError(err)
-	}
-
-	normalized, err := normalizeCMSBER(ctx, root, l)
+	normalized, err := normalizeContentBER(ctx, input, oidSignedData(), l)
 	if err != nil {
 		return nil, err
 	}
@@ -104,106 +97,6 @@ func parseBER(ctx context.Context, input []byte, l Limits) (*SignedData, error) 
 	}
 
 	return parseOwned(ctx, v, l)
-}
-
-func normalizeCMSBER(ctx context.Context, root ber.Value, limits Limits) ([]byte, error) {
-	if root.Tag != encodedSequenceTag || len(root.Children) != contentInfoFields {
-		return nil, ErrSyntax
-	}
-
-	explicit := root.Children[1]
-	if explicit.Tag != encodedContext0Tag || len(explicit.Children) != 1 {
-		return nil, ErrSyntax
-	}
-
-	sd := explicit.Children[0]
-	if sd.Tag != encodedSequenceTag || len(sd.Children) < signedDataMinimumFields || len(sd.Children) > signedDataMaximumFields {
-		return nil, ErrSyntax
-	}
-
-	ec := sd.Children[2]
-	if ec.Tag != encodedSequenceTag || len(ec.Children) < encapsulatedContentMinimumFields || len(ec.Children) > encapsulatedContentMaximumFields {
-		return nil, ErrSyntax
-	}
-
-	// Measure the selected BER octets before allocating the final DER buffer.
-	// Opaque signed fields are copied verbatim; only envelope headers change.
-	var octets ber.Value
-
-	contentSize := 0
-	encapSize := len(ec.Children[0].Full)
-
-	var octetHeader, contentHeader []byte
-
-	if len(ec.Children) == encapsulatedContentMaximumFields {
-		content := ec.Children[1]
-		if content.Tag != encodedContext0Tag || len(content.Children) != 1 {
-			return nil, ErrSyntax
-		}
-
-		octets = content.Children[0]
-
-		var err error
-
-		contentSize, err = ber.OctetLength(ctx, octets, limits.MaxContentBytes)
-		if err != nil {
-			return nil, cmsBERError(err)
-		}
-
-		octetHeader = der.Header(asn1.TagOctetString, contentSize)
-		contentHeader = der.Header(encodedContext0Tag, len(octetHeader)+contentSize)
-		encapSize += len(contentHeader) + len(octetHeader) + contentSize
-	}
-
-	encapHeader := der.Header(encodedSequenceTag, encapSize)
-	signedSize := len(encapHeader) + encapSize
-
-	for i, field := range sd.Children {
-		if i != 2 {
-			signedSize += len(field.Full)
-		}
-	}
-
-	signedHeader := der.Header(encodedSequenceTag, signedSize)
-	explicitHeader := der.Header(encodedContext0Tag, len(signedHeader)+signedSize)
-	rootSize := len(root.Children[0].Full) + len(explicitHeader) + len(signedHeader) + signedSize
-
-	rootHeader := der.Header(encodedSequenceTag, rootSize)
-	if len(rootHeader)+rootSize > limits.MaxBytes {
-		return nil, ErrPolicy
-	}
-
-	var output bytes.Buffer
-	output.Grow(len(rootHeader) + rootSize)
-	output.Write(rootHeader)
-	output.Write(root.Children[0].Full)
-	output.Write(explicitHeader)
-	output.Write(signedHeader)
-
-	for i, field := range sd.Children {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-
-		if i != 2 {
-			output.Write(field.Full)
-			continue
-		}
-
-		output.Write(encapHeader)
-		output.Write(ec.Children[0].Full)
-
-		if len(ec.Children) == encapsulatedContentMaximumFields {
-			output.Write(contentHeader)
-			output.Write(octetHeader)
-
-			if err := ber.AppendOctets(ctx, octets, &output, output.Len()+contentSize); err != nil {
-				return nil, cmsBERError(err)
-			}
-		}
-	}
-
-	return output.Bytes(), nil
 }
 
 func cmsBERError(err error) error {

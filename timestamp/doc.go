@@ -1,14 +1,19 @@
 // Package timestamp creates and verifies RFC 3161 timestamp requests, responses
-// and CMS tokens with RFC 5816 certificate binding. Applications supply TSA
-// trust, policy identifiers, time and any transport.
+// and CMS tokens with RFC 5816 certificate binding. It also provides an
+// application-backed TSA and a timestamp HTTP POST handler.
 //
 // # Request, issue and inspect
 //
 // [CreateRequest] binds data to a message imprint and generates a nonce unless
 // the caller explicitly supplies or omits it. Keep the [Request] for response
 // checking. [IssueResponse] signs caller-supplied policy, serial number and
-// time assertions; it is an encoder, not a trusted clock or a complete TSA
-// service.
+// time assertions.
+//
+// [NewTSA] configures a dedicated signing credential, trusted clock, durable
+// serial allocator and allowed policies. [TSA.Respond] issues DER replies and
+// protocol rejections, and [TSA.ServeHTTP] implements the HTTP query/reply
+// media types. The application supplies time assurance, key custody,
+// uniqueness across service deployments and the HTTP server configuration.
 //
 // [ParseRequest], [ParseResponse] and [InspectToken] expose unverified
 // structure. Parsing or reading a token's claimed GenTime does not establish
@@ -41,10 +46,9 @@
 //
 // # Transport boundary
 //
-// [Verifier.Fetch] invokes an application-owned [Transport], bounds and closes
-// its response stream, then verifies it against the request. The package never
-// opens network connections itself. The transport and its reader must honor
-// context cancellation, including during blocked I/O.
+// [Verifier.Fetch] invokes an application-owned client [Transport], bounds and
+// closes its response stream, then verifies it against the request. The
+// transport and its reader must honor context cancellation during blocked I/O.
 //
 // # Input and storage
 //

@@ -34,12 +34,17 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
   selected update requiring explicit `keyUsage/cRLSign` in version 3 certificates
   of CRL issuers;
   this selection does not imply implementation of every other RFC 5280 update
-- [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652.html): CMS
+- [RFC 5652](https://www.rfc-editor.org/rfc/rfc5652.html): CMS SignedData,
+  countersignatures and selected DigestedData, AuthenticatedData, EnvelopedData
+  and EncryptedData profiles
+- [RFC 3560](https://www.rfc-editor.org/rfc/rfc3560.html) and [RFC 3565](https://www.rfc-editor.org/rfc/rfc3565.html):
+  CMS RSA-OAEP key transport and AES-CBC content encryption
 - [RFC 6211](https://www.rfc-editor.org/rfc/rfc6211.html): Algorithm Identifier Protection
 - [RFC 5035](https://www.rfc-editor.org/rfc/rfc5035.html): ESSCertIDv2
 - [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960.html) and [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654.html): OCSP and nonce
 - [RFC 9919](https://www.rfc-editor.org/rfc/rfc9919.html): explicitly selected lightweight OCSP wire, freshness and HTTP caching profile
-- [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161.html) and [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816.html): timestamps
+- [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161.html) and [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816.html):
+  timestamp tokens, verification and an application-backed HTTP TSA
 - [ETSI EN 319 132-1 V1.3.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31913201/01.03.01_60/en_31913201v010301p.pdf): XAdES properties
 - [ETSI EN 319 102-1 V1.4.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf): bounded historical-validation workflow; complete EN processing remains unsupported
 
