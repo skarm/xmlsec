@@ -231,6 +231,10 @@ func (a collectionAdapter) ResolveCollection(ctx context.Context, uri string) (x
 		return nil, err
 	}
 
+	if _, err := chargeResourceLoad(ctx); err != nil {
+		return nil, err
+	}
+
 	seq, err := a.engine.collections.ResolveCollection(ctx, uri)
 	if err != nil {
 		return nil, err
@@ -249,6 +253,10 @@ func (a collectionAdapter) ResolveCollection(ctx context.Context, uri string) (x
 
 func (a collectionAdapter) ResolveURICollection(ctx context.Context, uri string) ([]string, error) {
 	if err := xpath.Charge(ctx, 1); err != nil {
+		return nil, err
+	}
+
+	if _, err := chargeResourceLoad(ctx); err != nil {
 		return nil, err
 	}
 

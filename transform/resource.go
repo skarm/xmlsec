@@ -72,7 +72,7 @@ type (
 	}
 )
 
-func (e *Engine) openResource(ctx context.Context, limit int, open func() (io.ReadCloser, error)) (io.ReadCloser, error) {
+func chargeResourceLoad(ctx context.Context) (*resourceBudget, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -80,13 +80,22 @@ func (e *Engine) openResource(ctx context.Context, limit int, open func() (io.Re
 	budget, _ := ctx.Value(resourceBudgetKey{}).(*resourceBudget)
 	if budget != nil {
 		budget.mu.Lock()
+		defer budget.mu.Unlock()
+
 		if budget.loads <= 0 {
-			budget.mu.Unlock()
 			return nil, executionControlCause(ErrLimit)
 		}
 
 		budget.loads--
-		budget.mu.Unlock()
+	}
+
+	return budget, nil
+}
+
+func (e *Engine) openResource(ctx context.Context, limit int, open func() (io.ReadCloser, error)) (io.ReadCloser, error) {
+	budget, err := chargeResourceLoad(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	r, err := open()
