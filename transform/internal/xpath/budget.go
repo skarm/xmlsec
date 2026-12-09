@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/pattern"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
@@ -123,20 +124,85 @@ func (b *budget) chargeTree(ctx context.Context, node xdm.Node, ancestors int) e
 		// Text contributes to its own string value and to the string values
 		// of its containing elements and document. Other node kinds charge
 		// only their own data.
-		size := len(xdm.CharacterData(node))
-		remaining := b.bytes - b.usedBytes
-
-		if remaining < 0 || size > remaining/copies {
-			return ErrBudget
+		if err := b.chargeTreeData(len(xdm.CharacterData(node)), copies); err != nil {
+			return err
 		}
-
-		b.usedBytes += size * copies
 	}
 
 	b.usedNodes++
 
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
 		if err := b.chargeTree(ctx, child, childAncestors); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (b *budget) chargeTreeData(size, copies int) error {
+	remaining := b.bytes - b.usedBytes
+	if remaining < 0 || size > remaining/copies {
+		return ErrBudget
+	}
+
+	b.usedBytes += size * copies
+
+	return nil
+}
+
+// chargeParsedDocument accounts for the shared tree budget before building
+// XDM wrappers. The XML parser independently enforces the per-document limits.
+func chargeParsedDocument(ctx context.Context, doc *tree.Document) error {
+	b := getBudget(ctx)
+	if b == nil {
+		return ctx.Err()
+	}
+
+	if err := ChargeTreeNodes(ctx, 1); err != nil {
+		return err
+	}
+
+	return b.chargeParsedNodes(ctx, tree.Children(doc), 1)
+}
+
+func (b *budget) chargeParsedNodes(ctx context.Context, nodes []*tree.Node, ancestors int) error {
+	for _, node := range nodes {
+		count := 1 + len(node.Attrs) + len(node.NS)
+		if err := ChargeTreeNodes(ctx, count); err != nil {
+			return err
+		}
+
+		if err := Charge(ctx, count); err != nil {
+			return err
+		}
+
+		copies := 1
+		if node.Kind == tree.TextNode {
+			copies += ancestors
+		}
+
+		if err := b.chargeTreeData(len(node.Data), copies); err != nil {
+			return err
+		}
+
+		if err := ChargeString(ctx, len(node.Name.Local), len(node.Name.Space), len(node.Prefix)); err != nil {
+			return err
+		}
+
+		for _, attr := range node.Attrs {
+			if err := ChargeString(ctx, len(attr.Name.Local), len(attr.Name.Space), len(attr.Prefix), len(attr.Value)); err != nil {
+				return err
+			}
+		}
+
+		for _, ns := range node.NS {
+			if err := ChargeString(ctx, len(ns.Prefix), len(ns.URI)); err != nil {
+				return err
+			}
+		}
+
+		if err := b.chargeParsedNodes(ctx, node.Children, ancestors+1); err != nil {
 			return err
 		}
 	}

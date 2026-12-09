@@ -978,6 +978,7 @@ func fnParseXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) 
 
 	ec := getFnContext(ctx)
 	opts := ec.xmlParseOptions()
+	opts.BeforeWrap = chargeParsedDocument
 
 	if ec != nil && ec.baseURI != "" {
 		opts.BaseURI = ec.baseURI
@@ -985,6 +986,10 @@ func fnParseXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) 
 
 	doc, err := opts.ParseText(ctx, s)
 	if err != nil {
+		if failure := ControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
 		if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
 			return nil, err
 		}
@@ -1012,12 +1017,17 @@ func fnParseXMLFragment(ctx context.Context, args []xdm.Sequence) (xdm.Sequence,
 	ec := getFnContext(ctx)
 
 	options := ec.xmlParseOptions()
+	options.BeforeWrap = chargeParsedDocument
 	if ec != nil && ec.baseURI != "" {
 		options.BaseURI = ec.baseURI
 	}
 
 	doc, err := options.ParseFragment(ctx, s)
 	if err != nil {
+		if failure := ControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
 		return nil, &xdm.Error{Code: errCodeFODC0006, Message: fmt.Sprintf("parse-xml-fragment: %v", err), Cause: err}
 	}
 

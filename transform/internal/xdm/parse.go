@@ -31,6 +31,8 @@ type ParseOptions struct {
 	// DTDOpen opens explicitly authorized external DTD or entity URIs. Nil supplies no
 	// external entity resolver.
 	DTDOpen func(context.Context, string) (io.ReadCloser, error)
+	// BeforeWrap optionally admits the parsed snapshot before allocating its XDM view.
+	BeforeWrap func(context.Context, *tree.Document) error
 }
 
 // WithByteLimit intersects a resource byte cap with the XML input limit.
@@ -93,6 +95,12 @@ func (o ParseOptions) ReadRecords(ctx context.Context, r io.Reader, options tree
 }
 
 func (o ParseOptions) wrapDocument(ctx context.Context, doc *tree.Document) (*Document, error) {
+	if o.BeforeWrap != nil {
+		if err := o.BeforeWrap(ctx, doc); err != nil {
+			return nil, err
+		}
+	}
+
 	view, err := WrapDocument(ctx, doc)
 	if err != nil {
 		return nil, err

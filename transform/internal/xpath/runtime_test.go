@@ -909,6 +909,25 @@ func TestTreeBudgetMeasuresBorrowedContent(t *testing.T) {
 	}
 }
 
+func TestParsedDocumentBudgetAccounting(t *testing.T) {
+	doc, err := tree.Parse(t.Context(), []byte(`<r xmlns:p="urn:p" a="v">x</r>`), tree.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The snapshot includes the document, element, attribute, namespace and
+	// text nodes. The text contributes to three string values.
+	ctx := WithBudget(t.Context(), 4, 5, 12, 10)
+	if err := chargeParsedDocument(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+
+	b := getBudget(ctx)
+	if b.usedOperations != 4 || b.usedNodes != 5 || b.usedBytes != 12 {
+		t.Fatalf("parsed document charged %d work, %d nodes and %d bytes", b.usedOperations, b.usedNodes, b.usedBytes)
+	}
+}
+
 func TestSubsequenceBackwardsCompatibility(t *testing.T) {
 	ec := NewEvaluator(DefaultEvaluatorOptions).newEvalCtx(nil)
 	ec.xpath10Compat = true
