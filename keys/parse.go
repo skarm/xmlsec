@@ -119,14 +119,20 @@ func ParsePublic(data []byte, limits Limits) (crypto.PublicKey, error) {
 
 	var key any
 
+	// ASN.1 structure validation can reuse the original inner slices while
+	// the standard-library key decoder consumes the owned encoding.
+	value.FullBytes = raw
+	keyLimits := x509cert.Limits{Bytes: limits.MaxKeyBytes, Depth: limits.MaxASN1Depth, Nodes: limits.MaxASN1Nodes}
+
 	switch label {
 	case lexicon.PEMPublicKey:
-		key, err = x509.ParsePKIXPublicKey(raw)
+		key, err = x509cert.DecodePublicKeyInfo(value, keyLimits)
 	case rsaPublicKeyPEMType:
 		key, err = x509.ParsePKCS1PublicKey(raw)
 	case "":
-		key, err = x509.ParsePKIXPublicKey(raw)
-		if err != nil {
+		if der.Is(fields[0], asn1.ClassUniversal, asn1.TagSequence, true) {
+			key, err = x509cert.DecodePublicKeyInfo(value, keyLimits)
+		} else {
 			key, err = x509.ParsePKCS1PublicKey(raw)
 		}
 	default:
@@ -134,13 +140,11 @@ func ParsePublic(data []byte, limits Limits) (crypto.PublicKey, error) {
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("%w: public key: %w", ErrFormat, err)
-	}
-
-	if der.Is(fields[0], asn1.ClassUniversal, asn1.TagSequence, true) {
-		if err := x509cert.ValidatePublicKeyInfo(value, key, x509cert.Limits{Bytes: limits.MaxKeyBytes, Depth: limits.MaxASN1Depth, Nodes: limits.MaxASN1Nodes}); err != nil {
+		if errors.Is(err, der.ErrLimit) {
 			return nil, derError(err)
 		}
+
+		return nil, fmt.Errorf("%w: public key: %w", ErrFormat, err)
 	}
 
 	if err := publicBudget(key, limits); err != nil {
@@ -220,25 +224,28 @@ func parsePrivateDER(label string, raw []byte, limits Limits) (crypto.Signer, er
 
 	switch label {
 	case lexicon.PEMPrivateKey:
-		key, err = x509.ParsePKCS8PrivateKey(raw)
+		key, err = parsePKCS8PrivateKey(raw, limits)
 	case rsaPrivateKeyPEMType:
 		key, err = x509.ParsePKCS1PrivateKey(raw)
 	case ecPrivateKeyPEMType:
 		key, err = x509.ParseECPrivateKey(raw)
 	case "":
-		key, err = x509.ParsePKCS8PrivateKey(raw)
-		if err != nil {
+		key, err = parsePKCS8PrivateKey(raw, limits)
+		if err != nil && !errors.Is(err, ErrPolicy) {
 			key, err = x509.ParsePKCS1PrivateKey(raw)
-		}
-
-		if err != nil {
-			key, err = x509.ParseECPrivateKey(raw)
+			if err != nil {
+				key, err = x509.ParseECPrivateKey(raw)
+			}
 		}
 	default:
 		return nil, ErrFormat
 	}
 
 	if err != nil {
+		if errors.Is(err, ErrPolicy) {
+			return nil, err
+		}
+
 		return nil, fmt.Errorf("%w: private key: %w", ErrFormat, err)
 	}
 

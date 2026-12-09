@@ -64,6 +64,10 @@
 //
 // [DefaultPolicy] permits RSA/ECDSA with SHA-2. [ModernPolicy] adds fixed
 // RSA-PSS and [Ed25519]/[Ed25519ph]; [ParameterizedPolicy] enables generic PSS.
+// Add [Ed25519ctx], [Ed448] or [Ed448ph] explicitly to the signature allowlist.
+// Ed25519ctx requires matching application context bytes in [Policy.Ed25519Context]
+// at both ends. These bytes are not taken from XML. Ed448 and Ed448ph use an empty
+// context and accept CIRCL Ed448 keys. All three are disabled in Go FIPS mode.
 // HMAC uses separate secret-based APIs and [HMACPolicy]; every secret holder
 // can produce the same MAC. [LegacyVerificationPolicy] explicitly enables SHA-1
 // reference digests and RSA-SHA1/DSA-SHA1 verification, with complete 1024/160
@@ -83,11 +87,12 @@
 // budget. Parameterized public-key variants end in WithParametersReader. Their
 // byte-slice counterparts use the same core. RSA, ECDSA, Ed25519ph and HMAC
 // retain digests. Ed25519ph uses SHA-512 and an empty context; it must be
-// selected explicitly and is not interchangeable with pure Ed25519. Pure
-// Ed25519 needs the complete bounded message for the signing/provider API.
-// Byte-slice calls borrow that message; other readers collect it in memory.
+// selected explicitly. Pure Ed25519, Ed25519ctx, Ed448 and Ed448ph need the
+// complete bounded message for the signing/provider API. Ed448ph prehashes
+// that message with SHAKE256 inside the provider. Byte-slice calls borrow the
+// message; other readers collect it in memory.
 // External signers receive a protected copy, while standard Ed25519 keys read
-// the message directly. Ed25519 keys use pure Ed25519 by default.
+// the message directly. Ed25519 and Ed448 keys select their pure methods by default.
 // XML operations retain complete source and result trees. Result accessors
 // return independent copies of mutable data.
 package xmldsig

@@ -59,6 +59,7 @@ type executionFlags struct {
 	policy              string
 	methods             []string
 	digests             []string
+	ed25519Context      string
 	programs            string
 	minRSABits          int
 	maxRSABits          int
@@ -135,6 +136,7 @@ func (e *executionFlags) signaturePolicy(modern bool) (xmldsig.Policy, error) {
 	p.MaxHMACKeyBytes = e.maxHMACKey
 	p.MinHMACOutputBits = e.minHMACBits
 	p.AllowHMACTruncation = e.allowHMACTruncation
+	p.Ed25519Context = e.ed25519Context
 	p.MaxReferences = e.references
 	p.MaxCanonicalBytes = e.canonical
 
@@ -438,6 +440,7 @@ func registerExecutionFlags(fs *flag.FlagSet) *executionFlags {
 		e.digests = splitList(value)
 		return nil
 	})
+	fs.StringVar(&e.ed25519Context, flagNameEd25519Context, "", "pre-agreed context for explicitly allowed Ed25519ctx signatures")
 	fs.StringVar(&e.programs, flagNameAllowedPrograms, "", "trusted local JSON array of exact approved XPath/Filter2/XSLT transforms")
 	fs.IntVar(&e.minRSABits, flagNameMinRSABits, cliMinRSABits, "minimum RSA modulus size")
 	fs.IntVar(&e.maxRSABits, flagNameMaxRSABits, cliDefaultMaxRSABits, "maximum RSA modulus size (up to 16384)")

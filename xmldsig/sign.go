@@ -25,7 +25,7 @@ type SignOptions struct {
 	// ReferenceIDs defaults to the root ID. When set, it must contain the root
 	// ID exactly once. Additional IDs select complete descendant subtrees.
 	ReferenceIDs []string
-	// SignatureMethod defaults to RSA-SHA256, Ed25519, or ECDSA with SHA-256,
+	// SignatureMethod defaults to RSA-SHA256, Ed25519, Ed448, or ECDSA with SHA-256,
 	// SHA-384 or SHA-512 for P-256, P-384 or P-521 respectively, subject to Policy.
 	SignatureMethod string
 	// DigestMethod defaults to SHA256.
@@ -277,8 +277,12 @@ func normalizeEnvelopedAlgorithms(pub crypto.PublicKey, opt SignOptions, p Polic
 		return opt, fmt.Errorf("%w: legacy signature generation is disabled", ErrPolicy)
 	}
 
-	if !permits(p.AllowedSignatureMethods, opt.SignatureMethod) || !permits(p.AllowedDigestMethods, opt.DigestMethod) {
-		return opt, fmt.Errorf("%w: signing algorithm", ErrPolicy)
+	if !permits(p.AllowedDigestMethods, opt.DigestMethod) {
+		return opt, fmt.Errorf("%w: signing digest algorithm", ErrPolicy)
+	}
+
+	if err := p.validateSignatureMethod(opt.SignatureMethod); err != nil {
+		return opt, err
 	}
 
 	return opt, nil

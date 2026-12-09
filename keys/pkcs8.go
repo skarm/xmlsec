@@ -8,11 +8,12 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
-	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"io"
 	"math/big"
+
+	"github.com/cloudflare/circl/sign/ed448"
 
 	"github.com/skarm/xmlsec/internal/der"
 	"github.com/skarm/xmlsec/internal/ecdsakey"
@@ -312,12 +313,20 @@ func privateEncoding(key crypto.Signer, limits Limits) ([]byte, crypto.Signer, e
 		if !derived.Equal(r) {
 			return nil, nil, ErrFormat
 		}
+	case ed448.PrivateKey:
+		if r == nil {
+			return nil, nil, ErrPolicy
+		}
 	default:
 		return nil, nil, ErrPolicy
 	}
 
-	raw, err := x509.MarshalPKCS8PrivateKey(key)
+	raw, err := marshalPKCS8PrivateKey(key)
 	if err != nil {
+		if errors.Is(err, ErrPolicy) {
+			return nil, nil, err
+		}
+
 		return nil, nil, ErrFormat
 	}
 

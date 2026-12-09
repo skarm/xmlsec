@@ -91,8 +91,12 @@ SignatureValue before reading signed resources. KeyInfo retrieval has separate
 permissions and may occur earlier. `WriteDigestInput` replays approved transforms
 and rejects changed external data; keep its resolver available.
 
-Default signatures use RSA/ECDSA with SHA-2. `ModernPolicy` adds fixed PSS and
-Ed25519/Ed25519ph; these two Ed25519 methods are not interchangeable.
+Default signatures use RSA/ECDSA with SHA-2. `ModernPolicy` adds fixed PSS,
+Ed25519 and Ed25519ph. Add `Ed25519ctx`, `Ed448` or `Ed448ph` to
+`Policy.AllowedSignatureMethods` to select an additional EdDSA variant.
+For Ed25519ctx, provide the same `Policy.Ed25519Context` of 1–255 bytes to
+both operations. The context is configured by the application and never
+selected by XML. Ed448 and Ed448ph use an empty context.
 `ParameterizedPolicy` enables generic PSS. HMAC uses separate secret APIs/policy;
 truncation needs explicit permission. See [compatibility](compatibility.md) for legacy modes.
 
@@ -104,6 +108,10 @@ PBES2/PBKDF2/AES-CBC without an integrity tag. PKCS#12 requires a MAC and matchi
 key/certificate; additional certificates remain untrusted. Export needs a nonempty
 password. Optional BER, nested containers and multiple-identity selection require
 explicit import options; output remains one DER identity.
+For PBMAC1, the default is PBKDF2 with HMAC-SHA-2. Set `PKCS12Options.PBMAC1`
+to select a SHA-3 MAC or PRF, or to choose scrypt for MAC key derivation.
+`Limits.MaxScryptMemoryBytes` bounds scrypt's bulk memory and
+`Limits.MaxKDFWork` applies to the complete container operation.
 
 `keyinfo.Parse` returns untrusted candidates. `AllowedKeyData: nil` allows supported
 forms; an empty list denies them. Retrieval requires its own URI allowlist and

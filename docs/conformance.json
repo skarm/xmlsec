@@ -1191,6 +1191,28 @@
       }
     },
     {
+      "id": "RFC5649",
+      "title": "AES Key Wrap with Padding",
+      "edition": "RFC 5649",
+      "source": "https://www.rfc-editor.org/rfc/rfc5649.html",
+      "errata": {
+        "sources": [
+          "https://www.rfc-editor.org/rfc/inline-errata/rfc5649.html"
+        ],
+        "review": "reviewed",
+        "notes": "Verified EID 6943 clarifies the representable plaintext length. The API applies a smaller local resource cap.",
+        "reviewed_on": "2026-12-10",
+        "items": [
+          {
+            "id": "eid6943",
+            "disposition": "selected",
+            "clause": "GLOBAL",
+            "reason": "The unsigned 32-bit MLI bounds plaintext to 2^32−1 bytes."
+          }
+        ]
+      }
+    },
+    {
       "id": "RFC3986",
       "title": "URI Generic Syntax",
       "edition": "RFC 3986",
@@ -3679,7 +3701,8 @@
       "documents": [
         "XMLENC11",
         "RFC3394",
-        "RFC8017"
+        "RFC8017",
+        "RFC5649"
       ],
       "scope_ids": [
         "XMLENC",
@@ -3687,14 +3710,15 @@
         "XMLENC-AES-KEY-WRAP",
         "XMLENC-ELEMENT",
         "XMLENC-CONTENT",
-        "XMLENC-CIPHER-REFERENCE"
+        "XMLENC-CIPHER-REFERENCE",
+        "AES-KWP-BYTES"
       ],
       "package_docs": [
         "xmlenc/doc.go"
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "The required algorithm roles and explicit bounded key graph are implemented with separate secure defaults/legacy permissions and independent controls. Explicit RSA-v1.5 is available in the RSA entry points with implicit-rejection provider options and prior ciphertext authentication. Optional finite-field DH, PBKDF2, EXI, padded/general-size key wrap, DTD-aware preprocessing and general/complete optional transform programs remain outside the selected core. Timing-oracle resistance is not certified by equal errors or dummy keys. This is not an unrestricted XMLENC certification claim.",
+      "gap": "The required algorithm roles and explicit bounded key graph are implemented with separate secure defaults/legacy permissions and independent controls. Explicit RSA-v1.5 is available in the RSA entry points with implicit-rejection provider options and prior ciphertext authentication. Optional finite-field DH, PBKDF2, EXI, reserved XML AES-KWP identifiers, DTD-aware preprocessing and general/complete optional transform programs remain outside the selected core. Timing-oracle resistance is not certified by equal errors or dummy keys. This is not an unrestricted XMLENC certification claim.",
       "closure": "Retain exact caller-selected algorithms, no implicit I/O, generic cryptographic failures and CBC integrity/key-separation requirements; close optional extension records only when those features and their own proof obligations are selected.",
       "matrix": [
         {
@@ -3899,6 +3923,20 @@
           ],
           "unmapped_clauses": [],
           "reason": "Reviewed schema types, selected encryptor/decryptor processing, mandatory/optional algorithm identifiers, parameters, wrap/OAEP dependencies and separate caller/MIME/signature/key-codec duties. Implementation availability, policy and local/independent evidence remain distinct linked states.",
+          "closure": ""
+        },
+        {
+          "document": "RFC5649",
+          "modes": [
+            "encrypt",
+            "decrypt"
+          ],
+          "requirements": [
+            "N-ENC-RFC5649-WRAP",
+            "N-ENC-RFC5649-UNWRAP"
+          ],
+          "unmapped_clauses": [],
+          "reason": "The selected raw operation implements both RFC 5649 directions with bounded key sizes and exact integrity checks. ASN.1 algorithm identifiers and reserved XML identifiers are not selected operation syntax.",
           "closure": ""
         }
       ]
@@ -7304,7 +7342,7 @@
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "Selected PBES2/password parameters and explicit PKCS12 BER/nested/multiple import have local, ready-OpenSSL and published RFC9879 controls. General inner-key BER, optional PBES1/PBKDF1/scrypt/SHA3 and PKCS12 public-key integrity/privacy, other bag/attribute types and multi-identity export remain separate features. Broader clause-specific evidence gaps are retained by record; no full PKCS certification is claimed.",
+      "gap": "Selected PBES2/password parameters and explicit PKCS12 BER/nested/multiple import have local, ready-OpenSSL and published RFC9879 controls. General inner-key BER, optional PBES1/PBKDF1 and alternate PBES2 KDFs and PKCS12 public-key integrity/privacy, other bag/attribute types and multi-identity export remain separate features. Broader clause-specific evidence gaps are retained by record; no full PKCS certification is claimed.",
       "closure": "Close every linked applicable implementation/evidence gap before expanding the conformance claim; a complete inventory does not imply full standards implementation.",
       "matrix": [
         {
@@ -9828,7 +9866,7 @@
     },
     {
       "id": "ED25519-PURE",
-      "notes": "Signs full message, not prehash; modern policy required; no Ed448/ph/ctx.",
+      "notes": "Pure Ed25519 signs the full message and uses the modern policy. Variant separation is checked independently of the explicit Ed25519ctx, Ed448 and Ed448ph methods.",
       "source": "https://www.rfc-editor.org/rfc/rfc9231.html",
       "status": "implemented-restricted",
       "tests": [
@@ -9918,6 +9956,21 @@
         "tests/interop/encryption_test.go"
       ],
       "title": "RFC 3394 AES Key Wrap 128/192/256 for AES-GCM session keys"
+    },
+    {
+      "id": "AES-KWP-BYTES",
+      "title": "Standalone AES Key Wrap with Padding",
+      "status": "implemented-restricted",
+      "source": "https://www.rfc-editor.org/rfc/rfc5649.html",
+      "implementation": [
+        "xmlenc/keywrap_padding.go",
+        "xmlenc/keywrap.go"
+      ],
+      "tests": [
+        "xmlenc/keywrap_padding_test.go",
+        "tests/interop/keywrap_padding_test.go"
+      ],
+      "notes": "Raw AES-128/192/256 KWP for 1 byte to 64 KiB. Distinct from the XML Encryption 1.1 AES-KW identifiers and reserved padded names."
     },
     {
       "id": "CMS-BOUNDED-SIGNEDDATA",
@@ -10329,16 +10382,19 @@
       "id": "KEY-PBMAC1",
       "implementation": [
         "keys/password.go",
-        "keys/pkcs12_mac.go"
+        "keys/pkcs12_mac.go",
+        "keys/pbmac1.go"
       ],
-      "notes": "Default RFC9879 PBMAC1 SHA2 integrity over original AuthenticatedSafe bytes. Explicit keyLength is required; default/export matches MAC size, separate explicit compatibility permits16..64-byte non-default keys. PBMAC1 never inherits SHA1 legacy import. UTF8 content is not NUL-truncated or normalized. Outer salt/iterations are ignored, including published explicit DEFAULT1 and large INTEGER placeholders. All six exact publisher AppendixA vectors and ready OpenSSL agree;16-byte opt-in agrees at primitive layer but OpenSSL PFX reader selects20..64.",
+      "notes": "RFC 9879 PBMAC1 authenticates the original AuthenticatedSafe bytes. PBKDF2 and HMAC-SHA-2 remain the default. Optional SHA-3 MAC/PRF and bounded scrypt are supported. Explicit KDF key length is required. Compatibility flags separately allow 16–64-byte non-default keys. Password UTF-8 bytes and outer placeholder handling retain the existing profile. All six RFC 9879 Appendix A vectors and the supported OpenSSL exchanges are checked.",
       "source": "https://www.rfc-editor.org/rfc/rfc9879.html",
       "status": "implemented-restricted",
       "tests": [
         "keys/password_test.go",
         "keys/password_internal_test.go",
         "cmd/xmlsec/keys_test.go",
-        "tests/interop/keys_test.go"
+        "tests/interop/keys_test.go",
+        "keys/pbmac1_internal_test.go",
+        "tests/interop/pbmac1_test.go"
       ],
       "title": "RFC 9879 PBMAC1 PKCS#12 password integrity"
     },
@@ -83017,34 +83073,79 @@
         "reason": "Applies to the selected signature role and operation when the corresponding construct/algorithm is selected. Normative implementation availability and application policy remain separate; restrictions do not remove mandatory duties."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmldsig.SignEnveloped",
+          "xmldsig.Verify",
+          "xmldsig.SignMessageReader",
+          "xmldsig.VerifyMessageReader"
+        ],
+        "code": [
+          "xmldsig/algorithms.go",
+          "xmldsig/parameters.go",
+          "xmldsig/policy.go",
+          "xmldsig/hmac.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No obligation-specific positive/negative tests are currently mapped. The implementation/input and evidence gap remains explicit.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRFC8032"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsXMLRoundTrip"
+          },
+          {
+            "file": "cmd/xmlsec/eddsa_test.go",
+            "name": "TestExplicitEdDSASignatureMethods"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsPolicyAndLimits"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRejectedInFIPS"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEd25519ctxPolicyContext"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEd25519ctxRejectsXMLContext"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/eddsa_test.go",
+            "name": "TestEdDSAVariantsOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Existing stage-4 and algorithm corpora cover the documented intersection; additional individual-clause combinations need separately mapped independent evidence."
+        "reason": "Go and OpenSSL verify both directions over exact variant-specific inputs. Local tests independently check RFC 8032 vectors and normal XML operations. Independent XML container exchanges remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The named behavior is unimplemented."
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility policy supplies missing syntax or processing."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "This optional EdDSA variant is outside the selected Ed25519/Ed25519ph API and has no implementation.",
-      "closure": "Implement the named behavior when expanding the selected profile, then add exact positive/negative and independent evidence without weakening default policy."
+      "gap": "RFC 8032 Ed25519ctx uses a caller-configured nonempty 1–255 byte context. The XML URI carries no parameters. The method is disabled in Go FIPS mode.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-RFC9231-ED448",
@@ -83064,34 +83165,89 @@
         "reason": "Applies to the selected signature role and operation when the corresponding construct/algorithm is selected. Normative implementation availability and application policy remain separate; restrictions do not remove mandatory duties."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmldsig.SignEnveloped",
+          "xmldsig.Verify",
+          "xmldsig.SignMessageReader",
+          "xmldsig.VerifyMessageReader"
+        ],
+        "code": [
+          "xmldsig/algorithms.go",
+          "xmldsig/parameters.go",
+          "xmldsig/policy.go",
+          "xmldsig/hmac.go",
+          "internal/ed448key/key.go",
+          "internal/x509cert/public_structure.go",
+          "keyinfo/parse.go",
+          "keys/ed448.go",
+          "keys/private_structure.go",
+          "cmd/xmlsec/keyinfo_verify.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No obligation-specific positive/negative tests are currently mapped. The implementation/input and evidence gap remains explicit.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRFC8032"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsXMLRoundTrip"
+          },
+          {
+            "file": "cmd/xmlsec/eddsa_test.go",
+            "name": "TestExplicitEdDSASignatureMethods"
+          },
+          {
+            "file": "keyinfo/ed448_test.go",
+            "name": "TestEd448DEREncodedKeyValue"
+          },
+          {
+            "file": "keys/ed448_test.go",
+            "name": "TestEd448KeyMaterial"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsPolicyAndLimits"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRejectedInFIPS"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEd448InvalidKeys"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/eddsa_test.go",
+            "name": "TestEdDSAVariantsOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Existing stage-4 and algorithm corpora cover the documented intersection; additional individual-clause combinations need separately mapped independent evidence."
+        "reason": "Go and OpenSSL verify both directions over exact variant-specific inputs. Local tests independently check RFC 8032 vectors and normal XML operations. Independent XML container exchanges remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The named behavior is unimplemented."
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility policy supplies missing syntax or processing."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "This optional EdDSA variant is outside the selected Ed25519/Ed25519ph API and has no implementation.",
-      "closure": "Implement the named behavior when expanding the selected profile, then add exact positive/negative and independent evidence without weakening default policy."
+      "gap": "Ed448 uses empty context and bounded message storage. SPKI, PrivateKeyInfo and the optional RFC 5958 public-key input are supported. Ed448 certificate validation is outside the profile. The method is disabled in Go FIPS.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-RFC9231-ED448PH",
@@ -83111,34 +83267,89 @@
         "reason": "Applies to the selected signature role and operation when the corresponding construct/algorithm is selected. Normative implementation availability and application policy remain separate; restrictions do not remove mandatory duties."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xmldsig.SignEnveloped",
+          "xmldsig.Verify",
+          "xmldsig.SignMessageReader",
+          "xmldsig.VerifyMessageReader"
+        ],
+        "code": [
+          "xmldsig/algorithms.go",
+          "xmldsig/parameters.go",
+          "xmldsig/policy.go",
+          "xmldsig/hmac.go",
+          "internal/ed448key/key.go",
+          "internal/x509cert/public_structure.go",
+          "keyinfo/parse.go",
+          "keys/ed448.go",
+          "keys/private_structure.go",
+          "cmd/xmlsec/keyinfo_verify.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No obligation-specific positive/negative tests are currently mapped. The implementation/input and evidence gap remains explicit.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRFC8032"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsXMLRoundTrip"
+          },
+          {
+            "file": "cmd/xmlsec/eddsa_test.go",
+            "name": "TestExplicitEdDSASignatureMethods"
+          },
+          {
+            "file": "keyinfo/ed448_test.go",
+            "name": "TestEd448DEREncodedKeyValue"
+          },
+          {
+            "file": "keys/ed448_test.go",
+            "name": "TestEd448KeyMaterial"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsPolicyAndLimits"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRejectedInFIPS"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEd448InvalidKeys"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/eddsa_test.go",
+            "name": "TestEdDSAVariantsOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Existing stage-4 and algorithm corpora cover the documented intersection; additional individual-clause combinations need separately mapped independent evidence."
+        "reason": "Go and OpenSSL verify both directions over exact variant-specific inputs. Local tests independently check RFC 8032 vectors and normal XML operations. Independent XML container exchanges remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The named behavior is unimplemented."
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility policy supplies missing syntax or processing."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "This optional EdDSA variant is outside the selected Ed25519/Ed25519ph API and has no implementation.",
-      "closure": "Implement the named behavior when expanding the selected profile, then add exact positive/negative and independent evidence without weakening default policy."
+      "gap": "Ed448ph uses empty context and SHAKE256 prehashing inside the bounded message backend. Raw keys and RFC 8410 SPKI/PKCS#8 are supported. Ed448 certificate validation is outside the profile. The method is disabled in Go FIPS.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-ENC-SCHEMA-EncryptedType",
@@ -89935,7 +90146,7 @@
     },
     {
       "id": "N-ENC-AES-PADDED-WRAP",
-      "statement": "Recognize that reserved AES key-wrap-with-padding URIs do not define an implementation of those algorithms in this edition.",
+      "statement": "Keep the three XML AES-KWP identifiers reserved. Informative Appendix A.1 imposes no requirement to implement them in XML.",
       "norm": {
         "document": "XMLENC11",
         "clause": "A.1",
@@ -89951,34 +90162,204 @@
         "reason": "Applies to the selected encryptor/decryptor when the corresponding construct or algorithm is used. Required implementation availability is assessed separately from application policy; absent mandatory behavior remains applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "implemented",
+        "apis": [
+          "xmlenc.DecryptBytesWithKeyWrap"
+        ],
+        "code": [
+          "xmlenc/keywrap.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "No finished positive/negative implementation evidence exists for this exact feature.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingReservedXMLMethods"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingPolicyAndDomainSeparation"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "No wider independent protocol claim is made."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "This precise operation is not implemented; other algorithm flags do not enable it."
+          "status": "forbidden",
+          "reason": "No XML mode enables the reserved padded identifiers. Use the separate byte-oriented API for RFC 5649."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No compatibility option supplies absent algorithm or syntax behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "Optional padded AES key wrap (RFC5649) and its arbitrary non-multiple-of-eight key-data representation are not implemented.",
-      "closure": "Implement the stated feature with exact published syntax, parameter, positive/negative, resource and independent controls if this optional target is selected; retain its applicable inventory entry rather than declaring absence non-applicable."
+      "gap": "The three W3C Appendix A.1 identifiers remain reserved and rejected by XML operations. Standalone RFC 5649 AES-KWP is covered separately.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
+    },
+    {
+      "id": "N-ENC-RFC5649-WRAP",
+      "statement": "Wrap AES key data using the padded RFC 5649 alternative IV, single-block path and RFC 3394 rounds.",
+      "norm": {
+        "document": "RFC5649",
+        "clause": "3; 4.1",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc5649.html#section-4.1",
+        "errata": [
+          "eid6943"
+        ]
+      },
+      "applies": {
+        "profile": "xmlenc",
+        "role": "encryption implementation",
+        "mode": "encrypt",
+        "status": "applicable",
+        "reason": "The separate raw AES-KWP operation selects RFC 5649."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xmlenc.WrapAESKeyWithPadding",
+          "xmlenc.UnwrapAESKeyWithPadding"
+        ],
+        "code": [
+          "xmlenc/keywrap_padding.go",
+          "xmlenc/keywrap.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestRFC5649Vectors"
+          },
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingBoundaries"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingRejectsInvalidRegisters"
+          },
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingPolicyAndDomainSeparation"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [
+          {
+            "file": "tests/interop/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingOpenSSL"
+          }
+        ],
+        "fixtures": [],
+        "reason": "Both RFC section 6 vectors and bidirectional OpenSSL AES-KWP agree, including wrong-key and integrity rejection. The maximum local input size and other independent peers remain outside the OpenSSL fixture."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
+        }
+      },
+      "gap": "Raw AES-KWP API accepts 1 byte to 64 KiB of key data with AES-128/192/256. XML Encryption 1.1 reserved URIs are outside this operation.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
+    },
+    {
+      "id": "N-ENC-RFC5649-UNWRAP",
+      "statement": "Reject invalid alternative IV, length interval or nonzero padding before returning decrypted key data.",
+      "norm": {
+        "document": "RFC5649",
+        "clause": "3; 4.2",
+        "level": "MUST",
+        "source": "https://www.rfc-editor.org/rfc/rfc5649.html#section-4.2",
+        "errata": [
+          "eid6943"
+        ]
+      },
+      "applies": {
+        "profile": "xmlenc",
+        "role": "encryption implementation",
+        "mode": "decrypt",
+        "status": "applicable",
+        "reason": "The separate raw AES-KWP operation selects RFC 5649."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xmlenc.WrapAESKeyWithPadding",
+          "xmlenc.UnwrapAESKeyWithPadding"
+        ],
+        "code": [
+          "xmlenc/keywrap_padding.go",
+          "xmlenc/keywrap.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestRFC5649Vectors"
+          },
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingBoundaries"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingRejectsInvalidRegisters"
+          },
+          {
+            "file": "xmlenc/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingPolicyAndDomainSeparation"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [
+          {
+            "file": "tests/interop/keywrap_padding_test.go",
+            "name": "TestAESKeyWrapWithPaddingOpenSSL"
+          }
+        ],
+        "fixtures": [],
+        "reason": "Both RFC section 6 vectors and bidirectional OpenSSL AES-KWP agree, including wrong-key and integrity rejection. The maximum local input size and other independent peers remain outside the OpenSSL fixture."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
+        }
+      },
+      "gap": "Raw AES-KWP API accepts 1 byte to 64 KiB of key data with AES-128/192/256. XML Encryption 1.1 reserved URIs are outside this operation.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-ENC-ALGORITHM-AES192CBC",
@@ -96647,56 +97028,91 @@
       "implementation": {
         "status": "limited",
         "apis": [
+          "xmldsig.SignEnveloped",
           "xmldsig.Verify",
-          "xmldsig.SignEnveloped"
+          "xmldsig.SignMessageReader",
+          "xmldsig.VerifyMessageReader"
         ],
         "code": [
           "xmldsig/algorithms.go",
-          "xmldsig/parameters.go"
+          "xmldsig/parameters.go",
+          "xmldsig/policy.go",
+          "xmldsig/hmac.go",
+          "internal/ed448key/key.go",
+          "internal/x509cert/public_structure.go",
+          "keyinfo/parse.go",
+          "keys/ed448.go",
+          "keys/private_structure.go",
+          "cmd/xmlsec/keyinfo_verify.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "Named local checks cover the bounded implementation subset; complete obligation-specific evidence remains open.",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
         "positive": [
           {
-            "file": "xmldsig/core_test.go",
-            "name": "TestCoreAlgorithmsAndCanonicalization"
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRFC8032"
           },
           {
-            "file": "xmldsig/hmac_test.go",
-            "name": "TestHMACMessageMethods"
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsXMLRoundTrip"
+          },
+          {
+            "file": "cmd/xmlsec/eddsa_test.go",
+            "name": "TestExplicitEdDSASignatureMethods"
+          },
+          {
+            "file": "keyinfo/ed448_test.go",
+            "name": "TestEd448DEREncodedKeyValue"
+          },
+          {
+            "file": "keys/ed448_test.go",
+            "name": "TestEd448KeyMaterial"
           }
         ],
         "negative": [
           {
-            "file": "xmldsig/core_test.go",
-            "name": "TestCoreInvalidOptions"
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsPolicyAndLimits"
           },
           {
-            "file": "xmldsig/parameters_test.go",
-            "name": "TestPSSPolicyAndLegacyIsolation"
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEdDSAVariantsRejectedInFIPS"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEd448InvalidKeys"
+          },
+          {
+            "file": "xmldsig/eddsa_test.go",
+            "name": "TestEd25519ctxPolicyContext"
           }
         ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/eddsa_test.go",
+            "name": "TestEdDSAVariantsOpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Existing stage-4 and algorithm corpora cover the documented intersection; additional individual-clause combinations need separately mapped independent evidence."
+        "reason": "Go and OpenSSL verify both directions over exact variant-specific inputs. Local tests independently check RFC 8032 vectors and normal XML operations. Independent XML container exchanges remain open."
       },
       "policy": {
         "default": {
           "status": "opt-in",
-          "reason": "HMAC, PSS and EdDSA use their explicit policies; default accepted RSA/ECDSA/digest algorithms remain separately bounded."
+          "reason": "Select the feature explicitly at the operation boundary."
         },
         "compatibility": {
           "status": "not-applicable",
-          "reason": "Feature-specific algorithm/resolver/program options apply; no general compatibility switch closes this obligation."
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "Only documented SHA256/384/512, selected PSS and Ed25519/ph variants are implemented. SHA224/SHA3/legacy and other parameter/curve variants in the same family remain absent; full per-identifier evidence remains open.",
-      "closure": "Close the stated input and evidence boundary with clause-specific positive/negative and independent cases."
+      "gap": "Pure Ed25519, Ed25519ph, Ed25519ctx, Ed448 and Ed448ph have separate methods. Additional context/Ed448 methods require exact allowlists and remain disabled in Go FIPS. Wider independent XML protocol coverage remains open.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-RFC9231-FAMILY-MINIMAL-C14N",
@@ -104286,7 +104702,7 @@
       },
       "tests": {
         "status": "covered",
-        "reason": "Omitted or explicit PBKDF2 HMAC-SHA1 is recognized only with AllowLegacy during PBES2 import. Default and FIPS deny it; export and RFC9879 PBMAC1 remain SHA-2. Ready OpenSSL default/explicit SHA1 imports cover AES128/192/256.",
+        "reason": "Omitted or explicit PBKDF2 HMAC-SHA1 is recognized only with AllowLegacy during PBES2 import. Default and FIPS deny it; PBES2 export remains SHA-2 and RFC9879 PBMAC1 excludes SHA-1. Ready OpenSSL default/explicit SHA1 imports cover AES128/192/256.",
         "positive": [
           {
             "file": "keys/password_internal_test.go",
@@ -104319,7 +104735,7 @@
         "fixtures": [
           "tests/interop/keys_test.go"
         ],
-        "reason": "Omitted or explicit PBKDF2 HMAC-SHA1 is recognized only with AllowLegacy during PBES2 import. Default and FIPS deny it; export and RFC9879 PBMAC1 remain SHA-2. Ready OpenSSL default/explicit SHA1 imports cover AES128/192/256."
+        "reason": "Omitted or explicit PBKDF2 HMAC-SHA1 is recognized only with AllowLegacy during PBES2 import. Default and FIPS deny it; PBES2 export remains SHA-2 and RFC9879 PBMAC1 excludes SHA-1. Ready OpenSSL default/explicit SHA1 imports cover AES128/192/256."
       },
       "policy": {
         "default": {
@@ -106969,7 +107385,7 @@
       },
       "tests": {
         "status": "covered",
-        "reason": "RFC9879 PBMAC1 retains SHA2 policy even when legacy import is enabled: omitted SHA1 PRF and SHA1 MAC reject before work; PBES2/classic SHA1 compatibility does not widen this path.",
+        "reason": "RFC9879 PBMAC1 excludes SHA-1 even when legacy import is enabled: omitted SHA1 PRF and SHA1 MAC reject before work; PBES2/classic SHA1 compatibility does not widen this path.",
         "positive": [
           {
             "file": "keys/password_test.go",
@@ -107225,34 +107641,62 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "keys.ParsePKCS12",
+          "keys.MarshalPKCS12"
+        ],
+        "code": [
+          "keys/pbmac1.go",
+          "keys/pkcs12_mac.go",
+          "keys/pkcs12.go",
+          "keys/pbes2.go",
+          "keys/limits.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1SHA3RoundTrip"
+          }
+        ],
+        "negative": [
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1SHA3DoesNotWidenOtherProfiles"
+          },
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1ExportOptionConflicts"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/pbmac1_test.go",
+            "name": "TestPBMAC1SHA3OpenSSL"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "OpenSSL and Go import and verify independently generated PFX files with distinct SHA-3 MAC and PRF settings. Additional independent peers and the complete SHA-3 combination matrix remain open."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "Unselected RFC9879 MAY feature: SHA3 PRF/MAC/KDF is not implemented. PBKDF2-HMAC-SHA256 REQUIRED and selected SHA384/SHA512 choices are independently covered.",
-      "closure": "Optional backlog; adding this feature requires exact wire parameters, independent vectors, KDF memory/work bounds and explicit policy."
+      "gap": "HMAC-SHA3-224/256/384/512 as the PBMAC1 MAC or PBKDF2 PRF. Import tolerates absent or NULL parameters, export omits them. PBES2 and classic MAC stay in their existing profiles.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-KEYS-9879-SCRYPT",
@@ -107272,34 +107716,66 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "keys.ParsePKCS12",
+          "keys.MarshalPKCS12"
+        ],
+        "code": [
+          "keys/pbmac1.go",
+          "keys/pkcs12_mac.go",
+          "keys/pkcs12.go",
+          "keys/pbes2.go",
+          "keys/limits.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Positive and negative controls cover the named algorithm profile and its limits.",
+        "positive": [
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1ScryptRoundTripAndWork"
+          },
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1ScryptRFC7914"
+          }
+        ],
+        "negative": [
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1ScryptRejectsParameters"
+          },
+          {
+            "file": "keys/pbmac1_internal_test.go",
+            "name": "TestPBMAC1ScryptFIPSPolicy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
+        "tests": [
+          {
+            "file": "tests/interop/pbmac1_test.go",
+            "name": "TestPBMAC1ScryptOpenSSLPrimitives"
+          }
+        ],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Go and OpenSSL agree on scrypt/HMAC primitives. The external PFX command does not directly generate or consume scrypt PBMAC1 PFX."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "Select the feature explicitly at the operation boundary."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation and its explicit algorithm policy apply."
         }
       },
-      "gap": "Unselected RFC9879 MAY feature: SCRYPT PRF/MAC/KDF is not implemented. PBKDF2-HMAC-SHA256 REQUIRED and selected SHA384/SHA512 choices are independently covered.",
-      "closure": "Optional backlog; adding this feature requires exact wire parameters, independent vectors, KDF memory/work bounds and explicit policy."
+      "gap": "RFC 7914 scrypt for PBMAC1 only. Explicit key length, bounded memory and aggregate work are required. Go FIPS disables scrypt. Export uses PBKDF2 by default.",
+      "closure": "Extend independent coverage for remaining cases within the documented profile."
     },
     {
       "id": "N-KEYS-8017-PUBLIC",

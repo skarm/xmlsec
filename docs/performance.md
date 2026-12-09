@@ -8,8 +8,8 @@ operation allows it. XML parsing and ordinary XSLT still retain trees/results.
 Use `Stylesheet.WriteRecords` for independent subtrees without cross-record
 navigation, sorting or grouping. See [streaming](streaming.md).
 
-XMLDSig and detached CMS can hash input incrementally. Pure Ed25519 needs the
-complete message; Ed25519ph is a separate explicitly selected algorithm.
+XMLDSig and detached CMS can hash input incrementally. Pure Ed25519,
+Ed25519ctx, Ed448 and Ed448ph retain a complete bounded message.
 XML Encryption retains bounded complete messages. `evidence.Store` moves payloads
 to temporary files, while subsequent parsing still retains models.
 

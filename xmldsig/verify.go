@@ -126,8 +126,9 @@ func Verify(ctx context.Context, d *document.Document, key crypto.PublicKey, opt
 		return nil, err
 	}
 
-	if !permits(p.AllowedSignatureMethods, algorithm) {
-		return nil, fmt.Errorf("%w: signature algorithm", ErrPolicy)
+	spec := signatureSpec{algorithm: algorithm}
+	if err := p.validateSignatureMethod(algorithm); err != nil {
+		return nil, err
 	}
 
 	signatureValue, err := base64Value(ctx, sv, lexicon.DSigElementSignatureValue, maximumSignatureBytes, lexicon.SecurityAttrID)
@@ -147,7 +148,6 @@ func Verify(ctx context.Context, d *document.Document, key crypto.PublicKey, opt
 
 	remaining := p.MaxCanonicalBytes
 
-	spec := signatureSpec{algorithm: algorithm}
 	credential := signatureCredential{public: key}
 
 	canonicalSI, err := credential.prepareInput(ctx, spec, func(dst io.Writer) error {
@@ -161,7 +161,7 @@ func Verify(ctx context.Context, d *document.Document, key crypto.PublicKey, opt
 		return nil, err
 	}
 	// Authenticating SignedInfo precedes processing Reference transforms.
-	if err := credential.verifyPrepared(spec, canonicalSI, signatureValue); err != nil {
+	if err := credential.verifyPrepared(spec, canonicalSI, signatureValue, p); err != nil {
 		return nil, err
 	}
 

@@ -220,7 +220,7 @@ func (c Candidate) PublicKey() (crypto.PublicKey, error) {
 		return nil, ErrKey
 	}
 
-	return x509.ParsePKIXPublicKey(bytes.Clone(c.spki))
+	return x509cert.ParsePublicKey(bytes.Clone(c.spki), len(c.spki))
 }
 
 // Certificate returns a newly parsed certificate, or nil when no certificate was supplied;

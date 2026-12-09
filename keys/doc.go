@@ -12,6 +12,9 @@
 // [DefaultLimits]. Encoded input and decoded key, certificate, CRL and
 // container budgets are independent. Ambiguous PEM, trailing DER and
 // unsupported private-key structures are rejected.
+// Ed448 supports RFC 8410 SPKI and PKCS#8, including import of RFC 5958
+// OneAsymmetricKey with a checked public component. Go FIPS mode disallows
+// Ed448 private-key operations. Ed448 certificate handling is outside the profile.
 // RSA PKCS#8 export includes the NULL rsaEncryption parameters specified by
 // RFC 8017. Import also accepts an RSA PKCS#8 AlgorithmIdentifier with omitted
 // parameters for compatibility.
@@ -29,8 +32,10 @@
 //
 // [ParsePKCS12] and [MarshalPKCS12] handle one private key and its matching
 // certificate, plus optional untrusted extra certificates. PKCS#12 requires a
-// MAC, verified before bag decryption. Export defaults to RFC 9879 PBMAC1;
-// ClassicMAC selects traditional SHA-2 integrity for older readers. A valid
+// MAC, verified before bag decryption. Export defaults to RFC 9879 PBMAC1
+// using PBKDF2 and HMAC-SHA-2. [PBMAC1Options] selects HMAC-SHA-3 for the MAC
+// or PBKDF2 PRF, or chooses bounded scrypt for MAC key derivation. Go FIPS
+// mode rejects scrypt. ClassicMAC selects traditional SHA-2 integrity. A valid
 // container MAC does not authenticate a sender or validate a certificate chain.
 // [ParsePKCS12WithOptions] explicitly enables selected BER wrappers, constructed
 // data/ciphertext/certificate OCTET STRINGs and nested SafeContents. Algorithms,
@@ -54,12 +59,12 @@
 // PBMAC1 uses the supplied UTF-8 bytes without adding one. The APIs do not strip
 // a BOM or truncate embedded NUL. Classic integrity rejects non-BMP characters.
 // Explicit PKCS#12 AllowLegacy imports traditional SHA-1 MACs and SHA-1 PBKDF2,
-// while RFC 9879 PBMAC1 retains SHA-2 policy. Non-default PBMAC1 MAC-key sizes
+// while RFC 9879 PBMAC1 requires supported SHA-2 or SHA-3. Non-default MAC-key sizes
 // require AllowNonDefaultMACKeyLength and must contain 16..64 bytes. By default,
 // the key must match the MAC output size. Salt sizes are bounded to 8..64 bytes.
 // Under strict Go FIPS enforcement, PBKDF2 requires at least 14 password bytes.
-// Cancellation is checked during
-// KDF work, CBC chunks and container MAC input. Export requires a nonempty
+// Cancellation is checked during PBKDF2 work, CBC chunks and container MAC
+// input, and before and after bounded synchronous scrypt. Export requires a nonempty
 // password and an exportable software key. Container output remains one identity
 // in DER. Containers without a MAC and unsupported bag types are rejected.
 //

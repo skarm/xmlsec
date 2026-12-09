@@ -189,7 +189,7 @@ func pkcs12MACKey(state *passwordState, mac asn1.RawValue) (crypto.Hash, []byte,
 			return 0, nil, nil, ErrFormat
 		}
 
-		hash, err := hmacHash(p[1])
+		hash, err := parseHMACHash(p[1], true)
 		if err != nil {
 			return 0, nil, nil, err
 		}
@@ -198,16 +198,7 @@ func pkcs12MACKey(state *passwordState, mac asn1.RawValue) (crypto.Hash, []byte,
 			return 0, nil, nil, ErrFormat
 		}
 
-		kdf, err := parseKDF(p[0], hash.Size(), true)
-		if err == nil && (!sha2(kdf.hash) || kdf.keyBytes != hash.Size() && (!state.allowNonDefaultMACKeyLength || kdf.keyBytes < minimumNonDefaultMACKeyBytes)) {
-			err = ErrPolicy
-		}
-
-		if err != nil {
-			return 0, nil, nil, err
-		}
-
-		key, err := state.derive(kdf.hash, kdf.salt, kdf.iterations, kdf.keyBytes)
+		key, err := derivePBMAC1Key(state, p[0], hash.Size())
 
 		return hash, key, info[1].Bytes, err
 	}
@@ -256,6 +247,13 @@ func verifyPKCS12MAC(state *passwordState, mac asn1.RawValue, message []byte) er
 }
 
 func encodePKCS12MAC(state *passwordState, message []byte, options PKCS12Options) ([]byte, error) {
+	var err error
+
+	options.PBMAC1, err = normalizePBMAC1(options)
+	if err != nil {
+		return nil, err
+	}
+
 	return encodePKCS12MACParts(state, derParts{message}, options)
 }
 
@@ -284,9 +282,8 @@ func encodePKCS12MACParts(state *passwordState, message derParts, options PKCS12
 
 		alg = der.Seq(der.OID(oid), []byte{asn1.TagNull, 0})
 	} else {
-		key, err = state.derive(hash, salt, options.Encryption.Iterations, hash.Size())
-		params := der.Seq(kdfEncoding(salt, options.Encryption.Iterations, hash.Size(), hash), der.Seq(der.OID(hmacOID(hash)), []byte{asn1.TagNull, 0}))
-		alg = der.Seq(der.OID(oidPBMAC1()), params)
+		hash = options.PBMAC1.Hash
+		key, alg, err = encodePBMAC1Algorithm(state, salt, options.PBMAC1, options.Encryption.Iterations)
 	}
 
 	if err != nil {

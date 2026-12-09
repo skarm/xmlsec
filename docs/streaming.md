@@ -75,8 +75,9 @@ and return no partial value on error.
 - `reference.Write` / `WriteReader` stream approved transform output to a writer
   or hash. Raw/Base64 paths use bounded buffers; XML/XPath/XSLT retain trees/results.
   `WriteDigestInput` replays approved transforms and rejects changed external input.
-- RSA/ECDSA/PSS, HMAC and Ed25519ph hash incrementally. Pure Ed25519 retains a
-  complete bounded message and is a different algorithm from Ed25519ph.
+- RSA/ECDSA/PSS, HMAC and Ed25519ph hash incrementally. Ed25519, Ed25519ctx,
+  Ed448 and Ed448ph retain a complete bounded message. The Ed448ph backend
+  performs its SHAKE256 prehash internally.
 - CMS reader APIs can hash detached content without retaining it. Embedded
   content, parsed models and normalized BER/DER remain materialized.
   Timestamp imprint/request reader APIs hash incrementally; tokens retain DER.

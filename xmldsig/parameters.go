@@ -85,9 +85,8 @@ func SignMessageWithParameters(ctx context.Context, message []byte, signer crypt
 	return SignMessageWithParametersReader(ctx, bytes.NewBuffer(message), signer, method, params, policy)
 }
 
-// SignMessageWithParametersReader signs src incrementally with explicit signature
-// parameters. Pure Ed25519 retains the complete message; other methods retain only
-// a digest. It leaves src open.
+// SignMessageWithParametersReader signs src with explicit signature parameters.
+// See [SignMessageReader] for input storage. It leaves src open.
 func SignMessageWithParametersReader(ctx context.Context, src io.Reader, signer crypto.Signer, method string, params SignatureParameters, policy Policy) ([]byte, error) {
 	if ctx == nil {
 		return nil, ErrPolicy
@@ -144,7 +143,7 @@ func VerifyMessageWithParameters(ctx context.Context, message, value []byte, key
 }
 
 // VerifyMessageWithParametersReader verifies src with explicit parameters and
-// bounded input. Only pure Ed25519 requires complete message storage; src remains open.
+// bounded input. See [VerifyMessageReader] for input storage. It leaves src open.
 func VerifyMessageWithParametersReader(ctx context.Context, src io.Reader, value []byte, key crypto.PublicKey, method string, params SignatureParameters, policy Policy) error {
 	if ctx == nil {
 		return ErrPolicy
@@ -181,7 +180,7 @@ func VerifyMessageWithParametersReader(ctx context.Context, src io.Reader, value
 		return err
 	}
 
-	if err = s.verifyPrepared(key, digest, value); err != nil {
+	if err = s.verifyPrepared(key, digest, value, p); err != nil {
 		return err
 	}
 
@@ -199,8 +198,8 @@ func (s signatureSpec) parameters() SignatureParameters {
 }
 
 func (s signatureSpec) validatePolicy(p Policy) error {
-	if !permits(p.AllowedSignatureMethods, s.algorithm) {
-		return fmt.Errorf("%w: signature algorithm", ErrPolicy)
+	if err := p.validateSignatureMethod(s.algorithm); err != nil {
+		return err
 	}
 
 	if s.pss != nil {
@@ -272,9 +271,9 @@ func (s signatureSpec) validateSigner(signer crypto.Signer) error {
 	return nil
 }
 
-func (s signatureSpec) verifyPrepared(key crypto.PublicKey, digest, value []byte) error {
+func (s signatureSpec) verifyPrepared(key crypto.PublicKey, digest, value []byte, p Policy) error {
 	if s.pss == nil {
-		return verifyPreparedValue(s.algorithm, key, s.hash(), digest, value)
+		return verifyPreparedValue(s.algorithm, key, s.hash(), p.Ed25519Context, digest, value)
 	}
 
 	k, ok := key.(*rsa.PublicKey)
@@ -285,9 +284,9 @@ func (s signatureSpec) verifyPrepared(key crypto.PublicKey, digest, value []byte
 	return verifyParameterizedPSS(k, digest, value, *s.pss)
 }
 
-func (s signatureSpec) signPrepared(ctx context.Context, signer crypto.Signer, key crypto.PublicKey, digest []byte) ([]byte, error) {
+func (s signatureSpec) signPrepared(ctx context.Context, signer crypto.Signer, key crypto.PublicKey, digest []byte, p Policy) ([]byte, error) {
 	if s.pss == nil {
-		return signPreparedValue(ctx, s.algorithm, signer, key, s.hash(), digest)
+		return signPreparedValue(ctx, s.algorithm, signer, key, s.hash(), p.Ed25519Context, digest)
 	}
 
 	if err := s.validateSigner(signer); err != nil {
@@ -317,7 +316,7 @@ func (s signatureSpec) signPrepared(ctx context.Context, signer crypto.Signer, k
 		return nil, err
 	}
 
-	if err = s.verifyPrepared(key, digest, raw); err != nil {
+	if err = s.verifyPrepared(key, digest, raw, p); err != nil {
 		return nil, fmt.Errorf("signer output: %w", err)
 	}
 

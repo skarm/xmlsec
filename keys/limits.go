@@ -24,6 +24,7 @@ const (
 	defaultMaxPasswordBytes    = 1024
 	defaultMaxRSABits          = 16384
 	defaultMaxRSAPrimes        = 8
+	maximumScryptMemoryBytes   = 64 << 20
 	defaultMinIterations       = 1000
 )
 
@@ -65,35 +66,41 @@ type Limits struct {
 	MaxCRLEntries int
 	// MaxPasswordBytes bounds password bytes before copying or conversion; zero selects 1024.
 	MaxPasswordBytes int
-	// MinIterations enforces an import/storage-policy floor; zero selects 1000.
+	// MinIterations enforces an import/storage-policy floor for PBKDF2 and
+	// classic PKCS#12 iterations and scrypt's N; zero selects 1000.
 	MinIterations int
-	// MaxIterations bounds each KDF; zero selects 1000000.
+	// MaxIterations bounds those parameters; zero selects 1000000.
 	MaxIterations int
-	// MaxKDFWork bounds aggregate PRF/hash iterations per operation. Each PBKDF2
-	// output block costs its iteration count. Zero selects 3000000.
+	// MaxKDFWork bounds aggregate work per operation. Each PBKDF2 output block
+	// costs its iteration count. Scrypt costs its Salsa20/8 calls and its
+	// internal PBKDF2 output blocks. Zero selects 3000000.
 	MaxKDFWork int
+	// MaxScryptMemoryBytes bounds scrypt's bulk work buffers. Zero selects
+	// the hard maximum of 64 MiB.
+	MaxScryptMemoryBytes int
 }
 
 // DefaultLimits returns independent resource budgets for key material, containers and KDFs.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxInputBytes:       defaultMaxInputBytes,
-		MaxKeyBytes:         defaultMaxKeyBytes,
-		MaxCertificateBytes: defaultMaxCertificateBytes,
-		MaxCRLBytes:         defaultMaxCRLBytes,
-		MaxContainerBytes:   defaultMaxContainerBytes,
-		MaxASN1Depth:        defaultMaxASN1Depth,
-		MaxASN1Nodes:        defaultMaxASN1Nodes,
-		MaxRSABits:          defaultMaxRSABits,
-		MaxRSAPrimes:        defaultMaxRSAPrimes,
-		MaxCertificates:     defaultMaxCertificates,
-		MaxBags:             defaultMaxBags,
-		MaxContentInfos:     defaultMaxContentInfos,
-		MaxCRLEntries:       defaultMaxCRLEntries,
-		MaxPasswordBytes:    defaultMaxPasswordBytes,
-		MinIterations:       defaultMinIterations,
-		MaxIterations:       defaultMaxIterations,
-		MaxKDFWork:          defaultMaxKDFWork,
+		MaxInputBytes:        defaultMaxInputBytes,
+		MaxKeyBytes:          defaultMaxKeyBytes,
+		MaxCertificateBytes:  defaultMaxCertificateBytes,
+		MaxCRLBytes:          defaultMaxCRLBytes,
+		MaxContainerBytes:    defaultMaxContainerBytes,
+		MaxASN1Depth:         defaultMaxASN1Depth,
+		MaxASN1Nodes:         defaultMaxASN1Nodes,
+		MaxRSABits:           defaultMaxRSABits,
+		MaxRSAPrimes:         defaultMaxRSAPrimes,
+		MaxCertificates:      defaultMaxCertificates,
+		MaxBags:              defaultMaxBags,
+		MaxContentInfos:      defaultMaxContentInfos,
+		MaxCRLEntries:        defaultMaxCRLEntries,
+		MaxPasswordBytes:     defaultMaxPasswordBytes,
+		MinIterations:        defaultMinIterations,
+		MaxIterations:        defaultMaxIterations,
+		MaxKDFWork:           defaultMaxKDFWork,
+		MaxScryptMemoryBytes: maximumScryptMemoryBytes,
 	}
 }
 
@@ -120,6 +127,7 @@ func normalizeLimits(l Limits) (Limits, error) {
 		{value: &l.MinIterations, fallback: d.MinIterations},
 		{value: &l.MaxIterations, fallback: d.MaxIterations},
 		{value: &l.MaxKDFWork, fallback: d.MaxKDFWork},
+		{value: &l.MaxScryptMemoryBytes, fallback: d.MaxScryptMemoryBytes},
 	}
 
 	for _, field := range fields {
@@ -132,7 +140,7 @@ func normalizeLimits(l Limits) (Limits, error) {
 		}
 	}
 
-	if l.MinIterations > l.MaxIterations || l.MaxRSAPrimes < 2 {
+	if l.MinIterations > l.MaxIterations || l.MaxRSAPrimes < 2 || l.MaxScryptMemoryBytes > maximumScryptMemoryBytes {
 		return l, ErrPolicy
 	}
 

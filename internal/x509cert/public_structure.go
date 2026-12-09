@@ -6,6 +6,7 @@ import (
 	"encoding/asn1"
 
 	"github.com/skarm/xmlsec/internal/der"
+	"github.com/skarm/xmlsec/internal/ed448key"
 )
 
 // ParsePublicKey parses one complete DER SubjectPublicKeyInfo with the caller's
@@ -18,7 +19,21 @@ func ParsePublicKey(raw []byte, maximum int) (crypto.PublicKey, error) {
 		return nil, err
 	}
 
-	key, err := x509.ParsePKIXPublicKey(raw)
+	return DecodePublicKeyInfo(value, limits)
+}
+
+// DecodePublicKeyInfo decodes a SubjectPublicKeyInfo already validated as DER.
+// Returned standard-library keys may retain fields from the supplied encoding.
+func DecodePublicKeyInfo(value asn1.RawValue, limits Limits) (crypto.PublicKey, error) {
+	if key, recognized, err := ed448key.ParsePublicKeyInfo(value); recognized {
+		if err != nil {
+			return nil, err
+		}
+
+		return key, nil
+	}
+
+	key, err := x509.ParsePKIXPublicKey(value.FullBytes)
 	if err != nil {
 		return nil, err
 	}

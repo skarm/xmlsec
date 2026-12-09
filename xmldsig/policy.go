@@ -23,6 +23,7 @@ const (
 	minimumHMACKeyBytes   = 32
 	minimumHMACOutputBits = 128
 	minimumRSAKeyBits     = 2048
+	maximumEd25519Context = 255
 )
 
 // Policy restricts signature algorithms, key sizes and processing work.
@@ -33,6 +34,11 @@ type Policy struct {
 	// AllowedSignatureMethods lists accepted signature algorithm URIs.
 	// Nil selects DefaultPolicy. A non-nil empty list is rejected.
 	AllowedSignatureMethods []string
+	// Ed25519Context supplies the out-of-band context for Ed25519ctx. The
+	// selected method requires 1 to 255 bytes and a separate allowlist entry.
+	// The signer and verifier must configure the same context. XML never
+	// chooses this value.
+	Ed25519Context string
 	// AllowedDigestMethods lists accepted reference digest URIs.
 	// Nil selects DefaultPolicy. A non-nil empty list is rejected.
 	AllowedDigestMethods []string
@@ -74,7 +80,7 @@ func (p Policy) IsZero() bool {
 		p.MinRSABits == 0 && p.MaxRSABits == 0 && p.MaxReferences == 0 && p.MaxCanonicalBytes == 0 &&
 		p.MinPSSSaltBytes == 0 && p.MaxPSSSaltBytes == 0 &&
 		p.MinHMACKeyBytes == 0 && p.MaxHMACKeyBytes == 0 && p.MinHMACOutputBits == 0 &&
-		!p.AllowLegacySigning && !p.AllowHMACTruncation
+		!p.AllowLegacySigning && !p.AllowHMACTruncation && p.Ed25519Context == ""
 }
 
 // DefaultPolicy returns the default RSA/ECDSA SHA-2 signature policy.
@@ -138,6 +144,7 @@ func LegacyHMACPolicy() Policy {
 // input is validated and its zero fields select the usual Policy defaults.
 // The result owns its algorithm lists and retains the order of the first input.
 // Neither input is modified.
+// Ed25519ctx is retained only when both inputs set the same nonempty context.
 //
 // Incompatible bounds or disjoint signature or digest allowlists return an
 // error and a zero policy. A disjoint digest allowlist is rejected even for
@@ -169,6 +176,14 @@ func IntersectPolicies(first, second Policy) (Policy, error) {
 		MinHMACOutputBits:       max(a.MinHMACOutputBits, b.MinHMACOutputBits),
 		AllowHMACTruncation:     a.AllowHMACTruncation && b.AllowHMACTruncation,
 	}
+	if permits(p.AllowedSignatureMethods, Ed25519ctx) {
+		if a.Ed25519Context != "" && a.Ed25519Context == b.Ed25519Context {
+			p.Ed25519Context = a.Ed25519Context
+		} else {
+			p.AllowedSignatureMethods = slices.DeleteFunc(p.AllowedSignatureMethods, func(uri string) bool { return uri == Ed25519ctx })
+		}
+	}
+
 	if len(p.AllowedSignatureMethods) == 0 || len(p.AllowedDigestMethods) == 0 {
 		return Policy{}, fmt.Errorf("%w: disjoint algorithm allowlists", ErrPolicy)
 	}
@@ -248,8 +263,8 @@ func normalizePolicy(p Policy) (Policy, error) {
 		p.MinHMACOutputBits = d.MinHMACOutputBits
 	}
 
-	if p.MinPSSSaltBytes < 0 || p.MaxPSSSaltBytes < p.MinPSSSaltBytes || p.MaxPSSSaltBytes > maximumPSSSaltBytes || p.MinHMACKeyBytes < minimumHMACKeyBytes || p.MaxHMACKeyBytes < p.MinHMACKeyBytes || p.MaxHMACKeyBytes > maximumHMACKeyBytes || p.MinHMACOutputBits < minimumHMACOutputBits || p.MinHMACOutputBits > maximumHMACOutputBits || p.MinHMACOutputBits%signatureOctetBits != 0 {
-		return p, fmt.Errorf("%w: invalid PSS/HMAC limits", ErrPolicy)
+	if err := p.validateParameterLimits(); err != nil {
+		return p, err
 	}
 
 	for _, uri := range p.AllowedSignatureMethods {
@@ -265,6 +280,40 @@ func normalizePolicy(p Policy) (Policy, error) {
 	}
 
 	return p, nil
+}
+
+func (p Policy) validateParameterLimits() error {
+	if p.MinPSSSaltBytes < 0 || p.MaxPSSSaltBytes < p.MinPSSSaltBytes || p.MaxPSSSaltBytes > maximumPSSSaltBytes ||
+		p.MinHMACKeyBytes < minimumHMACKeyBytes || p.MaxHMACKeyBytes < p.MinHMACKeyBytes || p.MaxHMACKeyBytes > maximumHMACKeyBytes ||
+		p.MinHMACOutputBits < minimumHMACOutputBits || p.MinHMACOutputBits > maximumHMACOutputBits || p.MinHMACOutputBits%signatureOctetBits != 0 {
+		return fmt.Errorf("%w: invalid PSS/HMAC limits", ErrPolicy)
+	}
+
+	if len(p.Ed25519Context) > maximumEd25519Context {
+		return fmt.Errorf("%w: Ed25519ctx context exceeds %d bytes", ErrPolicy, maximumEd25519Context)
+	}
+
+	return nil
+}
+
+func requireEd25519Context(value string) error {
+	if len(value) == 0 || len(value) > maximumEd25519Context {
+		return fmt.Errorf("%w: Ed25519ctx requires an application context of 1 to %d bytes", ErrPolicy, maximumEd25519Context)
+	}
+
+	return nil
+}
+
+func (p Policy) validateSignatureMethod(method string) error {
+	if !permits(p.AllowedSignatureMethods, method) {
+		return fmt.Errorf("%w: signature algorithm", ErrPolicy)
+	}
+
+	if method == Ed25519ctx {
+		return requireEd25519Context(p.Ed25519Context)
+	}
+
+	return nil
 }
 
 func normalizeAlgorithmList(methods, defaults []string, name string) ([]string, error) {

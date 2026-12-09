@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/cloudflare/circl/sign/ed448"
+
 	"github.com/skarm/xmlsec/internal/der"
 	"github.com/skarm/xmlsec/internal/ecdsakey"
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -125,7 +127,7 @@ func Key(k crypto.PublicKey) error {
 }
 
 // SignerPublic obtains a signer's public key. An absent signer or malformed
-// standard Ed25519 private key has no usable public key.
+// EdDSA private key has no usable public key.
 func SignerPublic(s crypto.Signer) crypto.PublicKey {
 	if nilcheck.IsNil(s) {
 		return nil
@@ -138,6 +140,14 @@ func SignerPublic(s crypto.Signer) crypto.PublicKey {
 		}
 	case *ed25519.PrivateKey:
 		if len(*k) != ed25519.PrivateKeySize {
+			return nil
+		}
+	case ed448.PrivateKey:
+		if len(k) != ed448.PrivateKeySize {
+			return nil
+		}
+	case *ed448.PrivateKey:
+		if len(*k) != ed448.PrivateKeySize {
 			return nil
 		}
 	}

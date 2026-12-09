@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	_ "crypto/sha1" // #nosec G505 -- Import-only SHA-1 requires explicit legacy policy and is denied in FIPS mode.
 	_ "crypto/sha256"
+	_ "crypto/sha3"
 	_ "crypto/sha512"
 	"encoding/asn1"
 	"encoding/binary"
@@ -105,7 +106,7 @@ func (p *passwordState) derive(hash crypto.Hash, salt []byte, iterations, size i
 	// PBKDF2 appends a 32-bit big-endian block counter to the salt.
 	const pbkdf2CounterBytes = 4
 
-	if !p.acceptHash(hash) || size < 1 || size > maximumDerivedKeyBytes || len(salt) < minimumSaltBytes || len(salt) > maximumSaltBytes {
+	if (!p.acceptHash(hash) && !sha3(hash)) || size < 1 || size > maximumDerivedKeyBytes || len(salt) < minimumSaltBytes || len(salt) > maximumSaltBytes {
 		return nil, ErrPolicy
 	}
 
@@ -171,6 +172,10 @@ func (p *passwordState) acceptHash(h crypto.Hash) bool {
 }
 
 func sha2(h crypto.Hash) bool { return h == crypto.SHA256 || h == crypto.SHA384 || h == crypto.SHA512 }
+
+func sha3(h crypto.Hash) bool {
+	return h == crypto.SHA3_224 || h == crypto.SHA3_256 || h == crypto.SHA3_384 || h == crypto.SHA3_512
+}
 
 func normalizeEncryption(options EncryptionOptions) (EncryptionOptions, error) {
 	if options.KeyBits == 0 {

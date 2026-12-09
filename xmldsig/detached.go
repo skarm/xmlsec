@@ -225,7 +225,7 @@ func VerifyDetached(ctx context.Context, doc *document.Document, key crypto.Publ
 		return nil, err
 	}
 
-	if err := credential.verifyPrepared(spec, canonicalSI, p.value); err != nil {
+	if err := credential.verifyPrepared(spec, canonicalSI, p.value, p.policy); err != nil {
 		return nil, err
 	}
 
@@ -440,8 +440,9 @@ func prepareDetachedSigning(refs []DetachedReference, signer crypto.Signer, opt 
 		method = defaultSignature(key)
 	}
 
-	if !permits(p.AllowedSignatureMethods, method) {
-		return nil, fmt.Errorf("%w: signature method", ErrPolicy)
+	spec := signatureSpec{algorithm: method}
+	if err := p.validateSignatureMethod(method); err != nil {
+		return nil, err
 	}
 
 	if err := matchKeyAlgorithm(method, key); err != nil {
@@ -453,7 +454,7 @@ func prepareDetachedSigning(refs []DetachedReference, signer crypto.Signer, opt 
 	}
 
 	credential := signatureCredential{public: key, signer: signer}
-	if err := credential.validateSigner(signatureSpec{algorithm: method}, p); err != nil {
+	if err := credential.validateSigner(spec, p); err != nil {
 		return nil, err
 	}
 
@@ -741,8 +742,8 @@ func (p *detachedVerificationPlan) parseSignature(ctx context.Context, doc *docu
 		return err
 	}
 
-	if !permits(p.policy.AllowedSignatureMethods, method) {
-		return fmt.Errorf("%w: signature method", ErrPolicy)
+	if err := p.policy.validateSignatureMethod(method); err != nil {
+		return err
 	}
 
 	value, err := base64Value(ctx, children[1], lexicon.DSigElementSignatureValue, maximumSignatureBytes, lexicon.SecurityAttrID)

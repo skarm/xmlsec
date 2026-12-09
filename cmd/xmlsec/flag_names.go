@@ -1,6 +1,7 @@
 package main
 
 const (
+	flagNameEd25519Context        = "ed25519-context"
 	flagNameAccuracy              = "accuracy"
 	flagNameAlgorithm             = "algorithm"
 	flagNameAllowHMACTruncation   = "allow-hmac-truncation"

@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/fips140"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -13,6 +14,9 @@ import (
 	"flag"
 	"io"
 
+	"github.com/cloudflare/circl/sign/ed448"
+
+	"github.com/skarm/xmlsec/internal/ed448key"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/keys"
 )
@@ -35,7 +39,7 @@ func runKey(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, "", "input key/certificate/CRL file")
 	output := fs.String(flagNameOut, stdioPath, "output path; private material is created with mode 0600")
-	algorithm := fs.String(flagNameAlgorithm, cliDefaultKeyAlgorithm, "generate: rsa, p256, p384, p521, ed25519, aes128, aes192, aes256 or hmac256/384/512")
+	algorithm := fs.String(flagNameAlgorithm, cliDefaultKeyAlgorithm, "generate: rsa, p256, p384, p521, ed25519, ed448, aes128, aes192, aes256 or hmac256/384/512")
 	bits := fs.Int(flagNameBits, cliDefaultGeneratedRSABits, "RSA modulus bits (2048..8192)")
 	format := fs.String(flagNameOutputFormat, namePlain, "private output: plain (PKCS#8), pkcs8 (encrypted) or pkcs12")
 	outputPassword := fs.String(flagNameOutputPasswordFile, "", "password for encrypted output")
@@ -200,6 +204,12 @@ func (c keyCommand) generate() (crypto.Signer, []byte, error) {
 		signer, err = ecdsa.GenerateKey(curve, rand.Reader)
 	case "ed25519":
 		_, signer, err = ed25519.GenerateKey(rand.Reader)
+	case "ed448":
+		if fips140.Enabled() {
+			return nil, nil, keys.ErrPolicy
+		}
+
+		_, signer, err = ed448.GenerateKey(rand.Reader)
 	default:
 		return nil, nil, usageError("unsupported key algorithm %q", c.algorithm)
 	}
@@ -304,7 +314,7 @@ func (c keyCommand) encode(ctx context.Context, signer crypto.Signer) ([]byte, e
 			return nil, usageError("-output-password-file requires encrypted output")
 		}
 
-		raw, err := x509.MarshalPKCS8PrivateKey(signer)
+		raw, err := encodePlainPrivateKey(signer)
 		if err != nil {
 			return nil, err
 		}
@@ -354,6 +364,18 @@ func (c keyCommand) encode(ctx context.Context, signer crypto.Signer) ([]byte, e
 	}
 }
 
+func encodePlainPrivateKey(signer crypto.Signer) ([]byte, error) {
+	if private, ok := signer.(ed448.PrivateKey); ok {
+		if fips140.Enabled() {
+			return nil, keys.ErrPolicy
+		}
+
+		return ed448key.MarshalPrivateKey(private)
+	}
+
+	return x509.MarshalPKCS8PrivateKey(signer)
+}
+
 func (c keyCommand) exportIdentity(ctx context.Context, signer crypto.Signer) (keys.PKCS12Identity, error) {
 	cert, err := readCertificate(ctx, c.certificate)
 	if err != nil {
@@ -374,7 +396,7 @@ func (c keyCommand) exportIdentity(ctx context.Context, signer crypto.Signer) (k
 }
 
 func exportPublic(ctx context.Context, path string, w io.Writer, public crypto.PublicKey, asPEM bool) error {
-	raw, err := x509.MarshalPKIXPublicKey(public)
+	raw, err := marshalCLIPublicKey(public)
 	if err != nil {
 		return err
 	}
@@ -386,8 +408,16 @@ func exportPublic(ctx context.Context, path string, w io.Writer, public crypto.P
 	return writeOutputContext(ctx, path, w, raw)
 }
 
+func marshalCLIPublicKey(key crypto.PublicKey) ([]byte, error) {
+	if public, ok := key.(ed448.PublicKey); ok {
+		return ed448key.MarshalPublicKey(public)
+	}
+
+	return x509.MarshalPKIXPublicKey(key)
+}
+
 func publicDescription(public crypto.PublicKey) map[string]any {
-	raw, _ := x509.MarshalPKIXPublicKey(public)
+	raw, _ := marshalCLIPublicKey(public)
 	v := map[string]any{fieldStatus: statusUnverified, "spki_sha256": fingerprint(raw)}
 
 	switch k := public.(type) {
@@ -399,6 +429,8 @@ func publicDescription(public crypto.PublicKey) map[string]any {
 		v["curve"] = k.Curve.Params().Name
 	case ed25519.PublicKey:
 		v["algorithm"] = "ed25519"
+	case ed448.PublicKey:
+		v["algorithm"] = "ed448"
 	}
 
 	return v

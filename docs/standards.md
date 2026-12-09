@@ -67,7 +67,14 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
 - [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018.html): PBES2, PBKDF2 and PBMAC1
 - [RFC 7292](https://www.rfc-editor.org/rfc/rfc7292.html) and
   [RFC 9879](https://www.rfc-editor.org/rfc/rfc9879.html): PKCS#12 and PBMAC1 password integrity
-- [RFC 3394](https://www.rfc-editor.org/rfc/rfc3394.html): AES Key Wrap
+- [RFC 3394](https://www.rfc-editor.org/rfc/rfc3394.html) and
+  [RFC 5649](https://www.rfc-editor.org/rfc/rfc5649.html): AES Key Wrap and the
+  standalone padded variant
+- [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914.html): scrypt for optional
+  PBMAC1 key derivation
+- [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html) and
+  [RFC 8410](https://www.rfc-editor.org/rfc/rfc8410.html): EdDSA signatures and
+  Ed448 SPKI and PKCS#8 keys
 - [RFC 3217](https://www.rfc-editor.org/rfc/rfc3217.html): explicit legacy TripleDES Key Wrap
 
 The [ECP integration guide](saml.md#ecp-2013-holder-of-key) uses

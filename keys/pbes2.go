@@ -55,11 +55,7 @@ func algorithm(v asn1.RawValue) (asn1.ObjectIdentifier, asn1.RawValue, error) {
 	return oid, f[1], nil
 }
 
-func hmacHash(v asn1.RawValue) (crypto.Hash, error) {
-	return parseHMACHash(v, false)
-}
-
-func parseHMACHash(v asn1.RawValue, legacy bool) (crypto.Hash, error) {
+func parseHMACHash(v asn1.RawValue, pbmac1 bool) (crypto.Hash, error) {
 	oid, param, err := algorithm(v)
 	if err != nil {
 		return 0, err
@@ -70,7 +66,7 @@ func parseHMACHash(v asn1.RawValue, legacy bool) (crypto.Hash, error) {
 	}
 
 	switch {
-	case oid.Equal(oidHMAC1()) && legacy:
+	case oid.Equal(oidHMAC1()) && !pbmac1:
 		return crypto.SHA1, nil
 	case oid.Equal(oidHMAC256()):
 		return crypto.SHA256, nil
@@ -80,11 +76,27 @@ func parseHMACHash(v asn1.RawValue, legacy bool) (crypto.Hash, error) {
 		return crypto.SHA512, nil
 	}
 
+	if pbmac1 {
+		for _, hash := range []crypto.Hash{crypto.SHA3_224, crypto.SHA3_256, crypto.SHA3_384, crypto.SHA3_512} {
+			if oid.Equal(hmacOID(hash)) {
+				return hash, nil
+			}
+		}
+	}
+
 	return 0, ErrPolicy
 }
 
 func hmacOID(h crypto.Hash) asn1.ObjectIdentifier {
 	switch h {
+	case crypto.SHA3_224:
+		return asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 13}
+	case crypto.SHA3_256:
+		return asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 14}
+	case crypto.SHA3_384:
+		return asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 15}
+	case crypto.SHA3_512:
+		return asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 16}
 	case crypto.SHA384:
 		return oidHMAC384()
 	case crypto.SHA512:
@@ -92,6 +104,15 @@ func hmacOID(h crypto.Hash) asn1.ObjectIdentifier {
 	default:
 		return oidHMAC256()
 	}
+}
+
+func hmacAlgorithm(h crypto.Hash) []byte {
+	oid := der.OID(hmacOID(h))
+	if sha3(h) {
+		return der.Seq(oid)
+	}
+
+	return der.Seq(oid, []byte{asn1.TagNull, 0})
 }
 
 func integer(v asn1.RawValue) (int, error) {
@@ -103,10 +124,7 @@ func integer(v asn1.RawValue) (int, error) {
 	return n, nil
 }
 
-func parseKDF(v asn1.RawValue, expectedSize int, requiredSize bool) (pbes2Parameters, error) {
-	// PBKDF2-params has two required and two optional fields.
-	const maximumPBKDF2Fields = 4
-
+func parseKDF(v asn1.RawValue, expectedSize int, pbmac1 bool) (pbes2Parameters, error) {
 	oid, params, err := algorithm(v)
 	if err != nil {
 		return pbes2Parameters{}, err
@@ -115,6 +133,13 @@ func parseKDF(v asn1.RawValue, expectedSize int, requiredSize bool) (pbes2Parame
 	if !oid.Equal(oidPBKDF2()) {
 		return pbes2Parameters{}, ErrPolicy
 	}
+
+	return parsePBKDF2(params, expectedSize, pbmac1)
+}
+
+func parsePBKDF2(params asn1.RawValue, expectedSize int, pbmac1 bool) (pbes2Parameters, error) {
+	// PBKDF2-params has two required and two optional fields.
+	const maximumPBKDF2Fields = 4
 
 	f, err := der.Sequence(params, 2, maximumPBKDF2Fields)
 	if err != nil || !der.Is(f[0], asn1.ClassUniversal, asn1.TagOctetString, false) {
@@ -140,18 +165,18 @@ func parseKDF(v asn1.RawValue, expectedSize int, requiredSize bool) (pbes2Parame
 
 		// PBES2 fixes the key size through its cipher. RFC 9879 only recommends
 		// matching the MAC size; another explicitly encoded bounded size is valid.
-		if n > maximumDerivedKeyBytes || !requiredSize && n != expectedSize {
+		if n > maximumDerivedKeyBytes || !pbmac1 && n != expectedSize {
 			return p, ErrPolicy
 		}
 
 		p.keyBytes = n
 		at++
-	} else if requiredSize {
+	} else if pbmac1 {
 		return p, ErrFormat
 	}
 
 	if at < len(f) {
-		p.hash, err = parseHMACHash(f[at], true)
+		p.hash, err = parseHMACHash(f[at], pbmac1)
 		if err != nil {
 			return p, err
 		}
@@ -274,7 +299,7 @@ func decryptPBES2(state *passwordState, algorithm asn1.RawValue, encrypted []byt
 }
 
 func kdfEncoding(salt []byte, iterations, size int, hash crypto.Hash) []byte {
-	params := der.Seq(der.Octets(salt), der.Int(iterations), der.Int(size), der.Seq(der.OID(hmacOID(hash)), []byte{asn1.TagNull, 0}))
+	params := der.Seq(der.Octets(salt), der.Int(iterations), der.Int(size), hmacAlgorithm(hash))
 	return der.Seq(der.OID(oidPBKDF2()), params)
 }
 

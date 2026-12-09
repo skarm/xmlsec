@@ -24,7 +24,7 @@ func commandFlags(fs *flag.FlagSet, signatures bool, specific ...string) *flag.F
 	if signatures {
 		for _, name := range [...]string{
 			flagNameMaxReferences, flagNameMaxCanonicalBytes, flagNameMaxNodeVisits, flagNameMaxTransforms,
-			flagNamePolicy, flagNameAllowedMethods, flagNameAllowedDigests, flagNameAllowedPrograms,
+			flagNamePolicy, flagNameAllowedMethods, flagNameAllowedDigests, flagNameAllowedPrograms, flagNameEd25519Context,
 			flagNameMinRSABits, flagNameMaxRSABits, flagNameMinPSSSaltBytes, flagNameMaxPSSSaltBytes,
 			flagNameMinHMACKeyBytes, flagNameMaxHMACKeyBytes, flagNameMinHMACOutputBits, flagNameAllowHMACTruncation,
 		} {

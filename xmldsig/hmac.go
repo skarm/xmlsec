@@ -289,7 +289,8 @@ func (c signatureCredential) prepareInput(ctx context.Context, s signatureSpec, 
 		}
 	}
 
-	if s.algorithm == Ed25519 {
+	hash := s.hash()
+	if hash == 0 {
 		var message bytes.Buffer
 		// Keep copies chunked: Buffer.ReadFrom otherwise reserves more storage
 		// merely to probe EOF after a message exactly fills its capacity.
@@ -300,7 +301,7 @@ func (c signatureCredential) prepareInput(ctx context.Context, s signatureSpec, 
 		return message.Bytes(), ctx.Err()
 	}
 
-	digest := s.hash().New()
+	digest := hash.New()
 	if err := emit(digest); err != nil {
 		return nil, err
 	}
@@ -309,10 +310,9 @@ func (c signatureCredential) prepareInput(ctx context.Context, s signatureSpec, 
 }
 
 func (c signatureCredential) readInput(ctx context.Context, s signatureSpec, src io.Reader, maximum int) ([]byte, error) {
-	// Pure Ed25519 consumes the complete message. Borrow already resident bytes
-	// rather than copying them through a second buffer. SignDigest isolates
-	// external providers; the standard Ed25519 implementation does not mutate input.
-	if buffer, ok := src.(*bytes.Buffer); ok && s.algorithm == Ed25519 {
+	// Borrow resident input for EdDSA methods that take the complete message.
+	// SignDigest isolates external providers from these bytes.
+	if buffer, ok := src.(*bytes.Buffer); ok && s.hash() == 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -330,7 +330,7 @@ func (c signatureCredential) readInput(ctx context.Context, s signatureSpec, src
 	})
 }
 
-func (c signatureCredential) verifyPrepared(s signatureSpec, digest, value []byte) error {
+func (c signatureCredential) verifyPrepared(s signatureSpec, digest, value []byte, p Policy) error {
 	if c.mac {
 		if !hmac.Equal(digest, value) {
 			return fmt.Errorf("%w: HMAC", ErrSignature)
@@ -339,7 +339,7 @@ func (c signatureCredential) verifyPrepared(s signatureSpec, digest, value []byt
 		return nil
 	}
 
-	return s.verifyPrepared(c.public, digest, value)
+	return s.verifyPrepared(c.public, digest, value, p)
 }
 
 func (c signatureCredential) signPrepared(ctx context.Context, s signatureSpec, p Policy, digest []byte) ([]byte, error) {
@@ -355,10 +355,10 @@ func (c signatureCredential) signPrepared(ctx context.Context, s signatureSpec, 
 		return digest, nil
 	}
 
-	return s.signPrepared(ctx, c.signer, c.public, digest)
+	return s.signPrepared(ctx, c.signer, c.public, digest, p)
 }
 
-// hash selects the content digest; zero means Ed25519's complete message.
+// hash selects the content digest. Zero means the provider takes the whole message.
 func (s signatureSpec) hash() crypto.Hash {
 	if s.pss != nil {
 		return s.pss.Hash

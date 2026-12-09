@@ -30,9 +30,14 @@ rejected. The supported profiles below define the scope of interoperability.
   Complete fragment URIs are allowlisted and resolvers supply identified octets.
   Base-URI resolution is opt-in; arbitrary LEIRI/fragment selection is unsupported.
 - RSA/ECDSA SHA-2, RSA-PSS, Ed25519/Ed25519ph and separate HMAC profiles.
+  Ed25519ctx, Ed448 and Ed448ph use explicit method allowlists. Ed25519ctx
+  requires the same caller-configured context for signing and verification.
+  Ed448 keys use RFC 8410 SPKI and PKCS#8, including DEREncodedKeyValue for
+  KeyInfo. Ed448 certificate validation is outside the profile.
   Legacy verification/HMAC policies explicitly permit SHA-1; RSA-SHA1 generation
   additionally requires `Policy.AllowLegacySigning`. DSA signing is unsupported.
-  Compatibility algorithms are disabled in FIPS mode.
+  Compatibility algorithms and the three explicit EdDSA methods are disabled
+  in Go FIPS mode.
 - KeyInfo candidates, X509Data groups/selectors and explicitly authorized
   retrieval/processing. KeyInfo has its own resources/base URI. Omitted DSA
   parameters need an explicit bounded application context. Descriptions and
@@ -109,9 +114,12 @@ rejected. The supported profiles below define the scope of interoperability.
   uses PBES2/PBKDF2/SHA-2/AES-CBC. PKCS#12 requires a MAC and matching key/certificate;
   selected BER/nested/multiple-identity imports require explicit options.
   All identities are validated before selection; output is one DER identity.
-  Legacy password RC2/3DES and scrypt are unsupported. SHA-1 import needs explicit
-  permission and is disabled in FIPS mode. RFC 9879 vectors' explicit outer
-  iteration DEFAULT1 is a narrow PBMAC1 placeholder tolerance.
+  RFC 9879 PBMAC1 supports optional SHA-3 HMAC and bounded scrypt key derivation.
+  SHA-3 identifiers accept absent parameters or the NULL seen in OpenSSL output.
+  Scrypt applies to the integrity MAC and is disabled in Go FIPS mode.
+  Legacy password RC2/3DES are unsupported. SHA-1 import needs explicit
+  permission and is disabled in FIPS mode. PBMAC1 accepts the RFC 9879 vectors'
+  explicit outer iteration DEFAULT1 as a narrow placeholder tolerance.
 - XML Encryption AES-GCM with direct AES, RSA-OAEP, AES Key Wrap or explicit
   P-256/P-384/P-521 ECDH-ES/ConcatKDF paths. Bytes, documents, Element and Content
   replacement are supported. OAEP hashes/label/key hints must match caller policy;
@@ -122,8 +130,10 @@ rejected. The supported profiles below define the scope of interoperability.
   ciphertext resources have separate policies. RSA PKCS#1 v1.5 requires explicit
   `KeyTransportAlgorithm: xmlenc.RSA15`, `AllowLegacy` and prior ciphertext
   authentication; this transport is available in the RSA APIs, not key graphs.
-  Finite-field DH,
-  XMLENC PBKDF2, EXI and padded AES key wrap remain unsupported.
+  Finite-field DH, XMLENC PBKDF2 and EXI remain unsupported.
+- The standalone RFC 5649 AES Key Wrap with Padding APIs handle key material
+  from 1 byte to 64 KiB. XML Encryption 1.1 reserves the padded identifiers
+  in a non-normative appendix, and the XML entry points reject them.
 
 General key-manager/HSM management, XMLDSig decryption transforms, arbitrary
 XPointer and CipherReference XPath/XSLT pipelines are unsupported. The URI profile

@@ -15,6 +15,9 @@
 // the entire XMLENC profile can execute in FIPS-only mode.
 // KeyWrap APIs use an application-supplied RFC 3394 AES key-encryption key
 // or explicitly permitted RFC 3217 TripleDES wrapping of a TripleDES data key.
+// [WrapAESKeyWithPadding] and [UnwrapAESKeyWithPadding] implement raw RFC 5649
+// key wrapping for up to 64 KiB of key material. XML operations reject the
+// reserved padded identifiers in XML Encryption 1.1 Appendix A.1.
 // WithKey APIs use a direct symmetric data key and emit no
 // EncryptedKey. Direct-key callers must manage distribution and the per-key
 // encryption bound documented by [EncryptBytesWithKey].

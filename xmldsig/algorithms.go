@@ -21,7 +21,10 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/cloudflare/circl/sign/ed448"
+
 	"github.com/skarm/xmlsec/internal/ecdsakey"
+	"github.com/skarm/xmlsec/internal/ed448key"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/signature"
 )
@@ -81,6 +84,12 @@ const (
 	// Ed25519ph identifies Ed25519 with a SHA-512 prehash and an empty context.
 	// It is distinct from pure Ed25519 and hashes message input incrementally.
 	Ed25519ph = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed25519ph"
+	// Ed25519ctx identifies Ed25519 with an application-supplied context.
+	Ed25519ctx = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed25519ctx"
+	// Ed448 identifies pure Ed448 with an empty context.
+	Ed448 = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448"
+	// Ed448ph identifies Ed448 with a SHAKE256 prehash and an empty context.
+	Ed448ph = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448ph"
 )
 
 var (
@@ -129,6 +138,14 @@ func signatureAlgorithm(uri string) (crypto.Hash, bool, error) {
 		return crypto.SHA1, false, nil
 	case Ed25519:
 		return 0, false, nil
+	case Ed25519ctx, Ed448, Ed448ph:
+		if fips140.Enabled() {
+			return 0, false, fmt.Errorf("%w: %s is disabled in FIPS mode", ErrPolicy, uri)
+		}
+
+		// The provider accepts whole messages for all three variants and
+		// performs any required prehash itself.
+		return 0, false, nil
 	case RSASHA256, RSAPSSSHA256, RSAPSS, HMACSHA256:
 		return crypto.SHA256, false, nil
 	case RSASHA384, RSAPSSSHA384, HMACSHA384:
@@ -147,8 +164,11 @@ func signatureAlgorithm(uri string) (crypto.Hash, bool, error) {
 }
 
 func defaultSignature(key crypto.PublicKey) string {
-	if _, ok := key.(ed25519.PublicKey); ok {
+	switch key.(type) {
+	case ed25519.PublicKey:
 		return Ed25519
+	case ed448.PublicKey:
+		return Ed448
 	}
 
 	if k, ok := key.(*ecdsa.PublicKey); ok && k != nil {
@@ -187,6 +207,10 @@ func validateKey(key crypto.PublicKey, p Policy) error {
 		if len(k) != ed25519.PublicKeySize {
 			return fmt.Errorf("%w: Ed25519 public key size", ErrKey)
 		}
+	case ed448.PublicKey:
+		if err := ed448key.ValidatePublicKey(k); err != nil {
+			return fmt.Errorf("%w: invalid Ed448 public key", ErrKey)
+		}
 	case *dsa.PublicKey:
 		if fips140.Enabled() {
 			return fmt.Errorf("%w: legacy DSA is disabled in FIPS mode", ErrPolicy)
@@ -209,13 +233,17 @@ func matchKeyAlgorithm(uri string, key crypto.PublicKey) error {
 	}
 
 	ok := false
-	if uri == Ed25519 || uri == Ed25519ph {
+
+	switch {
+	case uri == Ed25519 || uri == Ed25519ph || uri == Ed25519ctx:
 		_, ok = key.(ed25519.PublicKey)
-	} else if uri == DSASHA1 {
+	case uri == Ed448 || uri == Ed448ph:
+		_, ok = key.(ed448.PublicKey)
+	case uri == DSASHA1:
 		_, ok = key.(*dsa.PublicKey)
-	} else if ec {
+	case ec:
 		_, ok = key.(*ecdsa.PublicKey)
-	} else {
+	default:
 		_, ok = key.(*rsa.PublicKey)
 	}
 
@@ -228,7 +256,7 @@ func matchKeyAlgorithm(uri string, key crypto.PublicKey) error {
 
 func isPSS(uri string) bool { return uri == RSAPSSSHA256 || uri == RSAPSSSHA384 || uri == RSAPSSSHA512 }
 
-func signPreparedValue(ctx context.Context, uri string, signer crypto.Signer, pub crypto.PublicKey, h crypto.Hash, digest []byte) ([]byte, error) {
+func signPreparedValue(ctx context.Context, uri string, signer crypto.Signer, pub crypto.PublicKey, h crypto.Hash, edContext string, digest []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -238,8 +266,20 @@ func signPreparedValue(ctx context.Context, uri string, signer crypto.Signer, pu
 	}
 
 	var opts crypto.SignerOpts = h
-	if isPSS(uri) {
+
+	switch {
+	case isPSS(uri):
 		opts = &rsa.PSSOptions{SaltLength: h.Size(), Hash: h}
+	case uri == Ed25519ctx:
+		if err := requireEd25519Context(edContext); err != nil {
+			return nil, err
+		}
+
+		opts = &ed25519.Options{Context: edContext}
+	case uri == Ed448:
+		opts = ed448.SignerOptions{Scheme: ed448.ED448}
+	case uri == Ed448ph:
+		opts = ed448.SignerOptions{Scheme: ed448.ED448Ph}
 	}
 
 	raw, err := signature.SignDigest(ctx, signer, rand.Reader, digest, opts)
@@ -273,14 +313,14 @@ func signPreparedValue(ctx context.Context, uri string, signer crypto.Signer, pu
 	}
 	// Do not release a document if an external signer returned a mismatched key,
 	// algorithm, or malformed signature. This check is deliberately unconditional.
-	if err := verifyPreparedValue(uri, pub, h, digest, raw); err != nil {
+	if err := verifyPreparedValue(uri, pub, h, edContext, digest, raw); err != nil {
 		return nil, fmt.Errorf("signer output: %w", err)
 	}
 
 	return bytes.Clone(raw), nil
 }
 
-func verifyPreparedValue(uri string, pub crypto.PublicKey, h crypto.Hash, digest, sig []byte) error {
+func verifyPreparedValue(uri string, pub crypto.PublicKey, h crypto.Hash, edContext string, digest, sig []byte) error {
 	switch k := pub.(type) {
 	case *rsa.PublicKey:
 		var err error
@@ -294,8 +334,31 @@ func verifyPreparedValue(uri string, pub crypto.PublicKey, h crypto.Hash, digest
 			return fmt.Errorf("%w: RSA", ErrSignature)
 		}
 	case ed25519.PublicKey:
-		if err := ed25519.VerifyWithOptions(k, digest, sig, &ed25519.Options{Hash: h}); err != nil {
+		opts := ed25519.Options{Hash: h}
+
+		if uri == Ed25519ctx {
+			if err := requireEd25519Context(edContext); err != nil {
+				return err
+			}
+
+			opts.Context = edContext
+		}
+
+		if err := ed25519.VerifyWithOptions(k, digest, sig, &opts); err != nil {
 			return fmt.Errorf("%w: Ed25519", ErrSignature)
+		}
+	case ed448.PublicKey:
+		var verified bool
+
+		switch uri {
+		case Ed448:
+			verified = ed448.Verify(k, digest, sig, "")
+		case Ed448ph:
+			verified = ed448.VerifyPh(k, digest, sig, "")
+		}
+
+		if !verified {
+			return fmt.Errorf("%w: Ed448", ErrSignature)
 		}
 	case *ecdsa.PublicKey:
 		n := (k.Params().BitSize + signatureOctetBits - 1) / signatureOctetBits

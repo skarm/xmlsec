@@ -10,6 +10,7 @@ import (
 	"encoding/asn1"
 
 	"github.com/skarm/xmlsec/internal/der"
+	"github.com/skarm/xmlsec/internal/ed448key"
 )
 
 const (
@@ -18,10 +19,12 @@ const (
 	maximumPrivateKeyAttributes      = 16
 )
 
-// PrivateKeyInfo has three required fields and an optional attributes field.
+// OneAsymmetricKey adds an optional public key to the original PrivateKeyInfo.
 const (
 	privateKeyInfoMinimumFields = 3
-	privateKeyInfoMaximumFields = 4
+	privateKeyInfoMaximumFields = 5
+	privateKeyAttributesTag     = 0
+	privateKeyPublicKeyTag      = 1
 )
 
 // crypto/x509 intentionally accepts some malformed legacy key representations.
@@ -87,7 +90,10 @@ func validatePrivateStructure(raw []byte, key crypto.Signer, limits Limits) erro
 }
 
 func privateKeyInfoFields(v asn1.RawValue) ([]asn1.RawValue, error) {
-	const privateKeyInfoVersion = 0 // original PKCS#8 PrivateKeyInfo encoded version
+	const (
+		privateKeyInfoVersion   = 0 // v1 with no publicKey field
+		oneAsymmetricKeyVersion = 1 // v2 with a publicKey field
+	)
 
 	f, err := der.Sequence(v, privateKeyInfoMinimumFields, privateKeyInfoMaximumFields)
 	if err != nil || !der.Is(f[2], asn1.ClassUniversal, asn1.TagOctetString, false) {
@@ -95,7 +101,7 @@ func privateKeyInfoFields(v asn1.RawValue) ([]asn1.RawValue, error) {
 	}
 
 	var version int
-	if der.Decode(f[0], &version) != nil || version != privateKeyInfoVersion {
+	if der.Decode(f[0], &version) != nil {
 		return nil, ErrFormat
 	}
 
@@ -111,19 +117,33 @@ func privateKeyInfoFields(v asn1.RawValue) ([]asn1.RawValue, error) {
 		return nil, ErrFormat
 	}
 
-	if len(f) == privateKeyInfoMaximumFields {
-		if err := validatePrivateAttributes(f[3]); err != nil {
+	optional := f[privateKeyInfoMinimumFields:]
+	if len(optional) != 0 && der.Is(optional[0], asn1.ClassContextSpecific, privateKeyAttributesTag, true) {
+		if err := validatePrivateAttributes(optional[0]); err != nil {
 			return nil, err
 		}
+
+		optional = optional[1:]
 	}
 
-	return f, nil
+	if version == privateKeyInfoVersion && len(optional) == 0 {
+		return f, nil
+	}
+
+	// Ed448 supports RFC 5958's optional version-two public key. Older codec
+	// profiles still require the original version-one structure.
+	if version == oneAsymmetricKeyVersion && len(optional) == 1 &&
+		der.OIDEqual(algo[0], ed448key.OID()) && der.Is(optional[0], asn1.ClassContextSpecific, privateKeyPublicKeyTag, false) {
+		return f, nil
+	}
+
+	return nil, ErrFormat
 }
 
 func validatePrivateAttributes(v asn1.RawValue) error {
 	const attributeFields = 2 // type OID and SET OF attribute values
 
-	attrs, err := der.SetFields(v, asn1.ClassContextSpecific, 0, maximumPrivateKeyAttributes)
+	attrs, err := der.SetFields(v, asn1.ClassContextSpecific, privateKeyAttributesTag, maximumPrivateKeyAttributes)
 	if err != nil {
 		return ErrFormat
 	}

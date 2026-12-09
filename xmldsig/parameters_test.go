@@ -712,7 +712,7 @@ func TestIntersectPoliciesConstraints(t *testing.T) {
 	// Force a review of the security composition contract when Policy gains a
 	// field, so a new restriction cannot silently fall back to its zero default.
 	covered := []string{
-		"AllowLegacySigning", "AllowedSignatureMethods", "AllowedDigestMethods",
+		"AllowLegacySigning", "AllowedSignatureMethods", "AllowedDigestMethods", "Ed25519Context",
 		"MinRSABits", "MaxRSABits", "MaxReferences", "MaxCanonicalBytes",
 		"MinPSSSaltBytes", "MaxPSSSaltBytes", "MinHMACKeyBytes",
 		"MaxHMACKeyBytes", "MinHMACOutputBits", "AllowHMACTruncation",

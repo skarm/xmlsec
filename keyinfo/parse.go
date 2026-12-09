@@ -16,8 +16,11 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cloudflare/circl/sign/ed448"
+
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/ecdsakey"
+	"github.com/skarm/xmlsec/internal/ed448key"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/signature"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -725,6 +728,10 @@ func validateKey(key crypto.PublicKey, maxRSA int) error {
 		}
 	case ed25519.PublicKey:
 		if len(k) != ed25519.PublicKeySize {
+			return ErrKey
+		}
+	case ed448.PublicKey:
+		if err := ed448key.ValidatePublicKey(k); err != nil {
 			return ErrKey
 		}
 	default:

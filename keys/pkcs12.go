@@ -71,11 +71,11 @@ type PKCS12Identity struct {
 // precedes bag processing for every identity.
 type PKCS12ParseOptions struct {
 	// AllowLegacy permits import-only HMAC-SHA-1 PBKDF2 and traditional SHA-1
-	// container MACs. RFC 9879 PBMAC1 remains SHA-2 only. FIPS rejects SHA-1.
+	// container MACs. RFC 9879 PBMAC1 rejects SHA-1. FIPS rejects SHA-1 and scrypt.
 	AllowLegacy bool
 	// AllowNonDefaultMACKeyLength permits RFC 9879 PBMAC1 keys of 16..64 bytes
 	// whose size differs from the MAC output. Zero requires the MAC output size.
-	// Export always uses the MAC output size; shorter keys remain unsupported.
+	// Export always uses the MAC output size. Keys shorter than 16 bytes are rejected.
 	AllowNonDefaultMACKeyLength bool
 	// AllowBER enables indefinite container/ContentInfo/SafeBag wrappers and
 	// constructed OCTET STRING payloads. Keys, algorithms and attributes retain
@@ -101,6 +101,34 @@ type PKCS12Options struct {
 	// ClassicMAC selects RFC 7292 SHA-2 integrity and requires a BMP-only password.
 	// False selects RFC 9879 PBMAC1 with UTF-8 passwords.
 	ClassicMAC bool
+	// PBMAC1 selects integrity algorithms independently of bag encryption.
+	// Its zero value derives both PBMAC1 hashes from Encryption.Hash. It must
+	// remain zero with ClassicMAC.
+	PBMAC1 PBMAC1Options
+}
+
+// PBMAC1Options selects the RFC 9879 MAC and its key derivation function.
+type PBMAC1Options struct {
+	// Hash selects the HMAC digest. PBMAC1 supports SHA-2 (256, 384, 512)
+	// and SHA-3 (224, 256, 384, 512). Zero selects Encryption.Hash.
+	Hash crypto.Hash
+	// PBKDF2Hash selects the PBKDF2 PRF independently of the HMAC digest.
+	// It accepts the same algorithms and uses Encryption.Iterations. When
+	// Scrypt is nil, zero selects Encryption.Hash.
+	PBKDF2Hash crypto.Hash
+	// Scrypt selects the RFC 7914 KDF. It cannot be combined with PBKDF2Hash
+	// and is unavailable when Go's FIPS mode is enabled.
+	Scrypt *ScryptOptions
+}
+
+// ScryptOptions configures the RFC 7914 cost, block size and parallelization.
+// Zero fields select N=32768, R=8 and P=1. The memory and aggregate work limits
+// also apply to this KDF. PKCS#12 bag encryption continues to use PBES2
+// with PBKDF2.
+type ScryptOptions struct {
+	N int
+	R int
+	P int
 }
 
 // ParsePKCS12 imports exactly one identity from the strict flat DER profile.
@@ -686,6 +714,11 @@ func preparePKCS12(ctx context.Context, identity PKCS12Identity, password []byte
 	var err error
 
 	options.Encryption, err = normalizeEncryption(options.Encryption)
+	if err != nil {
+		return nil, err
+	}
+
+	options.PBMAC1, err = normalizePBMAC1(options)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/x509"
 	"errors"
 	"io"
 
@@ -18,7 +17,7 @@ func verifyWithKeyInfoCLI(ctx context.Context, doc *document.Document, selected 
 		return usageError("-keyinfo-base-uri requires -keyinfo-resources")
 	}
 
-	pin, err := x509.MarshalPKIXPublicKey(key)
+	pin, err := marshalCLIPublicKey(key)
 	if err != nil {
 		return err
 	}

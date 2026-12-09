@@ -117,29 +117,32 @@ func wrapKey(block cipher.Block, key []byte) ([]byte, error) {
 
 	out := make([]byte, len(key)+keyWrapBlockBytes)
 	copy(out[keyWrapBlockBytes:], key)
+	wrapKeyRounds(block, out, keyWrapIV)
 
-	a := keyWrapIV
+	return out, nil
+}
 
+// wrapKeyRounds applies the shared RFC 3394 round function. Wrapped has an
+// empty leading register followed by two or more key-data registers.
+func wrapKeyRounds(block cipher.Block, wrapped []byte, a uint64) {
 	var buffer [aes.BlockSize]byte
 	defer clear(buffer[:])
 
 	var counter uint64
 
 	for range keyWrapRounds {
-		for offset := keyWrapBlockBytes; offset < len(out); offset += keyWrapBlockBytes {
+		for offset := keyWrapBlockBytes; offset < len(wrapped); offset += keyWrapBlockBytes {
 			counter++
 
 			binary.BigEndian.PutUint64(buffer[:keyWrapBlockBytes], a)
-			copy(buffer[keyWrapBlockBytes:], out[offset:offset+keyWrapBlockBytes])
+			copy(buffer[keyWrapBlockBytes:], wrapped[offset:offset+keyWrapBlockBytes])
 			block.Encrypt(buffer[:], buffer[:])
 			a = binary.BigEndian.Uint64(buffer[:keyWrapBlockBytes]) ^ counter
-			copy(out[offset:offset+keyWrapBlockBytes], buffer[keyWrapBlockBytes:])
+			copy(wrapped[offset:offset+keyWrapBlockBytes], buffer[keyWrapBlockBytes:])
 		}
 	}
 
-	binary.BigEndian.PutUint64(out[:keyWrapBlockBytes], a)
-
-	return out, nil
+	binary.BigEndian.PutUint64(wrapped[:keyWrapBlockBytes], a)
 }
 
 // unwrapKey validates the expected wrapped session-key size before RFC 3394
@@ -153,7 +156,26 @@ func unwrapKey(block cipher.Block, wrapped []byte, keyBytes int) ([]byte, error)
 	}
 
 	out := make([]byte, keyBytes)
+	a := unwrapKeyRounds(block, out, wrapped)
+
+	var registers [aes.BlockSize]byte
+
+	binary.BigEndian.PutUint64(registers[:keyWrapBlockBytes], a)
+	binary.BigEndian.PutUint64(registers[keyWrapBlockBytes:], keyWrapIV)
+
+	if subtle.ConstantTimeCompare(registers[:keyWrapBlockBytes], registers[keyWrapBlockBytes:]) != 1 {
+		clear(out)
+		return nil, ErrDecrypt
+	}
+
+	return out, nil
+}
+
+// unwrapKeyRounds reverses the shared RFC 3394 rounds and returns the
+// unverified integrity register. The caller must validate it before using out.
+func unwrapKeyRounds(block cipher.Block, out, wrapped []byte) uint64 {
 	copy(out, wrapped[keyWrapBlockBytes:])
+
 	a := binary.BigEndian.Uint64(wrapped[:keyWrapBlockBytes])
 
 	var buffer [aes.BlockSize]byte
@@ -172,13 +194,5 @@ func unwrapKey(block cipher.Block, wrapped []byte, keyBytes int) ([]byte, error)
 		}
 	}
 
-	binary.BigEndian.PutUint64(buffer[:keyWrapBlockBytes], a)
-	binary.BigEndian.PutUint64(buffer[keyWrapBlockBytes:], keyWrapIV)
-
-	if subtle.ConstantTimeCompare(buffer[:keyWrapBlockBytes], buffer[keyWrapBlockBytes:]) != 1 {
-		clear(out)
-		return nil, ErrDecrypt
-	}
-
-	return out, nil
+	return a
 }

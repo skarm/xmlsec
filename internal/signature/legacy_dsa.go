@@ -8,6 +8,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"math/big"
+
+	"github.com/cloudflare/circl/sign/ed448"
+
+	"github.com/skarm/xmlsec/internal/ed448key"
 )
 
 const (
@@ -46,12 +50,15 @@ func LegacyDSAKey(k *dsa.PublicKey) error {
 	return nil
 }
 
-// MarshalPublicKey returns SubjectPublicKeyInfo DER, including the bounded
-// legacy DSA form that crypto/x509 can parse but does not marshal. Other key
-// types retain crypto/x509's validation and encoding.
+// MarshalPublicKey returns SubjectPublicKeyInfo DER, including Ed448 and the
+// bounded legacy DSA form. Other key types use crypto/x509.
 func MarshalPublicKey(key crypto.PublicKey) ([]byte, error) {
 	// ASN.1 BitString.BitLength counts bits, rather than encoded octets.
 	const bitsPerOctet = 8
+
+	if public, ok := key.(ed448.PublicKey); ok {
+		return ed448key.MarshalPublicKey(public)
+	}
 
 	k, ok := key.(*dsa.PublicKey)
 	if !ok {

@@ -514,7 +514,7 @@ func verifySignatureDetailed(ctx context.Context, doc *document.Document, select
 		return nil, report, err
 	}
 
-	if err := credential.verifyPrepared(plan.spec, canonical, plan.value); err != nil {
+	if err := credential.verifyPrepared(plan.spec, canonical, plan.value, plan.policy); err != nil {
 		return nil, report, err
 	}
 

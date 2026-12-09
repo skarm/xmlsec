@@ -48,6 +48,10 @@ without either requirement.
 Templates use the public JSON types; see the [API examples](../examples).
 `-policy modern`, `pss` or `hmac` selects extra algorithms. HMAC uses
 `-secret-file`; truncation needs `-allow-hmac-truncation` and a permitted bit count.
+The `algorithms` command lists Ed25519ctx, Ed448 and Ed448ph as explicit methods.
+Pass the chosen URI to `-allowed-methods` on both signing and verification.
+Ed25519ctx also requires the same `-ed25519-context` for both commands.
+Use `key generate -algorithm ed448` and `key public` for Ed448 PKCS#8 and SPKI.
 Preserving existing signatures needs `-preserve INDEX=PUBLIC_KEY_FILE`.
 
 Manifest recursion is explicit: `-manifests recursive` for local graphs or

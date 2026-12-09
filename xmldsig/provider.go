@@ -12,9 +12,11 @@ import (
 )
 
 // ContextSigner uses crypto.Signer's input and output conventions: hashed input
-// for nonzero HashFunc, full message for pure Ed25519 (HashFunc==0), ECDSA output
-// encoded as ASN.1 DER. Providers must honor cancellation themselves. The XMLDSig
-// layer checks their output with the supplied public key before releasing it.
+// for nonzero HashFunc and the full message for Ed25519, Ed25519ctx, Ed448 and
+// Ed448ph. ECDSA output is ASN.1 DER. Ed25519ctx uses crypto/ed25519.Options, and
+// Ed448 and Ed448ph use github.com/cloudflare/circl/sign/ed448.SignerOptions.
+// Providers must honor cancellation. XMLDSig checks their output against the
+// supplied public key before releasing it.
 type ContextSigner interface {
 	// Public returns the public key corresponding to the signing key.
 	Public() crypto.PublicKey
@@ -48,7 +50,8 @@ func SignMessage(ctx context.Context, message []byte, signer crypto.Signer, meth
 }
 
 // SignMessageReader signs exact bytes from src, retaining only a digest for
-// RSA/ECDSA/Ed25519ph and the complete bounded message for pure Ed25519.
+// RSA, ECDSA and Ed25519ph. Ed25519, Ed25519ctx, Ed448 and Ed448ph use the
+// complete bounded message.
 // It leaves src open.
 func SignMessageReader(ctx context.Context, src io.Reader, signer crypto.Signer, method string, policy Policy) ([]byte, error) {
 	if ctx == nil {
@@ -68,8 +71,12 @@ func SignMessageReader(ctx context.Context, src io.Reader, signer crypto.Signer,
 		return nil, err
 	}
 
-	if !permits(p.AllowedSignatureMethods, method) || nilcheck.IsNil(src) {
+	if nilcheck.IsNil(src) {
 		return nil, fmt.Errorf("%w: message signing policy", ErrPolicy)
+	}
+
+	if err := p.validateSignatureMethod(method); err != nil {
+		return nil, err
 	}
 
 	key := signature.SignerPublic(signer)
@@ -102,8 +109,9 @@ func VerifyMessage(ctx context.Context, message, value []byte, key crypto.Public
 	return VerifyMessageReader(ctx, bytes.NewBuffer(message), value, key, method, policy)
 }
 
-// VerifyMessageReader verifies exact src bytes, hashing RSA/ECDSA/Ed25519ph input
-// incrementally. Pure Ed25519 retains the complete bounded message. It leaves src open.
+// VerifyMessageReader verifies exact src bytes, hashing RSA, ECDSA and Ed25519ph
+// input incrementally. Ed25519, Ed25519ctx, Ed448 and Ed448ph use the complete
+// bounded message. It leaves src open.
 func VerifyMessageReader(ctx context.Context, src io.Reader, value []byte, key crypto.PublicKey, method string, policy Policy) error {
 	if ctx == nil {
 		return fmt.Errorf("%w: nil context", ErrPolicy)
@@ -118,8 +126,12 @@ func VerifyMessageReader(ctx context.Context, src io.Reader, value []byte, key c
 		return err
 	}
 
-	if !permits(p.AllowedSignatureMethods, method) || nilcheck.IsNil(src) {
+	if nilcheck.IsNil(src) {
 		return fmt.Errorf("%w: message verification policy", ErrPolicy)
+	}
+
+	if err := p.validateSignatureMethod(method); err != nil {
+		return err
 	}
 
 	if err := validateKey(key, p); err != nil {
@@ -142,7 +154,7 @@ func VerifyMessageReader(ctx context.Context, src io.Reader, value []byte, key c
 		return err
 	}
 
-	if err := credential.verifyPrepared(spec, digest, value); err != nil {
+	if err := credential.verifyPrepared(spec, digest, value, p); err != nil {
 		return err
 	}
 
