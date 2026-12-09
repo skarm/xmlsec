@@ -62,6 +62,9 @@ the backend must separately authenticate any embedded assertion it relies on.
 Unknown assertion conditions are rejected as indeterminate. Audience restrictions
 are ANDed, with OR within a restriction. OneTimeUse is retained for atomic replay
 processing; ProxyRestriction is retained without granting permission to proxy.
+Authority assertions use their signed IssueInstant as the lower bound when
+NotBefore is absent. If NotOnOrAfter is absent, the local deadline is IssueInstant
+plus MaxAssertionLifetime. A complete signed window must also fit MaxAssertionLifetime.
 Advice permits foreign namespace extensions; Evidence permits only the four
 SAML assertion/reference alternatives. Reference syntax is checked without
 fetching references or granting trust to embedded assertions.

@@ -253,8 +253,8 @@ func parseAuthorityAssertion(ctx context.Context, d *document.Document, o Assert
 		return nil, ErrProfile
 	}
 
-	t, err := profile.ParseTime(xmlutil.Attr(r, nameIssueInstant))
-	if err != nil || t.After(o.At.Add(l.ClockSkew)) {
+	issueInstant, err := profile.ParseTime(xmlutil.Attr(r, nameIssueInstant))
+	if err != nil || issueInstant.After(o.At.Add(l.ClockSkew)) {
 		return nil, ErrConditions
 	}
 
@@ -292,12 +292,20 @@ func parseAuthorityAssertion(ctx context.Context, d *document.Document, o Assert
 		i++
 	}
 
+	var conditions document.Element
 	if i < len(cs) && cs[i].Name() == xmlutil.Name(AssertionNamespace, xmlNameConditions) {
-		if err := authorityConditions(cs[i], o, l, a); err != nil {
+		conditions = cs[i]
+		i++
+	}
+
+	if err := authorityTimeWindow(conditions, issueInstant, o, l, a); err != nil {
+		return nil, err
+	}
+
+	if conditions.Valid() {
+		if err := authorityConditions(conditions, o, a); err != nil {
 			return nil, err
 		}
-
-		i++
 	}
 
 	if i < len(cs) && cs[i].Name() == xmlutil.Name(AssertionNamespace, xmlNameAdvice) {
@@ -331,15 +339,11 @@ func parseAuthorityAssertion(ctx context.Context, d *document.Document, o Assert
 	return verifiedResult(ctx, a)
 }
 
-func authorityConditions(e document.Element, o AssertionOptions, l Limits, a *VerifiedAuthorityAssertion) error {
+func authorityConditions(e document.Element, o AssertionOptions, a *VerifiedAuthorityAssertion) error {
 	const (
 		maximumAuthorityConditions = 128
 		xmlNameProxyRestriction    = "ProxyRestriction"
 	)
-
-	if err := authorityTimeWindow(e, o, l, a); err != nil {
-		return err
-	}
 
 	cs, err := xmlutil.Children(e)
 	if err != nil || len(cs) > maximumAuthorityConditions {
@@ -880,17 +884,18 @@ func decryptAuthorityContents(ctx context.Context, d *document.Document, state *
 	}
 }
 
-func authorityTimeWindow(e document.Element, o AssertionOptions, l Limits, a *VerifiedAuthorityAssertion) error {
-	if xmlutil.Attrs(e, nil, []string{nameNotBefore, nameNotOnOrAfter}) != nil {
+func authorityTimeWindow(e document.Element, issueInstant time.Time, o AssertionOptions, l Limits, a *VerifiedAuthorityAssertion) error {
+	if e.Valid() && xmlutil.Attrs(e, nil, []string{nameNotBefore, nameNotOnOrAfter}) != nil {
 		return ErrConditions
 	}
 
-	var start, end time.Time
+	start := issueInstant
+	end := issueInstant.Add(l.MaxAssertionLifetime)
 
 	startValue, hasStart := e.Attribute(document.Name{Local: nameNotBefore})
 	if hasStart {
 		t, err := profile.ParseTime(startValue)
-		if err != nil || o.At.Add(l.ClockSkew).Before(t) {
+		if err != nil {
 			return ErrConditions
 		}
 
@@ -900,16 +905,22 @@ func authorityTimeWindow(e document.Element, o AssertionOptions, l Limits, a *Ve
 	endValue, hasEnd := e.Attribute(document.Name{Local: nameNotOnOrAfter})
 	if hasEnd {
 		t, err := profile.ParseTime(endValue)
-		if err != nil || !o.At.Add(-l.ClockSkew).Before(t) {
+		if err != nil {
 			return ErrConditions
 		}
 
 		end = t
-		a.expires = t
+	} else if start.Before(issueInstant) {
+		start = issueInstant
 	}
 
-	if hasStart && hasEnd && (!start.Before(end) || end.Sub(start) > l.MaxAssertionLifetime) {
+	if !start.Before(end) || end.Sub(start) > l.MaxAssertionLifetime ||
+		o.At.Add(l.ClockSkew).Before(start) || !o.At.Add(-l.ClockSkew).Before(end) {
 		return ErrConditions
+	}
+
+	if hasEnd {
+		a.expires = end
 	}
 
 	return nil
