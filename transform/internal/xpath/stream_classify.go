@@ -53,6 +53,8 @@ type StreamClass struct {
 	Sweep   StreamSweep
 	Kinds   StreamKinds
 	Unknown bool
+	// Map identifies an expression known to return a map.
+	Map bool
 }
 
 // StreamFocus gives the context item derived from a construct's result.
@@ -273,7 +275,15 @@ func (s streamClassifier) classify(expr Expr, ctx StreamContext) StreamClass {
 	case UnionExpr:
 		return streamSetOperation(classify(e.Left), classify(e.Right))
 	case IntersectExceptExpr:
-		return streamSetOperation(classify(e.Left), classify(e.Right))
+		left, right := classify(e.Left), classify(e.Right)
+		result := streamSetOperation(left, right)
+
+		if _, self := derefExpr(e.Right).(ContextItemExpr); e.Op == TokenExcept && self && left.Posture == StreamStriding && right.Sweep == StreamMotionless {
+			// Removing the context item cannot turn peers into overlapping subtrees.
+			result.Posture = left.Posture
+		}
+
+		return result
 	case SequenceExpr:
 		operands := make([]StreamOperand, 0, len(e.Items))
 		for _, item := range e.Items {

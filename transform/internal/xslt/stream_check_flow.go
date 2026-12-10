@@ -127,27 +127,34 @@ func (s streamScope) groupInFork(inst *forEachGroupInst, inFork bool) xpath.Stre
 }
 
 func (s streamScope) fork(inst *forkInst) xpath.StreamClass {
-	var result xpath.StreamClass
+	var (
+		result   xpath.StreamClass
+		operands []xpath.StreamOperand
+		streamed bool
+	)
 
 	for _, branch := range inst.Branches {
-		var value xpath.StreamClass
-
 		if len(branch) == 1 {
 			if group, ok := branch[0].(*forEachGroupInst); ok {
-				value = s.groupInFork(group, true)
-			} else {
-				value = s.body(branch)
+				return s.groupInFork(group, true)
 			}
-		} else {
-			value = s.body(branch)
 		}
 
-		if value.Posture != xpath.StreamGrounded || value.Sweep == xpath.StreamFreeRanging {
+		value := s.body(branch)
+		if value.Sweep == xpath.StreamFreeRanging || streamed && value.Posture != xpath.StreamGrounded {
 			return xpath.StreamInvalid()
 		}
 
+		streamed = streamed || value.Posture != xpath.StreamGrounded
+		operands = append(operands, streamOperand(value, xpath.StreamTransmission))
 		result = streamComposeFocus(value, result)
 		result.Kinds |= value.Kinds
+	}
+
+	// With a single transmitting branch, motionless grounded siblings
+	// can produce their results without competing for the input stream.
+	if streamed {
+		return xpath.CombineStreamOperands(operands...)
 	}
 
 	return result

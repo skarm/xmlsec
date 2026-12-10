@@ -102,6 +102,10 @@ func (s streamScope) iteratingInstruction(inst instruction) xpath.StreamClass {
 	switch v := inst.(type) {
 	case *forEachInst:
 		selection := s.expression(v.Select)
+		if selection.Posture == xpath.StreamCrawling && v.Select.PeerUnion() {
+			selection.Posture = xpath.StreamStriding
+		}
+
 		return s.loop(selection, v.Body, v.Sort)
 	case *iterateInst:
 		return s.iterate(v)
@@ -170,20 +174,52 @@ func (s streamScope) copy(v *copyInst) xpath.StreamClass {
 		bodyScope = s.focus(selected)
 	}
 
-	body := bodyScope.body(v.Body)
+	body := streamOperands(xpath.StreamAbsorption, bodyScope.body(v.Body))
+	selection := streamOperands(xpath.StreamInspection, selected)
 
-	if v.Select != nil && streamOperands(xpath.StreamAbsorption, body).Sweep == xpath.StreamConsuming {
-		return xpath.StreamInvalid()
+	if v.Select != nil && body.Sweep == xpath.StreamConsuming {
+		if !streamLocalCopySelection(v.Select) || selected.Posture != xpath.StreamStriding && selected.Posture != xpath.StreamGrounded ||
+			s.xpath.Group.Sweep == xpath.StreamConsuming || s.hasStreamingParameter {
+			return xpath.StreamInvalid()
+		}
+
+		// A copy of the current node or its selected children can consume
+		// that node's content before the selector advances to its siblings.
+		selection = streamComposeFocus(selection, body)
+		body = xpath.StreamClass{}
 	}
 
-	result := xpath.CombineStreamOperands(streamOperand(selected, xpath.StreamInspection),
-		streamOperand(body, xpath.StreamAbsorption), streamOperand(bodyScope.attributeSets(v.UseAttrSets), xpath.StreamInspection),
+	result := xpath.CombineStreamOperands(streamOperand(selection, xpath.StreamInspection),
+		streamOperand(body, xpath.StreamInspection), streamOperand(bodyScope.attributeSets(v.UseAttrSets), xpath.StreamInspection),
 		streamOperand(s.avts(v.CopyNamespacesAVT, v.InheritNamespacesAVT), xpath.StreamAbsorption))
 	if result.Sweep != xpath.StreamFreeRanging {
 		result.Kinds = selected.Kinds
 	}
 
 	return result
+}
+
+func streamLocalCopySelection(expr *xpath.Expression) bool {
+	switch value := expr.AST().(type) {
+	case xpath.ContextItemExpr, *xpath.ContextItemExpr:
+		return true
+	case xpath.LocationPath:
+		return streamLocalCopyPath(value)
+	case *xpath.LocationPath:
+		return streamLocalCopyPath(*value)
+	default:
+		return false
+	}
+}
+
+func streamLocalCopyPath(path xpath.LocationPath) bool {
+	for _, step := range path.Steps {
+		if step.Axis != xpath.AxisChild {
+			return false
+		}
+	}
+
+	return len(path.Steps) != 0
 }
 
 func (s streamScope) choose(inst *chooseInst) xpath.StreamClass {
@@ -321,7 +357,7 @@ func (s streamScope) callTemplate(inst *callTemplateInst) xpath.StreamClass {
 	def := s.check.sheet.namedTemplates[inst.Name]
 
 	params := s.callParameters(inst.Params, def)
-	if def != nil && def.ContextItemUse == "prohibited" {
+	if def != nil && def.ContextItemUse == ctxItemAbsent {
 		return params
 	}
 

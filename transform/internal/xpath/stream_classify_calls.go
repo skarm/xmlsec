@@ -232,6 +232,9 @@ func streamStylesheetCall(fn StreamFunctionDecl, args []StreamClass) StreamClass
 		if first.Posture != StreamGrounded {
 			c.Posture = StreamClimbing
 		}
+		// Inspection discards the argument kinds, not the result kinds.
+		// The default stylesheet function result type is item()*.
+		c.Kinds = StreamAll
 	}
 
 	if c.Sweep != StreamFreeRanging && first.Posture != StreamGrounded &&
@@ -259,6 +262,8 @@ func (s streamClassifier) dynamicFunction(call DynamicFunctionCall, ctx StreamCo
 		args = append(args, s.classify(arg, ctx))
 	}
 
+	callee := s.classify(call.Func, ctx)
+
 	var c StreamClass
 
 	switch f := derefExpr(call.Func).(type) {
@@ -279,10 +284,15 @@ func (s streamClassifier) dynamicFunction(call DynamicFunctionCall, ctx StreamCo
 
 		c = streamSignature(args, params, false, f.ReturnType)
 	default:
-		c = streamOperation(StreamAll, StreamNavigation, args...)
+		usage := StreamNavigation
+		if callee.Map {
+			usage = StreamAbsorption
+		}
+
+		c = streamOperation(StreamAll, usage, args...)
 	}
 
-	return CombineStreamOperands(StreamOperand{s.classify(call.Func, ctx), StreamInspection}, StreamOperand{c, StreamTransmission})
+	return CombineStreamOperands(StreamOperand{callee, StreamInspection}, StreamOperand{c, StreamTransmission})
 }
 
 func (s streamClassifier) flwor(expr FLWORExpr, ctx StreamContext) StreamClass {
@@ -322,6 +332,19 @@ func (s streamClassifier) quantified(expr QuantifiedExpr, ctx StreamContext) Str
 
 	for _, binding := range expr.Bindings {
 		value := s.classify(binding.Domain, ctx)
+		if len(expr.Bindings) == 1 && streamForward(value.Posture) {
+			// A motionless test can inspect each streamed item before reading
+			// the next one, as in the equivalent exists() over a filter.
+			bound := s.bindXPathVariableClass(ctx, binding.Var, value.StreamFocus())
+			test := s.classify(expr.Satisfies, bound)
+
+			if test.Sweep == StreamMotionless && test.Posture == StreamGrounded {
+				return streamOperation(StreamAtomic, StreamInspection, value, test)
+			}
+
+			return StreamInvalid()
+		}
+
 		ops = append(ops, StreamOperand{value, StreamNavigation})
 		ctx = s.bindXPathVariable(ctx, binding.Var, value.Kinds)
 	}
@@ -336,11 +359,15 @@ func (s streamClassifier) quantified(expr QuantifiedExpr, ctx StreamContext) Str
 }
 
 func (s streamClassifier) bindXPathVariable(ctx StreamContext, lexical string, kinds StreamKinds) StreamContext {
+	return s.bindXPathVariableClass(ctx, lexical, StreamClass{Kinds: kinds})
+}
+
+func (s streamClassifier) bindXPathVariableClass(ctx StreamContext, lexical string, value StreamClass) StreamContext {
 	name := s.qualifiedName("", lexical, "")
 	prior := ctx.Variable
 	ctx.Variable = func(query QualifiedName) (StreamClass, bool) {
 		if name == query {
-			return StreamClass{Kinds: kinds}, true
+			return value, true
 		}
 
 		if prior != nil {

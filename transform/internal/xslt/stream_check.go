@@ -171,9 +171,10 @@ func (c *streamCheck) templateRule(rule *template, mode string) {
 
 	for _, param := range rule.Params {
 		value := scope.binding(param.Select, param.Body)
-		usage := streamBindingUsage(param.As, param.TypeNamespaces, param.Select == nil)
+		typ := streamDeclaredType(param.As, param.TypeNamespaces)
+		usage := streamBindingUsage(typ, param.As == "" && param.Select == nil)
 		c.require(streamOperands(usage, value), xpath.StreamGrounded, xpath.StreamMotionless, label, "parameter default must be motionless")
-		scope = scope.bind(param.Name, xpath.StreamClass{Kinds: streamBindingKinds(param.As, param.TypeNamespaces, value.Kinds)})
+		scope = scope.bind(param.Name, streamBindingClass(typ, value.Kinds))
 	}
 
 	result := scope.body(rule.Body)
@@ -245,6 +246,7 @@ func (c *streamCheck) function(f *xslFunction) {
 	}
 
 	scope = scope.bind(f.Params[0].Name, binding)
+	scope.hasStreamingParameter = binding.Kinds&xpath.StreamNodes != 0
 
 	result := scope.body(f.Body)
 	if f.returnType != nil && xpath.StreamTypeUsage(f.returnType) == xpath.StreamAbsorption {
@@ -303,21 +305,31 @@ func (c *streamCheck) accumulator(def *accumulatorDef) {
 	for _, rule := range def.Rules {
 		scope := c.scope(xpath.StreamClass{Posture: xpath.StreamStriding, Kinds: streamPatternKinds(rule.Match)}, "")
 		scope.pattern(rule.Match, label)
-		scope = scope.bind("value", xpath.StreamClass{Kinds: xpath.StreamAll})
+		scope = scope.bind("value", streamBindingClass(def.Type, xpath.StreamAll))
+		scope.xpath.AccumulatorAfter = rule.Phase == "end"
 		body := scope.binding(rule.Select, rule.Body)
+		typ := def.Type
+
+		if typ != nil && xpath.StreamTypeUsage(typ) == xpath.StreamAbsorption {
+			body = streamOperands(xpath.StreamAbsorption, body)
+		}
+
 		c.require(body, xpath.StreamGrounded, xpath.StreamMotionless, label, "rule must be grounded and motionless")
 	}
 }
 
 type streamScope struct {
-	check *streamCheck
-	mode  string
-	xpath xpath.StreamContext
+	check                 *streamCheck
+	mode                  string
+	xpath                 xpath.StreamContext
+	hasStreamingParameter bool
 }
 
 func (s streamScope) focus(focus xpath.StreamClass) streamScope {
 	s.xpath.Focus = focus.StreamFocus()
-	s.xpath.Group = xpath.StreamInvalid()
+	if s.xpath.Group.Posture != xpath.StreamGrounded {
+		s.xpath.Group = xpath.StreamInvalid()
+	}
 
 	return s
 }
@@ -367,9 +379,10 @@ func (s streamScope) body(instructions []instruction) xpath.StreamClass {
 
 		if binding, ok := inst.(*variableInst); ok {
 			value := s.binding(binding.Select, binding.Body)
-			usage := streamBindingUsage(binding.As, binding.TypeNamespaces, binding.Select == nil)
+			typ := streamDeclaredType(binding.As, binding.TypeNamespaces)
+			usage := streamBindingUsage(typ, binding.As == "" && binding.Select == nil)
 			ops = append(ops, streamOperand(value, usage))
-			s = s.bind(binding.Name, xpath.StreamClass{Kinds: streamBindingKinds(binding.As, binding.TypeNamespaces, value.Kinds)})
+			s = s.bind(binding.Name, streamBindingClass(typ, value.Kinds))
 			s.recordConsumption(ops)
 
 			continue
@@ -435,12 +448,22 @@ func streamConstruct(kind xpath.StreamKinds, values ...xpath.StreamClass) xpath.
 	return result
 }
 
-func streamBindingUsage(as string, ns map[string]string, wrapsDocument bool) xpath.StreamUsage {
-	if as == "" && wrapsDocument {
+func streamBindingUsage(typ *xdm.SequenceType, wrapsDocument bool) xpath.StreamUsage {
+	if wrapsDocument {
 		return xpath.StreamAbsorption
 	}
 
-	return xpath.StreamTypeUsage(streamDeclaredType(as, ns))
+	return xpath.StreamTypeUsage(typ)
+}
+
+func streamBindingClass(typ *xdm.SequenceType, fallback xpath.StreamKinds) xpath.StreamClass {
+	if typ == nil {
+		return xpath.StreamClass{Kinds: fallback}
+	}
+
+	_, isMap := typ.ItemTest.(xdm.MapTest)
+
+	return xpath.StreamClass{Kinds: xpath.StreamTypeKinds(typ.ItemTest), Map: isMap}
 }
 
 func streamBindingKinds(as string, ns map[string]string, fallback xpath.StreamKinds) xpath.StreamKinds {

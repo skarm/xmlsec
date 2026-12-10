@@ -5,6 +5,24 @@
   },
   "corrections": [
     {
+      "suite": "xslt30",
+      "file": "tests/strm/si-fork/_si-fork-test-set.xml",
+      "name": "si-fork-953",
+      "version": "3.0",
+      "result": "<assert>deep-equal(/out/in ! count(AUTHOR), (1, 4, 1))</assert>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#streamability-xsl-for-each-group",
+      "reason": "XSLT 3.0 §19.8.4.19 permits group-by and xsl:sort in a direct child of xsl:fork. The body absorbs current-group() in a literal result element, and sorting on position() keeps the three groups in first-appearance order."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/su-shallow-descent/_su-shallow-descent-test-set.xml",
+      "name": "su-shallow-descent-903",
+      "version": "3.0",
+      "result": "<assert>count(/out/BOOKLIST) eq 5 and (every $book in /out/BOOKLIST satisfies deep-equal($book, /out/BOOKLIST[1]))</assert>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#category-shallow-descent",
+      "reason": "XSLT 3.0 §§19.8.5.5 and 19.8.8.7 classify the parameter reference as striding and motionless, which is an allowed posture and sweep for the function body. The simple map returns the supplied node five times, and the literal result element copies each occurrence."
+    },
+    {
       "suite": "qt3",
       "file": "fn/format-date.xml",
       "name": "format-date-011",

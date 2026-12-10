@@ -15,8 +15,9 @@ func (s streamClassifier) classifyPath(expr Expr, ctx StreamContext) StreamClass
 		left := classify(e.Filter)
 
 		scanning := s.streamPatternPrefix(e.Filter, ctx)
-		if _, dot := derefExpr(e.Filter).(ContextItemExpr); dot && len(e.Path.Steps) == 2 {
-			scanning = e.Path.Steps[0].Axis == AxisDescendantOrSelf && e.Path.Steps[1].Axis == AxisChild
+		if _, dot := derefExpr(e.Filter).(ContextItemExpr); dot && left.Kinds&^StreamNodes == 0 {
+			// A node context item can use the equivalent self::node() prefix.
+			scanning = true
 		}
 
 		return s.pathFrom(left, *e.Path, ctx, scanning)
@@ -142,7 +143,14 @@ func (s streamClassifier) pathFrom(start StreamClass, path LocationPath, ctx Str
 	result := start
 	scanning := patternSyntax && streamForward(start.Posture)
 
-	for _, step := range path.Steps {
+	for i := 0; i < len(path.Steps); i++ {
+		step := path.Steps[i]
+		if i+1 < len(path.Steps) && streamDescendantAbbreviation(step, path.Steps[i+1]) {
+			i++
+			step = path.Steps[i]
+			step.Axis = AxisDescendant
+		}
+
 		if result.Sweep == StreamFreeRanging {
 			return result
 		}
@@ -175,6 +183,41 @@ func (s streamClassifier) pathFrom(start StreamClass, path LocationPath, ctx Str
 	}
 
 	return result
+}
+
+// A // step followed by an unfiltered child test can use a descendant axis
+// directly. Child predicates cannot be moved because their focus is per parent.
+func streamDescendantAbbreviation(step, next Step) bool {
+	return step.Axis == AxisDescendantOrSelf && !step.ExplicitAxis && next.Axis == AxisChild && len(next.Predicates) == 0
+}
+
+// PeerUnion identifies a union of child-only paths at the same depth.
+// For direct iteration the merged document-order result contains only peers.
+func (e *Expression) PeerUnion() bool {
+	if e == nil {
+		return false
+	}
+
+	union, ok := derefExpr(e.AST()).(UnionExpr)
+
+	return ok && sameChildDepth(union.Left, union.Right)
+}
+
+func sameChildDepth(a, b Expr) bool {
+	left, leftOK := derefExpr(a).(LocationPath)
+	right, rightOK := derefExpr(b).(LocationPath)
+
+	if !leftOK || !rightOK || left.Absolute != right.Absolute || len(left.Steps) != len(right.Steps) {
+		return false
+	}
+
+	for i := range left.Steps {
+		if left.Steps[i].Axis != AxisChild || right.Steps[i].Axis != AxisChild {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (s streamClassifier) streamPatternPrefix(expr Expr, ctx StreamContext) bool {
