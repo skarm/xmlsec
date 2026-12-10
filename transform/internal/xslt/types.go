@@ -96,6 +96,24 @@ func checkSequenceType(ctx context.Context, seq xdm.Sequence, st sequenceType, e
 		execCtx = ec[0]
 	}
 
+	if execCtx != nil && execCtx.effectiveStylesheet().schemaImportsEnabled {
+		typeName := st.ItemType
+		if st.Occurrence != occurrenceExactlyOne && st.Occurrence != occurrenceEmptySequence {
+			typeName = "(" + typeName + ")" + string(st.Occurrence)
+		}
+
+		converted, err := convertDeclaredSequenceType(ctx, seq, typeName, execCtx)
+		if err == nil {
+			return converted, nil
+		}
+
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
+		return nil, dynamicError(errCode, "%s: %v", context, err)
+	}
+
 	// When the target type is atomic, pre-atomize the sequence so that
 	// list-type nodes (e.g. xs:list of xs:decimal) expand into multiple
 	// atomic items before cardinality and type checks.
@@ -241,6 +259,15 @@ func coerceItemWithContext(ctx context.Context, item xdm.Item, itemType string, 
 }
 
 func coerceParsedItemType(ctx context.Context, item xdm.Item, itemType string, ec *execContext) (xdm.Item, error) {
+	checked, err := convertDeclaredSequenceType(ctx, xdm.ItemSlice{item}, itemType, ec)
+	if err != nil {
+		return nil, err
+	}
+
+	return checked.Get(0), nil
+}
+
+func convertDeclaredSequenceType(ctx context.Context, value xdm.Sequence, itemType string, ec *execContext) (xdm.Sequence, error) {
 	st, err := xpath.ParseSequenceType(itemType)
 	if err != nil {
 		return nil, err
@@ -263,18 +290,11 @@ func coerceParsedItemType(ctx context.Context, item xdm.Item, itemType string, e
 		return nil, err
 	}
 
-	var checked xdm.Sequence
 	if ec != nil {
-		checked, err = ec.convertSequenceType(ctx, xdm.ItemSlice{item}, st)
-	} else {
-		checked, err = xpath.ConvertToSequenceType(ctx, xdm.ItemSlice{item}, st)
+		return ec.convertSequenceType(ctx, value, st)
 	}
 
-	if err != nil {
-		return nil, err
-	}
-
-	return checked.Get(0), nil
+	return xpath.ConvertToSequenceType(ctx, value, st)
 }
 
 func simpleNodeTestKind(itemType string) (xdm.ElementType, bool) {

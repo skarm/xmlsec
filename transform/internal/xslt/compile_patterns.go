@@ -59,7 +59,7 @@ type pattern struct {
 }
 
 // matchPattern tests whether a node matches the pattern.
-func (p *pattern) matchPattern(ctx context.Context, ec *execContext, node xdm.Node) bool {
+func (p *pattern) matchPattern(ctx context.Context, ec *execContext, node xdm.Node, typed ...bool) bool {
 	// Temporarily clear contextItem so predicates evaluate with the candidate
 	// node as the context item (not an atomic value from an enclosing
 	// instruction like xsl:analyze-string), and clear regexGroups. Per XSLT
@@ -89,7 +89,7 @@ func (p *pattern) matchPattern(ctx context.Context, ec *execContext, node xdm.No
 		ec.inPatternMatch = savedInPattern
 	}()
 
-	return p.matchPatternProbe(ctx, ec, node)
+	return p.matchPatternProbe(ctx, ec, node, typed...)
 }
 
 // matchPatternProbe tests whether node matches the pattern, assuming the
@@ -100,11 +100,16 @@ func (p *pattern) matchPattern(ctx context.Context, ec *execContext, node xdm.No
 // It saves and restores only the fields that vary per pattern:
 // xpath-default-namespace, the pattern's lexical namespace snapshot, its
 // backwards-compatible-processing flag, and its compiled step predicates.
-func (p *pattern) matchPatternProbe(ctx context.Context, ec *execContext, node xdm.Node) bool {
+func (p *pattern) matchPatternProbe(ctx context.Context, ec *execContext, node xdm.Node, typed ...bool) bool {
 	if ec.patternMatchErr != nil {
 		return false
 	}
 	defer p.pushStaticContext(ec).apply(ec)
+
+	savedTyped := ec.typedTemplatePattern
+
+	ec.typedTemplatePattern = len(typed) > 0 && typed[0]
+	defer func() { ec.typedTemplatePattern = savedTyped }()
 
 	for _, alt := range p.Alternatives {
 		if matchPatternAlt(ctx, ec, alt, node) {
@@ -120,12 +125,14 @@ type patternStaticContext struct {
 	predicates           map[*xpath.Expr]*patternPredicate
 	defaultNS, collation string
 	hasDefaultNS, compat bool
+	sourceSize           int
 }
 
 func (s patternStaticContext) apply(ec *execContext) {
 	ec.patternNamespaces, ec.patternPredicates = s.namespaces, s.predicates
 	ec.xpathDefaultNS, ec.hasXPathDefaultNS = s.defaultNS, s.hasDefaultNS
 	ec.defaultCollation, ec.patternCompat = s.collation, s.compat
+	ec.patternSourceSize = s.sourceSize
 }
 
 // pushStaticContext installs the lexical settings shared by node and item patterns.
@@ -134,10 +141,12 @@ func (p *pattern) pushStaticContext(ec *execContext) patternStaticContext {
 		namespaces: ec.patternNamespaces, predicates: ec.patternPredicates,
 		defaultNS: ec.xpathDefaultNS, hasDefaultNS: ec.hasXPathDefaultNS,
 		collation: ec.defaultCollation, compat: ec.patternCompat,
+		sourceSize: ec.patternSourceSize,
 	}
 	ec.patternNamespaces, ec.patternPredicates = p.nsBindings, p.predicates
 	ec.xpathDefaultNS, ec.hasXPathDefaultNS = p.xpathDefaultNS, p.hasXPathDefaultNS
 	ec.defaultCollation, ec.patternCompat = p.defaultCollation, p.compat
+	ec.patternSourceSize = len(p.source)
 
 	return saved
 }
@@ -407,14 +416,19 @@ func matchPathExprPattern(ctx context.Context, ec *execContext, e xpath.PathExpr
 		return matchPatternAlt(ctx, ec, filterAlt, node)
 	}
 
+	steps := e.Path.Steps
+	if ec.typedTemplatePattern {
+		steps = schemaPatternSteps(ec, steps)
+	}
+
 	// Match the path steps bottom-up (like matchLocationPath)
-	lastStep := e.Path.Steps[len(e.Path.Steps)-1]
+	lastStep := steps[len(steps)-1]
 	if !nodeMatchesStep(ctx, ec, lastStep, node) {
 		return false
 	}
 
 	// If there's only one step, check the filter against the parent
-	if len(e.Path.Steps) == 1 {
+	if len(steps) == 1 {
 		filterAlt := &patternAlt{expr: e.Filter}
 
 		parent := node.Parent()
@@ -426,7 +440,7 @@ func matchPathExprPattern(ctx context.Context, ec *execContext, e xpath.PathExpr
 	}
 
 	// Multiple steps: match remaining steps upward, then check filter
-	remaining := e.Path.Steps[:len(e.Path.Steps)-1]
+	remaining := steps[:len(steps)-1]
 
 	parent := node.Parent()
 	if parent == nil {
@@ -518,6 +532,10 @@ func matchLocationPath(ctx context.Context, ec *execContext, path xpath.Location
 		return path.Absolute && node.Type() == xdm.DocumentNode
 	}
 
+	if ec.typedTemplatePattern {
+		path.Steps = schemaPatternSteps(ec, path.Steps)
+	}
+
 	// Check the last step against the node.
 	// For a last step on the descendant axis with predicates, skip predicate
 	// evaluation here — predicates will be evaluated with proper
@@ -583,6 +601,90 @@ func matchLocationPath(ctx context.Context, ec *execContext, path xpath.Location
 	}
 
 	return false
+}
+
+// A typed strict or lax mode interprets the leading element EQName in a
+// relative path pattern as a schema-element test when a declaration exists.
+func schemaPatternSteps(ec *execContext, steps []xpath.Step) []xpath.Step {
+	// The parser represents // with an implicit descendant-or-self::node()
+	// bridge. The leading name test belongs to the relative path after it.
+	leading := 0
+	for leading < len(steps) && steps[leading].Axis == xpath.AxisDescendantOrSelf && !steps[leading].ExplicitAxis {
+		leading++
+	}
+
+	if leading == len(steps) {
+		return steps
+	}
+
+	first := steps[leading]
+	if first.Axis == xpath.AxisAttribute || first.Axis == xpath.AxisNamespace {
+		return steps
+	}
+
+	name, named := first.NodeTest.(xdm.NameTest)
+	if !named || name.Local == "*" || name.Prefix == "*" {
+		return steps
+	}
+
+	decls := ec.effectiveStylesheet().schemaDeclarations()
+	if decls == nil {
+		return steps
+	}
+
+	ns := resolveStaticPatternName(name, ec.patternNamespaces, ec.xpathDefaultNS, true)
+	if _, declared := decls.LookupSchemaElement(name.Local, ns); !declared {
+		return steps
+	}
+
+	steps = slices.Clone(steps)
+	steps[leading].NodeTest = xdm.SchemaElementTest{Name: xdm.QAnnotation(ns, name.Local)}
+
+	return steps
+}
+
+// Rewrite only pattern steps. Expressions inside predicates retain normal
+// XPath name tests even while their pattern runs in a typed mode.
+func schemaPatternExpression(ec *execContext, expression xpath.Expr) xpath.Expr {
+	switch expr := expression.(type) {
+	case xpath.LocationPath:
+		expr.Steps = schemaPatternSteps(ec, expr.Steps)
+		return expr
+	case *xpath.LocationPath:
+		cloned := *expr
+		cloned.Steps = schemaPatternSteps(ec, expr.Steps)
+
+		return &cloned
+	case xpath.PathExpr:
+		expr.Filter = schemaPatternExpression(ec, expr.Filter)
+		if expr.Path != nil {
+			path := *expr.Path
+			path.Steps = schemaPatternSteps(ec, path.Steps)
+			expr.Path = &path
+		}
+
+		return expr
+	case xpath.FilterExpr:
+		expr.Expr = schemaPatternExpression(ec, expr.Expr)
+		return expr
+	case xpath.PathStepExpr:
+		expr.Left = schemaPatternExpression(ec, expr.Left)
+		expr.Right = schemaPatternExpression(ec, expr.Right)
+
+		return expr
+	case xpath.UnionExpr:
+		expr.Left = schemaPatternExpression(ec, expr.Left)
+		expr.Right = schemaPatternExpression(ec, expr.Right)
+
+		return expr
+	case xpath.IntersectExceptExpr:
+		expr.Left = schemaPatternExpression(ec, expr.Left)
+		expr.Right = schemaPatternExpression(ec, expr.Right)
+
+		return expr
+	default:
+		return expression
+	}
 }
 
 // matchDescendantStepPredicates matches the remaining steps and the
@@ -806,33 +908,15 @@ func nodeMatchesTest(ctx context.Context, ec *execContext, test xdm.NodeTest, no
 
 // matchSchemaElementTest checks if a node matches a schema-element(name) test.
 func matchSchemaElementTest(_ context.Context, ec *execContext, t xdm.SchemaElementTest, node xdm.Node) bool {
-	if node.Type() != xdm.ElementNode {
+	elem, ok := node.(*xdm.Element)
+	if !ok {
 		return false
 	}
 
-	elem, _ := xdm.AsNode[*xdm.Element](node)
-	// Resolve the schema element name through the shared pattern-name resolver so
-	// the pattern's lexical namespace snapshot (and xpath-default-namespace)
-	// governs prefix resolution, identical to NameTest/element().
 	local, ns := resolvePatternKindTestName(ec, t.Name)
-
 	decls := ec.effectiveStylesheet().schemaDeclarations()
-	if decls == nil {
-		return false
-	}
 
-	declared, present := decls.LookupSchemaElement(local, ns)
-	if !present {
-		return false
-	}
-
-	if (elem.LocalName() != local || elem.URI() != ns) && !decls.IsSubstitutionGroupMember(elem.LocalName(), elem.URI(), local, ns) {
-		return false
-	}
-
-	annotation := ec.typeAnnotations[node]
-
-	return annotation != "" && (annotation == declared || decls.IsSubtypeOf(annotation, declared))
+	return xpath.MatchesSchemaElement(decls, elem, local, ns, ec.typeAnnotations[elem], ec.isNilled(elem))
 }
 
 // matchSchemaAttributeTest checks if a node matches a schema-attribute(name) test.
@@ -864,7 +948,8 @@ func matchSchemaAttributeTest(_ context.Context, ec *execContext, t xdm.SchemaAt
 	declared, present := decls.LookupSchemaAttribute(local, ns)
 	annotation := ec.typeAnnotations[node]
 
-	return present && annotation != "" && (annotation == declared || decls.IsSubtypeOf(annotation, declared))
+	return present && annotation != "" && annotation != xdm.TypeUntypedAtomic &&
+		(xdm.IsSubtypeOf(annotation, declared) || decls.IsSubtypeOf(annotation, declared))
 }
 
 // resolvePatternKindTestName resolves a kind-test name string (used by
@@ -982,65 +1067,12 @@ func matchNameTest(_ context.Context, ec *execContext, nt xdm.NameTest, node xdm
 	if nodeLocal != nt.Local || nodeURI != expectedURI {
 		return false
 	}
-	// XSLT 3.0 §6.6: when the mode is typed (typed="strict" or typed="lax"), a
-	// bare element name pattern whose name is a global element declaration is
-	// treated as an implicit schema-element() — the element must have been
-	// validated against that declaration for the pattern to match. strict and
-	// lax differ in how an untyped / undeclared node is treated: strict rejects
-	// it, lax falls back to a plain by-name match. A TYPED node whose type is
-	// not derived from the declared type never matches in either (e.g. a
-	// constructed element carrying xsl:type="xs:string" for a name declared with
-	// a decimal type).
-	if isElem && ec != nil && nt.Prefix != "*" {
-		strict := isTypedStrictMode(ec)
-		if strict || isTypedLaxMode(ec) {
-			return !strict
-		}
-	}
-
 	return true
 }
 
-// isTypedStrictMode returns true if the current mode has typed="strict" or typed="yes".
-func isTypedStrictMode(ec *execContext) bool {
-	if md := currentModeDef(ec); md != nil {
-		return md.Typed == validationStrict || md.Typed == lexicon.ValueYes || md.Typed == lexicon.ValueTrue || md.Typed == booleanDigitTrue
-	}
-
-	return false
-}
-
-// isTypedLaxMode returns true if the current mode has typed="lax".
-func isTypedLaxMode(ec *execContext) bool {
-	if md := currentModeDef(ec); md != nil {
-		return md.Typed == validationLax
-	}
-
-	return false
-}
-
-// currentModeDef returns the mode definition for the current mode, falling back
-// to the default (unnamed) mode definition when the current mode is unnamed.
-func currentModeDef(ec *execContext) *modeDef {
-	return ec.lookupModeDef(ec.currentMode)
-}
-
-// isBuiltinXSDType returns true for type names that are built-in XSD types
-// (e.g., lexicon.TypeString, "integer", "decimal", "untyped", "untypedAtomic").
-func isBuiltinXSDType(name string) bool {
-	switch name {
-	case lexicon.TypeString, lexicon.TypeBoolean, lexicon.TypeDecimal, lexicon.TypeFloat, lexicon.TypeDouble,
-		lexicon.TypeDuration, lexicon.TypeDateTime, lexicon.TypeTime, lexicon.TypeDate,
-		lexicon.TypeGYearMonth, lexicon.TypeGYear, lexicon.TypeGMonthDay, lexicon.TypeGDay, lexicon.TypeGMonth,
-		lexicon.TypeHexBinary, lexicon.TypeBase64Binary, lexicon.TypeAnyURI, lexicon.TypeQName, lexicon.TypeNotation,
-		lexicon.TypeNormalizedString, lexicon.TypeToken, lexicon.TypeLanguage, lexicon.TypeNMToken, lexicon.TypeNMTokens,
-		lexicon.TypeName, lexicon.TypeNCName, lexicon.TypeID, lexicon.TypeIDREF, lexicon.TypeIDREFS, lexicon.TypeENTITY, lexicon.TypeENTITIES,
-		lexicon.TypeInteger, lexicon.TypeNonPositiveInteger, lexicon.TypeNegativeInteger, lexicon.TypeLong, lexicon.TypeInt,
-		lexicon.TypeShort, lexicon.TypeByte, lexicon.TypeNonNegativeInteger, lexicon.TypeUnsignedLong, lexicon.TypeUnsignedInt,
-		lexicon.TypeUnsignedShort, lexicon.TypeUnsignedByte, lexicon.TypePositiveInteger,
-		lexicon.TypeYearMonthDuration, lexicon.TypeDayTimeDuration, lexicon.TypeDateTimeStamp,
-		lexicon.TypeUntyped, lexicon.TypeUntypedAtomic, lexicon.TypeAnyType, lexicon.TypeAnySimpleType, lexicon.TypeAnyAtomicType:
-		return true
+func (ec *execContext) usesSchemaPatterns() bool {
+	if md := ec.lookupModeDef(ec.currentMode); md != nil {
+		return md.Typed == validationStrict || md.Typed == validationLax
 	}
 
 	return false
@@ -1048,21 +1080,17 @@ func isBuiltinXSDType(name string) bool {
 
 // matchElementTest checks whether a node matches an element() test.
 func matchElementTest(ctx context.Context, ec *execContext, et xdm.ElementTest, node xdm.Node) bool {
-	if node.Type() != xdm.ElementNode {
+	elem, ok := node.(*xdm.Element)
+	if !ok {
 		return false
 	}
 
 	if et.Name == "" || et.Name == "*" {
 		if et.TypeName != "" {
-			return matchTypeAnnotation(ctx, ec, node, et.TypeName)
+			return (et.Nillable || ec == nil || !ec.isNilled(elem)) && matchTypeAnnotation(ctx, ec, node, et.TypeName)
 		}
 
 		return true
-	}
-
-	elem, ok := node.(*xdm.Element)
-	if !ok {
-		return false
 	}
 	// Resolve the test name through the shared pattern-name resolver (Q{}-first
 	// EQName parsing, lexical-snapshot prefix resolution, xpath-default-namespace
@@ -1143,81 +1171,53 @@ func matchTypeAnnotation(_ context.Context, ec *execContext, node xdm.Node, type
 	if ann == "" {
 		switch node.Type() {
 		case xdm.ElementNode:
-			ann = lexicon.TypeUntyped
+			ann = xdm.TypeUntyped
 		case xdm.AttributeNode:
-			ann = lexicon.TypeUntypedAtomic
+			ann = xdm.TypeUntypedAtomic
 		default:
 			return false
 		}
 	}
 
-	// Try direct comparison after resolving prefixes
-	resolvedAnn := resolvePatternTypeName(ec, ann)
+	local, ns := resolvePatternKindTestName(ec, typeName)
+	if ns == "" && strings.HasPrefix(typeName, lexicon.PrefixXS+":") {
+		ns = lexicon.NamespaceXSD
+	}
 
-	resolvedType := resolvePatternTypeName(ec, typeName)
-	if resolvedAnn == resolvedType {
+	target := xdm.QAnnotation(ns, local)
+	if ns == lexicon.NamespaceXSD {
+		target = lexicon.PrefixXS + ":" + local
+	}
+
+	if xdm.IsSubtypeOf(ann, target) {
 		return true
 	}
 
-	normAnn := normalizePatternTypeName(ann)
+	if ec == nil {
+		return false
+	}
 
-	normType := normalizePatternTypeName(typeName)
-	if normAnn == normType {
+	sheet := ec.effectiveStylesheet()
+
+	decls := sheet.schemaDeclarations()
+	if decls == nil {
+		return false
+	}
+
+	if decls.IsSubtypeOf(ann, target) {
 		return true
 	}
 
-	fullAnn := ann
-	if !strings.HasPrefix(fullAnn, lexicon.PrefixXS+":") && !strings.HasPrefix(fullAnn, lexicon.EQNamePrefix) {
-		fullAnn = lexicon.PrefixXS + ":" + fullAnn
-	}
-
-	fullType := typeName
-	if !strings.HasPrefix(fullType, lexicon.PrefixXS+":") && !strings.HasPrefix(fullType, lexicon.EQNamePrefix) {
-		fullType = lexicon.PrefixXS + ":" + fullType
-	}
-
-	if xdm.BuiltinIsSubtypeOf(fullAnn, fullType) {
-		return true
+	// XPath 3 added plain union membership to the derives-from relation.
+	if version, valid := compareLanguageVersion(sheet.version, xsltMajorVersion3); valid && version >= 0 {
+		for _, member := range xpath.PlainUnionMembers(decls, target) {
+			if xdm.IsSubtypeOf(ann, member) || decls.IsSubtypeOf(ann, member) {
+				return true
+			}
+		}
 	}
 
 	return false
-}
-
-func normalizePatternTypeName(name string) string {
-	for _, prefix := range []string{lexicon.PrefixXS + ":", lexicon.PrefixXSD + ":", lexicon.NamespaceXSD + ":"} {
-		if strings.HasPrefix(name, prefix) {
-			return name[len(prefix):]
-		}
-	}
-
-	return name
-}
-
-// resolvePatternTypeName expands type names using the pattern's lexical context.
-func resolvePatternTypeName(ec *execContext, name string) string {
-	if strings.HasPrefix(name, lexicon.EQNamePrefix) {
-		return name
-	}
-
-	if prefix, local, ok := strings.Cut(name, ":"); ok {
-		if ec != nil {
-			if uri := ec.resolvePrefix(prefix); uri != "" {
-				return lexicon.EQNamePrefix + uri + "}" + local
-			}
-		}
-
-		return name
-	}
-
-	if ec != nil && ec.xpathDefaultNS != "" {
-		return lexicon.EQNamePrefix + ec.xpathDefaultNS + "}" + name
-	}
-
-	if !isBuiltinXSDType(name) {
-		return "Q{}" + name
-	}
-
-	return name
 }
 
 // matchDocumentTest checks if a node matches a document-node() test.
@@ -1523,10 +1523,24 @@ func evaluatePredicateWithPosition(ctx context.Context, ec *execContext, compile
 // then walks up the ancestor chain trying each ancestor as context.
 func matchByEvaluation(ctx context.Context, ec *execContext, alt *patternAlt, node xdm.Node) bool {
 	compiled := alt.compiled
+
+	expression := alt.expr
+
+	if ec.typedTemplatePattern {
+		if err := xpath.Charge(ctx, max(1, ec.patternSourceSize)); err != nil {
+			ec.recordPatternError(ctx, err)
+
+			return false
+		}
+
+		expression = schemaPatternExpression(ec, expression)
+		compiled = nil
+	}
+
 	if compiled == nil {
 		var compErr error
 
-		compiled, compErr = xpath.NewCompiler().CompileExpr(alt.expr)
+		compiled, compErr = xpath.NewCompiler().CompileExpr(expression)
 		if compErr != nil {
 			return false
 		}

@@ -5,6 +5,7 @@ package xslt
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -109,7 +110,7 @@ func (c *compiler) declarationTypeKey(elem *xdm.Element, as string) string {
 
 	defaultNS, hasDefault := c.declarationDefaultNamespace(elem)
 
-	return canonicalSequenceTypeKey(as, nsResolverFromMap(inScopeNamespaces(elem)), defaultNS, hasDefault)
+	return canonicalSequenceTypeKey(as, nsResolverFromMap(inScopeNamespaces(elem)), defaultNS, hasDefault, c.schemaDeclsForValidation())
 }
 
 func (c *compiler) declarationDefaultNamespace(elem *xdm.Element) (string, bool) {
@@ -251,6 +252,10 @@ func (c *compiler) compileFunction(ctx context.Context, elem *xdm.Element) error
 	}
 	// XTSE0770: it is a static error if an xsl:function has the same
 	// expanded QName and arity as a schema-defined constructor function.
+	if xpath.SchemaConstructorAvailable(c.schemaDeclsForValidation(), qn.URI, qn.Name, fk.Arity) {
+		return staticError(errCodeXTSE0770, "xsl:function %s conflicts with a schema constructor", name)
+	}
+
 	c.stylesheet.functions[fk] = fn
 
 	return nil
@@ -478,7 +483,7 @@ func inheritModeStreamable(target, source *modeDef) {
 // check compares the meaning of two types, and never their lexical form: two
 // declarations agree iff their canonical keys are equal. On a parse failure (the
 // type was already rejected upstream) it falls back to whitespace-normalized text.
-func canonicalSequenceTypeKey(as string, resolve nsResolver, defaultElemNS string, hasDefaultElemNS bool) string {
+func canonicalSequenceTypeKey(as string, resolve nsResolver, defaultElemNS string, hasDefaultElemNS bool, schemas ...xpath.SchemaDeclarations) string {
 	st, err := xpath.ParseSequenceType(strings.TrimSpace(as))
 	if err != nil {
 		return strings.Join(strings.Fields(as), "")
@@ -487,6 +492,10 @@ func canonicalSequenceTypeKey(as string, resolve nsResolver, defaultElemNS strin
 	var b strings.Builder
 
 	writer := canonicalTypeWriter{b: &b, resolve: resolve, defaultElemNS: defaultElemNS, hasDefaultElemNS: hasDefaultElemNS}
+	if len(schemas) > 0 {
+		writer.schema = schemas[0]
+	}
+
 	writer.sequenceType(st)
 
 	return b.String()
@@ -822,6 +831,7 @@ type canonicalTypeWriter struct {
 	resolve          nsResolver
 	defaultElemNS    string
 	hasDefaultElemNS bool
+	schema           xpath.SchemaDeclarations
 }
 
 func (writer canonicalTypeWriter) sequenceType(st xdm.SequenceType) {
@@ -859,7 +869,9 @@ func (writer canonicalTypeWriter) nodeTest(nt xdm.NodeTest) {
 			qn = t.Prefix + ":" + t.Name
 		}
 
-		writer.qname(qn, qnameTypeName)
+		if !writer.unionType(qn) {
+			writer.qname(qn, qnameTypeName)
+		}
 	case xdm.ElementTest:
 		writer.b.WriteString(lexicon.KindElement + "(")
 		writer.qname(t.Name, qnameElementName)
@@ -955,6 +967,24 @@ func (writer canonicalTypeWriter) nodeTest(nt xdm.NodeTest) {
 		// without misrepresenting them as item().
 		writer.b.WriteString(unknownSequenceTypeMarker)
 	}
+}
+
+// Plain unions with the same member types have the same signature,
+// regardless of their declared QName or the order of the members.
+func (writer canonicalTypeWriter) unionType(lexical string) bool {
+	local, ns := resolveSequenceTypeQName(lexical, qnameTypeName, writer.resolve, writer.defaultElemNS, writer.hasDefaultElemNS)
+
+	members := xpath.PlainUnionMembers(writer.schema, xdm.QAnnotation(ns, local))
+	if len(members) == 0 {
+		return false
+	}
+
+	slices.Sort(members)
+	writer.b.WriteString("union(")
+	writer.b.WriteString(strings.Join(slices.Compact(members), ","))
+	writer.b.WriteByte(')')
+
+	return true
 }
 
 func (writer canonicalTypeWriter) qname(qname string, kind qnameKind) {

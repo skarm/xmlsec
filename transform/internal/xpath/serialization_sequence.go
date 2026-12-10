@@ -14,8 +14,12 @@ import (
 // required before Unicode normalization; without it, text can remain borrowed
 // chunks with the same serialized representation.
 func SerializationItems(ctx context.Context, seq xdm.Sequence, separator *string, coalesce bool) iter.Seq2[xdm.XMLItem, error] {
+	return serializationItemsForNormalization(ctx, seq, separator, coalesce, false)
+}
+
+func serializationItemsForNormalization(ctx context.Context, seq xdm.Sequence, separator *string, coalesce, retainSource bool) iter.Seq2[xdm.XMLItem, error] {
 	return func(yield func(xdm.XMLItem, error) bool) {
-		state := serializationItems{ctx: ctx, separator: separator, coalesce: coalesce, yield: yield}
+		state := serializationItems{ctx: ctx, separator: separator, coalesce: coalesce, yield: yield, retainSource: retainSource}
 		if state.append(seq, 0) {
 			state.flush()
 		}
@@ -31,6 +35,7 @@ type serializationItems struct {
 	previousAtomic bool
 	previousItem   bool
 	coalesce       bool
+	retainSource   bool
 	hasText        bool
 }
 
@@ -126,8 +131,14 @@ func (s *serializationItems) node(node xdm.Node) bool {
 		return false
 	}
 
-	var err error
+	var (
+		err    error
+		source *xdm.Element
+	)
 	if element, ok := node.(*xdm.Element); ok {
+		if s.retainSource {
+			source = element
+		}
 		node, err = elementWithInScopeNamespaces(element)
 	} else if parent := node.Parent(); parent != nil && parent.Type() == xdm.ElementNode {
 		// The normalized sequence gives a selected PI/comment a new document
@@ -139,7 +150,7 @@ func (s *serializationItems) node(node xdm.Node) bool {
 		return s.fail(err)
 	}
 
-	return s.yield(xdm.XMLItem{Node: node}, nil)
+	return s.yield(xdm.XMLItem{Node: node, Source: source}, nil)
 }
 
 func (s *serializationItems) text(value string) bool {
@@ -196,45 +207,70 @@ func (s *serializationItems) flush() bool {
 // tree construction or XHTML prefix/metadata changes. Ordinary XML/HTML writers
 // can consume SerializationItems directly without copying element subtrees.
 func NormalizeSerialization(ctx context.Context, seq xdm.Sequence, separator *string, baseURI string) (*xdm.Document, error) {
+	return NormalizeSerializationWithValidation(ctx, seq, separator, baseURI, nil, nil)
+}
+
+// NormalizeSerializationWithValidation constructs an owned result tree while
+// transferring source metadata accepted by the host. A nil identity retains
+// the serialization-only behavior.
+func NormalizeSerializationWithValidation(ctx context.Context, seq xdm.Sequence, separator *string, baseURI string, identity any, permit func(any) bool) (*xdm.Document, error) {
 	const serializationCoalesceText = true // Sequence normalization coalesces adjacent text
 
 	doc := xdm.NewDefaultDocument()
 	doc.SetURL(baseURI)
 
-	for item, err := range SerializationItems(ctx, seq, separator, serializationCoalesceText) {
+	var validation *xdm.DocumentValidation
+
+	for item, err := range serializationItemsForNormalization(ctx, seq, separator, serializationCoalesceText, identity != nil) {
 		if err != nil {
 			return nil, err
 		}
 
-		var node xdm.Node
-		if item.Node == nil {
-			node = doc.CreateText(item.Text)
-		} else {
-			if err = ChargeTree(ctx, item.Node); err != nil {
-				return nil, err
-			}
-
-			if element, ok := item.Node.(*xdm.Element); ok {
-				subtree, copyErr := xdm.ElementDocument(ctx, element, false)
-				if copyErr != nil {
-					return nil, copyErr
-				}
-
-				node = subtree.DocumentElement()
-			} else {
-				node, err = xdm.CopyNode(item.Node, doc)
-				if err != nil {
-					return nil, err
-				}
-			}
+		node, err := copySerializationNode(ctx, doc, item)
+		if err != nil {
+			return nil, err
 		}
 
 		if err = doc.AddChild(node); err != nil {
 			return nil, err
 		}
+
+		if item.Source != nil {
+			metadata := item.Source.OwnerDocument().Validation()
+			if metadata != nil && (metadata.Identity == identity || permit != nil && permit(metadata.Identity)) {
+				if validation == nil {
+					validation = xdm.NewDocumentValidation(identity)
+				}
+
+				metadata.CopyValidationElements(validation, item.Source, node.(*xdm.Element)) //nolint:forcetypeassert // Element serialization copies preserve node kinds.
+			}
+		}
 	}
 
+	doc.SetValidation(validation)
+
 	return doc, nil
+}
+
+func copySerializationNode(ctx context.Context, doc *xdm.Document, item xdm.XMLItem) (xdm.Node, error) {
+	if item.Node == nil {
+		return doc.CreateText(item.Text), nil
+	}
+
+	if err := ChargeTree(ctx, item.Node); err != nil {
+		return nil, err
+	}
+
+	if element, ok := item.Node.(*xdm.Element); ok {
+		subtree, err := xdm.ElementDocument(ctx, element, false)
+		if err != nil {
+			return nil, err
+		}
+
+		return subtree.DocumentElement(), nil
+	}
+
+	return xdm.CopyNode(item.Node, doc)
 }
 
 func (opts serializeOptions) serializationContext() context.Context {

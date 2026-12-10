@@ -66,6 +66,32 @@ func (c *compiler) compileTopLevel(ctx context.Context, root *xdm.Element) error
 		return err
 	}
 
+	if err := c.collectTopLevelNamespaceAliases(ctx, root); err != nil {
+		return err
+	}
+
+	if c.stylesheet.schemaImportsEnabled {
+		c.staticImportScope.schemaPrecedence = c.importPrec
+		if c.insideImport {
+			c.deferImportedDeclarations(root, aliases, packages)
+			return nil
+		}
+
+		if err := c.compileSchemaImports(ctx); err != nil {
+			return err
+		}
+
+		for _, compile := range c.importedDeclarations {
+			if err := compile(ctx); err != nil {
+				return err
+			}
+		}
+	}
+
+	return c.compileTopLevelBody(ctx, root, aliases, packages)
+}
+
+func (c *compiler) compileTopLevelBody(ctx context.Context, root *xdm.Element, aliases []*xdm.Element, packages []pendingPackageUse) error {
 	if err := c.collectLocalComponentNames(ctx, root); err != nil {
 		return err
 	}
@@ -74,10 +100,6 @@ func (c *compiler) compileTopLevel(ctx context.Context, root *xdm.Element) error
 		if err := c.compilePendingPackageUse(ctx, use); err != nil {
 			return err
 		}
-	}
-
-	if err := c.collectTopLevelNamespaceAliases(ctx, root); err != nil {
-		return err
 	}
 
 	for _, alias := range aliases {
@@ -100,6 +122,34 @@ func (c *compiler) compileTopLevel(ctx context.Context, root *xdm.Element) error
 	}
 
 	return c.compileTopLevelDeclarations(ctx, root)
+}
+
+// Every module in a schema-aware package has the same in-scope schema
+// declarations. Delay imported module bodies until the package's imports
+// have all been processed, while preserving tree-order static preprocessing.
+func (c *compiler) deferImportedDeclarations(root *xdm.Element, aliases []*xdm.Element, packages []pendingPackageUse) {
+	base, module, version := c.baseURI, c.moduleKey, c.effectiveVersion
+	moduleRoot, scope := c.moduleRoot, c.staticImportScope
+	staticVars := maps.Clone(c.staticVars)
+	precedence, minPrecedence := c.importPrec, c.minImportPrec
+	c.importedDeclarations = append(c.importedDeclarations, func(ctx context.Context) error {
+		savedBase, savedModule, savedVersion := c.baseURI, c.moduleKey, c.effectiveVersion
+		savedRoot, savedScope, savedVars := c.moduleRoot, c.staticImportScope, c.staticVars
+		savedPrec, savedMinPrec, savedInside := c.importPrec, c.minImportPrec, c.insideImport
+		c.baseURI, c.moduleKey, c.effectiveVersion = base, module, version
+		c.moduleRoot, c.staticImportScope, c.staticVars = moduleRoot, scope, staticVars
+
+		c.importPrec, c.minImportPrec, c.insideImport = precedence, minPrecedence, true
+		defer func() {
+			c.baseURI, c.moduleKey, c.effectiveVersion = savedBase, savedModule, savedVersion
+			c.moduleRoot, c.staticImportScope, c.staticVars = savedRoot, savedScope, savedVars
+			c.importPrec, c.minImportPrec, c.insideImport = savedPrec, savedMinPrec, savedInside
+		}()
+		defer c.enterModuleNamespaceScope(root)()
+		defer c.enterModuleExpandText(root)()
+
+		return c.compileTopLevelBody(ctx, root, aliases, packages)
+	})
 }
 
 func (c *compiler) collectTopLevelNamespaceAliases(_ context.Context, root *xdm.Element) error {

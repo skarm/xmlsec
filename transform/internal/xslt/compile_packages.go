@@ -68,8 +68,9 @@ func (c *compiler) compileUsePackage(ctx context.Context, elem *xdm.Element) err
 		isSubPackage:     true,
 		maxResourceBytes: c.maxResourceBytes,
 
-		parseOptions: c.parseOptions,
-		schema:       c.stylesheet.schema,
+		parseOptions:  c.parseOptions,
+		schema:        c.stylesheet.schema,
+		schemaImports: c.stylesheet.schemaImportsEnabled,
 	}
 
 	pkgSS, err := compile(ctx, doc, pkgCfg)

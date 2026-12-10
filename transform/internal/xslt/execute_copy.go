@@ -544,6 +544,13 @@ func (ec *execContext) applyCopyOfValidation(ctx context.Context, inst *copyOfIn
 }
 
 func (ec *execContext) preserveCopyOfAnnotations(source xdm.Node, out *outputFrame, lastBefore xdm.Node, pendingBefore int) {
+	if captured := latestCapturedCopy(out, lastBefore, pendingBefore); captured != nil {
+		ec.deepTransferAnnotations(source, captured)
+		ec.deepPreserveIDAnnotations(source, captured)
+		ec.propagateValidationAnnotationsToPending(out, pendingBefore)
+
+		return
+	}
 	if !out.sequenceMode || len(out.pendingItems) <= pendingBefore {
 		ec.transferAnnotationsForCopy(source, out.current, lastBefore)
 		return
@@ -562,7 +569,11 @@ func (ec *execContext) preserveCopyOfAnnotations(source xdm.Node, out *outputFra
 func (ec *execContext) validateCopyOfElement(ctx context.Context, source xdm.Node, out *outputFrame, lastBefore xdm.Node, pendingBefore int, validation string) error {
 	// Stripping type annotations retains XDM is-id/is-idrefs properties.
 	if validation == validationStrip {
-		ec.preserveIDAnnotationsForCopy(source, out.current, lastBefore)
+		if captured := latestCapturedCopy(out, lastBefore, pendingBefore); captured != nil {
+			ec.deepPreserveIDAnnotations(source, captured)
+		} else {
+			ec.preserveIDAnnotationsForCopy(source, out.current, lastBefore)
+		}
 	}
 
 	copiedElem := findCopiedElement(out, lastBefore, pendingBefore)
@@ -941,7 +952,7 @@ func (ec *execContext) checkNodeNSSensitive(node xdm.Node) bool {
 // isComplexTypeName returns true if the given type name refers to a complex
 // type definition in the imported schemas.
 func (ec *execContext) isComplexTypeName(typeName string) bool {
-	schema := ec.importedSchema()
+	schema := ec.importedTypeSchema(typeName)
 	if schema == nil {
 		return false
 	}
@@ -1154,21 +1165,28 @@ func findCopiedElement(out *outputFrame, lastBefore xdm.Node, pendingBefore int)
 		}
 	}
 
-	if (out.sequenceMode || out.captureItems) && len(out.pendingItems) > pendingBefore {
-		ni, ok := out.pendingItems[len(out.pendingItems)-1].(xdm.NodeItem)
-		if !ok {
-			return nil
-		}
+	switch copied := latestCapturedCopy(out, lastBefore, pendingBefore).(type) {
+	case *xdm.Element:
+		return copied
+	case *xdm.Document:
+		return copied.DocumentElement()
+	}
 
-		if elem, ok := ni.Node.(*xdm.Element); ok {
-			return elem
-		}
-		// When the copied node is a document, extract its document element
-		// so that validation can be applied to the root element.
-		if doc, ok := ni.Node.(*xdm.Document); ok {
-			return doc.DocumentElement()
+	return nil
+}
+
+func latestCapturedCopy(out *outputFrame, lastBefore xdm.Node, pendingBefore int) xdm.Node {
+	items := out.pendingItems[pendingBefore:]
+	if len(items) == 0 {
+		last := out.current.LastChild()
+		if last != lastBefore {
+			items = out.seqPlaceholders[last]
 		}
 	}
 
+	if len(items) != 0 {
+		item, _ := items[len(items)-1].(xdm.NodeItem)
+		return item.Node
+	}
 	return nil
 }

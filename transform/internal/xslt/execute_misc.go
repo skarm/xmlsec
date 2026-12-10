@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -467,6 +468,10 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 	}
 
 	eval := ec.dynamicXPathEvaluator(ctx, vars, nsBindings)
+	if schemaAware {
+		eval = eval.SchemaAware(schematypes.ValidateJSONDocument)
+	}
+
 	if declarations := ec.effectiveStylesheet().schemaDeclarations(); schemaAware && declarations != nil {
 		eval = eval.SchemaDeclarations(declarations)
 	}
@@ -667,7 +672,7 @@ func (ec *execContext) evaluateSchemaAwareness(ctx context.Context, inst *evalua
 
 	enabled, ok := parseXSDBool(value)
 	if !ok {
-		return false, staticError(errCodeXTSE0020, "xsl:evaluate: invalid value %q for schema-aware attribute", value)
+		return false, dynamicError(errCodeXTDE0030, "xsl:evaluate: invalid value %q for schema-aware attribute", value)
 	}
 
 	if enabled && !ec.effectiveStylesheet().schemaAware {
@@ -765,7 +770,7 @@ func (ec *execContext) dynamicXPathEvaluator(ctx context.Context, vars map[strin
 
 	if ec.transformConfig != nil {
 		if r := ec.transformConfig.uriResolver; r != nil {
-			eval = eval.URIResolver(resourceURIResolver{r})
+			eval = eval.URIResolver(dynamicDocumentResolver{resourceURIResolver{r}, ec})
 		}
 
 		eval = eval.MaxResourceBytes(resolveResourceLimit(ec.resourceLimit()))
@@ -782,6 +787,10 @@ func (ec *execContext) dynamicXPathEvaluator(ctx context.Context, vars map[strin
 	}
 
 	eval = eval.Namespaces(nsBindings).StrictPrefixes()
+
+	if schema := ec.effectiveStylesheet().schema; schema != nil {
+		eval = eval.ValidationIdentities(schema, nil)
+	}
 
 	if ec.typeAnnotations != nil {
 		eval = eval.TypeAnnotations(ec.typeAnnotations)

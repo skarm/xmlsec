@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -59,7 +58,8 @@ func fnJSONToXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 		return nil, err
 	}
 
-	if ec := getFnContext(ctx); opts.validate && (ec == nil || ec.schemaDeclarations == nil) {
+	ec := getFnContext(ctx)
+	if opts.validate && (ec == nil || ec.jsonDocumentValidator == nil) {
 		return nil, &xdm.Error{Code: errCodeFOJS0004, Message: "json-to-xml: schema validation and typed data are unavailable"}
 	}
 
@@ -87,25 +87,12 @@ func fnJSONToXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 		return nil, &xdm.Error{Code: errCodeFOJS0001, Message: fmt.Sprintf("invalid trailing content: %v", err)}
 	}
 
-	ec := getFnContext(ctx)
-
 	doc := xdm.NewDefaultDocument()
 	if ec != nil && ec.baseURI != "" {
 		doc.SetURL(ec.baseURI)
 	}
 
-	// When validate=true(), record a type annotation for every result node so
-	// that downstream instance-of / schema-aware type tests over the produced
-	// tree (element(j:map, j:mapType), element(j:string, j:stringType), ...)
-	// observe the types defined by the json-to-xml result schema. The mapping
-	// is a fixed function of each node's JSON kind, so no general XSD validation
-	// pass is required.
-	var annotations map[xdm.Node]string
-	if opts.validate {
-		annotations = make(map[xdm.Node]string)
-	}
-
-	root, err := buildJSONToXMLTree(doc, item, opts, annotations)
+	root, err := buildJSONToXMLTree(doc, item, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -114,66 +101,27 @@ func fnJSONToXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 		return nil, &xdm.Error{Code: errCodeFOER0000, Message: fmt.Sprintf("json-to-xml: failed to build result: %v", err)}
 	}
 
-	if opts.validate && ec != nil && len(annotations) > 0 {
-		installJSONToXMLAnnotations(ec, annotations)
+	if opts.validate {
+		doc, err = ec.jsonDocumentValidator(ctx, doc)
+		if err != nil {
+			if failure := ControlFailure(ctx, err); failure != nil {
+				return nil, failure
+			}
+
+			return nil, &xdm.Error{Code: errCodeFOER0000, Message: "json-to-xml: XML result failed schema validation", Cause: err}
+		}
 	}
 
 	return xdm.ItemSlice{xdm.NodeItem{Node: doc}}, nil
 }
 
-// installJSONToXMLAnnotations merges the json-to-xml result-tree annotations
-// into the evaluation context's node→type map. The map handed to the evaluator
-// by the caller (cfg.typeAnnotations) is shared across concurrent Evaluate
-// calls and must not be mutated in place; this copies it into a fresh map owned
-// by the per-evaluation evalContext before adding the new nodes' annotations.
-// The new nodes only exist in this call's freshly built result tree, so the
-// merge cannot collide with annotations for any pre-existing input node.
-func installJSONToXMLAnnotations(ec *evalContext, annotations map[xdm.Node]string) {
-	merged := make(map[xdm.Node]string, len(ec.typeAnnotations)+len(annotations))
-	maps.Copy(merged, ec.typeAnnotations)
-	maps.Copy(merged, annotations)
-	ec.typeAnnotations = merged
-}
-
-// jsonToXMLTypeAnnotation maps a json-to-xml result element name to the type
-// annotation defined by the json-to-xml result schema (schema-for-json.xsd),
-// whose target namespace is the fn namespace. The boolean element is typed
-// directly as xs:boolean; the others use the named complex/simple types.
-func jsonToXMLTypeAnnotation(name string) string {
-	// Type local names from the JSON XML representation schema.
-	const (
-		jsonSchemaMapType    = "mapType"
-		jsonSchemaArrayType  = "arrayType"
-		jsonSchemaStringType = "stringType"
-		jsonSchemaNumberType = "numberType"
-		jsonSchemaNullType   = "nullType"
-	)
-
-	switch name {
-	case jsonKindMap:
-		return xdm.QAnnotation(NSFn, jsonSchemaMapType)
-	case jsonKindArray:
-		return xdm.QAnnotation(NSFn, jsonSchemaArrayType)
-	case jsonKindString:
-		return xdm.QAnnotation(NSFn, jsonSchemaStringType)
-	case jsonKindNumber:
-		return xdm.QAnnotation(NSFn, jsonSchemaNumberType)
-	case jsonKindBoolean:
-		return xdm.TypeBoolean
-	case jsonKindNull:
-		return xdm.QAnnotation(NSFn, jsonSchemaNullType)
-	default:
-		return ""
-	}
-}
-
-func buildJSONToXMLTree(doc *xdm.Document, item xdm.Item, opts jsonOptions, annotations map[xdm.Node]string) (*xdm.Element, error) {
-	elem, err := createJSONToXMLElement(doc, jsonToXMLItemName(item), annotations)
+func buildJSONToXMLTree(doc *xdm.Document, item xdm.Item, opts jsonOptions) (*xdm.Element, error) {
+	elem, err := createJSONToXMLElement(doc, jsonToXMLItemName(item))
 	if err != nil {
 		return nil, err
 	}
 
-	if err := populateJSONToXMLElement(doc, elem, item, opts, annotations); err != nil {
+	if err := populateJSONToXMLElement(doc, elem, item, opts); err != nil {
 		return nil, err
 	}
 
@@ -202,16 +150,10 @@ func jsonToXMLItemName(item xdm.Item) string {
 	}
 }
 
-func createJSONToXMLElement(doc *xdm.Document, name string, annotations map[xdm.Node]string) (*xdm.Element, error) {
+func createJSONToXMLElement(doc *xdm.Document, name string) (*xdm.Element, error) {
 	elem, err := doc.CreateElement(name)
 	if err != nil {
 		return nil, err
-	}
-
-	if annotations != nil {
-		if annotation := jsonToXMLTypeAnnotation(name); annotation != "" {
-			annotations[elem] = annotation
-		}
 	}
 
 	// Every element declares fn so an extracted descendant serializes alone.
@@ -226,7 +168,7 @@ func createJSONToXMLElement(doc *xdm.Document, name string, annotations map[xdm.
 	return elem, nil
 }
 
-func populateJSONToXMLElement(doc *xdm.Document, elem *xdm.Element, item xdm.Item, opts jsonOptions, annotations map[xdm.Node]string) error {
+func populateJSONToXMLElement(doc *xdm.Document, elem *xdm.Element, item xdm.Item, opts jsonOptions) error {
 	switch value := item.(type) {
 	case nil:
 		return nil
@@ -234,9 +176,9 @@ func populateJSONToXMLElement(doc *xdm.Document, elem *xdm.Element, item xdm.Ite
 		// Retain exact JSON lexical forms, including exponent spelling and -0.
 		return appendJSONToXMLText(elem, value.Lexical, "numeric")
 	case xdm.MapItem:
-		return buildJSONToXMLMapEntries(value, doc, opts, annotations, elem)
+		return buildJSONToXMLMapEntries(value, doc, opts, elem)
 	case xdm.ArrayItem:
-		return buildJSONToXMLTreeMembersView(&value, doc, &opts, annotations, elem)
+		return buildJSONToXMLTreeMembersView(&value, doc, &opts, elem)
 	case xdm.AtomicValue:
 		return appendJSONToXMLAtomic(elem, value, opts)
 	default:
@@ -244,9 +186,9 @@ func populateJSONToXMLElement(doc *xdm.Document, elem *xdm.Element, item xdm.Ite
 	}
 }
 
-func buildJSONToXMLMapEntries(value xdm.MapItem, doc *xdm.Document, opts jsonOptions, annotations map[xdm.Node]string, elem *xdm.Element) error {
+func buildJSONToXMLMapEntries(value xdm.MapItem, doc *xdm.Document, opts jsonOptions, elem *xdm.Element) error {
 	return value.ForEachView(func(key xdm.AtomicValue, member xdm.Sequence) error {
-		child, err := buildJSONToXMLTree(doc, jsonSequenceToItem(member), opts, annotations)
+		child, err := buildJSONToXMLTree(doc, jsonSequenceToItem(member), opts)
 		if err != nil {
 			return err
 		}
@@ -980,9 +922,9 @@ func valueSeparator(indent bool) string {
 	return ""
 }
 
-func buildJSONToXMLTreeMembersView(v *xdm.ArrayItem, doc *xdm.Document, opts *jsonOptions, annotations map[xdm.Node]string, elem *xdm.Element) error {
+func buildJSONToXMLTreeMembersView(v *xdm.ArrayItem, doc *xdm.Document, opts *jsonOptions, elem *xdm.Element) error {
 	for _, member := range v.MembersView() {
-		child, err := buildJSONToXMLTree(doc, jsonSequenceToItem(member), *opts, annotations)
+		child, err := buildJSONToXMLTree(doc, jsonSequenceToItem(member), *opts)
 		if err != nil {
 			return err
 		}

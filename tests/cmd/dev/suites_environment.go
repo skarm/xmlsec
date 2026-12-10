@@ -177,7 +177,7 @@ func suiteEnvironmentIssues(options suiteOptions, item suiteCase) []suiteApplica
 	// QT3 schema declarations imply schema-awareness. XSLT can declare
 	// an unused schema, so its dependencies remain explicit.
 	for _, schema := range ref.node.children("schema") {
-		if schema.XMLName.Space == suiteQT3Namespace && !suiteBuiltinJSONSchema(schema) {
+		if !options.schemaAware && schema.XMLName.Space == suiteQT3Namespace && !suiteBuiltinJSONSchema(schema) {
 			issues = append(issues, suiteApplicabilityIssue{
 				Scope: "environment", Kind: "schema-awareness", Status: suiteNotApplicable,
 				Reason: "QT3 catalog schema declaration implies schema-awareness, which is outside the selected Basic profile (catalog-schema.xsd: schema)",
@@ -195,7 +195,7 @@ func suiteEnvironmentIssues(options suiteOptions, item suiteCase) []suiteApplica
 	for _, source := range sources {
 		issues = append(issues, suiteSourceIssues(source, allowXML11)...)
 
-		if issue := suiteSourceValidationIssue(source); issue.Status != "" {
+		if issue := suiteSourceValidationIssue(source, options.schemaAware); issue.Status != "" {
 			issues = append(issues, issue)
 		}
 	}
@@ -221,15 +221,17 @@ func suiteStylesheetIssues(container *suiteNode, allowXML11 bool) []suiteApplica
 
 // Validation still happens during source preparation. Report that missing
 // harness support even in cases excluded by a separate dependency.
-func suiteSourceValidationIssue(source *suiteNode) suiteApplicabilityIssue {
+func suiteSourceValidationIssue(source *suiteNode, schemaAware bool) suiteApplicabilityIssue {
 	value := source.attr("validation")
 	issue := suiteApplicabilityIssue{Scope: suiteSourceTag, Kind: "validation", Value: value}
 
 	switch value {
 	case "", suiteSkipValidation:
-	case "strict", "lax":
-		issue.Status = suiteNeedsHarnessSupport
-		issue.Reason = fmt.Sprintf("source validation=%q requires unimplemented harness schema processing", value)
+	case suiteStrictValidation, suiteLaxValidation:
+		if !schemaAware {
+			issue.Status = suiteNeedsHarnessSupport
+			issue.Reason = fmt.Sprintf("source validation=%q requires the schema-aware profile", value)
+		}
 	default:
 		issue.Status = suiteFailed
 		issue.Reason = fmt.Sprintf("invalid source validation=%q", value)
@@ -504,7 +506,9 @@ func suiteOrdinalSpelloutProfile(options suiteOptions) bool {
 
 func suiteFeature(options suiteOptions, name string) (bool, bool) {
 	switch name {
-	case "schemaImport", "schemaValidation", "typedData", "schema_aware", "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", "streaming", "streaming-fallback", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
+	case "schemaImport", "schemaValidation", "typedData", "schema_aware":
+		return options.schemaAware, true
+	case "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", "streaming", "streaming-fallback", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
 		return false, true
 	case suiteXPath10Feature:
 		return options.xpath10Compatibility, true
@@ -529,6 +533,8 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 
 type preparedSuiteEnvironment struct {
 	xmlVersion       string
+	schemaAware      bool
+	hasSchema        bool
 	engine           *transform.Engine
 	document         *transform.Document
 	namespaces       map[string]string
@@ -585,6 +591,11 @@ type suiteResourceResolver struct {
 	lowestPackageVersion bool
 	fileLimit            int
 	mediaTypes           map[string]string
+	documentValidation   map[string]transform.DocumentValidationMode
+}
+
+func (r *suiteResourceResolver) DocumentValidation(uri string) transform.DocumentValidationMode {
+	return r.documentValidation[uri]
 }
 
 func (r *suiteResourceResolver) ResolvePackage(ctx context.Context, name, constraint string) (transform.PackageResource, error) {
@@ -622,13 +633,26 @@ func (r *suiteResourceResolver) ResolvePackage(ctx context.Context, name, constr
 }
 
 func (r *suiteResourceResolver) Resolve(ctx context.Context, uri string) (io.ReadCloser, error) {
+	reader, err := r.resolveAtMost(ctx, uri, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	return reader, nil
+}
+
+func (r *suiteResourceResolver) resolveAtMost(ctx context.Context, uri string, limit int) (*suiteMediaReader, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	if remote, declared := r.unavailable[uri]; declared {
 		if snapshot, exists := r.snapshots[remote]; exists {
-			return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(snapshot.data)), mediaType: r.mediaTypes[uri]}, nil
+			if limit > 0 && len(snapshot.data) > limit {
+				return nil, transform.ErrLimit
+			}
+
+			return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(snapshot.data)), mediaType: r.mediaTypes[uri], size: len(snapshot.data)}, nil
 		}
 
 		return nil, fmt.Errorf("declared resource %q is unavailable in the offline suite profile", remote)
@@ -658,12 +682,16 @@ func (r *suiteResourceResolver) Resolve(ctx context.Context, uri string) (io.Rea
 		maximum = suiteMaxFileBytes
 	}
 
+	if limit > 0 {
+		maximum = min(maximum, limit)
+	}
+
 	raw, _, err := readSuiteFileLimit(r.root, r.root, relative, maximum)
 	if err != nil {
 		return nil, err
 	}
 
-	return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(raw)), mediaType: r.mediaTypes[uri]}, nil
+	return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(raw)), mediaType: r.mediaTypes[uri], size: len(raw)}, nil
 }
 
 func (r *suiteResourceResolver) ResolveCollection(ctx context.Context, uri string) (transform.Sequence, error) {
@@ -790,6 +818,7 @@ func readSuiteDirectoryCollection(ctx context.Context, dir *os.File, path, patte
 type suiteMediaReader struct {
 	io.ReadCloser
 	mediaType string
+	size      int
 }
 
 func (r *suiteMediaReader) MediaType() string { return r.mediaType }
@@ -908,7 +937,8 @@ func suiteEngineConfig(options suiteOptions, limits transform.Limits, resources 
 		Limits: limits, XMLSchemaVersion: suiteXSDVersion(options), EnableXSLTAssertions: options.xsltAssertions,
 		AllowXML11: options.xmlVersion == suiteVersion11, AllowSingleByteEncodings: true,
 		Resolver: resources, CollectionResolver: resources, PackageResolver: resources,
-		EnableXSLTLegacyExtensions: options.kind == suiteXSLT,
+		EnableXSLTLegacyExtensions: options.kind == suiteXSLT, EnableXSLTSchemaImports: options.schemaAware,
+		EnableXPathSchemaAwareness: options.schemaAware,
 	}
 }
 
@@ -924,25 +954,47 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 		resources.fileLimit = limits.MaxInputBytes
 	}
 
-	engine, err := transform.NewEngine(suiteEngineConfig(options, limits, resources))
+	var ref suiteEnvironmentRef
+
+	if selected := item.node.child("environment"); selected != nil {
+		resolved, err := resolveSuiteEnvironment(item, suiteEnvironmentRef{node: selected, base: item.base}, make(map[*suiteNode]struct{}))
+		if err != nil {
+			return nil, err
+		}
+
+		ref = resolved
+	}
+
+	if options.schemaAware {
+		corrected, err := options.expectations.correctSource(item, ref)
+		if err != nil {
+			return nil, err
+		}
+
+		ref = corrected
+	}
+
+	schema, err := prepareSuiteSchemas(ctx, options, ref, resources, limits)
 	if err != nil {
 		return nil, err
 	}
 
-	environment := &preparedSuiteEnvironment{xmlVersion: suiteXMLVersionName(options), currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
+	config := suiteEngineConfig(options, limits, resources)
+	config.Schema = schema
+
+	engine, err := transform.NewEngine(config)
+	if err != nil {
+		return nil, err
+	}
+
+	environment := &preparedSuiteEnvironment{xmlVersion: suiteXMLVersionName(options), schemaAware: options.schemaAware, hasSchema: schema != nil, currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
 	suiteNamespaceDeclarations(item.setNode, environment.namespaces)
 	suiteNamespaceDeclarations(item.node, environment.namespaces)
 
 	environment.language = options.languageName()
 
-	selected := item.node.child("environment")
-	if selected == nil {
+	if ref.node == nil {
 		return environment, nil
-	}
-
-	ref, err := resolveSuiteEnvironment(item, suiteEnvironmentRef{node: selected, base: item.base}, make(map[*suiteNode]struct{}))
-	if err != nil {
-		return nil, err
 	}
 
 	// Static context does not depend on the order of metadata declarations.
@@ -963,7 +1015,7 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 	}
 
 	for _, child := range ref.node.Children {
-		if isSuiteStaticMetadata(child) {
+		if isSuiteStaticMetadata(child) || options.schemaAware && child.XMLName.Local == suiteSchemaTag {
 			continue
 		}
 
@@ -1336,9 +1388,13 @@ func loadSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 	}
 	// Sources without a role only declare retrievable resources. Defer their
 	// XML parse to doc()/document(), where the test can assert loading errors.
-	if node.attr(suiteRoleAttribute) == "" && node.attr(suiteFile) != "" && node.attr("validation") == "" {
-		_, err := registerSuiteResource(root, base, resources, environment.baseURI, node)
-		return err
+	if node.attr(suiteRoleAttribute) == "" && node.attr(suiteFile) != "" {
+		uri, err := registerSuiteResource(root, base, resources, environment.baseURI, node)
+		if err != nil {
+			return err
+		}
+
+		return registerSuiteSourceValidation(environment, uri, node.attr("validation"))
 	}
 
 	if node.attr(suiteFile) == "" && node.child("content") == nil && node.attr(lexicon.AttrSelect) != "" {
@@ -1403,7 +1459,8 @@ func loadSuiteSelectedSource(ctx context.Context, environment *preparedSuiteEnvi
 		return suiteHarness("a select-only source requires role=\".\"")
 	}
 
-	if validation := node.attr("validation"); validation != "" && validation != suiteSkipValidation {
+	validation := node.attr("validation")
+	if !environment.schemaAware && validation != "" && validation != suiteSkipValidation {
 		return suiteHarness("source validation=%q requires unimplemented harness schema processing", validation)
 	}
 
@@ -1425,6 +1482,20 @@ func loadSuiteSelectedSource(ctx context.Context, environment *preparedSuiteEnvi
 	environment.document = nil
 	if selectedNode, ok := value.Node(); ok {
 		environment.document = selectedNode.Document()
+		if validation != "" && validation != suiteSkipValidation {
+			if selectedNode.Kind() != "document" {
+				return suiteHarness("source validation requires a selected document")
+			}
+
+			environment.document, err = validateSuiteSource(ctx, environment, environment.document, validation)
+			if err != nil {
+				return err
+			}
+
+			value = environment.document.Root()
+		}
+	} else if validation != "" && validation != suiteSkipValidation {
+		return suiteHarness("source validation requires a selected document")
 	}
 
 	environment.contextItem, environment.contextSpecified = value, true
@@ -1437,7 +1508,8 @@ func readSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 		return nil, "", suiteHarness("%s", reason)
 	}
 
-	if validation := node.attr("validation"); validation != "" && validation != suiteSkipValidation {
+	validation := node.attr("validation")
+	if !environment.schemaAware && validation != "" && validation != suiteSkipValidation {
 		return nil, "", suiteHarness("source validation=%q requires unimplemented harness schema processing", validation)
 	}
 
@@ -1456,6 +1528,10 @@ func readSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 
 		uri, _, err = suiteRetrievalURI(uri)
 		if err != nil {
+			return nil, "", err
+		}
+
+		if err := registerSuiteSourceValidation(environment, uri, validation); err != nil {
 			return nil, "", err
 		}
 
@@ -1490,6 +1566,11 @@ func readSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 		}
 
 		doc, err = suiteParsedDocument(result)
+		if err != nil {
+			return nil, "", err
+		}
+
+		doc, err = validateSuiteSource(ctx, environment, doc, validation)
 		if err != nil {
 			return nil, "", err
 		}

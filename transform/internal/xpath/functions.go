@@ -262,6 +262,18 @@ func unavailableModuleFunction(fn Function) bool {
 	return ok && builtin.name == nameLoadXQueryModule
 }
 
+// ConvertsArgumentsInOwnScope lets a function validate its declared signature
+// in the component's lexical schema context.
+type ConvertsArgumentsInOwnScope interface {
+	ConvertsArgumentsInOwnScope() bool
+}
+
+func needsArgumentConversionHere(fn Function) bool {
+	scoped, ok := fn.(ConvertsArgumentsInOwnScope)
+
+	return !unavailableModuleFunction(fn) && (!ok || !scoped.ConvertsArgumentsInOwnScope())
+}
+
 func namespacePrefixFor(uri string) string {
 	switch uri {
 	case NSFn:
@@ -374,6 +386,10 @@ func resolveFunctionByURIInfo(ctx context.Context, ec *evalContext, uri, name st
 		}
 
 		return resolvedFunction{fn: fn, uri: uri, name: name, isBuiltin: true}, nil
+	}
+
+	if fn, ok := lookupSchemaConstructor(ec, uri, name, arity); ok {
+		return resolvedFunction{fn: fn, uri: uri, name: name}, nil
 	}
 
 	// Check function resolver (not visible to function-lookup)

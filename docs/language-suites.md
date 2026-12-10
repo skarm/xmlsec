@@ -32,7 +32,11 @@ QT3 versions are 2.0/3.0/3.1; XSLT versions are 1.0/2.0/3.0. `-sets` and `-match
 are regular expressions. Omit filters and leave `-limit=0` for complete catalogs.
 The default per-case deadline is `-timeout=20s`.
 
-`-xsd-version=1.0|1.1` selects datatype/regex rules; suite default is 1.0.
+`-xsd-version=1.0|1.1` selects the schema datatype and regex edition; suite
+default is 1.0. Add `-schema-aware` to enable schema imports, source validation
+and typed evaluation for the applicable XPath and XSLT cases. The default profile
+keeps schema-dependent cases out. The runner compiles the schemas declared by the
+test environment and respects each source's validation mode.
 `-xml-version=1.0|1.1` selects the XML input and character profile, independently
 of the schema datatype edition. The default is XML 1.0 Fifth Edition. Use a
 separate XML 1.1 run for publisher cases that require XML 1.1 behavior.
@@ -44,6 +48,11 @@ Nested `fn:transform` retains its own assertion option.
 reads to 32 MiB, aggregate resource/output budgets to 64 MiB, programs to 1 MiB,
 and nodes to two million. The operation budget and case deadline come from the
 default profile.
+
+For schema-aware XSLT, the runner allows 137,200,000 operations, 6,842
+resource loads, 1,243,100 items and 52,318,000 output bytes to cover the
+catalog self-checks. The default case deadline is 45 seconds. `-timeout`
+overrides that deadline.
 
 For the large catalog and map fixtures, `-limits=stress -timeout=30s` selects
 the same input and program limits as `language`, with 16,384 external loads,
@@ -62,7 +71,7 @@ applicable case also means failure. Outcomes are:
 - `not-applicable`: a known dependency excludes the selected profile.
 
 Missing mandatory implementation and unknown dependencies remain failures.
-Schema awareness, W3C streaming and XQuery are outside these profiles.
+W3C streaming and XQuery are outside these profiles.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
 
@@ -86,11 +95,12 @@ The default reports use the original publisher assertions. For the XPath 3.1
 and XSLT 3.0 runs with XSD 1.0, `-corrected-expectations` selects the exact
 case-level replacements in [w3c-expectations.json](../build/w3c-expectations.json).
 Each replacement names its case, explains the change and cites the relevant W3C
-recommendation. The runner requires the matching publisher revision and applies
-the replacement to the result of the original case. The stylesheet or query,
-resources, applicability rules and budgets all come from the selected catalog
-and execution profile. Reports record the correction file's SHA-256 digest and
-mark each evaluated replacement with `corrected_expectation`.
+recommendation. The runner requires the matching publisher revision.
+A correction with an explicit `xsd_version` applies only to that edition.
+A `strict_source` entry enables strict validation on the named context source
+in the schema-aware profile when the catalog omits its validation mode.
+Reports record the correction file's SHA-256 digest, mark replacement assertions
+with `corrected_expectation`, and mark source corrections with `corrected_source`.
 
 The following commands run both complete catalogs with the reviewed expectations
 and default budgets. The XSLT run uses an offline snapshot for a catalog-declared

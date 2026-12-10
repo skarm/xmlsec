@@ -3219,7 +3219,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "A stylesheet may select the declared namespace of the explicitly precompiled schema. The selected host preserves validated input types and supports strict, lax or named-type validation on supported constructors. Inline schemas and complete schema-aware profile coverage remain open.",
+      "gap": "The schema-aware host can preserve validated inputs, resolve embedded and resolver-authorized schema imports, and apply strict, lax or named-type validation. Full schema-aware conformance still requires coverage of the remaining normative clauses.",
       "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
       "matrix": [
         {
@@ -3360,7 +3360,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "Typed atomization, known kind tests, casting, nilled nodes and schema defaults use a view validated with the configured explicit schema. Complete schema-aware query conformance remains open.",
+      "gap": "The configured schema supplies typed atomization, kind tests, casts, constructors, nilled properties and defaulted values. Validated nodes retain these properties through variables, and schema-aware standard functions can produce typed results. The profile covers standalone XPath.",
       "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
       "matrix": [
         {
@@ -10011,7 +10011,7 @@
       "tests": [
         "transform/xslt_schema_test.go"
       ],
-      "notes": "A stylesheet may select the declared namespace of the explicitly precompiled schema. The selected host preserves validated input types and supports strict, lax or named-type validation on supported constructors. Inline schemas and complete schema-aware profile coverage remain open."
+      "notes": "The schema-aware host can preserve validated inputs, resolve embedded and resolver-authorized schema imports, and apply strict, lax or named-type validation. Full schema-aware conformance still requires coverage of the remaining normative clauses."
     },
     {
       "id": "XML11-INPUT",
@@ -10064,7 +10064,7 @@
       "tests": [
         "transform/schema_test.go"
       ],
-      "notes": "Typed atomization, known kind tests, casting, nilled nodes and schema defaults use a view validated with the configured explicit schema. Complete schema-aware query conformance remains open."
+      "notes": "The configured schema supplies typed atomization, kind tests, casts, constructors, nilled properties and defaulted values. Validated nodes retain these properties through variables, and schema-aware standard functions can produce typed results. The profile covers standalone XPath."
     },
     {
       "id": "XSLT-FORWARD-STREAMING",
@@ -15773,7 +15773,7 @@
           "reason": "The selected policy applies."
         }
       },
-      "gap": "A stylesheet may select the declared namespace of the explicitly precompiled schema. The selected host preserves validated input types and supports strict, lax or named-type validation on supported constructors. Inline schemas and complete schema-aware profile coverage remain open.",
+      "gap": "The schema-aware host can preserve validated inputs, resolve embedded and resolver-authorized schema imports, and apply strict, lax or named-type validation. Full schema-aware conformance still requires coverage of the remaining normative clauses.",
       "closure": "Extend normative and independent coverage for remaining mechanisms."
     },
     {
@@ -16400,7 +16400,7 @@
           "reason": "The selected policy applies."
         }
       },
-      "gap": "Typed atomization, known kind tests, casting, nilled nodes and schema defaults use a view validated with the configured explicit schema. Complete schema-aware query conformance remains open.",
+      "gap": "The configured schema supplies typed atomization, kind tests, casts, constructors, nilled properties and defaulted values. Validated nodes retain these properties through variables, and schema-aware standard functions can produce typed results. The profile covers standalone XPath.",
       "closure": "Extend normative and independent coverage for remaining mechanisms."
     },
     {

@@ -1231,14 +1231,16 @@ func fnAnalyzeString(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, er
 	return buildAnalyzeStringResult(ctx, re, s, required, flags)
 }
 
-func buildAnalyzeStringResult(ctx context.Context, re *compiledXPathRegex, s, pattern, flags string) (xdm.Sequence, error) {
-	// F&O analyze-string result element names in the standard fn: namespace.
-	const (
-		analyzeStringResultElement   = "analyze-string-result"
-		analyzeStringNonMatchElement = "non-match"
-		analyzeStringMatchElement    = "match"
-	)
+// F&O analyze-string result declarations in the standard fn namespace.
+const (
+	analyzeStringResultElement        = "analyze-string-result"
+	analyzeStringNonMatchElement      = "non-match"
+	analyzeStringMatchElement         = "match"
+	analyzeStringGroupElement         = "group"
+	analyzeStringGroupNumberAttribute = "nr"
+)
 
+func buildAnalyzeStringResult(ctx context.Context, re *compiledXPathRegex, s, pattern, flags string) (xdm.Sequence, error) {
 	doc := xdm.NewDefaultDocument()
 
 	root, err := createAnalyzeStringElement(doc, analyzeStringResultElement)
@@ -1336,7 +1338,61 @@ func buildAnalyzeStringResult(ctx context.Context, re *compiledXPathRegex, s, pa
 		}
 	}
 
-	return xdm.ItemSlice{xdm.NodeItem{Node: root}}, nil
+	if ec == nil || !ec.schemaAware && ec.schemaDeclarations == nil {
+		return xdm.ItemSlice{xdm.NodeItem{Node: root}}, nil
+	}
+
+	return typedAnalyzeStringResult(ctx, ec, doc, root)
+}
+
+func typedAnalyzeStringResult(ctx context.Context, ec *evalContext, doc *xdm.Document, root *xdm.Element) (xdm.Sequence, error) {
+	if err := ChargeTree(ctx, doc); err != nil {
+		return nil, err
+	}
+
+	annotations := make(map[xdm.Node]string)
+	if err := annotateAnalyzeStringResult(ctx, root, annotations); err != nil {
+		return nil, err
+	}
+
+	doc.SetValidation(&xdm.DocumentValidation{Identity: IntrinsicSchemaIdentity, Annotations: annotations})
+	doc.Freeze()
+
+	return xdm.ItemSlice{nodeItemFor(ctx, ec, root)}, nil
+}
+
+// annotateAnalyzeStringResult applies the F&O C.1 declarations to the
+// generated tree. Its mixed types retain regular untypedAtomic atomization.
+func annotateAnalyzeStringResult(ctx context.Context, elem *xdm.Element, annotations map[xdm.Node]string) error {
+	if err := Charge(ctx, 1); err != nil {
+		return err
+	}
+
+	annotation := xdm.QAnnotation(NSFn, elem.LocalName()+"-type")
+	if elem.LocalName() == analyzeStringNonMatchElement {
+		annotation = xdm.TypeString
+	}
+
+	annotations[elem] = annotation
+	if number := elem.GetAttributeNodeNS(analyzeStringGroupNumberAttribute, ""); number != nil {
+		if err := ChargeTreeNodes(ctx, 1); err != nil {
+			return err
+		}
+
+		if err := ChargeString(ctx, len(number.Value())); err != nil {
+			return err
+		}
+
+		annotations[number] = xdm.TypePositiveInteger
+	}
+
+	for child := range xdm.ChildElements(elem) {
+		if err := annotateAnalyzeStringResult(ctx, child, annotations); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // analyzeStringGroup is a node in the capture-group tree for a single regex
@@ -1603,12 +1659,6 @@ func analyzeStringParentOf(groupParents []int, g int) int {
 // renderAnalyzeStringGroup emits, into parent, the text spans of node not covered
 // by a child group interleaved with the child fn:group elements, in document order.
 func renderAnalyzeStringGroup(doc *xdm.Document, parent *xdm.Element, node *analyzeStringGroup, s string) error {
-	// Captures render as fn:group with an unqualified nr attribute.
-	const (
-		analyzeStringGroupElement         = "group"
-		analyzeStringGroupNumberAttribute = "nr"
-	)
-
 	cursor := node.start
 	for _, child := range node.children {
 		if child.start > cursor {

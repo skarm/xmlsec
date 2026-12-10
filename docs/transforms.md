@@ -86,6 +86,16 @@ output. The timezone must be whole minutes within ±14 hours.
 `xsd.Compile`, configure `Config.Schema`, and pass the supplied snapshot
 to `Engine.ValidateXML`. The resulting XDM view exposes known node annotations,
 typed values and defaulted nodes. An ordinary `Import` keeps an untyped view.
+`ValidateDocument` validates an imported XDM document while retaining its URI.
+A resolver implementing `DocumentValidationResolver` can request validation
+of individual documents loaded by `doc()` and `document()`.
+
+`EnableXPathSchemaAwareness` enables the typed results of `analyze-string` and
+`json-to-xml` without application schema declarations. An application can make
+its own declared schema types, kind tests and constructors available by setting
+`Schema`. `EnableXSLTSchemaImports` enables embedded and external
+`xsl:import-schema` declarations. External schemas use the configured resolver.
+
 `EnableXSLTAssertions` enables direct
 `xsl:assert` checking, default off. Nested `fn:transform` independently uses
 `enable-assertions`. `DisableXSLTDynamicEvaluation` disables `xsl:evaluate` for

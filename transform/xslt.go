@@ -177,6 +177,9 @@ func (s *Stylesheet) prepare(ctx context.Context, d *Document, options XSLTConte
 	}
 
 	ctx = s.engine.languageContext(ctx)
+	if s.engine.xsltSchemaImports || s.engine.schema != nil {
+		ctx = xslt.WithOutputValidationIdentity(ctx, s.engine)
+	}
 
 	ctx, err = s.engine.dynamicContext(ctx, options.Context)
 	if err != nil {
@@ -376,7 +379,7 @@ func (e *Engine) CompileXSLTReader(ctx context.Context, src io.Reader, options X
 }
 
 func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, options XSLTOptions) (*Stylesheet, error) {
-	version, err := xslt.CheckProcessorLanguageWithSchema(doc, int(options.Version), int(options.ProcessorVersion), e.schema != nil)
+	version, err := xslt.CheckProcessorLanguageWithSchema(doc, int(options.Version), int(options.ProcessorVersion), e.schema != nil || e.xsltSchemaImports)
 	if err != nil {
 		return nil, xsltError(opCompileXSLT, err)
 	}
@@ -395,7 +398,7 @@ func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, optio
 		parameters.Set(name, value)
 	}
 
-	compiler := xslt.NewCompiler().ProcessorVersion(version).ParseOptions(e.languageParseOptions()).BaseURI(options.BaseURI).StaticParameters(parameters).MaxResourceBytes(int64(e.limits.MaxInputBytes)).Schema(e.schema)
+	compiler := xslt.NewCompiler().ProcessorVersion(version).ParseOptions(e.languageParseOptions()).BaseURI(options.BaseURI).StaticParameters(parameters).MaxResourceBytes(int64(e.limits.MaxInputBytes)).Schema(e.schema).EnableSchemaImports(e.xsltSchemaImports)
 	if e.packages != nil {
 		compiler = compiler.PackageResolver(packageAdapter{engine: e})
 	}

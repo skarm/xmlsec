@@ -14,7 +14,7 @@ type pathTestSchema struct {
 }
 
 func (pathTestSchema) LookupSchemaElement(local, ns string) (string, bool) {
-	if local == "entry" && ns == "urn:catalog" {
+	if ns == "urn:catalog" && (local == "entry" || local == "special") {
 		return xdm.TypeInteger, true
 	}
 	return "", false

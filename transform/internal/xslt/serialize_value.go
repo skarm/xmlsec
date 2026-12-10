@@ -142,7 +142,9 @@ func normalizeValue(ctx context.Context, value ValueResult, forceTree *bool, bas
 		baseURI = value.Document.URL()
 	}
 
-	doc, err := xpath.NormalizeSerialization(ctx, value.Items, separator, baseURI)
+	identity := ctx.Value(outputValidationIdentityKey{})
+
+	doc, err := xpath.NormalizeSerializationWithValidation(ctx, value.Items, separator, baseURI, identity, trustedNormalizedValidation)
 	if err != nil {
 		return ValueResult{}, err
 	}

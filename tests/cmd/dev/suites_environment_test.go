@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -227,5 +228,193 @@ func TestSuiteLanguageMatchesExactVersionOrMinimum(t *testing.T) {
 				t.Errorf("suiteLanguageMatches(%s %s, %q) = %t, want %t", tc.suite, tc.version, tc.required, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSuiteSchemaTypedSources(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, "schemas/numbers.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:numbers">
+		<xs:include schemaLocation="declarations.xsd"/>
+	</xs:schema>`)
+	writeFixture(t, root, "schemas/more-numbers.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:numbers">
+		<xs:element name="decimal" type="xs:decimal"/>
+	</xs:schema>`)
+	writeFixture(t, root, "schemas/types.dtd", `<!ENTITY numberType "xs:integer">`)
+	writeFixture(t, root, "schemas/declarations.xsd", `<?xml version="1.0" encoding="iso-8859-1"?>
+	<!DOCTYPE xs:schema SYSTEM "types.dtd">
+	<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:annotation><xs:documentation>num`+"\xe9"+`ro</xs:documentation></xs:annotation>
+		<xs:element name="number" type="&numberType;"/>
+	</xs:schema>`)
+	writeFixture(t, root, "schemas/dates.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:dates" elementFormDefault="qualified">
+		<xs:element name="date" type="xs:date"/>
+		<xs:element name="group"><xs:complexType>
+			<xs:sequence>
+				<xs:element name="optional" type="xs:integer" nillable="true"/>
+				<xs:element name="reference" type="xs:IDREF"/>
+			</xs:sequence>
+			<xs:attribute name="id" type="xs:ID"/>
+		</xs:complexType></xs:element>
+	</xs:schema>`)
+	writeFixture(t, root, "number.xml", `<number xmlns="urn:numbers">42</number>`)
+	writeFixture(t, root, "decimal.xml", `<decimal xmlns="urn:numbers">2.5</decimal>`)
+	writeFixture(t, root, "date.xml", `<date xmlns="urn:dates"> 2026-12-10 </date>`)
+	writeFixture(t, root, "references.xml", `<group xmlns="urn:dates" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="r">
+		<optional xsi:nil="true"/><reference>r</reference>
+	</group>`)
+	writeFixture(t, root, "unknown.xml", `<other>5</other>`)
+	writeFixture(t, root, "skip.xml", `<number xmlns="urn:numbers">17</number>`)
+	writeFixture(t, root, "invalid.xml", `<number xmlns="urn:numbers">invalid</number>`)
+
+	item, _, err := decodeSuiteNode([]byte(`<test-case xmlns="http://www.w3.org/2010/09/qt-fots-catalog"><environment>
+		<namespace prefix="n" uri="urn:numbers"/>
+		<namespace prefix="d" uri="urn:dates"/>
+		<schema file="numbers.xsd" uri="urn:numbers" xml:base="schemas/"/>
+		<schema file="schemas/dates.xsd" uri="urn:dates"/>
+		<schema file="schemas/more-numbers.xsd"/>
+		<schema file="schemas/declarations.xsd" role="secondary"/>
+		<source file="number.xml" role="." validation="strict"/>
+		<source file="decimal.xml" role="$decimal" validation="strict"/>
+		<source file="date.xml" role="$lax" validation="lax"/>
+		<source file="unknown.xml" role="$unknown" validation="lax"/>
+		<source file="skip.xml" role="$skip" validation="skip"/>
+		<source file="date.xml" uri="urn:date-resource" validation="strict"/>
+		<source file="references.xml" uri="urn:references" validation="strict"/>
+		<source file="invalid.xml" uri="urn:invalid-resource" validation="strict"/>
+	</environment></test-case>`), filepath.Join(root, "test.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := suiteOptions{kind: suiteQT3, directory: root, schemaAware: true}
+	testCase := suiteCase{base: root, node: item}
+	for _, limit := range []transform.Limits{{MaxResourceBytes: 580}, {MaxResources: 2}} {
+		if _, err := prepareSuiteEnvironmentWithLimits(t.Context(), options, testCase, limit); !errors.Is(err, transform.ErrLimit) {
+			t.Fatalf("aggregate schema preparation did not honor %+v: %v", limit, err)
+		}
+	}
+
+	environment, err := prepareSuiteEnvironment(t.Context(), options, testCase)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := &suiteResourceResolver{root: root, resources: make(map[string]string)}
+	schema, err := prepareSuiteSchemas(t.Context(), options, suiteEnvironmentRef{node: item.child("environment"), base: root}, resolver, suiteLimits(options))
+	if err != nil || schema.HasNamespace("") || !schema.HasNamespace("urn:numbers") || !schema.HasNamespace("urn:dates") {
+		t.Fatalf("composition namespace registration = %v, %v", schema, err)
+	}
+
+	checks := []string{
+		`/* instance of schema-element(n:number) and data(/*) eq 42`,
+		`$decimal/* instance of schema-element(n:decimal) and data($decimal/*) eq 2.5`,
+		`$lax/* instance of schema-element(d:date) and data($lax/*) eq xs:date("2026-12-10")`,
+		`data($unknown/*) instance of xs:untypedAtomic and data($skip/*) instance of xs:untypedAtomic`,
+		`data(doc("urn:date-resource")/*) eq xs:date("2026-12-10")`,
+		`not(doc-available("urn:invalid-resource"))`,
+		`document-uri(.) eq resolve-uri("number.xml")`,
+	}
+	for _, expression := range checks {
+		result, err := environment.query(t.Context(), expression, nil)
+		if err != nil {
+			t.Errorf("%s: %v", expression, err)
+			continue
+		}
+
+		value, err := result.Single()
+		if err != nil {
+			t.Errorf("%s: %v", expression, err)
+			continue
+		}
+
+		actual, err := value.Boolean()
+		if err != nil || !actual {
+			t.Errorf("%s: got %v, %v", expression, value, err)
+		}
+	}
+
+	for _, test := range []struct{ mode, want string }{
+		{"preserve", "true|10|true|true|true;true|10|true|true|true"},
+		{"strip", "false|12|false|true|true;false|12|false|true|true"},
+	} {
+		t.Run(test.mode, func(t *testing.T) {
+			t.Parallel()
+
+			const expression = `let $refs := doc('urn:references') return concat(
+				data(doc('urn:date-resource')/*) instance of xs:date, '|', string-length(string(doc('urn:date-resource')/*)), '|',
+				nilled($refs/*/*:optional), '|', exists(id('r', $refs)), '|', exists(idref('r', $refs)))`
+			style := `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+				xmlns:xs="http://www.w3.org/2001/XMLSchema" input-type-annotations="` + test.mode + `">
+				<xsl:strip-space elements="*"/>
+				<xsl:output method="text"/>
+				<xsl:template match="/">
+					<xsl:value-of select="` + expression + `"/><xsl:text>;</xsl:text>
+					<xsl:variable name="expression">` + expression + `</xsl:variable>
+					<xsl:evaluate xpath="string($expression)"/>
+				</xsl:template>
+			</xsl:stylesheet>`
+			compiled, err := environment.engine.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := compiled.Transform(t.Context(), environment.document, transform.XSLTContext{})
+			if err != nil || string(output.Primary) != test.want {
+				t.Fatalf("typed XSLT document retrieval = %q, %v, want %q", output.Primary, err, test.want)
+			}
+		})
+	}
+}
+
+func TestSuiteSchemaValidatesXML11Copy(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, "source.xml", `<?xml version="1.1"?><root>&#x1;</root>`)
+	writeFixture(t, root, "schema.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:element name="root"><xs:complexType mixed="true">
+			<xs:attribute name="marker" default="ok" type="xs:string"/>
+		</xs:complexType></xs:element>
+	</xs:schema>`)
+
+	item, _, err := decodeSuiteNode([]byte(`<test-case xmlns="http://www.w3.org/2012/10/xslt-test-catalog"><environment>
+		<schema file="schema.xsd" role="source-reference"/>
+		<source file="source.xml" role="."/>
+	</environment></test-case>`), filepath.Join(root, "test.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := suiteOptions{kind: suiteXSLT, directory: root, schemaAware: true, xmlVersion: suiteVersion11}
+	environment, err := prepareSuiteEnvironment(t.Context(), options, suiteCase{base: root, node: item})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stylesheet, err := environment.engine.CompileXSLT(t.Context(), []byte(`<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:import-schema/>
+		<xsl:output method="text"/>
+		<xsl:template match="/">
+			<xsl:variable name="copied" as="document-node()"><xsl:copy-of select="." validation="strict"/></xsl:variable>
+			<xsl:value-of select="string-to-codepoints($copied/root), data($copied/root/@marker)" separator="|"/>
+		</xsl:template>
+	</xsl:stylesheet>`), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := stylesheet.Transform(t.Context(), environment.document, transform.XSLTContext{})
+	if err != nil || string(got.Primary) != "1|ok" {
+		t.Fatalf("XML 1.1 schema-validated copy = %q, %v", got.Primary, err)
 	}
 }

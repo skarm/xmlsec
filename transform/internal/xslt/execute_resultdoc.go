@@ -685,7 +685,18 @@ func (ec *execContext) execPrimaryValidatedDocument(ctx context.Context, inst *r
 		return err
 	}
 
-	return moveChildren(doc, ec.outputStack[0].doc)
+	primary := ec.outputStack[0]
+	if err := moveChildren(doc, primary.doc); err != nil {
+		return err
+	}
+
+	if primary.captureItems || primary.sequenceMode {
+		for child := range xdm.Children(primary.doc) {
+			primary.pendingItems = append(primary.pendingItems, xdm.NodeItem{Node: child, TypeAnnotation: ec.typeAnnotations[child]})
+		}
+	}
+
+	return nil
 }
 
 func (ec *execContext) validatePrimaryResultItems(items xdm.Sequence, method string, overrides *OutputDef) error {
@@ -854,9 +865,11 @@ func (ec *execContext) execSecondaryResultDocument(ctx context.Context, inst *re
 		stagedOutDef.MethodExplicit = true
 	}
 
-	raw := ec.transformConfig != nil && ec.transformConfig.rawSequence
+	validation := ec.effectiveValidation(inst.Validation)
+	validate := inst.TypeName != "" || validation == validationStrict || validation == validationLax
+	raw := !validate && ec.transformConfig != nil && ec.transformConfig.rawSequence
 
-	frame := &outputFrame{doc: tmpDoc, current: tmpDoc, itemSeparator: itemSep, captureItems: isItemSerializationMethod(effectiveMethod) || raw, sequenceMode: raw}
+	frame := &outputFrame{doc: tmpDoc, current: tmpDoc, itemSeparator: itemSep, captureItems: !validate && (isItemSerializationMethod(effectiveMethod) || raw), sequenceMode: raw}
 	if err := ec.executeResultDocFrame(ctx, inst.Body, frame, effectiveMethod); err != nil {
 		return err
 	}
@@ -875,7 +888,7 @@ func (ec *execContext) execSecondaryResultDocument(ctx context.Context, inst *re
 		stagedItems = frame.pendingItems
 	}
 
-	if err := ec.validateSchemaDocument(ctx, tmpDoc, ec.effectiveValidation(inst.Validation), inst.TypeName); err != nil {
+	if err := ec.validateSchemaDocument(ctx, tmpDoc, validation, inst.TypeName); err != nil {
 		return err
 	}
 

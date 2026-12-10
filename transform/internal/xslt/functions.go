@@ -474,7 +474,12 @@ func (ec *execContext) retrieveDocumentSnapshot(ctx context.Context, uri string)
 
 	doc.SetURL(uri)
 
-	return doc, nil
+	validated, err := xdm.ValidateResolvedDocument(ctx, ec.transformConfig.uriResolver, uripath.EscapeResourceReference(uri), doc)
+	if err != nil {
+		return nil, documentSnapshotFailure(ctx, err, true)
+	}
+
+	return validated, nil
 }
 
 // Stylesheet modules are already available XML resources in their declaring
@@ -744,6 +749,31 @@ type resourceURIResolver struct{ xpath.URIResolver }
 
 func (r resourceURIResolver) Resolve(ctx context.Context, reference string) (io.ReadCloser, error) {
 	return r.URIResolver.Resolve(ctx, uripath.EscapeResourceReference(reference))
+}
+
+func (r resourceURIResolver) ValidateResolvedDocument(ctx context.Context, reference string, doc *xdm.Document) (*xdm.Document, error) {
+	return xdm.ValidateResolvedDocument(ctx, r.URIResolver, uripath.EscapeResourceReference(reference), doc)
+}
+
+// A document loaded by xsl:evaluate also requires the stylesheet's input
+// type-annotation and whitespace processing before XPath reads its metadata.
+type dynamicDocumentResolver struct {
+	resourceURIResolver
+	execution *execContext
+}
+
+func (r dynamicDocumentResolver) ValidateResolvedDocument(ctx context.Context, reference string, doc *xdm.Document) (*xdm.Document, error) {
+	validated, err := r.resourceURIResolver.ValidateResolvedDocument(ctx, reference, doc)
+	if err != nil || validated.Validation() == nil {
+		return validated, err
+	}
+
+	prepared, err := r.execution.prepareInputNode(ctx, validated)
+	if err != nil {
+		return nil, err
+	}
+
+	return prepared.(*xdm.Document), nil //nolint:forcetypeassert // preprocessing retains node kinds
 }
 
 func openDocumentVia(ctx context.Context, uri string, resolver xpath.URIResolver) (io.ReadCloser, error) {

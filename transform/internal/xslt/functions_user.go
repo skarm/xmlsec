@@ -139,6 +139,15 @@ func (f *xslUserFunc) MinArity() int { return len(f.def.Params) }
 
 func (f *xslUserFunc) MaxArity() int { return len(f.def.Params) }
 
+func (f *xslUserFunc) ConvertsArgumentsInOwnScope() bool {
+	sheet := f.def.OwnerPackage
+	if sheet == nil {
+		sheet = f.ec.stylesheet
+	}
+
+	return sheet.schemaImportsEnabled
+}
+
 // PureElementNameProjection reports whether a resolved call reads only the
 // names of its element arguments, without invoking user or host functions.
 func (f *xslUserFunc) PureElementNameProjection(ctx context.Context) bool {

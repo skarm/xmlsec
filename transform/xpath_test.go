@@ -18,6 +18,7 @@ import (
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/transform"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 const (
@@ -68,6 +69,98 @@ const processingInstructionTypeXML = "<r><?p first?><?if keyword?><?é unicode?>
 const namespaceNodeTypeXML = `<p:r xmlns:p="urn:node" a="1" p:a="2"/>`
 
 const basicAccessorXML = `<r xmlns="urn:default" xmlns:p="urn:p"><n xml:id="a"/><n xml:id="b"/><n/></r>`
+
+func TestXPathTypedFunctionResults(t *testing.T) {
+	t.Parallel()
+
+	const ns = "http://www.w3.org/2005/xpath-functions"
+	const base = "https://example.test/expressions/"
+
+	const schema = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+	    targetNamespace="http://www.w3.org/2005/xpath-functions"
+	    xmlns:j="http://www.w3.org/2005/xpath-functions" elementFormDefault="qualified">
+	    <xs:element name="string" type="j:stringType"/>
+	    <xs:complexType name="stringType">
+	      <xs:simpleContent><xs:extension base="xs:string">
+	        <xs:attribute name="escaped" type="xs:boolean" default="false"/>
+	      </xs:extension></xs:simpleContent>
+	    </xs:complexType>
+	  </xs:schema>`
+
+	snapshot, err := document.Parse(t.Context(), []byte(schema), document.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	compiled, err := xsd.Compile(t.Context(), snapshot, xsd.CompileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		config     transform.Config
+		expression string
+	}{
+		{
+			name:   "JSON PSVI augments defaults and retains static base URI",
+			config: transform.Config{Schema: compiled},
+			expression: `let $result := json-to-xml('"example"', map{'validate':true()})
+				return $result instance of document-node(schema-element(j:string))
+				  and data($result/j:string) instance of xs:string
+				  and data($result/j:string/@escaped) instance of xs:boolean
+				  and data($result/j:string/@escaped) eq false()
+				  and base-uri($result) eq '` + base + `'`,
+		},
+		{
+			name:   "JSON PSVI without an imported schema",
+			config: transform.Config{EnableXPathSchemaAwareness: true},
+			expression: `let $result := json-to-xml('[1,"example"]', map{'validate':true()})
+				return data($result/j:array/j:number) instance of xs:double
+				  and data($result/j:array/j:string/@escaped) eq false()
+				  and base-uri($result) eq '` + base + `'`,
+		},
+		{
+			name:   "analyze-string uses the intrinsic schema without an imported schema",
+			config: transform.Config{EnableXPathSchemaAwareness: true},
+			expression: `let $result := analyze-string("abc", "(b)")
+				return not($result instance of element(*, xs:untyped))
+				  and data($result//@nr) instance of xs:positiveInteger
+				  and ($result//@nr)[1] instance of attribute(nr, xs:positiveInteger)
+				  and data($result/j:non-match) instance of xs:string+
+				  and data($result) eq "abc"`,
+		},
+		{
+			name: "default analyze-string still returns untyped nodes",
+			expression: `let $result := analyze-string("abc", "(b)")
+				return $result instance of element(*, xs:untyped)
+				  and data($result//@nr) instance of xs:untypedAtomic`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, test.config)
+			program, err := e.CompileXPath(t.Context(), test.expression, transform.XPathOptions{
+				Namespaces: map[string]string{"j": ns}, BaseURI: base,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := program.Evaluate(t.Context(), nil, transform.XPathContext{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got, err := result.EffectiveBoolean(); err != nil || !got {
+				t.Fatalf("typed result predicate = %v, %v; want true", got, err)
+			}
+		})
+	}
+}
 
 func TestXPathCalendarOverflowCodes(t *testing.T) {
 	e := engine(t, transform.Config{})

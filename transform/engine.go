@@ -111,6 +111,13 @@ type Config struct {
 	// Schema selects an explicitly compiled schema for schema-aware XPath and
 	// XSLT. Use ValidateXML to supply a typed XML document to those operations.
 	Schema *xsd.Schema
+	// EnableXPathSchemaAwareness enables the typed results defined by the
+	// standard function library even without application schema declarations.
+	EnableXPathSchemaAwareness bool
+	// EnableXSLTSchemaImports admits XSLT schema-aware processing with inline
+	// schemas and schema resources authorized by Resolver. Basic XSLT and
+	// the XMLDSig transform profile never load these schemas implicitly.
+	EnableXSLTSchemaImports bool
 	// AllowXML11 enables XML 1.1 declarations in language inputs and XML 1.1
 	// code points in standalone XPath's codepoints-to-string. The XMLDSig
 	// transform parser continues to use XML 1.0.
@@ -183,6 +190,10 @@ type Engine struct {
 	xmlSchemaVersion XMLSchemaVersion
 	// schema supplies explicitly selected type declarations.
 	schema *xsd.Schema
+	// xpathSchemaAware enables the schema-aware standard function library.
+	xpathSchemaAware bool
+	// xsltSchemaImports permits a stylesheet to import additional schemas.
+	xsltSchemaImports bool
 	// allowXML11 admits the XML 1.1 language input profile.
 	allowXML11 bool
 	// xsltAssertions enables xsl:assert for direct invocations.
@@ -296,6 +307,9 @@ func NewEngine(config Config) (*Engine, error) {
 	e := &Engine{limits: limits, resolver: config.Resolver, environment: maps.Clone(config.Environment), allowSingleByteEncodings: config.AllowSingleByteEncodings, xmlSchemaVersion: config.XMLSchemaVersion, xsltAssertions: config.EnableXSLTAssertions, xsltDynamicEvaluationDisabled: config.DisableXSLTDynamicEvaluation, xsltLegacyExtensions: config.EnableXSLTLegacyExtensions}
 
 	e.schema, e.allowXML11 = config.Schema, config.AllowXML11
+	e.xpathSchemaAware = config.EnableXPathSchemaAwareness
+
+	e.xsltSchemaImports = config.EnableXSLTSchemaImports
 	if !nilcheck.IsNil(config.CollectionResolver) {
 		e.collections = config.CollectionResolver
 	}

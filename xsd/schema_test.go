@@ -53,6 +53,65 @@ const validInvoice = `<invoice xmlns="urn:invoice" xmlns:p="urn:reference" xmlns
   <description/><note xsi:nil="true"/>
 </invoice>`
 
+func TestSchemaForSchemasTypeUsesBuiltinBase(t *testing.T) {
+	t.Parallel()
+
+	s := schema(t, `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://www.w3.org/2001/XMLSchema">
+		<xs:simpleType name="exampleToken"><xs:restriction base="xs:token"><xs:enumeration value="example"/></xs:restriction></xs:simpleType>
+		<xs:element name="example" type="xs:exampleToken"/>
+	</xs:schema>`, xsd.CompileOptions{})
+	doc := xml(t, `<xs:example xmlns:xs="http://www.w3.org/2001/XMLSchema"> example </xs:example>`)
+	result, err := s.Validate(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok := result.Annotation(doc.Root().Node())
+	want := xsd.AtomicValue{
+		Type:      document.Name{Space: xsd.Namespace, Local: "exampleToken"},
+		Primitive: document.Name{Space: xsd.Namespace, Local: "token"},
+		Lexical:   "example",
+	}
+	if !ok || len(got.Values) != 1 || got.Values[0] != want {
+		t.Fatalf("annotation = %+v, want %+v", got, want)
+	}
+}
+
+func TestSchemaTracksImportedNoNamespace(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:root">
+		<xs:include schemaLocation="included.xsd"/>
+		<xs:import schemaLocation="unqualified.xsd"/>
+	</xs:schema>`
+	opts := xsd.CompileOptions{
+		BaseURI: "https://schemas.example/a/root.xsd",
+		Resolver: resource.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+			switch uri {
+			case "https://schemas.example/a/included.xsd":
+				return io.NopCloser(strings.NewReader(`<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+					<xs:element name="adopted" type="xs:string"/>
+				</xs:schema>`)), nil
+			case "https://schemas.example/a/unqualified.xsd":
+				return io.NopCloser(strings.NewReader(`<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+					<xs:element name="unqualified" type="xs:string"/>
+				</xs:schema>`)), nil
+			default:
+				t.Fatalf("unexpected schema load %q", uri)
+				return nil, resource.ErrPolicy
+			}
+		}),
+	}
+	s := schema(t, src, opts)
+	if !s.HasNamespace("urn:root") || !s.HasNamespace("") {
+		t.Fatal("configured root or imported namespace is missing")
+	}
+
+	if _, ok := s.LookupElement(document.Name{Local: "unqualified"}); !ok {
+		t.Fatal("no-namespace import's declaration is missing")
+	}
+}
+
 func TestValidateTypedSnapshot(t *testing.T) {
 	t.Parallel()
 
@@ -263,6 +322,63 @@ func TestSkipWildcardDoesNotAnnotateGlobalAttribute(t *testing.T) {
 
 	if a, exists := r.Annotation(d.Root().AttributeNodes()[0]); exists {
 		t.Fatalf("wildcard granted a type to an unassessed attribute: %+v", a)
+	}
+}
+
+func TestFixedWildcardSequenceAnnotatesOnlyAssessedPositions(t *testing.T) {
+	t.Parallel()
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="known" type="xs:integer"/>
+  <xs:element name="root"><xs:complexType><xs:sequence>
+    <xs:sequence minOccurs="2" maxOccurs="2"><xs:any processContents="skip"/></xs:sequence>
+    <xs:any minOccurs="2" maxOccurs="2" processContents="lax"/>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>`
+	s := schema(t, declaration, xsd.CompileOptions{})
+	doc := xml(t, `<root xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <unknown xsi:type="xs:integer">1</unknown><!-- a comment has no particle position -->
+  <known xsi:type="xs:integer">2</known><?middle keep?>
+  <unknown xsi:type="xs:integer">3</unknown><known xsi:type="xs:integer">4</known>
+</root>`)
+	result, err := s.Validate(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	integer := document.Name{Space: xsd.Namespace, Local: "integer"}
+	for i, child := range result.AugmentedDocument().Root().Children() {
+		annotation, assessed := result.Annotation(child.Node())
+		if i < 2 && assessed {
+			t.Errorf("skip position %d acquired annotation %+v", i, annotation)
+		}
+		if i >= 2 && (!assessed || annotation.Type != integer) {
+			t.Errorf("lax position %d = %+v, %t; want %v", i, annotation, assessed, integer)
+		}
+	}
+}
+
+func TestFixedWildcardPositionBeforeExplicitElement(t *testing.T) {
+	t.Parallel()
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="count" type="xs:integer"/>
+  <xs:element name="root"><xs:complexType><xs:sequence>
+    <xs:any processContents="skip"/><xs:element ref="count"/>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>`
+	s := schema(t, declaration, xsd.CompileOptions{})
+	doc := xml(t, `<root xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <count xsi:type="xs:integer">1</count><count xsi:type="xs:integer">2</count>
+</root>`)
+	result, err := s.Validate(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	children := result.AugmentedDocument().Root().Children()
+	if value, assessed := result.Annotation(children[0].Node()); assessed {
+		t.Errorf("wildcard position acquired annotation %+v", value)
+	}
+	integer := document.Name{Space: xsd.Namespace, Local: "integer"}
+	if value, assessed := result.Annotation(children[1].Node()); !assessed || value.Type != integer {
+		t.Errorf("explicit position = %+v, %t; want %v", value, assessed, integer)
 	}
 }
 

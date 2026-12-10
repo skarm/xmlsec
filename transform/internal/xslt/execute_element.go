@@ -213,7 +213,7 @@ func (ec *execContext) validateAndNormalizeElementContent(ctx context.Context, e
 		return nil
 	}
 
-	if ec.importedSchema() != nil {
+	if ec.importedTypeSchema(typeName) != nil {
 		return ec.validateSchemaElement(ctx, elem, "", typeName)
 	}
 
@@ -390,7 +390,7 @@ func (ec *execContext) execAttribute(ctx context.Context, inst *attributeInst) e
 	var annotation xsd.Annotation
 
 	validation := ec.effectiveValidation(inst.Validation)
-	if ec.importedSchema() != nil && inst.TypeName != "" || validation == validationStrict || validation == validationLax {
+	if inst.TypeName != "" && ec.importedTypeSchema(inst.TypeName) != nil || validation == validationStrict || validation == validationLax {
 		annotation, err = ec.schemaAttributeAnnotation(ctx, document.Name{Space: resolved.nsURI, Local: resolved.localName}, value, validation, inst.TypeName)
 		if err != nil {
 			return err

@@ -26,6 +26,9 @@ type XMLItem struct {
 	// Node supplies a borrowed XML node. When non-nil, the serializer uses it instead of
 	// Text.
 	Node Node
+	// Source is the element whose namespace-adjusted copy is in Node.
+	// It is only set for normalization that transfers type annotations.
+	Source *Element
 	// Text supplies character data when Node is nil.
 	Text string
 }

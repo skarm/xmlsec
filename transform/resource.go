@@ -55,12 +55,56 @@ type resourceAdapter struct {
 	engine *Engine
 }
 
+// DocumentValidationMode specifies the XSD processing requested for an
+// authorized XML document resource.
+type DocumentValidationMode uint8
+
+const (
+	// DocumentValidationSkip leaves a document untyped.
+	DocumentValidationSkip DocumentValidationMode = iota
+	// DocumentValidationStrict requires validation with the engine's schema.
+	DocumentValidationStrict
+	// DocumentValidationLax validates when the engine can find a declaration.
+	DocumentValidationLax
+)
+
+// DocumentValidationResolver is an optional capability of Config.Resolver.
+// The engine passes the same retrieval URI used for Resolve, after successfully
+// loading and parsing the XML. The validation mode uses the engine's configured
+// schema and does not authorize additional resource access.
+type DocumentValidationResolver interface {
+	DocumentValidation(string) DocumentValidationMode
+}
+
 func (a resourceAdapter) Resolve(ctx context.Context, uri string) (io.ReadCloser, error) {
 	if a.engine.resolver == nil {
 		return nil, fmt.Errorf("%w: %s", ErrResource, uri)
 	}
 
 	return a.engine.openResource(ctx, a.engine.limits.MaxInputBytes, func() (io.ReadCloser, error) { return a.engine.resolver.Resolve(ctx, uri) })
+}
+
+func (a resourceAdapter) ValidateResolvedDocument(ctx context.Context, uri string, native *xdm.Document) (*xdm.Document, error) {
+	policy, ok := a.engine.resolver.(DocumentValidationResolver)
+	if !ok {
+		return native, nil
+	}
+
+	mode := policy.DocumentValidation(uri)
+	switch mode {
+	case DocumentValidationSkip:
+		return native, nil
+	case DocumentValidationStrict, DocumentValidationLax:
+	default:
+		return nil, ErrInput
+	}
+
+	doc, err := a.engine.validateDocument(ctx, &Document{native: native}, mode == DocumentValidationLax)
+	if err != nil {
+		return nil, executionControlCause(err)
+	}
+
+	return doc.native, nil
 }
 
 type (

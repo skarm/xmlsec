@@ -244,14 +244,7 @@ func fnNilled(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 // schema-derived nilled-element set. It is safe when no set is configured
 // (non-schema-aware evaluation): it returns false.
 func nodeIsNilled(ctx context.Context, n xdm.Node) bool {
-	ec := getFnContext(ctx)
-	if ec == nil || ec.nilledElements == nil {
-		return false
-	}
-
-	_, ok := ec.nilledElements[n]
-
-	return ok
+	return getFnContext(ctx).isNilled(n)
 }
 
 func fnData(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
@@ -329,7 +322,7 @@ func atomizeTypedValue(ctx context.Context, seq xdm.Sequence) ([]xdm.AtomicValue
 // encounter order and array recursion as atomization. It returns skip=true when
 // the item has typed value () and contributes no atoms, or a non-nil error
 // (e.g. FOTY0012) to reject the item.
-type atomizeItemCheck func(item xdm.Item) (skip bool, err error)
+type atomizeItemCheck func(xdm.Item) (item xdm.Item, skip bool, err error)
 
 // typedValueItemCheck builds the typed-value pre-check for the active
 // evaluation, reading the evalContext stashed in ctx. It is the ctx-based entry
@@ -337,7 +330,7 @@ type atomizeItemCheck func(item xdm.Item) (skip bool, err error)
 // the function-signature coercion, which runs BEFORE the fnContext is stashed in
 // ctx, uses typedValueItemCheckFor with its explicit ec instead.
 func typedValueItemCheck(ctx context.Context) atomizeItemCheck {
-	return typedValueItemCheckFor(getFnContext(ctx))
+	return typedValueItemCheckFor(ctx, getFnContext(ctx))
 }
 
 // typedValueItemCheckFor builds the typed-value pre-check from an explicit
@@ -347,7 +340,7 @@ func typedValueItemCheck(ctx context.Context) atomizeItemCheck {
 // nil when neither is configured, so non-schema-aware atomization stays plain
 // (AtomizeSequence). Nilled is checked first: a nilled element's content type is
 // irrelevant, its typed value is always ().
-func typedValueItemCheckFor(ec *evalContext) atomizeItemCheck {
+func typedValueItemCheckFor(ctx context.Context, ec *evalContext) atomizeItemCheck {
 	if ec == nil {
 		return nil
 	}
@@ -355,27 +348,31 @@ func typedValueItemCheckFor(ec *evalContext) atomizeItemCheck {
 	provider := ec.contentKindProvider()
 
 	nilled := ec.nilledElements
-	if provider == nil && len(nilled) == 0 {
+	if provider == nil && len(nilled) == 0 && !ec.hasTypeAnnotations() {
 		return nil
 	}
 
-	return func(item xdm.Item) (bool, error) {
+	return func(item xdm.Item) (xdm.Item, bool, error) {
 		ni, ok := item.(xdm.NodeItem)
 		if !ok {
-			return false, nil
+			return item, false, nil
 		}
 
-		if ni.Node != nil && ni.Node.Type() == xdm.ElementNode {
-			if _, isNilled := nilled[ni.Node]; isNilled {
-				return true, nil
-			}
+		if ni.Node != nil && ni.Node.Type() == xdm.ElementNode && ec.isNilled(ni.Node) {
+			return nil, true, nil
 		}
 
-		if provider != nil {
-			return checkContentKindItem(provider, item)
+		if ni.Validated == nil && nodeTypeAnnotation(ni.Node, ec) != "" {
+			ni = nodeItemFor(ctx, ec, ni.Node)
 		}
 
-		return false, nil
+		if ni.Validated == nil && provider != nil {
+			skip, err := checkContentKindItem(provider, ni)
+
+			return ni, skip, err
+		}
+
+		return ni, false, nil
 	}
 }
 
@@ -402,12 +399,12 @@ func (ec *evalContext) nodeStringValue(n xdm.Node) string {
 		return ""
 	}
 
-	if value := ec.schemaValues[n]; value != nil && value.Normalized != nil {
+	if value := ec.schemaValue(n); value != nil && value.Normalized != nil {
 		return *value.Normalized
 	}
 
 	provider := ec.contentKindProvider()
-	if provider == nil || ec.typeAnnotations == nil {
+	if provider == nil || !ec.hasTypeAnnotations() {
 		return xdm.StringValue(n)
 	}
 
@@ -469,7 +466,7 @@ func (ec *evalContext) appendSchemaStringValue(b *strings.Builder, root xdm.Node
 // isElementOnlyContent reports whether n's resolved type annotation is an
 // element-only complex content type.
 func (ec *evalContext) isElementOnlyContent(n xdm.Node, provider ContentTypeKindProvider) bool {
-	ann := ec.typeAnnotations[n]
+	ann := nodeTypeAnnotation(n, ec)
 	if ann == "" {
 		return false
 	}
@@ -1084,7 +1081,8 @@ func idElementsFromTypeAnnotations(doc *xdm.Document, tokens []string, ec *evalC
 		return nil
 	}
 
-	if ec.typeAnnotations == nil && ec.preservedIDAnnotations == nil && ec.idNodes == nil {
+	validation := ec.documentValidation(doc)
+	if ec.typeAnnotations == nil && ec.preservedIDAnnotations == nil && ec.idNodes == nil && validation == nil {
 		return nil
 	}
 
@@ -1112,6 +1110,12 @@ func idElementsFromTypeAnnotations(doc *xdm.Document, tokens []string, ec *evalC
 
 	for node := range ec.idNodes {
 		candidates[node] = struct{}{}
+	}
+
+	if validation != nil {
+		for node := range validation.IDNodes {
+			candidates[node] = struct{}{}
+		}
 	}
 
 	seen := make(map[xdm.Node]struct{})
@@ -1266,7 +1270,13 @@ func (l *idRefLookup) collectAttributes(element *xdm.Element) {
 
 // nodeHasIDRefAnnotation checks regular and preserved IDREF/IDREFS annotations.
 func nodeHasIDRefAnnotation(ec *evalContext, node xdm.Node) bool {
-	if value := ec.schemaValues[node]; value != nil {
+	if validation := ec.documentValidation(node); validation != nil {
+		if _, isIDRef := validation.IDRefNodes[node]; isIDRef {
+			return true
+		}
+	}
+
+	if value := ec.schemaValue(node); value != nil {
 		for _, atom := range value.Items {
 			if atom.BaseType == xdm.TypeIDREF || atom.TypeName == xdm.TypeIDREF {
 				return true
@@ -1643,7 +1653,9 @@ func loadResolvedDoc(ctx context.Context, resolved string) (xdm.Node, error) {
 }
 
 func retrieveDocument(ctx context.Context, resolved string, options xdm.ParseOptions) (*xdm.Document, error) {
-	reader, err := unparsedtext.OpenURI(ctx, unparsedTextConfig(ctx), resolved)
+	config := unparsedTextConfig(ctx)
+
+	reader, err := unparsedtext.OpenURI(ctx, config, resolved)
 	if err != nil {
 		if failure := documentControlFailure(ctx, err); failure != nil {
 			return nil, failure
@@ -1672,6 +1684,15 @@ func retrieveDocument(ctx context.Context, resolved string, options xdm.ParseOpt
 	}
 
 	doc.SetURL(resolved)
+
+	doc, err = xdm.ValidateResolvedDocument(ctx, config.URIResolver, resolved, doc)
+	if err != nil {
+		if failure := documentControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
+		return nil, &xdm.Error{Code: lexicon.ErrFODC0002, Message: fmt.Sprintf("fn:doc: cannot validate document: %v", err), Cause: err}
+	}
 
 	return doc, nil
 }

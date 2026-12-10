@@ -117,7 +117,7 @@ func callResolvedFunction(ctx context.Context, ec *evalContext, r resolvedFuncti
 // The second result marks a sole type repeated for every parameter.
 // A nil slice means no declared signature is available.
 func lookupParamTypes(ec *evalContext, r resolvedFunction, arity int) ([]xdm.SequenceType, bool) {
-	if unavailableModuleFunction(r.fn) {
+	if !needsArgumentConversionHere(r.fn) {
 		return nil, false
 	}
 
@@ -394,7 +394,7 @@ func evalNamedFunctionRef(ctx context.Context, ec *evalContext, e NamedFunctionR
 				return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("fn:%s requires at least %d arguments, got %d", e.Name, minArity, len(args))}
 			}
 
-			if paramTypes != nil && !unavailableModuleFunction(fn) {
+			if paramTypes != nil && needsArgumentConversionHere(fn) {
 				var err error
 
 				args, err = coerceFunctionArgs(ctx, args, paramTypes, repeated, e.Name, callEC)

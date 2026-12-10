@@ -315,8 +315,8 @@ func (c *annotationCollector) elementType(elem *helium.Element, decl *backend.El
 func (c *annotationCollector) matchDeclaredType(decl *backend.ElementDecl, name document.Name) *backend.TypeDef {
 	var matched *backend.TypeDef
 
-	if decl.Type != nil && typeName(decl.Type) == name {
-		matched = decl.Type
+	if effective := c.schema.effectiveElementType(decl); effective != nil && typeName(effective) == name {
+		matched = effective
 	}
 
 	for _, alternative := range decl.Alternatives {
@@ -563,7 +563,16 @@ func (t *valueTyper) values(td *backend.TypeDef, value string, ns map[string]str
 			return t.listValues(base.ItemType, value, ns)
 		case len(base.MemberTypes) != 0:
 			return t.unionValues(td, value, ns)
-		case base.Name.NS == Namespace:
+		case base.Name.NS == Namespace && builtinValueType(base.Name.Local, t.schema.version):
+			if itemName := builtinListItemType(base.Name.Local); itemName != "" {
+				item, ok := t.schema.typeDef(xsdName(itemName))
+				if !ok {
+					return nil, value, ErrSchema
+				}
+
+				return t.listValues(item, value, ns)
+			}
+
 			return t.atomicValue(td, base.Name.Local, value, ns)
 		}
 	}
@@ -573,6 +582,28 @@ func (t *valueTyper) values(td *backend.TypeDef, value string, ns map[string]str
 	}
 
 	return untypedValue(value), value, nil
+}
+
+// A schema-for-schemas defines types in the XML Schema namespace in addition
+// to the processor's built-in types. Follow their actual base declarations.
+func builtinValueType(local string, version Version) bool {
+	switch local {
+	case lexicon.TypeAnyAtomicType, lexicon.TypeError, lexicon.TypeDateTimeStamp, lexicon.TypeDayTimeDuration, lexicon.TypeYearMonthDuration:
+		return version == Version11
+	case lexicon.TypeAnyType, lexicon.TypeAnySimpleType,
+		lexicon.TypeString, lexicon.TypeBoolean, lexicon.TypeDecimal, lexicon.TypeFloat, lexicon.TypeDouble,
+		lexicon.TypeInteger, lexicon.TypeNonPositiveInteger, lexicon.TypeNegativeInteger, lexicon.TypeLong, lexicon.TypeInt,
+		lexicon.TypeShort, lexicon.TypeByte, lexicon.TypeNonNegativeInteger, lexicon.TypeUnsignedLong, lexicon.TypeUnsignedInt,
+		lexicon.TypeUnsignedShort, lexicon.TypeUnsignedByte, lexicon.TypePositiveInteger,
+		lexicon.TypeNormalizedString, lexicon.TypeToken, lexicon.TypeLanguage, lexicon.TypeName, lexicon.TypeNCName,
+		lexicon.TypeID, lexicon.TypeIDREF, lexicon.TypeIDREFS, lexicon.TypeENTITY, lexicon.TypeENTITIES, lexicon.TypeNMToken, lexicon.TypeNMTokens,
+		lexicon.TypeDate, lexicon.TypeDateTime, lexicon.TypeTime, lexicon.TypeDuration, lexicon.TypeGYear, lexicon.TypeGYearMonth,
+		lexicon.TypeGMonth, lexicon.TypeGDay, lexicon.TypeGMonthDay, lexicon.TypeHexBinary,
+		lexicon.TypeBase64Binary, lexicon.TypeAnyURI, lexicon.TypeQName, lexicon.TypeNotation:
+		return true
+	default:
+		return false
+	}
 }
 
 func (t *valueTyper) listValues(itemType *backend.TypeDef, value string, ns map[string]string) ([]AtomicValue, string, error) {

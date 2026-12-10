@@ -13,6 +13,19 @@ type URIResolver interface {
 	Resolve(context.Context, string) (io.ReadCloser, error)
 }
 
+// ValidateResolvedDocument applies optional schema processing to an XML
+// document after the resolver's stream has been consumed and closed.
+func ValidateResolvedDocument(ctx context.Context, resolver URIResolver, uri string, doc *Document) (*Document, error) {
+	validator, ok := resolver.(interface {
+		ValidateResolvedDocument(context.Context, string, *Document) (*Document, error)
+	})
+	if !ok {
+		return doc, nil
+	}
+
+	return validator.ValidateResolvedDocument(ctx, uri, doc)
+}
+
 // ResourceReadPolicy observes URI access in one host invocation, independently
 // of the application resolver's authorization and transport policy.
 type ResourceReadPolicy interface {

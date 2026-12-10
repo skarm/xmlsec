@@ -980,6 +980,8 @@ func coerceFunctionItem(item xdm.Item, target xdm.FunctionTest, ec *evalContext)
 	captured := &evalContext{
 		namespaces: ec.namespaces, schemaDeclarations: ec.schemaDeclarations,
 		typeAnnotations: ec.typeAnnotations, nilledElements: ec.nilledElements,
+		schemaValues: ec.schemaValues, validationIdentities: ec.validationIdentities, schemaAware: ec.schemaAware,
+		jsonDocumentValidator:  ec.jsonDocumentValidator,
 		preservedIDAnnotations: ec.preservedIDAnnotations, idNodes: ec.idNodes,
 		version: ec.version, xmlSchemaVersion: ec.xmlSchemaVersion,
 		strictPrefixes: ec.strictPrefixes, qnameValueNoDefaultNS: ec.qnameValueNoDefaultNS,
@@ -1268,7 +1270,7 @@ func nodeItemMatchesAnnotation(node xdm.NodeItem, typeName, fallback string, ec 
 
 	annotation := node.TypeAnnotation
 	if annotation == "" {
-		annotation = fallback
+		annotation = nodeAnnotationOr(node.Node, ec, fallback)
 	}
 
 	return matchesAnnotationSubtype(annotation, resolveTestTypeName(typeName, ec), ec)
@@ -1291,20 +1293,7 @@ func matchesSchemaElementItem(node xdm.NodeItem, test xdm.SchemaElementTest, ec 
 		annotation = nodeTypeAnnotation(node.Node, ec)
 	}
 
-	nameMatch := xdm.LocalNameOf(node.Node) == local && xdm.NodeNamespaceURI(node.Node) == ns
-	if !nameMatch {
-		// A differently named node must belong to the head's substitution
-		// group and carry a validated type, not merely derive from its type.
-		return ec.schemaDeclarations.IsSubstitutionGroupMember(xdm.LocalNameOf(node.Node), xdm.NodeNamespaceURI(node.Node), local, ns) &&
-			annotation != "" && annotation != xdm.TypeUntyped
-	}
-
-	typeName, found := ec.schemaDeclarations.LookupSchemaElement(local, ns)
-	if !found || annotation == "" || annotation == xdm.TypeUntyped {
-		return false
-	}
-
-	return matchesAnnotationSubtype(annotation, typeName, ec)
+	return MatchesSchemaElement(ec.schemaDeclarations, node.Node, local, ns, annotation, ec.isNilled(node.Node))
 }
 
 func matchesSchemaAttributeItem(node xdm.NodeItem, test xdm.SchemaAttributeTest, ec *evalContext) bool {
@@ -1327,9 +1316,7 @@ func matchesSchemaAttributeItem(node xdm.NodeItem, test xdm.SchemaAttributeTest,
 		annotation = nodeTypeAnnotation(node.Node, ec)
 	}
 
-	// Untyped constructed attributes match when name and declaration exist;
-	// xsl:type may not yet have propagated their attribute annotations.
-	return annotation == "" || annotation == xdm.TypeUntypedAtomic || matchesAnnotationSubtype(annotation, typeName, ec)
+	return annotation != "" && matchesAnnotationSubtype(annotation, typeName, ec)
 }
 
 func matchesFunctionItemTest(item xdm.Item, test xdm.FunctionTest, ec *evalContext) bool {

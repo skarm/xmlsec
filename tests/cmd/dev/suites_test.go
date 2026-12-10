@@ -21,14 +21,15 @@ func TestParseSuiteOptionsKeepsExplicitProfile(t *testing.T) {
 	}
 	options, err := parseSuiteOptions([]string{
 		"-dir", dir, "-suite=qt3", "-version=3.0", "-xsd-version=1.1",
-		"-limits=language", "-xpath10-compatibility", "-sets=^functions$", "-match=^round-",
+		"-limits=language", "-xpath10-compatibility", "-schema-aware", "-sets=^functions$", "-match=^round-",
 		"-limit=3", "-timeout=2s", "-current-time=2026-01-02T12:00:00.125+02:00",
 	}, io.Discard)
 	if err != nil {
 		t.Fatalf("parseSuiteOptions: %v", err)
 	}
 	if options.directory != wantDir || options.kind != "qt3" || options.version != "3.0" || options.xsdVersion != "1.1" ||
-		options.limitsProfile != "language" || !options.xpath10Compatibility || options.limit != 3 || options.timeout != 2*time.Second {
+		options.limitsProfile != "language" || !options.xpath10Compatibility || !options.schemaAware ||
+		options.limit != 3 || options.timeout != 2*time.Second {
 		t.Errorf("explicit suite settings were not retained: %+v", options)
 	}
 	wantTime := time.Date(2026, 1, 2, 10, 0, 0, 125_000_000, time.UTC)
@@ -56,6 +57,31 @@ func TestSuiteStressLimits(t *testing.T) {
 		got.MaxResources != 16_384 || got.MaxResourceBytes != 256<<20 || got.MaxOutputBytes != 256<<20 ||
 		got.MaxNodes != 5_000_000 || got.MaxOperations != 200_000_000 || got.MaxDepth != 512 {
 		t.Fatalf("stress timeout=%v, limits=%+v", options.timeout, got)
+	}
+}
+
+func TestSuiteSchemaProfileCatalogLimits(t *testing.T) {
+	t.Parallel()
+
+	args := []string{"-dir", t.TempDir(), "-suite=xslt30", "-version=3.0", "-schema-aware"}
+	options, err := parseSuiteOptions(args, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := suiteLimits(options)
+	basic := suiteLimits(suiteOptions{kind: suiteXSLT})
+	if options.timeout != suiteSchemaTimeout || got.Timeout != suiteSchemaTimeout ||
+		got.MaxOperations != suiteSchemaOperations || got.MaxResources != suiteSchemaResources ||
+		got.MaxNodes != suiteSchemaNodes || got.MaxOutputBytes != suiteSchemaBytes ||
+		got.MaxInputBytes != basic.MaxInputBytes || got.MaxResourceBytes != basic.MaxResourceBytes ||
+		got.MaxDepth != basic.MaxDepth {
+		t.Fatalf("schema-aware default timeout=%v, limits=%+v", options.timeout, got)
+	}
+
+	overridden, err := parseSuiteOptions(append(args, "-timeout=50s"), io.Discard)
+	if err != nil || overridden.timeout != 50*time.Second || suiteLimits(overridden).Timeout != 50*time.Second {
+		t.Fatalf("overridden timeout = %v, %v", overridden.timeout, err)
 	}
 }
 
@@ -278,6 +304,41 @@ func TestParseSuiteOptionsPreservesFlagValueErrors(t *testing.T) {
 	_, err := parseSuiteOptions([]string{"-dir", dir, "-current-time=tomorrow"}, io.Discard)
 	if detail, ok := errors.AsType[*time.ParseError](err); !ok || detail.Value != "tomorrow" {
 		t.Errorf("parseSuiteOptions with invalid current time = %v, want a parse error for tomorrow", err)
+	}
+}
+
+func TestSuiteStrictSourceCorrectionDoesNotChangeSharedEnvironment(t *testing.T) {
+	t.Parallel()
+
+	const sourceFile = "typed.xml"
+
+	source, _, err := decodeSuiteNode([]byte(`<environment><source file="typed.xml" role="."/><source file="other.xml"/></environment>`), "set.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	caseNode, _, err := decodeSuiteNode([]byte(`<test-case name="typed"/>`), "set.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	item := suiteCase{file: "set.xml", node: caseNode}
+	expectations := suiteExpectations{strictSources: map[suiteExpectationKey]string{{file: item.file, name: "typed"}: sourceFile}}
+	corrected, err := expectations.correctSource(item, suiteEnvironmentRef{node: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if entries := corrected.node.children("source"); entries[0].attr("validation") != suiteStrictValidation || entries[1].attr("validation") != "" {
+		t.Fatalf("unexpected corrected sources: %v", entries)
+	}
+
+	if source.child("source").attr("validation") != "" {
+		t.Fatal("correction changed the shared environment")
+	}
+
+	if _, err := expectations.correctSource(item, corrected); err == nil {
+		t.Fatal("correction accepted an explicitly validated source")
 	}
 }
 

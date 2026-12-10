@@ -64,7 +64,8 @@ func (ec *execContext) functionAvailable(ctx context.Context, name xdm.QNameValu
 		return functionAvailableAtArity(function, arity)
 	}
 
-	return ec.builtinFunctionAvailable(name.URI, name.Local, arity)
+	return xpath.SchemaConstructorAvailable(ec.effectiveStylesheet().schemaDeclarations(), name.URI, name.Local, arity) ||
+		ec.builtinFunctionAvailable(name.URI, name.Local, arity)
 }
 
 // type-available(name) returns true if the named type is available.

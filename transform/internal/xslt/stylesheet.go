@@ -164,6 +164,8 @@ type Stylesheet struct {
 	schema                    *xsd.Schema
 	schemaAware               bool // a pinned schema is available in this processor profile
 	schemaImported            bool
+	schemaImportsEnabled      bool
+	schemaImports             schemaImportSet
 	isPackage                 bool // true when compiled from xsl:package root
 	declaredModes             bool // xsl:package/@declared-modes (default true)
 }

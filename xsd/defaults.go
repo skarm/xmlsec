@@ -66,14 +66,22 @@ func (r *Result) materialize(ctx context.Context, limits document.Limits) (bool,
 	}
 
 	if err := tree.CheckSnapshotLimits(ctx, draft, limits); err != nil {
-		return false, errors.Join(ErrLimit, err)
+		return false, defaultMaterializationError(err)
 	}
 
 	if _, err := draft.WriteXML(ctx, io.Discard, limits.MaxBytes); err != nil {
-		return false, errors.Join(ErrLimit, err)
+		return false, defaultMaterializationError(err)
 	}
 
 	return checkQNames, nil
+}
+
+func defaultMaterializationError(err error) error {
+	if errors.Is(err, document.ErrLimit) {
+		return errors.Join(ErrLimit, err)
+	}
+
+	return err
 }
 
 func (r *Result) materializeElement(ctx context.Context, original, target *tree.Node, defaults map[document.Element][]xmlDefault) error {
@@ -195,6 +203,20 @@ func bindPrefix(element *tree.Node, namespace, preferred string) string {
 	if preferred != "" && preferred != lexicon.PrefixXML && preferred != lexicon.PrefixXMLNS {
 		if uri, found := tree.ResolvePrefix(element, preferred); found && uri == namespace {
 			return preferred
+		}
+	}
+
+	// Reuse a prefix already in scope for the namespace, excluding bindings
+	// shadowed nearer the element. A default namespace cannot name attributes.
+	for scope := element; scope != nil; scope = scope.Parent {
+		for _, binding := range scope.NS {
+			if binding.Prefix == "" || binding.URI != namespace {
+				continue
+			}
+
+			if uri, found := tree.ResolvePrefix(element, binding.Prefix); found && uri == namespace {
+				return binding.Prefix
+			}
 		}
 	}
 

@@ -3,6 +3,7 @@ package schematypes
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/skarm/xmlsec/document"
@@ -20,6 +21,10 @@ type Declarations struct {
 func (d Declarations) LookupSchemaElement(local, ns string) (string, bool) {
 	name, ok := d.Schema.LookupElement(document.Name{Space: ns, Local: local})
 	return AnnotationName(name), ok
+}
+
+func (d Declarations) SchemaElementProperties(local, ns string) (abstract, nillable, declared bool) {
+	return d.Schema.ElementProperties(document.Name{Space: ns, Local: local})
 }
 
 func (d Declarations) LookupSchemaAttribute(local, ns string) (string, bool) {
@@ -67,6 +72,26 @@ func (d Declarations) UnionMemberTypes(typeName string) []string {
 	return members
 }
 
+func (d Declarations) HasSchemaConstructor(local, ns string) bool {
+	info, ok := d.Schema.LookupType(document.Name{Space: ns, Local: local})
+
+	return ok && !info.Complex
+}
+
+func (d Declarations) PlainUnionMemberTypes(typeName string) []string {
+	info, ok := d.Schema.LookupType(ExpandedName(typeName))
+	if !ok || !info.PlainUnion {
+		return nil
+	}
+
+	members := make([]string, len(info.Members))
+	for i, member := range info.Members {
+		members[i] = AnnotationName(member)
+	}
+
+	return members
+}
+
 func (d Declarations) SchemaTypeContentKind(typeName string) (xpath.ContentTypeKind, bool) {
 	info, ok := d.Schema.LookupType(ExpandedName(typeName))
 	if !ok {
@@ -85,6 +110,148 @@ func (d Declarations) SchemaTypeContentKind(typeName string) (xpath.ContentTypeK
 	default:
 		return 0, false
 	}
+}
+
+// ValidateJSONDocument validates the output of fn:json-to-xml against the
+// intrinsic Functions and Operators schema.
+func ValidateJSONDocument(ctx context.Context, doc *xdm.Document) (*xdm.Document, error) {
+	schema, err := FunctionsSchema()
+	if err != nil {
+		return nil, err
+	}
+
+	nodes, bytes, err := xpath.RemainingMaterialization(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := schema.ValidateWithLimits(ctx, doc.Snapshot(), xsd.ValidationLimits{
+		MaxTypedValues: nodes,
+		MaxTypedBytes:  bytes,
+	})
+	if err != nil {
+		if errors.Is(err, xsd.ErrLimit) {
+			err = errors.Join(xpath.ErrBudget, err)
+		}
+
+		return nil, err
+	}
+
+	validated, err := WrapValidation(ctx, result, xpath.IntrinsicSchemaIdentity, doc.URL())
+	if err != nil {
+		return nil, err
+	}
+
+	if err := xpath.ChargeTree(ctx, validated); err != nil {
+		return nil, err
+	}
+
+	return validated, nil
+}
+
+// WrapValidation creates a private XDM view with the exact annotations,
+// defaults and typed values produced by validation.
+func WrapValidation(ctx context.Context, result *xsd.Result, identity any, url string) (*xdm.Document, error) {
+	native, err := xdm.WrapDocument(ctx, result.AugmentedDocument())
+	if err != nil {
+		return nil, err
+	}
+
+	validation := &xdm.DocumentValidation{
+		Identity: identity, Annotations: make(map[xdm.Node]string), Values: make(map[xdm.Node]*xdm.ValidatedValue),
+		Nilled: make(map[xdm.Node]struct{}), IDNodes: make(map[xdm.Node]struct{}), IDRefNodes: make(map[xdm.Node]struct{}),
+	}
+	if err := readSchemaAnnotation(ctx, result, native.DocumentElement(), validation); err != nil {
+		return nil, err
+	}
+
+	native.SetURL(url)
+	native.SetValidation(validation)
+	native.Freeze()
+
+	return native, nil
+}
+
+func readSchemaAnnotation(ctx context.Context, result *xsd.Result, element *xdm.Element, validation *xdm.DocumentValidation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := storeSchemaNode(ctx, result, element, validation); err != nil {
+		return err
+	}
+
+	for _, attribute := range element.Attributes() {
+		if err := storeSchemaNode(ctx, result, attribute, validation); err != nil {
+			return err
+		}
+	}
+
+	for child := element.FirstChild(); child != nil; child = child.NextSibling() {
+		if elem, ok := child.(*xdm.Element); ok {
+			if err := readSchemaAnnotation(ctx, result, elem, validation); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func storeSchemaNode(ctx context.Context, result *xsd.Result, node xdm.Node, validation *xdm.DocumentValidation) error {
+	annotation, ok := result.Annotation(node.Reference())
+	if !ok {
+		return nil
+	}
+
+	if err := xpath.Charge(ctx, len(annotation.Values)); err != nil {
+		return err
+	}
+
+	if err := xpath.ChargeTreeNodes(ctx, len(annotation.Values)); err != nil {
+		return err
+	}
+
+	validation.Annotations[node] = AnnotationName(annotation.Type)
+	if annotation.Nilled {
+		validation.Nilled[node] = struct{}{}
+	}
+
+	typed := &xdm.ValidatedValue{Available: annotation.HasTypedValue || annotation.Nilled}
+	if annotation.HasNormalizedValue {
+		if len(annotation.Values) != 1 || annotation.Values[0].Lexical != annotation.Normalized {
+			if err := xpath.ChargeString(ctx, len(annotation.Normalized)); err != nil {
+				return err
+			}
+		}
+
+		typed.Normalized = new(annotation.Normalized)
+	}
+
+	for _, value := range annotation.Values {
+		if err := xpath.ChargeString(ctx, len(value.Lexical)); err != nil {
+			return err
+		}
+
+		item, err := Atomic(ctx, value)
+		if err != nil {
+			return err
+		}
+
+		typed.Items = append(typed.Items, item)
+		switch item.BaseType {
+		case xdm.TypeID:
+			if len(annotation.Values) == 1 {
+				validation.IDNodes[node] = struct{}{}
+			}
+		case xdm.TypeIDREF, xdm.TypeIDREFS:
+			validation.IDRefNodes[node] = struct{}{}
+		}
+	}
+
+	validation.Values[node] = typed
+
+	return nil
 }
 
 // AnnotationName converts an expanded schema name to XPath's annotation format.

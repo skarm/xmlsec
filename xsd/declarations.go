@@ -24,11 +24,12 @@ const (
 // TypeInfo describes a named schema type. The returned Members slice is owned
 // by the caller. Base is the declared direct base type when available.
 type TypeInfo struct {
-	Base    document.Name
-	Item    document.Name
-	Members []document.Name
-	Content ContentKind
-	Complex bool
+	Base       document.Name
+	Item       document.Name
+	Members    []document.Name
+	Content    ContentKind
+	Complex    bool
+	PlainUnion bool
 }
 
 // LookupElement returns an annotation name for a global element declaration.
@@ -38,9 +39,61 @@ func (s *Schema) LookupElement(name document.Name) (document.Name, bool) {
 		return document.Name{}, false
 	}
 
-	typ, ok := s.schema.Declarations().LookupSchemaElement(name.Local, name.Space)
+	decl, ok := s.schema.LookupElement(name.Local, name.Space)
+	if !ok {
+		return document.Name{}, false
+	}
 
-	return decodeName(typ), ok
+	return typeName(s.effectiveElementType(decl)), true
+}
+
+// Substitution group members without an explicit type inherit the type from
+// their first affiliation, including anonymous types needed for their PSVI.
+func (s *Schema) effectiveElementType(decl *backend.ElementDecl) *backend.TypeDef {
+	var seen map[*backend.ElementDecl]struct{}
+
+	for decl != nil {
+		if decl.Type != nil {
+			return decl.Type
+		}
+
+		head := decl.SubstitutionGroup
+		if len(decl.SubstitutionGroups) != 0 {
+			head = decl.SubstitutionGroups[0]
+		}
+
+		if head.Local == "" {
+			break
+		}
+
+		if _, cycle := seen[decl]; cycle {
+			break
+		}
+
+		if seen == nil {
+			seen = make(map[*backend.ElementDecl]struct{})
+		}
+
+		seen[decl] = struct{}{}
+		decl, _ = s.schema.LookupElement(head.Local, head.NS)
+	}
+
+	return nil
+}
+
+// ElementProperties returns the abstract and nillable properties of a global
+// element declaration.
+func (s *Schema) ElementProperties(name document.Name) (abstract, nillable, declared bool) {
+	if s == nil || s.schema == nil {
+		return false, false, false
+	}
+
+	element, ok := s.schema.LookupElement(name.Local, name.Space)
+	if !ok {
+		return false, false, false
+	}
+
+	return element.Abstract, element.Nillable, true
 }
 
 // LookupAttribute returns an annotation name for a global attribute declaration.
@@ -64,7 +117,22 @@ func (s *Schema) LookupType(name document.Name) (TypeInfo, bool) {
 	d := s.schema.Declarations()
 	encoded := encodeName(name)
 	item, _ := d.ListItemType(encoded)
-	out := TypeInfo{Item: decodeName(item), Complex: td.IsComplex, Content: contentKind(td.ContentType)}
+
+	out := TypeInfo{
+		Item: decodeName(item), Complex: td.IsComplex, Content: contentKind(td.ContentType),
+		PlainUnion: td.Variety == backend.TypeVarietyUnion && td.Facets == nil,
+	}
+	if out.Item.Local == "" {
+		for base := td; base != nil; base = base.BaseType {
+			if base.Name.NS == Namespace {
+				if listItem := builtinListItemType(base.Name.Local); listItem != "" {
+					out.Item = xsdName(listItem)
+				}
+
+				break
+			}
+		}
+	}
 
 	if td.BaseType != nil {
 		out.Base = typeName(td.BaseType)
@@ -77,9 +145,24 @@ func (s *Schema) LookupType(name document.Name) (TypeInfo, bool) {
 	return out, true
 }
 
+// Helium represents the three built-in list types without an ItemType link.
+func builtinListItemType(local string) string {
+	switch local {
+	case lexicon.TypeNMTokens:
+		return lexicon.TypeNMToken
+	case lexicon.TypeIDREFS:
+		return lexicon.TypeIDREF
+	case lexicon.TypeENTITIES:
+		return lexicon.TypeENTITY
+	default:
+		return ""
+	}
+}
+
 // IsSubtypeOf reports whether the named type is derived from or identical to base.
 func (s *Schema) IsSubtypeOf(derived, base document.Name) bool {
-	if _, ok := s.typeDef(derived); !ok {
+	d, ok := s.typeDef(derived)
+	if !ok {
 		return false
 	}
 
@@ -87,7 +170,22 @@ func (s *Schema) IsSubtypeOf(derived, base document.Name) bool {
 		return false
 	}
 
-	return s.schema.Declarations().IsSubtypeOf(encodeName(derived), encodeName(base))
+	declarations := s.schema.Declarations()
+
+	target := encodeName(base)
+	if declarations.IsSubtypeOf(encodeName(derived), target) {
+		return true
+	}
+
+	// The base of a complex simple-content extension can itself be
+	// a simple type. XPath's derives-from relation follows that base.
+	for current := d; current.IsSimpleContent && current.BaseType != nil; current = current.BaseType {
+		if !current.BaseType.IsComplex {
+			return declarations.IsSubtypeOf(encodeName(typeName(current.BaseType)), target)
+		}
+	}
+
+	return false
 }
 
 // IsSubstitutionGroupMember reports effective membership of a global element

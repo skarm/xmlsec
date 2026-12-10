@@ -1233,6 +1233,12 @@ func (c *compiler) compileEvaluate(ctx context.Context, elem *xdm.Element) (inst
 			return nil, err
 		}
 
+		if literal, static := saAVT.staticValue(); static {
+			if _, valid := parseXSDBool(literal); !valid {
+				return nil, staticError(errCodeXTSE0020, "xsl:evaluate: invalid value %q for schema-aware attribute", literal)
+			}
+		}
+
 		inst.SchemaAwareAVT = saAVT
 	}
 

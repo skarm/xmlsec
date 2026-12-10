@@ -94,7 +94,7 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 func (ec *execContext) selectNodeTemplate(ctx context.Context, node xdm.Node, mode string) (*template, error) {
 	// XTTE3100: typed="yes" mode rejects untyped nodes
 	// XTTE3110: typed="no" mode rejects typed nodes
-	if md := ec.lookupModeDef(mode); md != nil {
+	if md := ec.lookupModeDef(mode); md != nil && (node.Type() == xdm.ElementNode || node.Type() == xdm.AttributeNode) {
 		switch md.Typed {
 		case lexicon.ValueYes, lexicon.ValueTrue, booleanDigitTrue, validationStrict, validationLax:
 			if !ec.nodeIsTyped(node) {
@@ -128,33 +128,11 @@ func (ec *execContext) lookupModeDef(mode string) *modeDef {
 	return nil
 }
 
-// nodeIsTyped returns true if the node has a schema type annotation,
-// or if the node belongs to a document that was schema-validated (even if
-// this specific node has a complex type without an individual annotation).
+// nodeIsTyped identifies a typed element or attribute in the current view.
 func (ec *execContext) nodeIsTyped(node xdm.Node) bool {
-	if ec.typeAnnotations == nil {
-		return false
-	}
+	annotation := ec.typeAnnotations[node]
 
-	if _, ok := ec.typeAnnotations[node]; ok {
-		return true
-	}
-	// Check if the node belongs to a validated document. This covers
-	// complex-type elements that don't have individual annotations but
-	// are still considered typed per the XDM data model.
-	if len(ec.validatedDocs) > 0 {
-		for cur := node; cur != nil; cur = cur.Parent() {
-			if doc, ok := cur.(*xdm.Document); ok {
-				if _, validated := ec.validatedDocs[doc]; validated {
-					return true
-				}
-
-				break
-			}
-		}
-	}
-
-	return false
+	return annotation != "" && annotation != xdm.TypeUntyped && annotation != xdm.TypeUntypedAtomic
 }
 
 // findBestTemplate finds the highest-priority matching template for a node.
@@ -257,7 +235,9 @@ func (ec *execContext) findFirstMatch(ctx context.Context, templates []*template
 		ec.inPatternMatch = savedInPattern
 	}()
 
-	if idx != nil {
+	// A schema-element pattern also admits substitution group members,
+	// so an index by the literal name cannot rule out these candidates.
+	if idx != nil && !ec.usesSchemaPatterns() {
 		cur := candidates(idx, node)
 		for {
 			pos, ok := cur.next()
@@ -348,7 +328,7 @@ func (ec *execContext) hasConflictingMatchIn(ctx context.Context, templates []*t
 		ec.inPatternMatch = savedInPattern
 	}()
 
-	if idx != nil {
+	if idx != nil && !ec.usesSchemaPatterns() {
 		cur := candidates(idx, node)
 		for {
 			pos, ok := cur.next()
@@ -485,11 +465,12 @@ func (ec *execContext) matchTemplatePattern(ctx context.Context, tmpl *template,
 
 	defer ec.pushPackage(tmpl.OwnerPackage)()
 
+	typed := ec.usesSchemaPatterns()
 	if probe {
-		return tmpl.Match.matchPatternProbe(ctx, ec, node)
+		return tmpl.Match.matchPatternProbe(ctx, ec, node, typed)
 	}
 
-	return tmpl.Match.matchPattern(ctx, ec, node)
+	return tmpl.Match.matchPattern(ctx, ec, node, typed)
 }
 
 func (ec *execContext) matchAtomicTemplate(ctx context.Context, tmpl *template, item xdm.Item) bool {

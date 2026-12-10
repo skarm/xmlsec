@@ -56,8 +56,9 @@ type xsltCompilerCfg struct {
 	maxResourceBytes int64
 
 	// parseOptions selects XML parsing limits, byte encodings and DTD policy for modules.
-	parseOptions *xdm.ParseOptions
-	schema       *xsd.Schema
+	parseOptions  *xdm.ParseOptions
+	schema        *xsd.Schema
+	schemaImports bool
 }
 
 // NewCompiler creates a new Compiler with default settings.
@@ -167,6 +168,14 @@ func (c Compiler) Schema(schema *xsd.Schema) Compiler {
 	return out
 }
 
+// EnableSchemaImports admits inline schemas and explicitly resolved schemas.
+func (c Compiler) EnableSchemaImports(enabled bool) Compiler {
+	out := c.clone()
+	out.cfg.schemaImports = enabled
+
+	return out
+}
+
 // ClearStaticParameters removes all static parameter bindings.
 func (c Compiler) ClearStaticParameters() Compiler {
 	out := c.clone()
@@ -219,8 +228,9 @@ func (c Compiler) toCompileConfig() *compileConfig {
 
 		maxResourceBytes: c.cfg.maxResourceBytes,
 
-		parseOptions: c.cfg.parseOptions,
-		schema:       c.cfg.schema,
+		parseOptions:  c.cfg.parseOptions,
+		schema:        c.cfg.schema,
+		schemaImports: c.cfg.schemaImports,
 	}
 	if c.cfg.staticParams != nil {
 		cfg.staticParams = maps.Clone(c.cfg.staticParams.toMap())
@@ -234,7 +244,7 @@ func compile(ctx context.Context, doc *xdm.Document, cfg *compileConfig) (*Style
 	schemaAware := false
 	if cfg != nil {
 		processor = cfg.processorVersion
-		schemaAware = cfg.schema != nil
+		schemaAware = cfg.schema != nil || cfg.schemaImports
 	}
 
 	version, err := CheckProcessorLanguageWithSchema(doc, 0, processor, schemaAware)
@@ -312,6 +322,10 @@ func compilePrepared(ctx context.Context, doc *xdm.Document, cfg *compileConfig)
 	}
 
 	c.applyPreparedConfig(cfg)
+
+	if err := c.initializeSchemaImports(ctx); err != nil {
+		return nil, err
+	}
 
 	restoreModule, err := c.enterModule(c.moduleKey, false)
 	if err != nil {
@@ -406,6 +420,8 @@ type compiler struct {
 	moduleAliases              *[]*xdm.Element
 	modulePackageUses          *[]pendingPackageUse
 	includedDeclarationRoots   map[*xdm.Element]*xdm.Element
+	importedDeclarations       []func(context.Context) error
+	schemaImportDeclarations   []schemaImportDeclaration
 	deferredLanguageChecks     map[*xdm.Element]struct{}
 	pendingLiteralResults      []pendingLiteralResult
 	staticImportScope          *staticImportScope
@@ -795,7 +811,7 @@ func (c *compiler) staticFnTransform(ctx context.Context, args []xdm.Sequence) (
 	// newNestedCompiler) and the transformConfig (consulted by runtime reads)
 	// so Compiler.MaxResourceBytes governs static-variable transform() loads.
 	ec := &execContext{
-		stylesheet:          &Stylesheet{baseURI: c.baseURI, uriResolver: c.resolver, packageResolver: c.packageResolver, maxResourceBytes: c.maxResourceBytes, parseOptions: c.parseOptions, schema: c.stylesheet.schema},
+		stylesheet:          &Stylesheet{baseURI: c.baseURI, uriResolver: c.resolver, packageResolver: c.packageResolver, maxResourceBytes: c.maxResourceBytes, parseOptions: c.parseOptions, schema: c.stylesheet.schema, schemaImportsEnabled: c.stylesheet.schemaImportsEnabled},
 		resultDoc:           xdm.NewDefaultDocument(),
 		globalVars:          make(map[string]xdm.Sequence),
 		outputStack:         []*outputFrame{{doc: xdm.NewDefaultDocument(), current: xdm.NewDefaultDocument()}},
@@ -1042,7 +1058,8 @@ func (c *compiler) applyPreparedConfig(cfg *compileConfig) {
 		c.stylesheet.processorVersion = cfg.processorVersion
 		if cfg.processorVersion >= processorXSLT20 {
 			c.stylesheet.schema = cfg.schema
-			c.stylesheet.schemaAware = cfg.schema != nil
+			c.stylesheet.schemaAware = cfg.schema != nil || cfg.schemaImports
+			c.stylesheet.schemaImportsEnabled = cfg.schemaImports
 		}
 
 		c.baseURI = cfg.baseURI
@@ -1364,7 +1381,7 @@ func (c *compiler) validateDeferredReferences(ctx context.Context) error {
 
 	// XTSE3105: for modes with typed="strict", check that match pattern
 	// element names are declared in the imported schemas.
-	if err := checkTypedModePatterns(c.stylesheet); err != nil {
+	if err := checkTypedModePatterns(ctx, c.stylesheet); err != nil {
 		return err
 	}
 
@@ -1404,6 +1421,10 @@ func (c *compiler) hostFunctionAvailable(uri, name string, arity int) bool {
 
 	if function := xpath.FunctionsFromContext(c.invocation)[key.Name]; function != nil {
 		return arity >= function.MinArity() && (function.MaxArity() < 0 || arity <= function.MaxArity())
+	}
+
+	if xpath.SchemaConstructorAvailable(c.schemaDeclsForValidation(), uri, name, arity) {
+		return true
 	}
 
 	if key.Name == legacyNodeSetName() && c.stylesheet.legacyExtensions && c.stylesheet.processorLanguage() >= processorXSLT20 {

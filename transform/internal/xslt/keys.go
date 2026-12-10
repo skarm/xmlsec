@@ -131,6 +131,8 @@ func collationCanonicalKey(av xdm.AtomicValue, keyFn func(string) string, implic
 		return canonicalKey(av, implicitTimezone)
 	}
 
+	av = xdm.PromoteSchemaType(av)
+
 	switch av.TypeName {
 	case xdm.TypeUntypedAtomic, xdm.TypeString,
 		xdm.TypeNormalizedString, xdm.TypeToken,
@@ -157,6 +159,8 @@ func canonicalKey(av xdm.AtomicValue, implicitTimezone *time.Location) string {
 		canonicalTimePrefix     = "T:"
 	)
 
+	av = xdm.PromoteSchemaType(av)
+
 	if duration, ok := av.Value.(xdm.Duration); ok {
 		return canonicalDurationPrefix + xdm.DurationToRat(duration, true).RatString() + ":" + xdm.DurationToRat(duration, false).RatString()
 	}
@@ -167,7 +171,7 @@ func canonicalKey(av xdm.AtomicValue, implicitTimezone *time.Location) string {
 	}
 
 	// Use the same reference dates and invocation timezone as typed equality.
-	temporal := xdm.PromoteSchemaType(av)
+	temporal := av
 	switch temporal.TypeName {
 	case xdm.TypeDateTime, xdm.TypeDateTimeStamp:
 		if t, ok := temporal.Value.(time.Time); ok {

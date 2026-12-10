@@ -6,6 +6,8 @@ package xslt
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -23,6 +25,10 @@ func (c *compiler) compileImportSchema(ctx context.Context, elem *xdm.Element) e
 
 	if err := c.validateKnownElementAttributes(ctx, elem); err != nil {
 		return err
+	}
+
+	if c.stylesheet.schemaImportsEnabled {
+		return c.collectSchemaImport(elem)
 	}
 
 	if err := c.validateEmptyElement(ctx, elem, "xsl:import-schema"); err != nil {
@@ -49,7 +55,15 @@ func (c *compiler) schemaDeclsForValidation() xpath.SchemaDeclarations {
 }
 
 func (s *Stylesheet) schemaDeclarations() xpath.SchemaDeclarations {
-	if s == nil || !s.schemaImported {
+	if s == nil {
+		return nil
+	}
+
+	if s.schemaImportsEnabled {
+		return s.schemaImports
+	}
+
+	if !s.schemaImported {
 		return nil
 	}
 
@@ -151,7 +165,116 @@ func requiresSchemaNodeTest(test xdm.NodeTest, ns map[string]string, defaultNS s
 // typed="strict", every template match pattern whose first step uses an axis
 // with principal node kind Element and whose NodeTest is an EQName must
 // correspond to a global element declaration in the imported schemas.
-func checkTypedModePatterns(ss *Stylesheet) error { return nil }
+func checkTypedModePatterns(ctx context.Context, ss *Stylesheet) error {
+	if !ss.schemaImportsEnabled {
+		return nil
+	}
+
+	for _, mode := range slices.Sorted(maps.Keys(ss.modeDefs)) {
+		if ss.modeDefs[mode].Typed != validationStrict {
+			continue
+		}
+
+		key := mode
+		if key == modeDefault {
+			key = ""
+		}
+
+		for _, rules := range [][]*template{ss.modeTemplates[key], ss.modeTemplates[modeAll]} {
+			for _, rule := range rules {
+				if err := xpath.Charge(ctx, 1); err != nil {
+					return err
+				}
+
+				decls := ss.schemaDeclarations()
+				if rule.OwnerPackage != nil {
+					decls = rule.OwnerPackage.schemaDeclarations()
+				}
+
+				if err := rule.Match.checkStrictMode(decls, mode); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+func (p *pattern) checkStrictMode(declarations xpath.SchemaDeclarations, mode string) error {
+	if p == nil {
+		return nil
+	}
+
+	for _, alternative := range p.Alternatives {
+		for name := range strictModeStepNames(alternative.expr) {
+			ns := name.URI
+			if !name.URIQualified && ns == "" {
+				if name.Prefix != "" {
+					ns = resolvePatternPrefix(p.nsBindings, name.Prefix)
+				} else {
+					ns = p.xpathDefaultNS
+				}
+			}
+
+			if declarations != nil {
+				if _, ok := declarations.LookupSchemaElement(name.Local, ns); ok {
+					continue
+				}
+			}
+
+			return staticError(errCodeXTSE3105, "pattern %q in strict typed mode %q requires a global element declaration for %s", p.source, mode, xdm.QAnnotation(ns, name.Local))
+		}
+	}
+
+	return nil
+}
+
+// XPath represents each relative pattern path by a LocationPath. A leading
+// // contributes a synthetic axis step, which is not the first written step.
+func strictModeStepNames(expr xpath.Expr) func(func(xdm.NameTest) bool) {
+	return func(yield func(xdm.NameTest) bool) { visitStrictModeSteps(expr, yield) }
+}
+
+func visitStrictModeSteps(expr xpath.Expr, yield func(xdm.NameTest) bool) bool {
+	switch e := expr.(type) {
+	case xpath.LocationPath:
+		return checkStrictModeFirstStep(e.Steps, yield)
+	case *xpath.LocationPath:
+		return checkStrictModeFirstStep(e.Steps, yield)
+	case xpath.PathExpr:
+		return visitStrictModeSteps(e.Filter, yield) && (e.Path == nil || checkStrictModeFirstStep(e.Path.Steps, yield))
+	case xpath.PathStepExpr:
+		return visitStrictModeSteps(e.Left, yield) && visitStrictModeSteps(e.Right, yield)
+	case *xpath.PathStepExpr:
+		return visitStrictModeSteps(*e, yield)
+	case xpath.FilterExpr:
+		return visitStrictModeSteps(e.Expr, yield)
+	case xpath.UnionExpr:
+		return visitStrictModeSteps(e.Left, yield) && visitStrictModeSteps(e.Right, yield)
+	case xpath.IntersectExceptExpr:
+		return visitStrictModeSteps(e.Left, yield) && visitStrictModeSteps(e.Right, yield)
+	}
+
+	return true
+}
+
+func checkStrictModeFirstStep(steps []xpath.Step, yield func(xdm.NameTest) bool) bool {
+	for _, step := range steps {
+		if step.Axis == xpath.AxisDescendantOrSelf && !step.ExplicitAxis {
+			continue
+		}
+
+		if name, ok := step.NodeTest.(xdm.NameTest); ok && name.Local != "*" && name.Prefix != "*" &&
+			step.Axis != xpath.AxisAttribute && step.Axis != xpath.AxisNamespace {
+			return yield(name)
+		}
+
+		break
+	}
+
+	return true
+}
 
 // resolveXSDTypeName normalizes a QName type reference (e.g., "xs:ID",
 // "xsd:integer", or "Q{http://www.w3.org/2001/XMLSchema}ID") to the

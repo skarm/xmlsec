@@ -113,6 +113,11 @@ func (c *compiler) validateXSLTAttrs(ctx context.Context, elem *xdm.Element, all
 		}
 
 		name := attr.LocalName()
+		if name == nameDefaultValidation && c.stylesheet.schemaImportsEnabled {
+			if err := checkDefaultValidation(attr.Value()); err != nil {
+				return err
+			}
+		}
 		// Shadow attributes (prefixed with _) are compile-time AVTs
 		if isShadowAttributeName(name) {
 			continue
@@ -150,10 +155,21 @@ func (c *compiler) checkTypeAttrSchemaAware(_ context.Context, elemName, typeNam
 	}
 
 	resolved := resolveXSDTypeNameNS(typeName, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
+	if resolved == lexicon.XSUntypedAtomic {
+		return nil
+	}
+
+	if resolved == lexicon.XSUntyped {
+		if elemName == "xsl:attribute" {
+			return staticError("XTSE1530", "xsl:attribute/@type %q must be a simple type", typeName)
+		}
+
+		return nil
+	}
 	name := schematypes.ExpandedName(resolved)
 
-	info, found := c.stylesheet.schema.LookupType(name)
-	if !found || name.Space != lexicon.NamespaceXSD && !c.stylesheet.schemaImported {
+	info, found := c.stylesheet.typeValidationSchema(name).LookupType(name)
+	if !found {
 		return staticError("XTSE1520", "%s/@type %q is not an in-scope schema type", elemName, typeName)
 	}
 
@@ -335,6 +351,14 @@ func (c *compiler) validateKnownElementAttributes(ctx context.Context, elem *xdm
 	definition, known := lookupXSLTElement(name)
 	if !known {
 		return nil
+	}
+
+	if _, allowValidation := definition.attrs[nameValidation]; allowValidation {
+		if _, allowType := definition.attrs[lexicon.AttrType]; allowType {
+			if err := checkValidationTypeExclusive(elem, ""); err != nil {
+				return err
+			}
+		}
 	}
 
 	return c.validateXSLTAttrs(ctx, elem, func(attribute string) bool {
@@ -1545,14 +1569,23 @@ func collectAdjacentStylesheetText(first xdm.Node) (string, xdm.Node) {
 	return buf.String(), last
 }
 
-// checkValidationTypeExclusive verifies that validation and type are not both
-// specified on the same instruction. Returns XTSE0220 if both are present.
-func checkValidationTypeExclusive(elemName, validation, typeName string) error {
-	if validation != "" && typeName != "" {
-		return staticError(errCodeXTSE0220, "%s: validation and type attributes are mutually exclusive", elemName)
+func checkValidationTypeExclusive(elem *xdm.Element, attributeNS string) error {
+	_, validation := elem.GetAttributeNS(nameValidation, attributeNS)
+
+	_, typeName := elem.GetAttributeNS(lexicon.AttrType, attributeNS)
+	if validation && typeName {
+		return staticError(errCodeXTSE1505, "%s: validation and type attributes are mutually exclusive", elem.Name())
 	}
 
 	return nil
+}
+
+func checkDefaultValidation(value string) error {
+	if value == validationPreserve || value == validationStrip {
+		return nil
+	}
+
+	return staticError(errCodeXTSE0020, "default-validation=%q must be preserve or strip", value)
 }
 
 type sequenceConstructorState struct {

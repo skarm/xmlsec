@@ -155,7 +155,7 @@ func atomizeBounded(ctx context.Context, ec *evalContext, seq xdm.Sequence, yiel
 		atomizationCursorBaseWork    = 1
 	)
 
-	check := typedValueItemCheckFor(ec)
+	check := typedValueItemCheckFor(ctx, ec)
 
 	stack := []seqCursor{{members: []xdm.Sequence{seq}}}
 	for len(stack) != 0 {
@@ -238,7 +238,7 @@ func atomizeStreamItem(item xdm.Item, contentKindCheck atomizeItemCheck, yield f
 	}
 
 	if contentKindCheck != nil {
-		skip, err := contentKindCheck(item)
+		prepared, skip, err := contentKindCheck(item)
 		if err != nil {
 			return false, err
 		}
@@ -246,6 +246,8 @@ func atomizeStreamItem(item xdm.Item, contentKindCheck atomizeItemCheck, yield f
 		if skip {
 			return true, nil
 		}
+
+		item = prepared
 	}
 
 	if node, ok := item.(xdm.NodeItem); ok {

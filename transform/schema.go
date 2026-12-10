@@ -7,7 +7,6 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/schematypes"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
@@ -23,122 +22,95 @@ func (e *Engine) ValidateXML(ctx context.Context, snapshot *document.Document) (
 	}
 	defer cancel()
 
-	if e.schema == nil {
-		return nil, wrap(operation, ErrUnsupported)
-	}
-
-	if snapshot == nil {
-		return nil, wrap(operation, ErrInput)
-	}
-
-	if err := tree.CheckSnapshotLimits(ctx, snapshot, e.limits.xmlLimits()); err != nil {
+	output, err := e.validateSnapshot(ctx, snapshot, "", false)
+	if err != nil {
 		return nil, wrap(operation, err)
 	}
 
+	return output, nil
+}
+
+// ValidateDocument applies the engine's XML Schema to an XDM document while
+// preserving its base URI. In lax mode, a document without a declared root
+// element or an xsi:type is returned unchanged.
+func (e *Engine) ValidateDocument(ctx context.Context, source *Document, lax bool) (*Document, error) {
+	const operation = "validate XML"
+
+	ctx, cancel, err := e.invocation(ctx)
+	if err != nil {
+		return nil, wrap(operation, err)
+	}
+	defer cancel()
+
+	output, err := e.validateDocument(ctx, source, lax)
+	if err != nil {
+		return nil, wrap(operation, err)
+	}
+
+	return output, nil
+}
+
+func (e *Engine) validateDocument(ctx context.Context, source *Document, lax bool) (*Document, error) {
+	if source == nil || source.native == nil {
+		return nil, ErrInput
+	}
+
+	output, err := e.validateSnapshot(ctx, source.native.Snapshot(), source.native.URL(), lax)
+	if output == nil && err == nil {
+		return source, nil
+	}
+
+	return output, err
+}
+
+func (e *Engine) validateSnapshot(ctx context.Context, snapshot *document.Document, url string, lax bool) (*Document, error) {
+	if e.schema == nil {
+		return nil, ErrUnsupported
+	}
+
+	if snapshot == nil {
+		return nil, ErrInput
+	}
+
+	if err := tree.CheckSnapshotLimits(ctx, snapshot, e.limits.xmlLimits()); err != nil {
+		return nil, err
+	}
+
+	if lax {
+		root := snapshot.Root()
+		if _, declared := e.schema.LookupElement(root.Name()); !declared {
+			if _, hasType := root.Attribute(document.Name{Space: xsd.InstanceNamespace, Local: "type"}); !hasType {
+				return nil, nil
+			}
+		}
+	}
+
+	nodes, bytes, err := xpath.RemainingMaterialization(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	result, err := e.schema.ValidateWithLimits(ctx, snapshot, xsd.ValidationLimits{
-		MaxTypedValues: e.limits.MaxNodes,
-		MaxTypedBytes:  e.limits.MaxOutputBytes,
+		MaxTypedValues: nodes,
+		MaxTypedBytes:  bytes,
 	})
 	if err != nil {
 		if errors.Is(err, xsd.ErrLimit) {
 			err = errors.Join(ErrLimit, err)
 		}
 
-		return nil, wrap(operation, err)
+		return nil, err
 	}
 
 	augmented := result.AugmentedDocument()
 	if err := tree.CheckSnapshotLimits(ctx, augmented, e.limits.xmlLimits()); err != nil {
-		return nil, wrap(operation, err)
+		return nil, err
 	}
 
-	native, err := xdm.WrapDocument(ctx, augmented)
+	native, err := schematypes.WrapValidation(ctx, result, e.schema, url)
 	if err != nil {
-		return nil, wrap(operation, err)
+		return nil, err
 	}
-
-	validation := &xdm.DocumentValidation{
-		Identity: e.schema, Annotations: make(map[xdm.Node]string), Values: make(map[xdm.Node]*xdm.ValidatedValue),
-		Nilled: make(map[xdm.Node]struct{}), IDNodes: make(map[xdm.Node]struct{}), IDRefNodes: make(map[xdm.Node]struct{}),
-	}
-	if err := readSchemaAnnotation(ctx, result, native.DocumentElement(), validation); err != nil {
-		return nil, wrap(operation, err)
-	}
-
-	native.SetValidation(validation)
-	native.Freeze()
 
 	return &Document{native: native}, nil
-}
-
-func readSchemaAnnotation(ctx context.Context, result *xsd.Result, element *xdm.Element, validation *xdm.DocumentValidation) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	if err := storeSchemaNode(ctx, result, element, validation); err != nil {
-		return err
-	}
-
-	for _, attribute := range element.Attributes() {
-		if err := storeSchemaNode(ctx, result, attribute, validation); err != nil {
-			return err
-		}
-	}
-
-	for child := element.FirstChild(); child != nil; child = child.NextSibling() {
-		if elem, ok := child.(*xdm.Element); ok {
-			if err := readSchemaAnnotation(ctx, result, elem, validation); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-func storeSchemaNode(ctx context.Context, result *xsd.Result, node xdm.Node, validation *xdm.DocumentValidation) error {
-	annotation, ok := result.Annotation(node.Reference())
-	if !ok {
-		return nil
-	}
-
-	if err := xpath.Charge(ctx, len(annotation.Values)); err != nil {
-		return err
-	}
-
-	if err := xpath.ChargeTreeNodes(ctx, len(annotation.Values)); err != nil {
-		return err
-	}
-
-	validation.Annotations[node] = schematypes.AnnotationName(annotation.Type)
-	if annotation.Nilled {
-		validation.Nilled[node] = struct{}{}
-	}
-
-	typed := &xdm.ValidatedValue{Available: annotation.HasTypedValue || annotation.Nilled}
-	if annotation.HasNormalizedValue {
-		typed.Normalized = new(annotation.Normalized)
-	}
-
-	for _, value := range annotation.Values {
-		item, err := schematypes.Atomic(ctx, value)
-		if err != nil {
-			return err
-		}
-
-		typed.Items = append(typed.Items, item)
-		switch item.BaseType {
-		case xdm.TypeID:
-			if len(annotation.Values) == 1 {
-				validation.IDNodes[node] = struct{}{}
-			}
-		case xdm.TypeIDREF, xdm.TypeIDREFS:
-			validation.IDRefNodes[node] = struct{}{}
-		}
-	}
-
-	validation.Values[node] = typed
-
-	return nil
 }

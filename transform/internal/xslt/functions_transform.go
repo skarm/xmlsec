@@ -490,7 +490,7 @@ func dynamicDeclaration(scope *Stylesheet, def *xslFunction) *xslFunction {
 // newNestedCompiler inherits stylesheet and package resolvers, resource limits and XML
 // parsing policy for fn:transform compilation.
 func (ss *Stylesheet) newNestedCompiler() Compiler {
-	c := NewCompiler().Schema(ss.schema)
+	c := NewCompiler().Schema(ss.schema).EnableSchemaImports(ss.schemaImportsEnabled)
 	if ss.uriResolver != nil {
 		c = c.URIResolver(ss.uriResolver)
 	}
@@ -577,7 +577,7 @@ func (cfg *transformFnConfig) run(ctx context.Context, args []xdm.Sequence) (xdm
 
 	request := newTransformRequest(options, config.baseURI)
 
-	schemaAware := config.nestedCompiler.cfg != nil && config.nestedCompiler.cfg.schema != nil
+	schemaAware := config.nestedCompiler.cfg != nil && (config.nestedCompiler.cfg.schema != nil || config.nestedCompiler.cfg.schemaImports)
 	if err := validateTransformOptions(ctx, options, request.deliveryFormat, schemaAware); err != nil {
 		return nil, err
 	}

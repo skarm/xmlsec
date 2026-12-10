@@ -54,6 +54,13 @@ const (
 	suiteStressOperations      = 200_000_000
 	suiteStressDepth           = 512
 	suiteStressTimeout         = 30 * time.Second
+	// Schema-aware self-checks validate the entire publisher catalog and its
+	// referenced test sets in one case.
+	suiteSchemaOperations = 137_200_000
+	suiteSchemaResources  = 6_842
+	suiteSchemaNodes      = 1_243_100
+	suiteSchemaBytes      = 52_318_000
+	suiteSchemaTimeout    = 45 * time.Second
 )
 
 const suiteXSLTNamespace = "http://www.w3.org/2012/10/xslt-test-catalog"
@@ -124,6 +131,7 @@ type suiteOptions struct {
 	packageVersionResolution string
 	xsdVersion               string
 	xmlVersion               string
+	schemaAware              bool
 	xpath10Compatibility     bool
 	xsltAssertions           bool
 	setMatch                 *regexp.Regexp
@@ -150,6 +158,7 @@ type suiteOutcome struct {
 	TimedOut               bool                      `json:"timed_out,omitempty"`
 	ExecutionVersion       string                    `json:"execution_version,omitempty"`
 	CorrectedExpectation   bool                      `json:"corrected_expectation,omitempty"`
+	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
 	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
 }
@@ -388,6 +397,14 @@ func suiteLimits(options suiteOptions) transform.Limits {
 		limits.Timeout = suiteStressTimeout
 	}
 
+	if options.kind == suiteXSLT && options.schemaAware {
+		limits.MaxOperations = max(limits.MaxOperations, suiteSchemaOperations)
+		limits.MaxResources = max(limits.MaxResources, suiteSchemaResources)
+		limits.MaxNodes = max(limits.MaxNodes, suiteSchemaNodes)
+		limits.MaxOutputBytes = max(limits.MaxOutputBytes, suiteSchemaBytes)
+		limits.Timeout = max(limits.Timeout, options.timeout)
+	}
+
 	return limits
 }
 
@@ -425,8 +442,9 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.StringVar(&options.limitsProfile, "limits", "default", "default, language, or stress; explicit finite development budgets")
 	flags.StringVar(&options.language, "language", suiteDefaultLanguage, "catalog locale: en, de, fr, it, or fr-CA")
 	flags.StringVar(&options.packageVersionResolution, "package-version-resolution", suitePackageHighest, "matching XSLT package version to select: highest or lowest")
-	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "builtin datatype and regex edition: 1.0 or 1.1; schema validation stays disabled")
+	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "XML Schema edition for datatypes, regexes, and optional schema-aware processing: 1.0 or 1.1")
 	flags.StringVar(&options.xmlVersion, suiteXMLVersionAttribute, suiteVersion10, "language input profile: 1.0 or 1.1")
+	flags.BoolVar(&options.schemaAware, "schema-aware", false, "enable validation and typed processing with catalog-declared schemas")
 	flags.BoolVar(&options.xsltAssertions, "assertions", false, "enable XSLT assertion checking in direct and nested transforms")
 	flags.BoolVar(&options.xpath10Compatibility, "xpath10-compatibility", false, "enable the XPath 1.0 compatibility property for modern QT3 expressions")
 	flags.BoolVar(&options.correctedExpectations, "corrected-expectations", false, "apply the reviewed, revision-bound W3C catalog expectation corrections")
@@ -438,6 +456,18 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 
 	if err := flags.Parse(args); err != nil {
 		return options, err
+	}
+
+	if options.kind == suiteXSLT && options.schemaAware {
+		explicit := false
+
+		flags.Visit(func(setting *flag.Flag) {
+			explicit = explicit || setting.Name == "timeout"
+		})
+
+		if !explicit {
+			options.timeout = suiteSchemaTimeout
+		}
 	}
 
 	if flags.NArg() != 0 || options.directory == "" || options.limit < 0 || options.timeout <= 0 {
@@ -481,8 +511,8 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	}
 
 	if options.correctedExpectations && (!validSuiteExpectationVersion(options.kind, options.version) ||
-		options.xsdVersion != suiteVersion10 || options.xpath10Compatibility) {
-		return options, errors.New("corrected expectations require QT3 3.1 or XSLT 3.0 with XSD 1.0 and XPath 1.0 compatibility disabled")
+		options.xpath10Compatibility) {
+		return options, errors.New("corrected expectations require QT3 3.1 or XSLT 3.0 with XPath 1.0 compatibility disabled")
 	}
 
 	var err error
@@ -619,7 +649,7 @@ func readSuiteFileLimit(root, base, name string, maximum int) ([]byte, string, e
 	}
 
 	if len(data) > maximum {
-		return nil, "", fmt.Errorf("suite file exceeds the %d-byte harness input limit", maximum)
+		return nil, "", fmt.Errorf("%w: suite file exceeds the %d-byte harness input limit", transform.ErrLimit, maximum)
 	}
 
 	return data, path, nil
@@ -809,7 +839,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			"default_language":            options.languageName(),
 			"package_version_resolution":  options.packageResolution(),
 			"default_collation":           "Unicode codepoint",
-			"schema_aware":                false,
+			"schema_aware":                options.schemaAware,
 			"legacy_xslt_extensions":      options.kind == suiteXSLT,
 			"xsd_version":                 suiteXSDVersionName(options),
 			"xml_version":                 suiteXMLVersionName(options),
@@ -883,7 +913,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 				seenApplicability[key] = struct{}{}
 			}
 
-			if _, corrected := options.expectations.cases[key]; corrected {
+			if options.expectations.has(key) {
 				if _, exists := seenCorrections[key]; exists {
 					return nil, fmt.Errorf("duplicate publisher case for suite expectation %s/%s", key.file, key.name)
 				}
@@ -907,6 +937,10 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 
 	if missing := missingSuiteCorrections(options.expectations.cases, seenCorrections); len(missing) != 0 {
 		return nil, fmt.Errorf("suite expectations have no publisher case: %s", strings.Join(missing, ", "))
+	}
+
+	if missing := missingSuiteCorrections(options.expectations.strictSources, seenCorrections); len(missing) != 0 {
+		return nil, fmt.Errorf("suite source corrections have no publisher case: %s", strings.Join(missing, ", "))
 	}
 
 	if missing := missingSuiteCorrections(options.applicabilityCorrections.cases, seenApplicability); len(missing) != 0 {
@@ -985,6 +1019,8 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 
 		return result
 	}
+
+	result.CorrectedSource = options.schemaAware && options.expectations.strictSources[suiteExpectationKey{file: outcome.File, name: outcome.Name}] != ""
 
 	evaluation := evaluateSuiteCase(ctx, options, item, environment)
 	executionErr = evaluation.err

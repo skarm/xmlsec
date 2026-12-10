@@ -19,7 +19,10 @@ type pendingLiteralResult struct {
 	excludes   map[string]struct{}
 }
 
-type staticImportScope struct{ parent *staticImportScope }
+type staticImportScope struct {
+	parent           *staticImportScope
+	schemaPrecedence int
+}
 
 type pendingPackageUse struct {
 	element *xdm.Element

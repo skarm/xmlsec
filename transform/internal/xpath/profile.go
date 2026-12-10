@@ -139,7 +139,7 @@ func CheckStandaloneSchemaFunctions(expr *Expression, namespaces map[string]stri
 			return &xdm.Error{Code: lexicon.ErrXPST0008, Message: "undeclared schema attribute: " + n.Name}
 		}
 
-		return checkStandaloneCall(expr.version, prefix, name, arity, namespaces, extensions)
+		return checkStandaloneCall(expr.version, prefix, name, arity, namespaces, schema, extensions)
 	}).walk(expr.astExpr())
 }
 
@@ -180,7 +180,7 @@ func profileError(code, feature string, version int) error {
 	return &xdm.Error{Code: code, Message: feature + " is unavailable in XPath " + map[int]string{xpathVersion10: xpathLabel10, xpathVersion20: xpathLabel20, xpathVersion30: xpathLabel30, xpathVersion31: xpathLabel31}[version]}
 }
 
-func checkStandaloneCall(version int, prefix, name string, arity int, namespaces map[string]string, extensions []map[string]Function) error {
+func checkStandaloneCall(version int, prefix, name string, arity int, namespaces map[string]string, schema SchemaDeclarations, extensions []map[string]Function) error {
 	if arity < finiteArityFloor {
 		return nil
 	}
@@ -218,6 +218,10 @@ func checkStandaloneCall(version int, prefix, name string, arity int, namespaces
 	}
 
 	if version == xpathVersion10 && (prefix != "" || !xpath10FunctionArity(name, arity)) || !StandardFunctionAcceptsArity(uri, name, arity) {
+		if version != xpathVersion10 && SchemaConstructorAvailable(schema, uri, name, arity) {
+			return nil
+		}
+
 		return &xdm.Error{Code: lexicon.ErrXPST0017, Message: "unknown function or arity: " + name}
 	}
 

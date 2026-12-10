@@ -1,7 +1,10 @@
 package transform_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -9,6 +12,192 @@ import (
 	"github.com/skarm/xmlsec/transform"
 	"github.com/skarm/xmlsec/xsd"
 )
+
+func TestXSLTSchemaImportsInlineAndResolved(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:i="urn:inline" xmlns:e="urn:external">
+		<xsl:import-schema>
+			<xs:schema targetNamespace="urn:inline"><xs:simpleType name="Count">
+				<xs:restriction base="xs:positiveInteger"><xs:maxInclusive value="100"/></xs:restriction>
+			</xs:simpleType></xs:schema>
+		</xsl:import-schema>
+		<xsl:import-schema xml:base="../schemas/" namespace="urn:external" schema-location="root.xsd"/>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:variable name="a" as="element()"><xsl:element name="count" type="i:Count">4</xsl:element></xsl:variable>
+			<xsl:variable name="b" as="schema-element(e:n)"><e:n xsl:validation="strict">5</e:n></xsl:variable>
+			<xsl:variable name="c" as="element()"><xsl:element name="value" type="xs:integer">6</xsl:element></xsl:variable>
+			<xsl:value-of select="(data($a) instance of i:Count, data($a) + data($b) + data($c))" separator="|"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	base := transform.XSLTOptions{BaseURI: "https://schemas.example/stylesheet/main.xsl"}
+	var resolved []string
+	e := engine(t, transform.Config{EnableXSLTSchemaImports: true, Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+		resolved = append(resolved, uri)
+		var source string
+		switch uri {
+		case "https://schemas.example/schemas/root.xsd":
+			source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:external">
+				<xs:include schemaLocation="declarations.xsd"/>
+			</xs:schema>`
+		case "https://schemas.example/schemas/declarations.xsd":
+			source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+				<xs:element name="n" type="xs:positiveInteger"/>
+			</xs:schema>`
+		default:
+			return nil, fmt.Errorf("unexpected URI %s", uri)
+		}
+		return io.NopCloser(strings.NewReader(source)), nil
+	})})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 2 {
+		t.Fatalf("resolved %v, want the two explicitly referenced schemas", resolved)
+	}
+	out, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out.Primary)); got != "true|15" {
+		t.Fatalf("typed result = %q; want true|15", got)
+	}
+}
+
+func TestXSLTSchemaImportAuthorizationAndSyntax(t *testing.T) {
+	t.Parallel()
+	const head = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema">`
+	const end = `</xsl:stylesheet>`
+	for _, test := range []struct {
+		name, declarations, code string
+		optIn                    bool
+	}{
+		{"basic rejects schema imports", `<xsl:import-schema/>`, "XTSE1650", false},
+		{"explicit location needs resolver", `<xsl:import-schema schema-location="https://schemas.example/main.xsd"/>`, "XTSE0220", true},
+		{"namespace does not imply a retrieval", `<xsl:import-schema namespace="https://schemas.example/main.xsd"/>`, "", true},
+		{"embedded namespace conflict", `<xsl:import-schema namespace="urn:a"><xs:schema targetNamespace="urn:b"/></xsl:import-schema>`, "XTSE0215", true},
+		{"location conflicts with embedded schema", `<xsl:import-schema schema-location="main.xsd"><xs:schema/></xsl:import-schema>`, "XTSE0215", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			e := engine(t, transform.Config{EnableXSLTSchemaImports: test.optIn})
+			_, err := e.CompileXSLT(t.Context(), []byte(head+test.declarations+end), transform.XSLTOptions{})
+			if test.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != test.code {
+				t.Fatalf("compile error = %v; want %s", err, test.code)
+			}
+		})
+	}
+}
+
+func TestXSLTSchemaImportPrecedenceAndConflicts(t *testing.T) {
+	t.Parallel()
+	const styleHead = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:p="urn:price">`
+	const styleEnd = `<xsl:output method="text"/><xsl:template name="start"><xsl:value-of select="('1' castable as p:Price, '20' castable as p:Price)" separator="|"/></xsl:template></xsl:stylesheet>`
+	const low = `<xsl:import-schema namespace="urn:price" schema-location="low.xsd"/>`
+	const high = `<xsl:import-schema namespace="urn:price" schema-location="high.xsd"/>`
+	const schemaHead = `<s:schema xmlns:s="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:price"><s:simpleType name="Price"><s:restriction base="s:integer">`
+	const schemaEnd = `</s:restriction></s:simpleType></s:schema>`
+
+	for _, test := range []struct {
+		name, declarations, code string
+		readLow                  bool
+	}{
+		{"lower declaration is skipped", `<xsl:import href="low.xsl"/>` + high, "", false},
+		{"equal precedence conflict", low + high, "XTSE0220", true},
+		{"same namespace distinct schemas", high + `<xsl:import-schema schema-location="currency.xsd" namespace="urn:price"/>`, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			lowReads := 0
+			e := engine(t, transform.Config{EnableXSLTSchemaImports: true, Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+				var content string
+				switch uri {
+				case "https://schemas.example/low.xsl":
+					content = styleHead + low + `</xsl:stylesheet>`
+				case "https://schemas.example/low.xsd":
+					lowReads++
+					content = schemaHead + `<s:maxInclusive value="2"/>` + schemaEnd
+				case "https://schemas.example/high.xsd":
+					content = schemaHead + `<s:minInclusive value="10"/>` + schemaEnd
+				case "https://schemas.example/currency.xsd":
+					content = `<s:schema xmlns:s="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:price"><s:attribute name="currency" type="s:string"/></s:schema>`
+				default:
+					return nil, fmt.Errorf("unexpected URI %s", uri)
+				}
+				return io.NopCloser(strings.NewReader(content)), nil
+			})})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(styleHead+test.declarations+styleEnd), transform.XSLTOptions{BaseURI: "https://schemas.example/main.xsl"})
+			if (lowReads != 0) != test.readLow {
+				t.Fatalf("read low precedence schema %d times; want read=%t", lowReads, test.readLow)
+			}
+			if test.code != "" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != test.code {
+					t.Fatalf("compile error = %v; want %s", err, test.code)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			if err != nil || string(out.Primary) != "false|true" {
+				t.Fatalf("result = %s, %v; want false|true", out.Primary, err)
+			}
+		})
+	}
+}
+
+func TestXSLTValidatedResultsRetainAnnotations(t *testing.T) {
+	t.Parallel()
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:typed" exclude-result-prefixes="#all">
+		<xsl:import-schema><xs:schema targetNamespace="urn:typed">
+			<xs:element name="count" type="xs:integer"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:template name="start">
+			<xsl:result-document href="other.xml" validation="strict"><t:count>6</t:count></xsl:result-document>
+			<xsl:result-document validation="strict"><t:count>4</t:count></xsl:result-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{EnableXSLTSchemaImports: true})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, ResultMode: transform.ResultDocument, BaseOutputURI: "https://schemas.example/output.xml",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := transform.Bindings{
+		{Local: "primary"}:   result.Primary(),
+		{Local: "secondary"}: result.Secondary()["https://schemas.example/other.xml"],
+	}
+	check, err := e.CompileXPath(t.Context(), `data($primary/*) instance of xs:integer and data($secondary/*) instance of xs:integer and data($primary/*)+data($secondary/*)=10`, transform.XPathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := check.Evaluate(t.Context(), nil, transform.XPathContext{Variables: params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := res.EffectiveBoolean(); err != nil || !ok {
+		t.Fatalf("typed result check = %t, %v", ok, err)
+	}
+}
 
 func TestXSLTSchemaAwareInputAndConstructedValues(t *testing.T) {
 	t.Parallel()
@@ -242,6 +431,47 @@ func TestXSLTSchemaAwarePolicyAndValidationFailures(t *testing.T) {
 	source := strings.Replace(prefix+suffix, `namespace="urn:typed"`, `namespace="urn:other" schema-location="https://invalid.test/schema.xsd"`, 1)
 	if _, err := e.CompileXSLT(t.Context(), []byte(source), transform.XSLTOptions{}); err == nil {
 		t.Fatal("stylesheet selected an unconfigured schema")
+	}
+}
+
+func TestXSLTTypedModeMatchesLeadingPathsBySchema(t *testing.T) {
+	t.Parallel()
+
+	const start = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:typed-mode" default-validation="preserve">
+		<xsl:import-schema><xs:schema targetNamespace="urn:typed-mode">
+			<xs:element name="head" type="xs:integer"/>
+			<xs:element name="member" type="xs:integer" substitutionGroup="t:head"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:mode name="typed" typed="lax"/>
+		<xsl:template name="start">
+			<xsl:variable name="source" as="document-node()">
+				<xsl:document><root xml:id="anchor">
+					<t:head xsl:type="xs:string">decoy</t:head>
+					<t:member xsl:validation="strict">2</t:member>
+				</root></xsl:document>
+			</xsl:variable>
+			<xsl:apply-templates select="$source/root/*" mode="typed"/>
+		</xsl:template>
+		<xsl:template match="*" mode="typed">fallback|</xsl:template>`
+
+	e := engine(t, transform.Config{EnableXSLTSchemaImports: true})
+	for _, pattern := range []string{"t:head", "id('anchor')/t:head", "id('anchor')//t:head"} {
+		t.Run(pattern, func(t *testing.T) {
+			t.Parallel()
+
+			stylesheet := start + `<xsl:template match="` + pattern + `" mode="typed">matched|</xsl:template></xsl:stylesheet>`
+			compiled, err := e.CompileXSLT(t.Context(), []byte(stylesheet), transform.XSLTOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := compiled.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			if err != nil || string(got.Primary) != "fallback|matched|" {
+				t.Fatalf("typed-mode result = %q, %v; want fallback|matched|", got.Primary, err)
+			}
+		})
 	}
 }
 

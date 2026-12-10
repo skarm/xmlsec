@@ -721,6 +721,21 @@ func (it *atomicSequenceIter) expandItem(item xdm.Item) (bool, error) {
 }
 
 func (it *atomicSequenceIter) expandNode(node xdm.NodeItem) (bool, error) {
+	if node.Validated != nil {
+		if !node.Validated.Available {
+			return false, missingSchemaTypedValue()
+		}
+
+		atoms := make(xdm.ItemSlice, len(node.Validated.Items))
+		for i, atom := range node.Validated.Items {
+			atoms[i] = atom
+		}
+
+		it.stack = append(it.stack, atomicSeqFrame{seq: atoms})
+
+		return true, nil
+	}
+
 	if listItem := nodeListItemType(node); listItem != "" {
 		items, err := atomizeListNodeSequence(node, listItem)
 		if err != nil {
@@ -989,8 +1004,8 @@ func compareSameTypeAtomics(op TokenType, a, b xdm.AtomicValue, implicitTZ *time
 		result, err = compareDurationValues(op, a, b)
 	case xdm.TypeBase64Binary, xdm.TypeHexBinary:
 		result = compareBinary(op, a.Value.([]byte), b.Value.([]byte)) //nolint:forcetypeassert // Operand dispatch has selected the matching atomic representations.
-	case xdm.TypeQName:
-		result, err = compareQName(op, a.Value.(xdm.QNameValue), b.Value.(xdm.QNameValue)) //nolint:forcetypeassert // Operand dispatch has selected the matching atomic representations.
+	case xdm.TypeQName, xdm.TypeNOTATION:
+		result, err = compareExpandedNames(op, a, b)
 	case xdm.TypeGDay, xdm.TypeGMonth, xdm.TypeGMonthDay, xdm.TypeGYear, xdm.TypeGYearMonth:
 		result, err = compareGregorianValues(op, a, b, implicitTZ)
 	default:
@@ -1317,14 +1332,15 @@ func compareBinary(op TokenType, a, b []byte) bool {
 	return applyCompare(op, cmp)
 }
 
-func compareQName(op TokenType, a, b xdm.QNameValue) (bool, error) {
+func compareExpandedNames(op TokenType, a, b xdm.AtomicValue) (bool, error) {
+	left, right := a.QNameVal(), b.QNameVal()
 	switch op {
 	case TokenEq:
-		return a.URI == b.URI && a.Local == b.Local, nil
+		return left.URI == right.URI && left.Local == right.Local, nil
 	case TokenNe:
-		return a.URI != b.URI || a.Local != b.Local, nil
+		return left.URI != right.URI || left.Local != right.Local, nil
 	default:
-		return false, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "QName values only support eq/ne"}
+		return false, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: a.TypeName + " values only support eq/ne"}
 	}
 }
 

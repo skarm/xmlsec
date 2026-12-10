@@ -1590,7 +1590,7 @@ func lookupXSDTypeParent(key string) (string, bool) {
 		return TypeNonPositiveInteger, true
 	case TypeInteger:
 		return TypeDecimal, true
-	case TypeDecimal, TypeFloat, TypeDouble, TypeDuration, TypeDateTime, TypeDate, TypeTime, TypeString, TypeBoolean, TypeAnyURI, TypeQName, TypeBase64Binary, TypeHexBinary, TypeUntypedAtomic, TypeGDay, TypeGMonth, TypeGMonthDay, TypeGYear, TypeGYearMonth:
+	case TypeDecimal, TypeFloat, TypeDouble, TypeDuration, TypeDateTime, TypeDate, TypeTime, TypeString, TypeBoolean, TypeAnyURI, TypeQName, TypeNOTATION, TypeBase64Binary, TypeHexBinary, TypeUntypedAtomic, TypeGDay, TypeGMonth, TypeGMonthDay, TypeGYear, TypeGYearMonth:
 		return TypeAnyAtomicType, true
 	case TypeDayTimeDuration, TypeYearMonthDuration:
 		return TypeDuration, true

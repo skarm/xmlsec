@@ -100,7 +100,12 @@ func executeTransform(ctx context.Context, source *xdm.Document, ss *Stylesheet,
 	}
 
 	if initialFunction {
-		return ec.executeInitialFunction(ctx, cfg)
+		doc, err := ec.executeInitialFunction(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+
+		return doc, ec.attachOutputValidation(ctx)
 	}
 
 	if err := ec.executeInitialTemplates(ctx, cfg, initialTemplate, matchSelection, selectionSupplied); err != nil {
@@ -140,6 +145,10 @@ func executeTransform(ctx context.Context, source *xdm.Document, ss *Stylesheet,
 	}
 
 	if err := ec.deliverTransformAnnotations(cfg); err != nil {
+		return nil, err
+	}
+
+	if err := ec.attachOutputValidation(ctx); err != nil {
 		return nil, err
 	}
 

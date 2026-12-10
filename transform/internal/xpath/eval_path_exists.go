@@ -870,7 +870,7 @@ func nodeLocalPredicates(ec *evalContext, preds []Expr) bool {
 		switch pred.(type) {
 		case vmAttributeExistsPredicateExpr:
 		case vmAttributeEqualsStringPredicateExpr:
-			if ec.typeAnnotations != nil {
+			if ec.hasTypeAnnotations() {
 				return false
 			}
 		default:

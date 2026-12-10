@@ -86,7 +86,7 @@ func boundVariable(ec *evalContext, e VariableExpr) (xdm.Sequence, bool) {
 // needed because variables may store NodeItems created before type annotations
 // were available (e.g., validated after construction).
 func enrichNodeItems(ctx context.Context, ec *evalContext, seq xdm.Sequence) xdm.Sequence {
-	if ec == nil || ec.typeAnnotations == nil {
+	if !ec.hasTypeAnnotations() {
 		return seq
 	}
 
@@ -94,7 +94,7 @@ func enrichNodeItems(ctx context.Context, ec *evalContext, seq xdm.Sequence) xdm
 
 	for item := range xdm.SequenceItems(seq) {
 		if ni, ok := item.(xdm.NodeItem); ok && ni.TypeAnnotation == "" {
-			if _, hasAnn := ec.typeAnnotations[ni.Node]; hasAnn {
+			if nodeTypeAnnotation(ni.Node, ec) != "" {
 				needsEnrich = true
 				break
 			}
@@ -281,13 +281,13 @@ func evalVMSteps(evalFn exprEvaluator, ctx context.Context, ec *evalContext, nod
 
 func nodeItemFor(ctx context.Context, ec *evalContext, n xdm.Node) xdm.NodeItem {
 	ni := xdm.NodeItem{Node: n}
-	if ec == nil || ec.typeAnnotations == nil {
+	if !ec.hasTypeAnnotations() {
 		return ni
 	}
 
-	ni.TypeAnnotation = ec.typeAnnotations[n]
+	ni.TypeAnnotation = nodeTypeAnnotation(n, ec)
 
-	ni.Validated = ec.schemaValues[n]
+	ni.Validated = ec.schemaValue(n)
 	if ni.Validated != nil {
 		return ni
 	}
@@ -892,10 +892,8 @@ func matchElementTest(test xdm.ElementTest, n xdm.Node, ec *evalContext) bool {
 		// element(name, type) without ? does not match a nilled element;
 		// element(name, type?) with ? matches even when nilled. A nilled
 		// element has no typed value, so it cannot satisfy a specific type.
-		if !test.Nillable && ec != nil && ec.nilledElements != nil {
-			if _, nilled := ec.nilledElements[n]; nilled {
-				return false
-			}
+		if !test.Nillable && ec.isNilled(n) {
+			return false
 		}
 	}
 
@@ -978,43 +976,7 @@ func matchSchemaElementTest(test xdm.SchemaElementTest, n xdm.Node, ec *evalCont
 
 	local, ns := resolveSchemaTestName(test.Name, ec, elementNamespaceMode)
 
-	nameMatch := xdm.LocalNameOf(n) == local && xdm.NodeNamespaceURI(n) == ns
-	if !nameMatch {
-		// The node's name is not the head's own name, so it matches only
-		// when the node's element is a member of the substitution group
-		// headed by (local, ns). Substitution-group membership already
-		// requires each member's declared type to derive from the head's
-		// type, so a validated (non-untyped) member satisfies the kind
-		// test; a type-derivation check alone would wrongly admit any
-		// element whose type happens to derive from the head's type
-		// without being substitutable for it.
-		if !ec.schemaDeclarations.IsSubstitutionGroupMember(xdm.LocalNameOf(n), xdm.NodeNamespaceURI(n), local, ns) {
-			return false
-		}
-
-		ann := nodeTypeAnnotation(n, ec)
-		if ann == "" || ann == xdm.TypeUntyped {
-			return false
-		}
-
-		return true
-	}
-
-	typeName, found := ec.schemaDeclarations.LookupSchemaElement(local, ns)
-	if !found {
-		return false
-	}
-
-	ann := nodeTypeAnnotation(n, ec)
-	if ann == "" {
-		ann = xdm.TypeUntyped
-	}
-
-	if xdm.IsSubtypeOf(ann, typeName) {
-		return true
-	}
-
-	return ec.schemaDeclarations.IsSubtypeOf(ann, typeName)
+	return MatchesSchemaElement(ec.schemaDeclarations, n, local, ns, nodeTypeAnnotation(n, ec), ec.isNilled(n))
 }
 
 func matchSchemaAttributeTest(test xdm.SchemaAttributeTest, n xdm.Node, ec *evalContext) bool {
@@ -1256,11 +1218,19 @@ func applyPredicate(evalFn exprEvaluator, ctx context.Context, ec *evalContext, 
 // nodeTypeAnnotation returns the type annotation for a node from the
 // evalContext's type annotation map.
 func nodeTypeAnnotation(n xdm.Node, ec *evalContext) string {
-	if ec == nil || ec.typeAnnotations == nil {
+	if ec == nil {
 		return ""
 	}
 
-	return ec.typeAnnotations[n]
+	if annotation := ec.typeAnnotations[n]; annotation != "" {
+		return annotation
+	}
+
+	if validation := ec.documentValidation(n); validation != nil {
+		return validation.Annotations[n]
+	}
+
+	return ""
 }
 
 // resolveSchemaTestName resolves a name from a SchemaElementTest or

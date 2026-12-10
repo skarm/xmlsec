@@ -160,7 +160,7 @@ func quietPredicates(ec *evalContext, preds []Expr) bool {
 		switch pred.(type) {
 		case vmPositionPredicateExpr, vmAttributeExistsPredicateExpr:
 		case vmAttributeEqualsStringPredicateExpr:
-			if ec.typeAnnotations != nil {
+			if ec.hasTypeAnnotations() {
 				return false
 			}
 		default:

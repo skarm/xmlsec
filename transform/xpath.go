@@ -192,15 +192,9 @@ func (q *XPath) Evaluate(ctx context.Context, d *Document, options XPathContext)
 			metadata = d.native.Validation()
 		}
 
-		if metadata != nil {
-			if metadata.Identity != q.engine.schema {
-				return Sequence{}, wrapXPath(opEvaluateXPath, ErrInput, q.version)
-			}
-
-			evaluator = evaluator.TypeAnnotations(metadata.Annotations).
-				SchemaValues(metadata.Values).
-				NilledElements(metadata.Nilled).
-				IDNodes(metadata.IDNodes)
+		if metadata != nil && metadata.Identity != q.engine.schema &&
+			metadata.Identity != q.engine && metadata.Identity != xpath.IntrinsicSchemaIdentity {
+			return Sequence{}, wrapXPath(opEvaluateXPath, ErrInput, q.version)
 		}
 	}
 
@@ -331,7 +325,13 @@ func (e *Engine) CompileXPath(ctx context.Context, source string, options XPathO
 
 	evaluator := xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).Namespaces(namespaces).DefaultCollation(options.DefaultCollation).BaseURI(options.BaseURI).ParseOptions(e.languageParseOptions()).MaxResourceBytes(int64(e.limits.MaxInputBytes)).OpLimit(e.limits.MaxOperations)
 	if schema != nil {
-		evaluator = evaluator.SchemaDeclarations(schema)
+		evaluator = evaluator.SchemaDeclarations(schema).ValidationIdentities(e.schema, e)
+	} else if e.xsltSchemaImports && version != XPath10 {
+		evaluator = evaluator.ValidationIdentities(nil, e)
+	}
+
+	if (e.xpathSchemaAware || schema != nil) && version != XPath10 {
+		evaluator = evaluator.SchemaAware(schematypes.ValidateJSONDocument)
 	}
 
 	if options.XPath10Compatibility {

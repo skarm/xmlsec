@@ -74,6 +74,27 @@ func NodeLimit(ctx context.Context, fallback int) int {
 	return fallback
 }
 
+// RemainingMaterialization projects the shared invocation budget onto an
+// operation that collects typed values before publishing them. Zero means no
+// invocation limit was installed.
+func RemainingMaterialization(ctx context.Context) (nodes, bytes int, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+
+	b := getBudget(ctx)
+	if b == nil {
+		return 0, 0, nil
+	}
+
+	nodes, bytes = b.nodes-b.usedNodes, b.bytes-b.usedBytes
+	if nodes <= 0 || bytes <= 0 {
+		return 0, 0, ErrBudget
+	}
+
+	return nodes, bytes, nil
+}
+
 // WithFunctions installs an immutable application registry for one invocation.
 func WithFunctions(ctx context.Context, functions map[QualifiedName]Function) context.Context {
 	return context.WithValue(ctx, functionsKey{}, functions)

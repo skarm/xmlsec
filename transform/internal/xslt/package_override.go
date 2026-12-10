@@ -927,8 +927,7 @@ func checkOverrideVariableVisibility(name, effectiveVis string) error {
 	return nil
 }
 
-// Schema-defined type identity belongs to the separate schema-aware profile.
-// Basic signatures compare the captured, namespace-resolved type keys.
+// Compare the type keys captured in each package's own static context.
 func checkOverrideGlobalType(base globalBinding, typeKey, name string) error {
 	if base.typeKey() != typeKey {
 		return staticError(errCodeXTSE3070, "override variable %q has a different required type", name)

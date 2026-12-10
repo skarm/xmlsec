@@ -116,6 +116,9 @@ type evaluatorCfg struct {
 	typeAnnotations        map[xdm.Node]string
 	nilledElements         map[xdm.Node]struct{} // elements whose xsi:nil="true" was confirmed by XSD validation
 	schemaValues           map[xdm.Node]*xdm.ValidatedValue
+	validationIdentities   [2]any
+	schemaAware            bool
+	jsonDocumentValidator  func(context.Context, *xdm.Document) (*xdm.Document, error)
 	preservedIDAnnotations map[xdm.Node]string   // ID/IDREF annotations preserved after input-type-annotations="strip"
 	idNodes                map[xdm.Node]struct{} // PSVI is-id nodes (from xsd validation); supplements the type-annotation is-id check for list/union types
 	// docOrder optionally shares synchronized document-order indexes across evaluations.
@@ -438,6 +441,25 @@ func (e Evaluator) SchemaValues(values map[xdm.Node]*xdm.ValidatedValue) Evaluat
 	return out
 }
 
+// ValidationIdentities accepts the immutable metadata of documents validated
+// by the selected schema or produced by the schema-aware host.
+func (e Evaluator) ValidationIdentities(schema, host any) Evaluator {
+	out := e.clone()
+	out.cfg.validationIdentities = [2]any{schema, host}
+
+	return out
+}
+
+// SchemaAware enables typed results of the standard function library even
+// when the application or stylesheet has no additional schema declarations.
+func (e Evaluator) SchemaAware(validateJSON func(context.Context, *xdm.Document) (*xdm.Document, error)) Evaluator {
+	out := e.clone()
+	out.cfg.schemaAware = true
+	out.cfg.jsonDocumentValidator = validateJSON
+
+	return out
+}
+
 // PreservedIDAnnotations sets the preserved ID/IDREF annotations map for use
 // by fn:id and fn:idref when input-type-annotations="strip" has removed the
 // regular type annotations. The is-id and is-idref properties are preserved
@@ -555,7 +577,8 @@ func (e Evaluator) Evaluate(ctx context.Context, expr *Expression, node xdm.Node
 	// A bare context item needs no variable scopes, document caches or runtime
 	// state. XSLT evaluates it once per selected item. Keep annotated nodes on
 	// the normal path, where nodeItemFor supplies their complete type metadata.
-	if expr.deferred == nil && expr.program != nil && expr.program.stream.isContextItem && (e.cfg == nil || e.cfg.typeAnnotations == nil) {
+	if expr.deferred == nil && expr.program != nil && expr.program.stream.isContextItem &&
+		(e.cfg == nil || e.cfg.typeAnnotations == nil && e.cfg.validationIdentities == [2]any{} && !e.cfg.schemaAware) {
 		var item xdm.Item
 		if e.cfg != nil {
 			item = e.cfg.contextItem
@@ -851,6 +874,9 @@ func (e Evaluator) newEvalCtx(node xdm.Node) *evalContext {
 	ec.typeAnnotations = cfg.typeAnnotations
 	ec.nilledElements = cfg.nilledElements
 	ec.schemaValues = cfg.schemaValues
+	ec.validationIdentities = cfg.validationIdentities
+	ec.schemaAware = cfg.schemaAware
+	ec.jsonDocumentValidator = cfg.jsonDocumentValidator
 	ec.schemaDeclarations = cfg.schemaDeclarations
 	ec.preservedIDAnnotations = cfg.preservedIDAnnotations
 	ec.idNodes = cfg.idNodes

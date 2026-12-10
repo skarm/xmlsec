@@ -13,6 +13,7 @@ import (
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
 	"github.com/skarm/xmlsec/resource"
 )
@@ -67,9 +68,10 @@ type CompileOptions struct {
 
 // Schema is an immutable compiled schema, safe to validate concurrently.
 type Schema struct {
-	schema  *backend.Schema
-	limits  document.Limits
-	version Version
+	schema     *backend.Schema
+	namespaces map[string]struct{}
+	limits     document.Limits
+	version    Version
 }
 
 // Compile compiles a schema and its explicitly authorized imports and
@@ -115,15 +117,26 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 		return nil, errors.Join(ErrSchema, err)
 	}
 
+	if options.Version == Version10 {
+		if err := checkFacetValues(ctx, schema); err != nil {
+			return nil, err
+		}
+	}
+
 	if base != nil {
 		input.doc.SetURL(base.String())
 		compiler = compiler.BaseDir(base.String())
 	}
 
+	namespaces := newSchemaNamespaces()
+	namespaces.record(schema, base, true)
+
 	if !nilcheck.IsNil(options.Resolver) {
 		loader := &schemaLoader{
 			ctx: ctx, resolver: options.Resolver, limits: options.XMLLimits,
 			remaining: options.MaxSchemaBytes - int(size), documents: options.MaxSchemaDocuments - 1,
+			version:    options.Version,
+			namespaces: namespaces,
 		}
 		defer loader.seal()
 
@@ -139,7 +152,45 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 		return nil, errors.Join(ErrSchema, err, diagnostic.err)
 	}
 
-	return &Schema{schema: compiled, limits: options.XMLLimits, version: options.Version}, nil
+	return &Schema{schema: compiled, namespaces: namespaces.result(), limits: options.XMLLimits, version: options.Version}, nil
+}
+
+// Every XSD 1.0 constraining facet must provide its value. Validate this
+// before the backend can interpret a missing value as an empty string.
+func checkFacetValues(ctx context.Context, schema *document.Document) error {
+	_, root := tree.Unwrap(schema.Root())
+	return checkFacetElement(ctx, root)
+}
+
+func checkFacetElement(ctx context.Context, elem *tree.Node) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if elem == nil || elem.Name.Space != Namespace || elem.Name.Local == "annotation" {
+		return nil
+	}
+
+	switch elem.Name.Local {
+	case "length", "minLength", "maxLength", "pattern", "enumeration", "whiteSpace", "maxInclusive", "maxExclusive", "minInclusive", "minExclusive", "totalDigits", "fractionDigits":
+		for _, attr := range elem.Attrs {
+			if attr.Name.Space == "" && attr.Name.Local == "value" {
+				return nil
+			}
+		}
+
+		return fmt.Errorf("%w: xs:%s requires a value attribute", ErrSchema, elem.Name.Local)
+	}
+
+	for _, child := range elem.Children {
+		if child.Kind == tree.ElementNode {
+			if err := checkFacetElement(ctx, child); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func normalizeOptions(options *CompileOptions) error {
@@ -174,6 +225,18 @@ func (s *Schema) TargetNamespace() string {
 	}
 
 	return s.schema.TargetNamespace()
+}
+
+// HasNamespace reports whether the compiled schema graph contains the
+// namespace. Chameleon includes participate in their including namespace.
+func (s *Schema) HasNamespace(namespace string) bool {
+	if s == nil {
+		return false
+	}
+
+	_, ok := s.namespaces[namespace]
+
+	return ok
 }
 
 type firstDiagnostic struct{ err error }

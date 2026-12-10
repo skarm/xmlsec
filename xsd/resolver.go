@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"strings"
 
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
 	"github.com/skarm/xmlsec/resource"
 )
@@ -18,11 +21,13 @@ import (
 // Helium retains this FS in its compiled schema for instance hints. Seal it
 // after compilation so the compiled object never retains fetch authority.
 type schemaLoader struct {
-	ctx       context.Context
-	resolver  resource.Resolver
-	limits    document.Limits
-	remaining int
-	documents int
+	ctx        context.Context
+	resolver   resource.Resolver
+	limits     document.Limits
+	namespaces *schemaNamespaces
+	remaining  int
+	documents  int
+	version    Version
 }
 
 func (l *schemaLoader) seal() {
@@ -89,6 +94,12 @@ func (l *schemaLoader) open(uri string) (fs.File, error) {
 		return nil, errors.Join(ErrSchema, err)
 	}
 
+	if l.version == Version10 {
+		if err := checkFacetValues(l.ctx, parsed); err != nil {
+			return nil, err
+		}
+	}
+
 	var clean bytes.Buffer
 
 	if _, err := parsed.WriteXML(l.ctx, &clean, l.limits.MaxBytes); err != nil {
@@ -97,8 +108,69 @@ func (l *schemaLoader) open(uri string) (fs.File, error) {
 
 	l.remaining -= len(raw)
 	l.documents--
+	l.namespaces.record(parsed, base, false)
 
 	return schemaFile{Reader: bytes.NewReader(clean.Bytes())}, nil
+}
+
+type schemaNamespaces struct {
+	names          map[string]struct{}
+	emptyImports   map[string]struct{}
+	emptyResources map[string]struct{}
+}
+
+func newSchemaNamespaces() *schemaNamespaces {
+	return &schemaNamespaces{
+		names: make(map[string]struct{}), emptyImports: make(map[string]struct{}), emptyResources: make(map[string]struct{}),
+	}
+}
+
+func (n *schemaNamespaces) record(doc *document.Document, base *url.URL, principal bool) {
+	root := doc.Root()
+	if root.Name() != (document.Name{Space: Namespace, Local: "schema"}) {
+		return
+	}
+
+	target, _ := root.Attribute(document.Name{Local: "targetNamespace"})
+	target = strings.Trim(target, lexicon.XMLWhitespace)
+
+	if target != "" || principal {
+		n.names[target] = struct{}{}
+	} else if base != nil {
+		n.emptyResources[base.String()] = struct{}{}
+	}
+
+	for _, el := range root.Children() {
+		if el.Name() != (document.Name{Space: Namespace, Local: "import"}) {
+			continue
+		}
+
+		if namespace, _ := el.Attribute(document.Name{Local: "namespace"}); strings.Trim(namespace, lexicon.XMLWhitespace) != "" {
+			continue
+		}
+
+		location, _ := el.Attribute(document.Name{Local: "schemaLocation"})
+		if location = strings.Trim(location, lexicon.XMLWhitespace); location == "" {
+			continue
+		}
+
+		_, node := tree.Unwrap(el)
+
+		if uri, err := uriref.Resolve(location, base, "", node); err == nil {
+			n.emptyImports[uri] = struct{}{}
+		}
+	}
+}
+
+func (n *schemaNamespaces) result() map[string]struct{} {
+	for uri := range n.emptyResources {
+		if _, imported := n.emptyImports[uri]; imported {
+			n.names[""] = struct{}{}
+			break
+		}
+	}
+
+	return n.names
 }
 
 // The backend only reads and closes the file; resource metadata is unknown.

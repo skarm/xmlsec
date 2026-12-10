@@ -105,6 +105,9 @@ func lookupFunctionItem(ctx context.Context, qv xdm.QNameValue, arity int) (xdm.
 
 	if ec := getFnContext(ctx); ec != nil {
 		fn, ok = lookupRegisteredFunction(ec, qv, arity)
+		if !ok {
+			fn, ok = lookupSchemaConstructor(ec, qv.URI, qv.Local, arity)
+		}
 	}
 
 	if !ok {
@@ -593,7 +596,7 @@ func lookupFunctionInvoker(capturedEC *evalContext, paramTypes []xdm.SequenceTyp
 			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("fn:%s requires %d arguments, got %d", qv.Local, arity, len(callArgs))}
 		}
 
-		if paramTypes != nil && !unavailableModuleFunction(fn) {
+		if paramTypes != nil && needsArgumentConversionHere(fn) {
 			var err error
 
 			callArgs, err = coerceFunctionArgs(ctx, callArgs, paramTypes, repeated, qv.Local, callEC)

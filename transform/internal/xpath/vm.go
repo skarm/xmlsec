@@ -137,7 +137,7 @@ func (p *vmProgram) execute(ctx context.Context, ec *evalContext) (xdm.Sequence,
 	machine := vm{program: p}
 
 	root := compiledExprRef{index: p.root}
-	if ec.typeAnnotations == nil {
+	if !ec.hasTypeAnnotations() {
 		nodes, ok, err := machine.evalNodeListRef(ctx, ec, root)
 		if ok {
 			return nil, nodes, true, err

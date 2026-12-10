@@ -56,6 +56,10 @@ func TestSchemaAwareXPath(t *testing.T) {
 		{`string(/t:account/t:label) eq 'x y'`, true},
 		{`"4.5" cast as t:Money eq 4.5`, true},
 		{`"-4.5" castable as t:Money`, false},
+		{`t:Money('4.5') instance of t:Money`, true},
+		{`t:Money#1 instance of function(xs:anyAtomicType?) as t:Money?`, true},
+		{`t:Money#1 instance of function(xs:string?) as xs:date?`, false},
+		{`function-lookup(QName('urn:typed', 't:Money'), 1)('4.5') instance of t:Money`, true},
 	} {
 		t.Run(test.expression, func(t *testing.T) {
 			t.Parallel()
@@ -110,6 +114,75 @@ func TestSchemaValidationRejectsInvalidInstance(t *testing.T) {
 
 	if got, err := engine.ValidateXML(t.Context(), doc); got != nil || !errors.Is(err, xsd.ErrValidation) {
 		t.Fatalf("invalid input = %v, %v", got, err)
+	}
+}
+
+func TestXPathSchemaMetadataThroughBindings(t *testing.T) {
+	t.Parallel()
+
+	e, snapshot := newTypedEngine(t)
+	typed, err := e.ValidateXML(t.Context(), snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	program, err := e.CompileXPath(t.Context(), `
+		let $d := $sources?1
+		return exists($d/schema-element(t:account))
+			and data($d/t:account/t:balance) instance of t:Money
+			and data($amounts) instance of t:Money
+			and nilled($d/t:account/t:note)
+			and empty(data($d/t:account/t:note))
+			and exists(id('a', $d))
+	`, transform.XPathOptions{Namespaces: map[string]string{"t": "urn:typed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other, _ := newTypedEngine(t)
+	unrelated, err := other.ValidateXML(t.Context(), snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	basic := engine(t, transform.Config{})
+	selectAmount, err := basic.CompileXPath(t.Context(), `/*/*[1]`, transform.XPathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		doc  *transform.Document
+		want bool
+	}{
+		{name: "same schema", doc: typed, want: true},
+		{name: "different compiled schema", doc: unrelated},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			source := transform.Array(transform.Values(test.doc.Root()))
+			amount, err := selectAmount.Evaluate(t.Context(), test.doc, transform.XPathContext{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			options := transform.XPathContext{Variables: transform.Bindings{
+				{Local: "sources"}: transform.Values(source),
+				{Local: "amounts"}: transform.Values(transform.Array(amount)),
+			}}
+
+			result, err := program.Evaluate(t.Context(), nil, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := result.EffectiveBoolean()
+			if err != nil || got != test.want {
+				t.Fatalf("bound document = %v, %v; want %v", got, err, test.want)
+			}
+		})
 	}
 }
 

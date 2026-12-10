@@ -67,6 +67,9 @@ type evalContext struct {
 	typeAnnotations        map[xdm.Node]string   // node → xs:... type (from xslt schema awareness)
 	nilledElements         map[xdm.Node]struct{} // elements confirmed nilled (xsi:nil="true") by XSD validation
 	schemaValues           map[xdm.Node]*xdm.ValidatedValue
+	validationIdentities   [2]any
+	schemaAware            bool
+	jsonDocumentValidator  func(context.Context, *xdm.Document) (*xdm.Document, error)
 	preservedIDAnnotations map[xdm.Node]string   // ID/IDREF annotations preserved after input-type-annotations="strip"
 	idNodes                map[xdm.Node]struct{} // PSVI is-id nodes (from xsd validation); supplements the type-annotation is-id check for list/union types
 	parseOptions           *xdm.ParseOptions     // injected parseOptions for fn:parse-xml, fn:parse-xml-fragment, fn:doc (nil = default XML limits)
@@ -87,6 +90,69 @@ type evalContext struct {
 	qnameValueNoDefaultNS  bool  // XSD: an unprefixed QName/NOTATION VALUE atomizes to no namespace
 	allowXML11Chars        bool  // when true, codepoints-to-string allows XML 1.1 restricted characters (0x01-0x1F)
 	xpath10Compat          bool  // XPath 1.0 compatibility mode (XSLT backwards-compatible processing)
+}
+
+// IntrinsicSchemaIdentity identifies metadata produced by the schema-aware
+// standard function library independently of the application's schema.
+const IntrinsicSchemaIdentity = "xpath intrinsic schema"
+
+func (ec *evalContext) hasTypeAnnotations() bool {
+	return ec != nil && (ec.typeAnnotations != nil || ec.validationIdentities != [2]any{} || ec.schemaAware || ec.schemaDeclarations != nil)
+}
+
+func (ec *evalContext) documentValidation(n xdm.Node) *xdm.DocumentValidation {
+	if ec == nil || ec.validationIdentities == [2]any{} && !ec.schemaAware && ec.schemaDeclarations == nil || xdm.IsNilNode(n) {
+		return nil
+	}
+
+	validation := n.OwnerDocument().Validation()
+	if validation == nil {
+		return nil
+	}
+
+	if validation.Identity == IntrinsicSchemaIdentity && (ec.schemaAware || ec.schemaDeclarations != nil) {
+		return validation
+	}
+
+	if validation.Identity != nil && (validation.Identity == ec.validationIdentities[0] || validation.Identity == ec.validationIdentities[1]) {
+		return validation
+	}
+
+	return nil
+}
+
+func (ec *evalContext) schemaValue(n xdm.Node) *xdm.ValidatedValue {
+	if ec == nil {
+		return nil
+	}
+
+	if value := ec.schemaValues[n]; value != nil {
+		return value
+	}
+
+	if validation := ec.documentValidation(n); validation != nil {
+		return validation.Values[n]
+	}
+
+	return nil
+}
+
+func (ec *evalContext) isNilled(n xdm.Node) bool {
+	if ec == nil {
+		return false
+	}
+
+	if _, ok := ec.nilledElements[n]; ok {
+		return true
+	}
+
+	if validation := ec.documentValidation(n); validation != nil {
+		_, ok := validation.Nilled[n]
+
+		return ok
+	}
+
+	return false
 }
 
 func (ec *evalContext) xmlParseOptions() xdm.ParseOptions {

@@ -190,6 +190,81 @@ func lookupConstructor(requestedName string) (*builtinFunc, bool) {
 	return nil, false
 }
 
+// SchemaConstructorAvailable reports whether an imported named simple type has
+// a constructor in the evaluator's static function library.
+func SchemaConstructorAvailable(declarations SchemaDeclarations, uri, local string, arity int) bool {
+	if declarations == nil || uri == NSXS || arity >= 0 && arity != builtinArityOne {
+		return false
+	}
+
+	provider, ok := declarations.(interface{ HasSchemaConstructor(string, string) bool })
+
+	return ok && provider.HasSchemaConstructor(local, uri)
+}
+
+func lookupSchemaConstructor(ec *evalContext, uri, local string, arity int) (Function, bool) {
+	if ec == nil || ec.version == xpathVersion10 || !SchemaConstructorAvailable(ec.schemaDeclarations, uri, local, arity) {
+		return nil, false
+	}
+
+	target := xdm.QAnnotation(uri, local)
+
+	itemType, list := ec.schemaDeclarations.ListItemType(target)
+
+	result := xdm.SequenceType{ItemTest: xdm.AtomicOrUnionType{Name: target}, Occurrence: xdm.OccurrenceZeroOrOne}
+	if list || len(ec.schemaDeclarations.UnionMemberTypes(target)) > 0 {
+		result = xdm.SequenceType{
+			ItemTest:   xdm.AtomicOrUnionType{Name: xdm.QAnnotation(NSXS, lexicon.TypeAnyAtomicType)},
+			Occurrence: xdm.OccurrenceZeroOrMore,
+		}
+	}
+
+	return &schemaConstructor{
+		target: target, itemType: itemType, result: result,
+	}, true
+}
+
+type schemaConstructor struct {
+	target   string
+	itemType string
+	result   xdm.SequenceType
+}
+
+func (*schemaConstructor) MinArity() int { return builtinArityOne }
+func (*schemaConstructor) MaxArity() int { return builtinArityOne }
+
+func (*schemaConstructor) FuncParamTypes() []xdm.SequenceType {
+	return []xdm.SequenceType{{
+		ItemTest:   xdm.AtomicOrUnionType{Name: xdm.QAnnotation(NSXS, lexicon.TypeAnyAtomicType)},
+		Occurrence: xdm.OccurrenceZeroOrOne,
+	}}
+}
+
+func (constructor *schemaConstructor) FuncReturnType() *xdm.SequenceType {
+	result := constructor.result
+
+	return &result
+}
+
+func (constructor *schemaConstructor) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
+	atom, empty, err := atomizeConstructorArg(args[0], constructor.target)
+	if err != nil || empty {
+		return nil, err
+	}
+
+	ec := getFnContext(ctx)
+	if constructor.itemType != "" {
+		return castToUserList(ctx, ec, atom, constructor.target, constructor.itemType)
+	}
+
+	result, err := schemaAwareCast(ctx, ec, atom, constructor.target)
+	if err != nil {
+		return nil, err
+	}
+
+	return xdm.SingleAtomic(result), nil
+}
+
 // makeXSConstructor returns a constructor function for a base XSD type.
 func makeXSConstructor(targetType string) func(context.Context, []xdm.Sequence) (xdm.Sequence, error) {
 	return func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {

@@ -101,6 +101,49 @@ type SchemaDeclarations interface {
 	UnionMemberTypes(typeName string) []string
 }
 
+// PlainUnionMembers supplies the member types of a union without restricting
+// facets. Faceted unions have a separately defined value space.
+func PlainUnionMembers(declarations SchemaDeclarations, name string) []string {
+	if provider, ok := declarations.(interface{ PlainUnionMemberTypes(string) []string }); ok {
+		return provider.PlainUnionMemberTypes(name)
+	}
+
+	return nil
+}
+
+// MatchesSchemaElement tests the candidate's actual declaration, including
+// its annotation and nilled property, after resolving substitution membership.
+func MatchesSchemaElement(declarations SchemaDeclarations, node xdm.Node, local, ns, annotation string, nilled bool) bool {
+	if declarations == nil || node.Type() != xdm.ElementNode {
+		return false
+	}
+
+	actualLocal, actualNS := xdm.LocalNameOf(node), xdm.NodeNamespaceURI(node)
+	if (actualLocal != local || actualNS != ns) && !declarations.IsSubstitutionGroupMember(actualLocal, actualNS, local, ns) {
+		return false
+	}
+
+	expected, declared := declarations.LookupSchemaElement(actualLocal, actualNS)
+	if !declared {
+		return false
+	}
+
+	if provider, ok := declarations.(interface {
+		SchemaElementProperties(string, string) (bool, bool, bool)
+	}); ok {
+		abstract, nillable, found := provider.SchemaElementProperties(actualLocal, actualNS)
+		if !found || abstract || nilled && !nillable {
+			return false
+		}
+	}
+
+	if annotation == "" {
+		annotation = xdm.TypeUntyped
+	}
+
+	return xdm.IsSubtypeOf(annotation, expected) || declarations.IsSubtypeOf(annotation, expected)
+}
+
 // ContentTypeKind classifies the content type of a schema type, mirroring the
 // XSD content-type kinds. It is reported by the optional ContentTypeKindProvider
 // so the fn:data / typed-value accessor path can detect element-only content,

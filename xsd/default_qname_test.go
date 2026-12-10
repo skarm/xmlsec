@@ -9,6 +9,47 @@ import (
 	"github.com/skarm/xmlsec/xsd"
 )
 
+func TestNamespacedDefaultAttributeReusesInScopePrefix(t *testing.T) {
+	t.Parallel()
+
+	const namespace = "urn:default"
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+		targetNamespace="urn:default" elementFormDefault="qualified" attributeFormDefault="qualified">
+		<xs:element name="root"><xs:complexType>
+			<xs:attribute name="value" type="xs:string" default="inserted"/>
+		</xs:complexType></xs:element>
+	</xs:schema>`
+
+	s := schema(t, declaration, xsd.CompileOptions{Version: xsd.Version11})
+	for _, test := range []struct {
+		xml, want string
+	}{
+		{`<root xmlns="urn:default" xmlns:q="urn:default"/>`, "q"},
+		{`<root xmlns="urn:default" xmlns:q="urn:other"/>`, "xsd1"},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			t.Parallel()
+
+			source := xml(t, test.xml)
+			result, err := s.Validate(t.Context(), source)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			root := result.AugmentedDocument().Root()
+			attrs := root.Attributes()
+			if len(attrs) != 1 || attrs[0].Name != (document.Name{Space: namespace, Local: "value"}) ||
+				attrs[0].Prefix != test.want || attrs[0].Value != "inserted" {
+				t.Fatalf("default attribute = %+v; want %s:value='inserted'", attrs, test.want)
+			}
+
+			if uri, found := root.Namespace(test.want); !found || uri != namespace {
+				t.Fatalf("default attribute namespace = %q, %t; want %s", uri, found, namespace)
+			}
+		})
+	}
+}
+
 func TestQNameDefaultPreservesExistingListAndSimpleContent(t *testing.T) {
 	t.Parallel()
 

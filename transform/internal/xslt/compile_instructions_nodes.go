@@ -165,10 +165,6 @@ func (c *compiler) compileElement(ctx context.Context, elem *xdm.Element) (*elem
 	typeAttr := getAttr(elem, lexicon.AttrType)
 	validation := getAttr(elem, nameValidation)
 
-	if err := checkValidationTypeExclusive("xsl:element", validation, typeAttr); err != nil {
-		return nil, err
-	}
-
 	if typeAttr != "" {
 		if err := c.checkTypeAttrSchemaAware(ctx, "xsl:element", typeAttr); err != nil {
 			return nil, err
@@ -1090,6 +1086,9 @@ func (c *compiler) aliasLiteralResultNamespaces(ctx context.Context, namespaces 
 }
 
 func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.Element, lre *literalResultElement) error {
+	if err := checkValidationTypeExclusive(elem, lexicon.NamespaceXSLT); err != nil {
+		return err
+	}
 	if uas, ok := elem.GetAttributeNS(nameUseAttributeSets, lexicon.NamespaceXSLT); ok {
 		for name := range strings.FieldsSeq(uas) {
 			resolved := resolveQName(name, c.nsBindings)
@@ -1120,6 +1119,11 @@ func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.El
 
 	// Handle xsl:default-validation on LRE (XSLT 3.0 §3.6)
 	if dvAttr, ok := elem.GetAttributeNS(nameDefaultValidation, lexicon.NamespaceXSLT); ok {
+		if c.stylesheet.schemaImportsEnabled {
+			if err := checkDefaultValidation(dvAttr); err != nil {
+				return err
+			}
+		}
 		lre.DefaultValidation = c.validationMode(dvAttr)
 	}
 

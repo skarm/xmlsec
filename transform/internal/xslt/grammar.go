@@ -168,10 +168,9 @@ func lookupPackageXSLTElement(name string) (elementDef, bool) {
 
 func lookupDeclarationXSLTElement(name string) (elementDef, bool) {
 	const (
-		nameAppliesTo      = "applies-to"
-		nameExport         = "export"
-		nameSchemaLocation = "schema-location"
-		streamDeepDescent  = "deep-descent"
+		nameAppliesTo     = "applies-to"
+		nameExport        = "export"
+		streamDeepDescent = "deep-descent"
 	)
 
 	switch name {

@@ -726,7 +726,7 @@ func (ec *execContext) evaluateBodyAsDocument(ctx context.Context, body []instru
 		// entities, notations) that would be lost if we atomized it.
 		if first := tmpDoc.FirstChild(); first != nil && first.NextSibling() == nil {
 			if items, ok := frame.seqPlaceholders[first]; ok {
-				if seq, ok, err := capturedInternalDocument(ctx, tmpDoc, items); err != nil {
+				if seq, ok, err := ec.capturedInternalDocument(ctx, tmpDoc, items); err != nil {
 					return nil, err
 				} else if ok {
 					return seq, nil
@@ -734,7 +734,7 @@ func (ec *execContext) evaluateBodyAsDocument(ctx context.Context, body []instru
 			}
 		}
 
-		if err := resolveSequencePlaceholders(ctx, tmpDoc, frame.seqPlaceholders); err != nil {
+		if err := ec.resolveSequencePlaceholders(ctx, tmpDoc, frame.seqPlaceholders); err != nil {
 			return nil, err
 		}
 	}
@@ -749,14 +749,14 @@ func (ec *execContext) evaluateBodyAsDocument(ctx context.Context, body []instru
 		// DTD information (unparsed entities, notations) that would be lost
 		// if we atomized the document into text.
 		if len(frame.pendingItems) == 1 && tmpDoc.FirstChild() == nil {
-			if seq, ok, err := capturedInternalDocument(ctx, tmpDoc, frame.pendingItems); err != nil {
+			if seq, ok, err := ec.capturedInternalDocument(ctx, tmpDoc, frame.pendingItems); err != nil {
 				return nil, err
 			} else if ok {
 				return seq, nil
 			}
 		}
 
-		if err := appendPendingDocumentItems(ctx, tmpDoc, frame.pendingItems); err != nil {
+		if err := ec.appendPendingDocumentItems(ctx, tmpDoc, frame.pendingItems); err != nil {
 			return nil, err
 		}
 	}
@@ -774,8 +774,8 @@ func (ec *execContext) evaluateBodyAsDocument(ctx context.Context, body []instru
 // items are converted to text and consecutive atomics — whether from the same
 // or adjacent xsl:sequence outputs — are separated by a single space, while any
 // intervening node from a literal result element resets that adjacency.
-func resolveSequencePlaceholders(ctx context.Context, tmpDoc *xdm.Document, placeholders map[xdm.Node]xdm.ItemSlice) error {
-	run := documentAtomicRun{doc: tmpDoc}
+func (ec *execContext) resolveSequencePlaceholders(ctx context.Context, tmpDoc *xdm.Document, placeholders map[xdm.Node]xdm.ItemSlice) error {
+	run := documentAtomicRun{doc: tmpDoc, ec: ec}
 
 	for child := tmpDoc.FirstChild(); child != nil; {
 		next := child.NextSibling()
@@ -902,7 +902,7 @@ func validateUsedPackageGlobalContextItem(ss *Stylesheet, seen map[*Stylesheet]s
 
 // Copy the captured document, retaining its DTD metadata while giving the
 // implicit document constructor fresh identity and its own static base URI.
-func capturedInternalDocument(ctx context.Context, target *xdm.Document, items xdm.ItemSlice) (xdm.Sequence, bool, error) {
+func (ec *execContext) capturedInternalDocument(ctx context.Context, target *xdm.Document, items xdm.ItemSlice) (xdm.Sequence, bool, error) {
 	if len(items) != 1 {
 		return nil, false, nil
 	}
@@ -928,12 +928,13 @@ func capturedInternalDocument(ctx context.Context, target *xdm.Document, items x
 
 	owned.SetProperties(owned.Properties() | xdm.DocInternal)
 	owned.SetURL(target.URL())
+	ec.preserveTemporaryCopyAnnotations(doc, owned)
 
 	return xdm.ItemSlice{xdm.NodeItem{Node: owned}}, true, nil
 }
 
-func appendPendingDocumentItems(ctx context.Context, doc *xdm.Document, items xdm.ItemSlice) error {
-	run := documentAtomicRun{doc: doc}
+func (ec *execContext) appendPendingDocumentItems(ctx context.Context, doc *xdm.Document, items xdm.ItemSlice) error {
+	run := documentAtomicRun{doc: doc, ec: ec}
 
 	nodes, err := run.appendItems(ctx, nil, items, 0)
 	if err != nil {
@@ -994,6 +995,7 @@ func ensureFileURI(path string) string {
 
 type documentAtomicRun struct {
 	doc        *xdm.Document
+	ec         *execContext
 	text       strings.Builder
 	prevAtomic bool
 }
@@ -1047,7 +1049,7 @@ func (run *documentAtomicRun) appendItems(ctx context.Context, nodes []xdm.Node,
 
 			var err error
 
-			nodes, err = appendSequenceNodeCopies(nodes, value.Node, run.doc)
+			nodes, err = run.appendSequenceNodeCopies(nodes, value.Node)
 			if err != nil {
 				return nil, err
 			}
@@ -1077,28 +1079,38 @@ func (run *documentAtomicRun) appendItems(ctx context.Context, nodes []xdm.Node,
 }
 
 // Document-node sequence items contribute copies of their XDM children in order.
-func appendSequenceNodeCopies(dst []xdm.Node, node xdm.Node, doc *xdm.Document) ([]xdm.Node, error) {
+func (run *documentAtomicRun) appendSequenceNodeCopies(dst []xdm.Node, node xdm.Node) ([]xdm.Node, error) {
 	if node.Type() == xdm.DocumentNode {
 		for child := node.FirstChild(); child != nil; child = child.NextSibling() {
 			if !xdm.IsXDMChild(child) {
 				continue
 			}
 
-			copied, err := xdm.CopyNode(child, doc)
+			copied, err := xdm.CopyNode(child, run.doc)
 			if err != nil {
 				return nil, err
 			}
 
 			dst = append(dst, copied)
+			run.ec.preserveTemporaryCopyAnnotations(child, copied)
 		}
 
 		return dst, nil
 	}
 
-	copied, err := xdm.CopyNode(node, doc)
+	copied, err := xdm.CopyNode(node, run.doc)
 	if err != nil {
 		return nil, err
 	}
 
+	run.ec.preserveTemporaryCopyAnnotations(node, copied)
 	return append(dst, copied), nil
+}
+
+func (ec *execContext) preserveTemporaryCopyAnnotations(src, dst xdm.Node) {
+	ec.deepTransferAnnotations(src, dst)
+
+	if len(ec.preservedIDAnnotations) != 0 {
+		ec.deepPreserveIDAnnotations(src, dst)
+	}
 }

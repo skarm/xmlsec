@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -204,6 +205,8 @@ type execContext struct {
 	baseOutputURI                string                // fixed base for resolving all result-document hrefs
 	canonicalPrimaryURI          string                // canonical explicitly supplied principal output URI
 	inPatternMatch               bool                  // true during pattern matching (current-output-uri() returns empty)
+	typedTemplatePattern         bool                  // strict/lax template mode applies schema element tests to leading EQNames
+	patternSourceSize            int                   // bounds runtime pattern rewrites
 	patternNamespaces            map[string]string     // the matching pattern's lexical xmlns snapshot (prefix→URI) during pattern matching
 	patternMatchErr              error                 // non-nil if a fatal error occurred during pattern matching
 	inSortKeyEval                bool                  // true during sort key evaluation (current-output-uri() returns empty)
@@ -1606,6 +1609,16 @@ func (ec *execContext) buildBaseXPathEvaluator(baseURI string) xpath.Evaluator {
 		ImplicitTimezone(ec.dynamicProperties.Timezone).
 		AllowXML11Chars().
 		TraceWriter(ec.traceWriter)
+
+	sheet := ec.effectiveStylesheet()
+	if sheet.schemaAware {
+		eval = eval.SchemaAware(schematypes.ValidateJSONDocument)
+	}
+
+	if sheet.schema != nil {
+		eval = eval.ValidationIdentities(sheet.schema, nil)
+	}
+
 	if ec.stylesheet.processorLanguage() >= processorXSLT30 {
 		eval = eval.ResourceReads(ec)
 	}

@@ -86,22 +86,29 @@ func (ec *execContext) transferSchemaNode(src, dst xdm.Node) {
 	}
 }
 
-func (ec *execContext) importedSchema() *xsd.Schema {
-	s := ec.effectiveStylesheet()
-	if s == nil || !s.schemaImported {
+func (ec *execContext) importedTypeSchema(annotation string) *xsd.Schema {
+	sheet := ec.effectiveStylesheet()
+	if sheet == nil || !sheet.schemaImportsEnabled && !sheet.schemaImported {
 		return nil
 	}
 
-	return s.schema
+	return sheet.typeValidationSchema(schematypes.ExpandedName(annotation))
 }
 
 func (ec *execContext) hasSimpleContent(annotation string) bool {
-	schema := ec.effectiveStylesheet().schema
-	if schema == nil || annotation == "" {
+	if annotation == "" {
 		return false
 	}
 
-	info, known := schema.LookupType(schematypes.ExpandedName(annotation))
+	sheet := ec.effectiveStylesheet()
+	name := schematypes.ExpandedName(annotation)
+
+	schema := sheet.typeValidationSchema(name)
+	if schema == nil {
+		schema = sheet.schema
+	}
+
+	info, known := schema.LookupType(name)
 
 	return known && info.Content == xsd.ContentSimple
 }
@@ -127,16 +134,28 @@ func (ec *execContext) validateSchemaDocument(ctx context.Context, doc *xdm.Docu
 }
 
 func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.Element, validation, typeName string) error {
-	schema := ec.importedSchema()
+	if typeName == lexicon.XSUntyped {
+		ec.stripAnnotations(element)
+		return nil
+	}
+
+	validationType := typeName
+	if typeName == lexicon.XSUntypedAtomic {
+		validationType = xdm.TypeString
+	}
+
+	sheet := ec.effectiveStylesheet()
+	elementName := document.Name{Space: element.URI(), Local: element.LocalName()}
+
+	schema := sheet.elementValidationSchema(elementName, validationType)
 	if schema == nil {
-		if validation == validationLax && ec.effectiveStylesheet().schemaAware {
+		if validation == validationLax && sheet.schemaAware {
 			return ec.laxUnknownElement(ctx, element)
 		}
 
 		return dynamicError(errCodeXTTE1512, "no imported schema for element %s", element.Name())
 	}
 
-	elementName := document.Name{Space: element.URI(), Local: element.LocalName()}
 	if typeName == "" {
 		if _, known := schema.LookupElement(elementName); !known {
 			if validation == validationLax {
@@ -159,6 +178,12 @@ func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.E
 	_, n := tree.Unwrap(ref)
 	draft := tree.FromNodes([]*tree.Node{tree.ExtractSubtree(n)}, document.DefaultLimits())
 
+	// A constructed copy can retain XML 1.1 characters or namespace
+	// undeclarations even when its output document uses XML 1.0.
+	if ec.transformConfig != nil && ec.transformConfig.parseOptions != nil && ec.transformConfig.parseOptions.AllowXML11 {
+		tree.SetDraftXMLVersion(draft, lexicon.XMLVersion11)
+	}
+
 	snapshot, err := tree.Clone(ctx, draft)
 	if err != nil {
 		return err
@@ -176,7 +201,7 @@ func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.E
 		result, err = schema.ValidateElement(ctx, snapshot)
 	} else {
 		errorCode = errCodeXTTE1540
-		result, err = schema.ValidateType(ctx, snapshot, schematypes.ExpandedName(typeName))
+		result, err = schema.ValidateType(ctx, snapshot, schematypes.ExpandedName(validationType))
 	}
 
 	if err != nil {
@@ -185,7 +210,22 @@ func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.E
 
 	ec.stripAnnotations(element)
 
-	return ec.applySchemaResult(ctx, result, snapshot.Root(), result.AugmentedDocument().Root(), element)
+	if err := ec.applySchemaResult(ctx, result, snapshot.Root(), result.AugmentedDocument().Root(), element); err != nil {
+		return err
+	}
+
+	if typeName == lexicon.XSUntypedAtomic {
+		ec.annotateNode(element, xdm.TypeUntypedAtomic)
+
+		if value := ec.schemaValues[element]; value != nil {
+			for i := range value.Items {
+				value.Items[i].TypeName = xdm.TypeUntypedAtomic
+				value.Items[i].BaseType = ""
+			}
+		}
+	}
+
+	return nil
 }
 
 // Named type and lax validation can bypass the schema validator's document
@@ -254,7 +294,11 @@ func (ec *execContext) checkSchemaID(node xdm.Node, ids, refs map[string]bool) e
 }
 
 func schemaValidationError(code string, err error) error {
-	if errors.Is(err, xsd.ErrLimit) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, xsd.ErrLimit) || errors.Is(err, document.ErrLimit) {
+		return errors.Join(ErrResourceTooLarge, err)
+	}
+
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 
@@ -452,9 +496,16 @@ func (ec *execContext) validateSchemaAttribute(ctx context.Context, attribute *x
 }
 
 func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name document.Name, value, validation, typeName string) (xsd.Annotation, error) {
-	schema := ec.importedSchema()
+	validationType := typeName
+	if typeName == lexicon.XSUntypedAtomic {
+		validationType = xdm.TypeString
+	}
+
+	sheet := ec.effectiveStylesheet()
+
+	schema := sheet.attributeValidationSchema(name, validationType)
 	if schema == nil {
-		if validation == validationLax && ec.effectiveStylesheet().schemaAware {
+		if validation == validationLax && sheet.schemaAware {
 			return xsd.Annotation{}, nil
 		}
 
@@ -471,8 +522,9 @@ func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name docum
 
 	switch {
 	case typeName != "":
-		annotation, err = schema.ValidateAttributeType(ctx, schematypes.ExpandedName(typeName), value, ns)
+		annotation, err = schema.ValidateAttributeType(ctx, schematypes.ExpandedName(validationType), value, ns)
 	case name == (document.Name{Space: lexicon.NamespaceXML, Local: "id"}):
+		code = errCodeXTTE1510
 		annotation, err = schema.ValidateAttributeType(ctx, document.Name{Space: lexicon.NamespaceXSD, Local: "ID"}, value, ns)
 	default:
 		code = errCodeXTTE1510
@@ -493,6 +545,16 @@ func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name docum
 
 	if err != nil {
 		return xsd.Annotation{}, schemaValidationError(code, err)
+	}
+
+	if typeName == lexicon.XSUntypedAtomic {
+		name := schematypes.ExpandedName(typeName)
+
+		annotation.Type = name
+		for i := range annotation.Values {
+			annotation.Values[i].Type = name
+			annotation.Values[i].Primitive = name
+		}
 	}
 
 	for _, member := range annotation.Values {

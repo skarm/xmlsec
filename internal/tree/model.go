@@ -277,6 +277,11 @@ func FromNodes(nodes []*Node, limits Limits) *Document {
 	return d
 }
 
+// SetDraftXMLVersion selects the XML edition for an unpublished document.
+func SetDraftXMLVersion(d *Document, version string) {
+	d.xml11 = version == lexicon.XMLVersion11
+}
+
 // Clone copies a private draft, checking cancellation at each node.
 // It never returns a partial snapshot.
 func Clone(ctx context.Context, d *Document) (*Document, error) {
