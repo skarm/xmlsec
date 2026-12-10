@@ -34,6 +34,28 @@ func TestSuiteStreamingSourceDocumentApplicability(t *testing.T) {
 	}
 }
 
+func TestSuiteSourceDocumentControlUsesOrdinaryExecution(t *testing.T) {
+	t.Parallel()
+
+	const source = `<test-set name="source-document">
+		<dependency type="feature" value="streaming"/>
+		<test-case name="non-stream-010"><environment ref="non-stream-A"/></test-case>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(source), filepath.Join(t.TempDir(), "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	item := suiteCase{setNode: set, node: set.child("test-case")}
+	options := suiteOptions{kind: suiteXSLT, version: suiteVersion30, streamingSourceDocuments: true}
+	if status, reason := suiteApplicability(options, item); status != "" {
+		t.Fatalf("control is excluded: %s (%s)", status, reason)
+	}
+	if suiteRequiresStreamedDocuments(item) {
+		t.Fatal("control requires streamed execution")
+	}
+}
+
 func TestSuiteApplicabilityCorrectionRequiresBothExactDependencies(t *testing.T) {
 	t.Parallel()
 

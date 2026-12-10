@@ -1,0 +1,615 @@
+package xslt
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strconv"
+
+	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/transform/internal/xpath"
+)
+
+// sourceStreamConstructor describes output whose document-dependent values can
+// be computed in a single scan or whose nested sources run once per start tag.
+type sourceStreamConstructor struct {
+	loop            *forEachInst
+	aggregate       *sourceStreamPlan
+	aggregateExpr   *xpath.Expression
+	accumulator     string
+	accumulatorExpr *xpath.Expression
+}
+
+func planSourceStreamConstructor(inst *sourceDocumentInst) *sourceStreamPlan {
+	if len(inst.Body) == 1 && len(inst.UseAccumulators) == 0 {
+		if loop, ok := inst.Body[0].(*forEachInst); ok {
+			return planSourceStreamNestedLoop(loop)
+		}
+	}
+
+	constructor := &sourceStreamConstructor{}
+	if !constructor.planBody(inst.Body) {
+		return nil
+	}
+
+	if constructor.accumulator != "" {
+		if len(inst.UseAccumulators) != 1 || inst.UseAccumulators[0] != constructor.accumulator {
+			return nil
+		}
+
+		// With the scalar accumulator, all observations use start tags.
+		// Limit the companion aggregate to a single unfiltered name test.
+		if a := constructor.aggregate; a != nil &&
+			(len(a.path) != 1 || a.path[0].Position != 0 || len(a.predicates) != 0 || a.textNodes) {
+			return nil
+		}
+	} else if constructor.aggregate == nil || len(inst.UseAccumulators) != 0 {
+		return nil
+	}
+
+	return &sourceStreamPlan{constructor: constructor}
+}
+
+func planSourceStreamNestedLoop(loop *forEachInst) *sourceStreamPlan {
+	if loop.usesXSLT10() || len(loop.Sort) != 0 || len(loop.Body) < 1 {
+		return nil
+	}
+
+	nested, ok := loop.Body[len(loop.Body)-1].(*sourceDocumentInst)
+	if !ok || !nested.Streamable || nested.StreamPlan == nil || !independentConstructorAVT(nested.Href) {
+		return nil
+	}
+
+	for _, inst := range loop.Body[:len(loop.Body)-1] {
+		local, ok := inst.(*variableInst)
+		if !ok || len(local.Body) != 0 || !streamStartTagVariable(local.Select) {
+			return nil
+		}
+	}
+
+	path, ok := streamChildPath(loop.Select)
+	if !ok {
+		return nil
+	}
+
+	return &sourceStreamPlan{path: path, constructor: &sourceStreamConstructor{loop: loop}}
+}
+
+func streamStartTagVariable(expr *xpath.Expression) bool {
+	if expr == nil {
+		return false
+	}
+
+	switch ast := expr.AST().(type) {
+	case xpath.LiteralExpr, xpath.VariableExpr:
+		return true
+	case xpath.FunctionCall:
+		name, builtin := expr.StreamingFunction(ast)
+		if !builtin || name != fnNameString || len(ast.Args) != 1 {
+			return false
+		}
+
+		switch value := ast.Args[0].(type) {
+		case xpath.LiteralExpr, xpath.VariableExpr:
+			return true
+		case *xpath.LocationPath:
+			return streamStartTagAttribute(*value)
+		case xpath.LocationPath:
+			return streamStartTagAttribute(value)
+		}
+	}
+
+	// A bare attribute retains the original owner and its children. The
+	// shallow record can supply its string value, but cannot export the node.
+	return false
+}
+
+func streamStartTagAttribute(path xpath.LocationPath) bool {
+	return !path.Absolute && len(path.Steps) == 1 && path.Steps[0].Axis == xpath.AxisAttribute &&
+		len(path.Steps[0].Predicates) == 0
+}
+
+func independentConstructorAVT(value *avt) bool {
+	if value == nil {
+		return true
+	}
+
+	for _, part := range value.parts {
+		if part.expr == nil {
+			continue
+		}
+
+		switch part.expr.AST().(type) {
+		case xpath.LiteralExpr, xpath.VariableExpr:
+		default:
+			return false
+		}
+	}
+
+	return true
+}
+
+func (p *sourceStreamConstructor) planBody(body []instruction) bool {
+	for _, inst := range body {
+		switch v := inst.(type) {
+		case *literalResultElement:
+			if v.usesXSLT10() || len(v.UseAttrSets) != 0 || !p.planBody(v.Body) {
+				return false
+			}
+
+			for _, attribute := range v.Attrs {
+				if !p.planAVT(attribute.Value) {
+					return false
+				}
+			}
+		case *literalTextInst:
+			if !p.planAVT(v.TVT) {
+				return false
+			}
+		case *textInst:
+			if !p.planAVT(v.TVT) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+
+	return true
+}
+
+func (p *sourceStreamConstructor) planAVT(value *avt) bool {
+	if value == nil {
+		return true
+	}
+
+	for _, part := range value.parts {
+		if part.expr == nil || motionlessSourceExpression(part.expr) {
+			continue
+		}
+
+		if _, ok := part.expr.AST().(xpath.VariableExpr); ok {
+			continue
+		}
+
+		if p.aggregate == nil {
+			if plan := planStreamAggregate(part.expr); plan != nil && plan.aggregate != "" {
+				p.aggregate, p.aggregateExpr = plan, part.expr
+
+				continue
+			}
+		}
+
+		if p.accumulator == "" {
+			if name := streamConstructorAccumulatorName(part.expr); name != "" {
+				p.accumulator, p.accumulatorExpr = name, part.expr
+
+				continue
+			}
+		}
+
+		return false
+	}
+
+	return true
+}
+
+func streamConstructorAccumulatorName(expr *xpath.Expression) string {
+	call, ok := expr.AST().(xpath.FunctionCall)
+	if !ok || len(call.Args) != 1 {
+		return ""
+	}
+
+	name, builtin := expr.StreamingFunction(call)
+	if !builtin || name != "accumulator-after" {
+		return ""
+	}
+
+	arg, _ := call.Args[0].(xpath.LiteralExpr)
+	value, _ := arg.Value.(string)
+
+	if !xpath.ValidNCName(value) {
+		return ""
+	}
+
+	return value
+}
+
+func (ec *execContext) canExecuteStreamConstructor(inst *sourceDocumentInst) bool {
+	p := inst.StreamPlan.constructor
+	if p.accumulator == "" {
+		return true
+	}
+
+	return len(streamScalarAccumulatorRules(ec.effectiveAccumulators()[p.accumulator])) != 0
+}
+
+func (ec *execContext) executeStreamConstructor(ctx context.Context, inst *sourceDocumentInst, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {
+	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: int64(options.Limits.MaxBytes)}
+
+	if plan.constructor.loop != nil {
+		return ec.executeStreamNestedLoop(ctx, plan, options, input, reader, records, original)
+	}
+
+	doc := xdm.NewDefaultDocument()
+	doc.SetURL(resolved)
+
+	values, err := ec.readStreamConstructor(ctx, plan, options, input, reader, records, doc, original)
+	if err != nil {
+		return err
+	}
+
+	savedFocus := ec.captureExecutionFocus()
+	defer ec.restoreExecutionFocus(savedFocus)
+
+	savedSource := ec.sourceDoc
+	ec.sourceDoc = doc
+
+	defer func() { ec.sourceDoc = savedSource }()
+
+	ec.setIterateContext(xdm.NodeItem{Node: doc}, 1)
+	ec.size = 1
+
+	markCompletedSourceStream(ctx)
+
+	return ec.executeSequenceConstructor(ctx, bindStreamConstructorValues(inst.Body, values))
+}
+
+func (ec *execContext) executeStreamNestedLoop(ctx context.Context, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, records tree.RecordOptions, original string) error {
+	var processingErr error
+
+	position := 0
+
+	count, err := options.ReadSelectedRecords(ctx, input, records, plan.path, true, func(snapshot *tree.Document) error {
+		position++
+		processingErr = ec.executeStreamNestedRecord(ctx, plan.constructor.loop, options, snapshot, position)
+
+		return processingErr
+	})
+
+	err = errors.Join(err, reader.Close(), ctx.Err())
+	if processingErr != nil {
+		return err
+	}
+
+	if err != nil {
+		return documentParsingError(original, err)
+	}
+
+	if err := xpath.Charge(ctx, count); err != nil {
+		return err
+	}
+
+	markCompletedSourceStream(ctx)
+
+	return nil
+}
+
+func (ec *execContext) executeStreamNestedRecord(ctx context.Context, loop *forEachInst, options xdm.ParseOptions, snapshot *tree.Document, position int) error {
+	if options.BeforeWrap != nil {
+		if err := options.BeforeWrap(ctx, snapshot); err != nil {
+			return err
+		}
+	}
+
+	doc, err := xdm.WrapDocument(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+
+	focus := ec.captureExecutionFocus()
+	defer ec.restoreExecutionFocus(focus)
+	defer ec.pushDeclarationBaseURI(loop.StaticBaseURI)()
+
+	if loop.HasXPathDefaultNS {
+		namespace, present := ec.xpathDefaultNS, ec.hasXPathDefaultNS
+		ec.xpathDefaultNS, ec.hasXPathDefaultNS = loop.XPathDefaultNS, true
+
+		defer func() { ec.xpathDefaultNS, ec.hasXPathDefaultNS = namespace, present }()
+	}
+
+	orderCache := ec.docOrderCache
+	ec.docOrderCache = xpath.NewDocOrderCache()
+
+	defer func() { ec.docOrderCache = orderCache }()
+
+	ec.setIterateContext(xdm.NodeItem{Node: doc.DocumentElement()}, position)
+
+	// The admitted instructions never inspect the size of the population.
+	ec.size = 1
+
+	return ec.executeSequenceConstructor(ctx, loop.Body)
+}
+
+func (ec *execContext) readStreamConstructor(ctx context.Context, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, records tree.RecordOptions, doc *xdm.Document, original string) (map[*xpath.Expression]avtPart, error) {
+	p := plan.constructor
+	if p.accumulator != "" {
+		return ec.readStreamAccumulatorConstructor(ctx, p, options, input, reader, records, doc, original)
+	}
+
+	aggregate := *p.aggregate
+	aggregate.path = plan.path
+
+	count, err := ec.readStreamSelection(ctx, options, input, records, &aggregate, nil)
+	if err = errors.Join(err, reader.Close(), ctx.Err()); err != nil {
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
+		return nil, documentParsingError(original, err)
+	}
+
+	if err := xpath.Charge(ctx, count); err != nil {
+		return nil, err
+	}
+
+	return map[*xpath.Expression]avtPart{p.aggregateExpr: {literal: streamConstructorAggregate(&aggregate, count)}}, nil
+}
+
+func streamConstructorAggregate(plan *sourceStreamPlan, count int) string {
+	switch plan.aggregate {
+	case sourceAggregateCount:
+		return strconv.Itoa(count)
+	case sourceAggregateEmpty:
+		return strconv.FormatBool(count == 0)
+	default:
+		return strconv.FormatBool(count != 0)
+	}
+}
+
+// Bind projected values into copies of the output instructions. Shared
+// compiled stylesheets retain their original AVTs across invocations.
+func bindStreamConstructorValues(body []instruction, values map[*xpath.Expression]avtPart) []instruction {
+	bound := slices.Clone(body)
+
+	for i, inst := range body {
+		switch v := inst.(type) {
+		case *literalResultElement:
+			result := *v
+			result.Body = bindStreamConstructorValues(v.Body, values)
+			result.Attrs = slices.Clone(v.Attrs)
+
+			for j, attr := range v.Attrs {
+				boundAttr := *attr
+				boundAttr.Value = bindStreamConstructorAVT(attr.Value, values)
+				result.Attrs[j] = &boundAttr
+			}
+
+			bound[i] = &result
+		case *literalTextInst:
+			result := *v
+			result.TVT = bindStreamConstructorAVT(v.TVT, values)
+			bound[i] = &result
+		case *textInst:
+			result := *v
+			result.TVT = bindStreamConstructorAVT(v.TVT, values)
+			bound[i] = &result
+		}
+	}
+
+	return bound
+}
+
+func bindStreamConstructorAVT(avtValue *avt, values map[*xpath.Expression]avtPart) *avt {
+	if avtValue == nil {
+		return nil
+	}
+
+	parts := slices.Clone(avtValue.parts)
+
+	for i, part := range parts {
+		if value, ok := values[part.expr]; ok {
+			parts[i] = value
+		}
+	}
+
+	return &avt{parts: parts}
+}
+
+type streamScalarAccumulatorRule struct {
+	name tree.Name
+	rule *accumulatorRule
+}
+
+func streamScalarAccumulatorRules(def *accumulatorDef) []streamScalarAccumulatorRule {
+	if def == nil || !def.Streamable || def.CyclicDeps || def.Initial == nil ||
+		!streamScalarAccumulatorExpression(def.Initial, false) {
+		return nil
+	}
+
+	rules := make([]streamScalarAccumulatorRule, 0, len(def.Rules))
+
+	for _, rule := range def.Rules {
+		if rule.Select == nil || len(rule.Body) != 0 || !streamScalarAccumulatorExpression(rule.Select, true) {
+			return nil
+		}
+
+		name, ok := streamScalarAccumulatorName(rule.Match)
+		if !ok {
+			return nil
+		}
+
+		rules = append(rules, streamScalarAccumulatorRule{name: name, rule: rule})
+	}
+
+	return rules
+}
+
+func streamScalarAccumulatorExpression(expression *xpath.Expression, allowValue bool) bool {
+	valid := true
+
+	xpath.WalkExpr(expression.AST(), func(expr xpath.Expr) bool {
+		if !valid {
+			return false
+		}
+
+		switch v := expr.(type) {
+		case xpath.LiteralExpr, xpath.UnaryExpr:
+		case xpath.VariableExpr:
+			valid = allowValue && v.Name == accumulatorVariableValue && v.Prefix == ""
+		case xpath.BinaryExpr:
+			switch v.Op {
+			case xpath.TokenPlus, xpath.TokenMinus, xpath.TokenStar, xpath.TokenDiv, xpath.TokenIdiv, xpath.TokenMod:
+			default:
+				valid = false
+			}
+		default:
+			valid = false
+		}
+
+		return valid
+	})
+
+	return valid
+}
+
+func streamScalarAccumulatorName(p *pattern) (tree.Name, bool) {
+	if p == nil || len(p.Alternatives) != 1 || p.Alternatives[0].neverMatches {
+		return tree.Name{}, false
+	}
+
+	var path xpath.LocationPath
+
+	switch v := p.Alternatives[0].expr.(type) {
+	case *xpath.LocationPath:
+		path = *v
+	case xpath.LocationPath:
+		path = v
+	default:
+		return tree.Name{}, false
+	}
+
+	if path.Absolute || len(path.Steps) != 1 || path.Steps[0].Axis != xpath.AxisChild || len(path.Steps[0].Predicates) != 0 {
+		return tree.Name{}, false
+	}
+
+	name, ok := path.Steps[0].NodeTest.(xdm.NameTest)
+	if !ok || name.Local == "*" || name.Prefix == "*" {
+		return tree.Name{}, false
+	}
+
+	return tree.Name{Space: resolveStaticPatternName(name, p.nsBindings, p.xpathDefaultNS, true), Local: name.Local}, true
+}
+
+type streamAccumulatorConstructorState struct {
+	ctx        context.Context
+	exec       *execContext
+	doc        *xdm.Document
+	projection *sourceStreamPlan
+	def        *accumulatorDef
+	rules      []streamScalarAccumulatorRule
+	ancestors  []tree.Name
+	deferred   error
+	count      int
+}
+
+func (ec *execContext) readStreamAccumulatorConstructor(ctx context.Context, p *sourceStreamConstructor, options xdm.ParseOptions, input io.Reader, reader io.Closer, records tree.RecordOptions, doc *xdm.Document, original string) (map[*xpath.Expression]avtPart, error) {
+	focus := ec.captureExecutionFocus()
+	defer ec.restoreExecutionFocus(focus)
+	defer ec.pushAbsentGroupingContext()()
+
+	ec.setIterateContext(xdm.NodeItem{Node: doc}, 1)
+	ec.size = 1
+
+	locals, savedState := ec.localVars, ec.accumulatorState
+	ec.localVars = nil
+	ec.localVarsVer++
+	ec.accumulatorState = make(map[string]xdm.Sequence, 1)
+
+	defer func() {
+		ec.localVars = locals
+		ec.localVarsVer++
+		ec.accumulatorState = savedState
+	}()
+
+	def := ec.effectiveAccumulators()[p.accumulator]
+	state := streamAccumulatorConstructorState{
+		ctx: ctx, exec: ec, doc: doc, projection: p.aggregate, def: def, rules: streamScalarAccumulatorRules(def),
+	}
+
+	value, err := ec.evaluateAccumulatorInitialValue(ctx, doc, def)
+	if failure := preserveControlFailure(ctx, err); failure != nil {
+		return nil, errors.Join(failure, reader.Close())
+	}
+
+	state.deferred = err
+	ec.accumulatorState[def.Name] = value
+
+	hooks := tree.NestedRecordHooks{Start: state.start, Text: func(bool) error { return nil }, End: state.end}
+	err = options.ReadNestedRecords(ctx, input, records, hooks, func(*tree.Document) error { return tree.ErrMalformed })
+
+	if err = errors.Join(err, reader.Close(), ctx.Err()); err != nil {
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
+		return nil, documentParsingError(original, err)
+	}
+
+	part := avtPart{err: state.deferred}
+	if part.err == nil {
+		part.literal, part.err = stringifyAVTContent(ctx, ec.accumulatorState[def.Name], false)
+	}
+
+	values := map[*xpath.Expression]avtPart{p.accumulatorExpr: part}
+	if p.aggregate != nil {
+		values[p.aggregateExpr] = avtPart{literal: streamConstructorAggregate(p.aggregate, state.count)}
+	}
+
+	return values, nil
+}
+
+func (s *streamAccumulatorConstructorState) start(name tree.Name, _ []tree.Attribute) (bool, error) {
+	if err := xpath.Charge(s.ctx, 1); err != nil {
+		return false, err
+	}
+
+	if p := s.projection; p != nil {
+		step := p.path[0]
+		if (len(s.ancestors) == 0 || step.Descendants) && streamStepMatches(step, name) {
+			s.count++
+		}
+	}
+
+	s.ancestors = append(s.ancestors, name)
+
+	return false, s.apply(name, accumulatorPhaseStart)
+}
+
+func (s *streamAccumulatorConstructorState) end() error {
+	index := len(s.ancestors) - 1
+	name := s.ancestors[index]
+	s.ancestors = s.ancestors[:index]
+
+	return s.apply(name, accumulatorPhaseEnd)
+}
+
+func (s *streamAccumulatorConstructorState) apply(name tree.Name, phase string) error {
+	if s.deferred != nil {
+		return nil
+	}
+
+	for _, selected := range slices.Backward(s.rules) {
+		if selected.name != name || selected.rule.Phase != phase {
+			continue
+		}
+
+		value, err := s.exec.evaluateAccumulatorRule(s.ctx, s.doc, s.def.Name, selected.rule)
+		if err == nil {
+			value, err = s.exec.checkAccumulatorType(s.ctx, s.def, value)
+		}
+
+		if failure := preserveControlFailure(s.ctx, err); failure != nil {
+			return failure
+		}
+
+		s.deferred = err
+		s.exec.accumulatorState[s.def.Name] = value
+
+		break
+	}
+
+	return nil
+}

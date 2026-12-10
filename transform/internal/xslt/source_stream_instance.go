@@ -17,6 +17,7 @@ import (
 
 type streamedTypeTest struct {
 	typ        tree.Name
+	attribute  *tree.RecordStep
 	occurrence xdm.Occurrence
 	nillable   bool
 }
@@ -35,6 +36,22 @@ func (t streamedTypeTest) permits(count int) bool {
 }
 
 func planStreamInstanceOf(selectExpr *xpath.Expression, parsed xpath.InstanceOfExpr) *sourceStreamPlan {
+	if attribute, ok := parsed.Type.ItemTest.(xdm.AttributeTest); ok && (attribute.Name == "" || attribute.Name == "*") {
+		typ, resolved := selectExpr.StreamingTypeName(attribute.TypeName)
+		if !resolved || typ.Local != "" && typ != (tree.Name{Space: xsd.Namespace, Local: lexicon.TypeUntypedAtomic}) {
+			return nil
+		}
+
+		path, selected, ok := selectExpr.StreamingAttributeParentPath(parsed.Expr)
+		if !ok {
+			return nil
+		}
+
+		return &sourceStreamPlan{path: path, typeTest: &streamedTypeTest{
+			attribute: &selected, occurrence: parsed.Type.Occurrence,
+		}}
+	}
+
 	element, ok := parsed.Type.ItemTest.(xdm.ElementTest)
 	if !ok || element.Name != "" && element.Name != "*" {
 		return nil

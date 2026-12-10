@@ -175,7 +175,10 @@ func requiresSuiteStreaming(kind, value, satisfied string) bool {
 }
 
 func suiteRequiresStreamedDocuments(item suiteCase) bool {
-	if item.setNode.attr("name") != suiteSourceDocumentSet {
+	if item.setNode.attr("name") != suiteSourceDocumentSet ||
+		strings.HasPrefix(item.node.attr(lexicon.AttrName), "non-stream-") {
+		// In the pinned set these controls either bind STREAMABLE=false()
+		// or supply a stylesheet with an explicitly unstreamed source.
 		return false
 	}
 

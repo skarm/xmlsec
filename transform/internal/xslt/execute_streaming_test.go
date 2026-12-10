@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func TestSourceDocumentRestoresFocusAndReusesDocument(t *testing.T) {
@@ -80,6 +82,121 @@ func TestSourceDocumentBoundedSelections(t *testing.T) {
 			result, err := sheet.Transform(parseTestDocument(t, `<input/>`)).URIResolver(resolver).Serialize(ctx)
 			requireSerialization(t, result, requirement.Check(err), tc.want, "")
 		})
+	}
+}
+
+func TestSourceDocumentStreamedEnvelopeAccumulatesAcrossRecords(t *testing.T) {
+	t.Parallel()
+
+	const declarations = `
+		<xsl:strip-space elements="*"/>
+		<xsl:mode name="selected" on-no-match="shallow-copy" streamable="yes"/>
+		<xsl:accumulator name="seen" as="map(xs:untypedAtomic, xs:boolean)" initial-value="map{}" streamable="yes">
+			<xsl:accumulator-rule match="name/text()[. = 'yes']">
+				<xsl:sequence select="map:put($value, ../../@id, true())"/>
+			</xsl:accumulator-rule>
+		</xsl:accumulator>
+		<xsl:template match="part" mode="selected">
+			<xsl:if test="map:contains(accumulator-before('seen'), @id)">
+				<xsl:next-match/>
+			</xsl:if>
+		</xsl:template>`
+	const body = `
+		<xsl:source-document href="urn:source" streamable="yes" use-accumulators="seen">
+			<xsl:apply-templates mode="selected"/>
+		</xsl:source-document>`
+	const prefix = `<?prelude before?><r xmlns:p="urn:record" xml:space="preserve"> <!--first--><list><choice id="keep"><name>yes</name></choice></list>`
+	const suffix = `<part id="keep" xml:space="default"> <p:ok/> </part> <!--last--></r><?epilogue after?>`
+
+	payload := prefix + strings.Repeat(`<part id="skip"><p:unused/></part>`, 500) + suffix
+	resolver := contractURIResolver(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(payload)), nil
+	})
+	style := `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"` +
+		` xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:map="http://www.w3.org/2005/xpath-functions/map" exclude-result-prefixes="#all">` +
+		`<xsl:output omit-xml-declaration="yes"/>` + declarations +
+		`<xsl:template match="/">` + body + `</xsl:template></xsl:stylesheet>`
+	sheet, err := NewCompiler().Compile(t.Context(), parseTestDocument(t, style))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inv := sheet.Transform(parseTestDocument(t, "<input/>")).URIResolver(resolver)
+	want, err := inv.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(want, "skip") || !strings.Contains(want, "p:ok") ||
+		!strings.Contains(want, "<?prelude before?>") || !strings.Contains(want, "<?epilogue after?>") {
+		t.Fatalf("materialized reference lost an expected node or retained a skipped part: %q", want)
+	}
+
+	limits := tree.DefaultLimits()
+	limits.MaxNodes = 32
+	bounded := inv.ParseOptions(xdm.ParseOptions{Limits: limits})
+	if _, err := bounded.Serialize(t.Context()); !errors.Is(err, tree.ErrLimit) {
+		t.Fatalf("materialized input should exceed the node limit, got %v", err)
+	}
+
+	ctx, requirement := RequireSourceStreaming(t.Context())
+	got, err := bounded.Serialize(ctx)
+	requireSerialization(t, got, requirement.Check(err), want, "")
+}
+
+func TestSourceDocumentStreamedAccumulatorBeforeAncestors(t *testing.T) {
+	t.Parallel()
+
+	const declarations = `
+		<xsl:mode name="m" on-no-match="shallow-copy" streamable="yes"/>
+		<xsl:accumulator name="n" as="xs:integer" initial-value="0" streamable="yes">
+			<xsl:accumulator-rule match="r" select="$value + 10"/>
+			<xsl:accumulator-rule match="item" select="$value + 1"/>
+		</xsl:accumulator>
+		<xsl:template match="item" mode="m">
+			<xsl:value-of select="../../accumulator-before('n')"/><xsl:text>:</xsl:text>
+			<xsl:value-of select=".. ! accumulator-before('n')"/><xsl:text>:</xsl:text>
+			<xsl:value-of select="accumulator-before('n')"/><xsl:text>;</xsl:text>
+		</xsl:template>`
+	const body = `
+		<xsl:source-document href="urn:source" streamable="yes" use-accumulators="n">
+			<xsl:apply-templates mode="m"/>
+		</xsl:source-document>`
+	const want = "0:10:11;0:10:12;0:10:13;"
+
+	sheet := compileTestStylesheet(t, declarations, body)
+	resolver := contractURIResolver(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("<r><item/><item/><item/></r>")), nil
+	})
+	inv := sheet.Transform(parseTestDocument(t, "<input/>")).URIResolver(resolver)
+	ordinary, err := inv.Serialize(t.Context())
+	requireSerialization(t, ordinary, err, want, "")
+
+	ctx, requirement := RequireSourceStreaming(t.Context())
+	streamed, err := inv.Serialize(ctx)
+	requireSerialization(t, streamed, requirement.Check(err), want, "")
+}
+
+func TestSourceDocumentStreamedRootKeyRequiresIndependentTree(t *testing.T) {
+	t.Parallel()
+
+	const key = "Q{http://www.w3.org/2005/xpath-functions}key"
+	for _, tt := range []struct {
+		source string
+		want   bool
+	}{
+		{key + "('name', @id, $lookup)", true},
+		{key + "('name', @id, .)", false},
+		{key + "('name', @id)", false},
+		{"let $lookup := . return " + key + "('name', @id, $lookup)", false},
+	} {
+		expr, err := xpath.NewCompiler().Compile(tt.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := rootStreamXPathSyntax(expr); got != tt.want {
+			t.Errorf("stream root key syntax %q = %t, want %t", tt.source, got, tt.want)
+		}
 	}
 }
 

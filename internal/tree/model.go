@@ -247,22 +247,27 @@ type UnparsedEntity struct {
 // This type is aliased by the public document package. Internal draft operations
 // must be package functions so they cannot enter the public method set.
 type Document struct {
-	children         []*Node
-	root             *Node
-	limits           Limits
-	inputBytes       int
-	baseURI          string
-	unparsedEntities map[string]UnparsedEntity
-	dtdInfo          *DocumentType
-	nodeBases        map[*Node]string
-	dtdTypes         map[dtdAttributeKey]DTDAttributeType
-	views            sync.Map
-	xml11            bool
-	contentSequence  bool
-	contextual       bool
-	contextSource    *Document
-	contextAnchor    *Node
+	children                   []*Node
+	root                       *Node
+	limits                     Limits
+	inputBytes                 int
+	baseURI                    string
+	unparsedEntities           map[string]UnparsedEntity
+	dtdInfo                    *DocumentType
+	nodeBases                  map[*Node]string
+	dtdTypes                   map[dtdAttributeKey]DTDAttributeType
+	views                      sync.Map
+	xml11                      bool
+	recordParentPreservesSpace bool
+	contentSequence            bool
+	contextual                 bool
+	contextSource              *Document
+	contextAnchor              *Node
 }
+
+// RecordParentPreservesSpace reports whether the detached record inherited
+// xml:space="preserve" from its original parent.
+func RecordParentPreservesSpace(d *Document) bool { return d.recordParentPreservesSpace }
 
 // Unwrap returns the private snapshot and node represented by an immutable handle.
 func Unwrap(e Element) (*Document, *Node) { return e.doc, e.node }

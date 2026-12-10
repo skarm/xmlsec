@@ -38,17 +38,17 @@ const (
 // XSLTOptions selects the static stylesheet context and language profile. A 1.x
 // declaration uses XSLT 1.0 with forwards-compatible processing.
 type XSLTOptions struct {
+	// StaticParameters binds static stylesheet parameters during compilation.
+	// Values cannot be replaced through XSLTContext.Parameters.
+	StaticParameters Bindings
+	// BaseURI resolves relative stylesheet imports and includes.
+	BaseURI string
 	// Version is checked against the stylesheet's declared profile.
 	// Zero derives the profile from that declaration.
 	Version XSLTVersion
 	// ProcessorVersion selects the processor independently of the stylesheet's
 	// effective version. Zero derives it from the principal declaration.
 	ProcessorVersion XSLTVersion
-	// BaseURI resolves relative stylesheet imports and includes.
-	BaseURI string
-	// StaticParameters binds static stylesheet parameters during compilation.
-	// Values cannot be replaced through XSLTContext.Parameters.
-	StaticParameters Bindings
 	// CheckStreamability applies XSLT 3.0 static streamability checks to
 	// declared-streamable constructs. Proven violations return XTSE3430.
 	CheckStreamability bool

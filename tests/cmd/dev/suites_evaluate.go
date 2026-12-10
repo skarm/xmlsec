@@ -398,5 +398,8 @@ func suiteStylesheetSource(options suiteOptions, environment *preparedSuiteEnvir
 		processor = transform.XSLT20
 	}
 
-	return raw, transform.XSLTOptions{ProcessorVersion: processor, BaseURI: baseURI, StaticParameters: environment.staticParameters}, nil
+	return raw, transform.XSLTOptions{
+		ProcessorVersion: processor, BaseURI: baseURI, StaticParameters: environment.staticParameters,
+		CheckStreamability: environment.requireStreamedDocuments,
+	}, nil
 }

@@ -9,8 +9,26 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
+const (
+	fnNameData   = "data"
+	fnNameString = "string"
+)
+
 func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesInst, copyInput bool) *sourceStreamPlan {
-	if len(inst.Params) != 0 || len(inst.Sort) != 0 || inst.usesXSLT10() {
+	if len(inst.Sort) != 0 || inst.usesXSLT10() {
+		return nil
+	}
+
+	if !copyInput && selection != nil {
+		path, call, ok := selection.StreamingContextProjection(selection.AST())
+
+		name, builtin := selection.StreamingFunction(call)
+		if ok && builtin && name == fnNameCopyOf && streamModeArgumentsIndependent(inst.Params) {
+			return &sourceStreamPlan{path: path, apply: inst, applyCopy: true, applyProjection: true}
+		}
+	}
+
+	if len(inst.Params) != 0 {
 		return nil
 	}
 
@@ -24,6 +42,28 @@ func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesI
 	}
 
 	return &sourceStreamPlan{path: path, apply: inst, applyCopy: copyInput}
+}
+
+func streamModeArgumentsIndependent(params []*withParam) bool {
+	for _, param := range params {
+		if param.Select == nil || len(param.Body) != 0 {
+			return false
+		}
+
+		switch param.Select.AST().(type) {
+		case xpath.VariableExpr, xpath.LiteralExpr:
+		default:
+			return false
+		}
+	}
+
+	return true
+}
+
+type streamModeUse struct {
+	detached      bool
+	singleton     bool
+	withVariables bool
 }
 
 func streamAppliesToCopy(expr *xpath.Expression) bool {
@@ -49,6 +89,79 @@ func streamAppliesToCopy(expr *xpath.Expression) bool {
 	return len(call.Args) == 0
 }
 
+func planStreamAtomicProjection(expr *xpath.Expression) *sourceStreamPlan {
+	if expr == nil {
+		return nil
+	}
+
+	path, call, ok := expr.StreamingContextProjection(expr.AST())
+	if !ok {
+		return nil
+	}
+
+	name, builtin := expr.StreamingFunction(call)
+	if builtin && name == fnNameData {
+		return &sourceStreamPlan{path: path, projection: xdm.TypeUntypedAtomic}
+	}
+
+	if expr.StreamingFunctionName(call) == (xpath.QualifiedName{URI: lexicon.NamespaceXSD, Name: lexicon.TypeDecimal}) {
+		return &sourceStreamPlan{path: path, projection: xdm.TypeDecimal}
+	}
+
+	return nil
+}
+
+func streamStepMatches(step tree.RecordStep, name tree.Name) bool {
+	return (step.AnyLocal || step.Local == name.Local) && (step.AnyNamespace || step.Space == name.Space)
+}
+
+func (ec *execContext) projectStreamedAtomics(ctx context.Context, plan *sourceStreamPlan, root tree.Element) error {
+	if !plan.path[0].Descendants {
+		return ec.writeStreamProjection(ctx, plan, root)
+	}
+
+	return ec.walkStreamProjection(ctx, plan, root)
+}
+
+func (ec *execContext) walkStreamProjection(ctx context.Context, plan *sourceStreamPlan, node tree.Element) error {
+	if err := xpath.Charge(ctx, 1); err != nil {
+		return err
+	}
+
+	if streamStepMatches(plan.path[0], node.Name()) {
+		if err := ec.writeStreamProjection(ctx, plan, node); err != nil {
+			return err
+		}
+	}
+
+	for _, child := range node.Children() {
+		if err := ec.walkStreamProjection(ctx, plan, child); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (ec *execContext) writeStreamProjection(ctx context.Context, plan *sourceStreamPlan, node tree.Element) error {
+	text := node.Text()
+	if err := xpath.ChargeString(ctx, len(text)); err != nil {
+		return err
+	}
+
+	item := xdm.AtomicValue{TypeName: xdm.TypeUntypedAtomic, Value: text}
+	if plan.projection != item.TypeName {
+		var err error
+
+		item, err = xpath.CastAtomicContext(ctx, item, plan.projection)
+		if err != nil {
+			return err
+		}
+	}
+
+	return ec.writeStreamAtomic(ctx, plan, item)
+}
+
 func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 	if len(ec.effectiveStripSpace()) != 0 || len(ec.effectiveAccumulators()) != 0 {
 		return false
@@ -67,12 +180,54 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 		return false
 	}
 
+	use := streamModeUse{detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: plan.applyProjection}
+
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
 		for _, rule := range group {
-			if len(rule.Params) != 0 || rule.ContextItemAs != "" || !simpleStreamModeMatch(rule.Match) ||
-				!boundedStreamModeBody(rule.Body, plan.applyCopy) {
+			if streamModeOnlyDocument(rule.Match) {
+				continue
+			}
+
+			if !streamModeRuleParameters(rule.Params, use.withVariables) || rule.ContextItemAs != "" ||
+				!simpleStreamModeMatch(rule.Match) || !boundedStreamModeBody(rule.Body, use) {
 				return false
 			}
+		}
+	}
+
+	return true
+}
+
+// A document rule cannot be invoked by a selection consisting of element
+// records. This also applies to the element copies used by a projected mode.
+func streamModeOnlyDocument(match *pattern) bool {
+	if match == nil {
+		return false
+	}
+
+	for _, branch := range match.Alternatives {
+		switch path := branch.expr.(type) {
+		case xpath.RootExpr, *xpath.RootExpr:
+		case xpath.LocationPath:
+			if !path.Absolute || len(path.Steps) != 0 {
+				return false
+			}
+		case *xpath.LocationPath:
+			if !path.Absolute || len(path.Steps) != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+
+	return len(match.Alternatives) != 0
+}
+
+func streamModeRuleParameters(params []*param, allowed bool) bool {
+	for _, param := range params {
+		if !allowed || param.Select != nil || len(param.Body) != 0 {
+			return false
 		}
 	}
 
@@ -109,9 +264,9 @@ func simpleStreamModeMatch(match *pattern) bool {
 	return true
 }
 
-func boundedStreamModeBody(body []instruction, detached bool) bool {
+func boundedStreamModeBody(body []instruction, use streamModeUse) bool {
 	for _, inst := range body {
-		if !boundedStreamModeInstruction(inst, detached) {
+		if !boundedStreamModeInstruction(inst, use) {
 			return false
 		}
 	}
@@ -119,38 +274,38 @@ func boundedStreamModeBody(body []instruction, detached bool) bool {
 	return true
 }
 
-func boundedStreamModeInstruction(inst instruction, detached bool) bool {
+func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
 		return false
 	}
 
 	switch v := inst.(type) {
 	case *literalResultElement:
-		return boundedStreamModeElement(v, detached)
+		return boundedStreamModeElement(v, use)
 	case *literalTextInst:
-		return boundedStreamModeAVT(v.TVT, detached)
+		return boundedStreamModeAVT(v.TVT, use)
 	case *textInst:
-		return boundedStreamModeAVT(v.TVT, detached)
+		return boundedStreamModeAVT(v.TVT, use)
 	case *valueOfInst:
-		return boundedStreamModeXPath(v.Select, detached) && boundedStreamModeAVT(v.Separator, detached) && boundedStreamModeBody(v.Body, detached)
+		return boundedStreamModeXPath(v.Select, use) && boundedStreamModeAVT(v.Separator, use) && boundedStreamModeBody(v.Body, use)
 	case *copyOfInst:
-		return !v.CopyAccumulators && boundedStreamModeXPath(v.Select, detached) && boundedStreamModeAVT(v.CopyNamespacesAVT, detached)
+		return !v.CopyAccumulators && boundedStreamModeXPath(v.Select, use) && boundedStreamModeAVT(v.CopyNamespacesAVT, use)
 	case *ifInst:
-		return boundedStreamModeXPath(v.Test, detached) && boundedStreamModeBody(v.Body, detached)
+		return boundedStreamModeXPath(v.Test, use) && boundedStreamModeBody(v.Body, use)
 	case *forEachInst:
-		return len(v.Sort) == 0 && boundedStreamModeXPath(v.Select, detached) && boundedStreamModeBody(v.Body, detached)
+		return len(v.Sort) == 0 && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	default:
 		return false
 	}
 }
 
-func boundedStreamModeElement(inst *literalResultElement, detached bool) bool {
-	if len(inst.UseAttrSets) != 0 || !boundedStreamModeBody(inst.Body, detached) {
+func boundedStreamModeElement(inst *literalResultElement, use streamModeUse) bool {
+	if len(inst.UseAttrSets) != 0 || !boundedStreamModeBody(inst.Body, use) {
 		return false
 	}
 
 	for _, attr := range inst.Attrs {
-		if !boundedStreamModeAVT(attr.Value, detached) {
+		if !boundedStreamModeAVT(attr.Value, use) {
 			return false
 		}
 	}
@@ -158,13 +313,13 @@ func boundedStreamModeElement(inst *literalResultElement, detached bool) bool {
 	return true
 }
 
-func boundedStreamModeAVT(value *avt, detached bool) bool {
+func boundedStreamModeAVT(value *avt, use streamModeUse) bool {
 	if value == nil {
 		return true
 	}
 
 	for _, part := range value.parts {
-		if !boundedStreamModeXPath(part.expr, detached) {
+		if !boundedStreamModeXPath(part.expr, use) {
 			return false
 		}
 	}
@@ -172,7 +327,7 @@ func boundedStreamModeAVT(value *avt, detached bool) bool {
 	return true
 }
 
-func boundedStreamModeXPath(expr *xpath.Expression, detached bool) bool {
+func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 	if expr == nil {
 		return true
 	}
@@ -185,16 +340,18 @@ func boundedStreamModeXPath(expr *xpath.Expression, detached bool) bool {
 		}
 
 		switch v := e.(type) {
-		case xpath.VariableExpr, xpath.NamedFunctionRef, xpath.DynamicFunctionCall, xpath.InlineFunctionExpr,
+		case xpath.VariableExpr:
+			valid = use.withVariables
+		case xpath.NamedFunctionRef, xpath.DynamicFunctionCall, xpath.InlineFunctionExpr,
 			xpath.PlaceholderExpr, xpath.MapConstructorExpr, xpath.ArrayConstructorExpr:
 			valid = false
 		case xpath.RootExpr:
-			valid = detached
+			valid = use.detached
 		case xpath.LocationPath:
-			valid = boundedStreamModePath(v, detached)
+			valid = boundedStreamModePath(v, use)
 		case xpath.FunctionCall:
 			name, builtin := expr.StreamingFunction(v)
-			valid = builtin && boundedStreamModeFunction(name, detached)
+			valid = builtin && boundedStreamModeFunction(name, use)
 		}
 
 		return valid
@@ -203,8 +360,8 @@ func boundedStreamModeXPath(expr *xpath.Expression, detached bool) bool {
 	return valid
 }
 
-func boundedStreamModePath(path xpath.LocationPath, detached bool) bool {
-	if detached {
+func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
+	if use.detached {
 		return true
 	}
 
@@ -223,20 +380,22 @@ func boundedStreamModePath(path xpath.LocationPath, detached bool) bool {
 	return true
 }
 
-func boundedStreamModeFunction(name string, detached bool) bool {
+func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
-	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", "string", "string-join", "number", "data", "concat",
+	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, "string-join", "number", fnNameData, "concat",
 		"normalize-space", "string-length", "name", "local-name", "node-name", "namespace-uri", "true", "false",
 		"upper-case", "lower-case", "sum", "min", "max", "avg", lexicon.FnPosition:
-		return name != lexicon.FnPosition || detached
-	case lexicon.FnLast, nameBaseURI, "document-uri":
-		return detached
+		return name != lexicon.FnPosition || use.singleton
+	case lexicon.FnLast:
+		return use.singleton
+	case nameBaseURI, "document-uri":
+		return use.detached
 	default:
 		return false
 	}
 }
 
-func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStreamPlan, snapshot *tree.Document, resolved string) error {
+func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStreamPlan, snapshot *tree.Document, resolved string, arguments streamedModeArguments) error {
 	if options := ec.inputParseOptions(); options != nil && options.BeforeWrap != nil {
 		if err := options.BeforeWrap(ctx, snapshot); err != nil {
 			return err
@@ -265,6 +424,14 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 	ec.setIterateContext(item, 1)
 	ec.size = 1
 
+	if plan.applyProjection {
+		doc.SetURL(resolved)
+
+		defer ec.pushTunnelArguments(arguments.tunnel)()
+
+		return ec.applyStreamedProjection(ctx, plan, doc.DocumentElement(), arguments.regular)
+	}
+
 	if plan.applyCopy {
 		// CopyTree inherits the source document URL from the XDM wrapper.
 		doc.SetURL(resolved)
@@ -273,4 +440,39 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 	}
 
 	return ec.applyTemplatesToSequence(ctx, xdm.ItemSlice{item}, plan.apply.Mode, nil)
+}
+
+type streamedModeArguments struct {
+	regular map[string]xdm.Sequence
+	tunnel  map[string]xdm.Sequence
+}
+
+func (ec *execContext) applyStreamedProjection(ctx context.Context, plan *sourceStreamPlan, node *xdm.Element, params map[string]xdm.Sequence) error {
+	if err := xpath.Charge(ctx, 1); err != nil {
+		return err
+	}
+
+	leading := plan.path[0]
+	if !leading.Descendants || streamStepMatches(leading, tree.Name{Space: node.URI(), Local: node.LocalName()}) {
+		copied, err := ec.copyFunctionNode(ctx, node)
+		if err != nil {
+			return err
+		}
+
+		if err := ec.applyTemplatesToSequence(ctx, xdm.ItemSlice{xdm.NodeItem{Node: copied}}, plan.apply.Mode, params); err != nil {
+			return err
+		}
+	}
+
+	if leading.Descendants {
+		for child := range xdm.Children(node) {
+			if element, ok := child.(*xdm.Element); ok {
+				if err := ec.applyStreamedProjection(ctx, plan, element, params); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	return nil
 }

@@ -105,15 +105,15 @@ type OCSPResponseEntry struct {
 // OCSPBatchResponseOptions selects the response profile, signature and issuance
 // time. The zero profile selects RFC 6960. Hash defaults to SHA-256.
 type OCSPBatchResponseOptions struct {
-	Profile    OCSPProfile
 	ProducedAt time.Time
-	Hash       crypto.Hash
-	RSAPSS     bool
-	// OmitNonce selects a responder that does not use a request nonce.
-	OmitNonce bool
 	// ResponderCRLs supplies offline revocation evidence for a delegated
 	// signing certificate without id-pkix-ocsp-nocheck.
 	ResponderCRLs [][]byte
+	Hash          crypto.Hash
+	Profile       OCSPProfile
+	RSAPSS        bool
+	// OmitNonce selects a responder that does not use a request nonce.
+	OmitNonce bool
 }
 
 // CreateOCSPBatchResponse encodes matched entries in request order. The caller

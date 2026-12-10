@@ -91,9 +91,10 @@ construct used by the stylesheet.
 `xsl:source-document streamable="yes"` reads supported XML resources through
 the stylesheet resolver. It can count named elements or their text nodes,
 test whether a selection is empty, make a shallow element copy, or ground
-disjoint subtrees for `xsl:copy-of`. It can also apply simple rules of a
-streamable mode to an element selection one subtree at a time, or pass an
-explicit copy to a rendering mode. The parser checks the entire XML source.
+disjoint subtrees for `xsl:copy-of`. Named attribute comparisons can filter
+these paths, and element records can supply atomized values or copies to a
+template mode. Simple nested source instructions can reopen a resource
+independently for each outer record. The parser checks the entire XML source.
 During execution it retains the open ancestors, the current parser token and
 any subtree currently being grounded. The transform still retains its result.
 
@@ -111,6 +112,12 @@ XSD 1.1 assertions that impose an upper bound on the number of named
 children use the sequence counter. Other assertions on an envelope,
 scoped identity constraints and alternate governing types require
 the tree validator.
+
+The bounded profile can apply locality-checked shallow-copy template rules
+to the children of a source envelope. It retains accumulator values across
+records and keeps node snapshots only for the current record. The scalar
+accumulator path can finish reading after an `exists()` result is known so
+that a following `accumulator-after()` sees the final value.
 
 ## Serialization
 

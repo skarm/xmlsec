@@ -21,16 +21,22 @@ const (
 )
 
 type sourceStreamPlan struct {
-	path       []tree.RecordStep
-	copy       *copyOfInst
-	shallow    *copyInst
-	apply      *applyTemplatesInst
-	applyCopy  bool
-	typeTest   *streamedTypeTest
-	aggregate  string
-	valueOf    *valueOfInst
-	motionless bool
-	textNodes  bool
+	constructor     *sourceStreamConstructor
+	copy            *copyOfInst
+	shallow         *copyInst
+	apply           *applyTemplatesInst
+	rootApply       *applyTemplatesInst
+	typeTest        *streamedTypeTest
+	valueOf         *valueOfInst
+	aggregate       string
+	projection      string
+	path            []tree.RecordStep
+	predicates      []xpath.StreamAttributeEquality
+	tail            []instruction
+	applyCopy       bool
+	applyProjection bool
+	motionless      bool
+	textNodes       bool
 }
 
 // ErrSourceStreamingUnavailable reports that guarded execution could not use
@@ -75,6 +81,17 @@ func markCompletedSourceStream(ctx context.Context) {
 // subtree. The normal processor remains available for other constructors,
 // including full-document validation and accumulator-dependent sources.
 func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
+	if plan := planSourceStreamConstructor(inst); plan != nil {
+		return plan
+	}
+
+	if len(inst.Body) == 1 {
+		if apply, ok := inst.Body[0].(*applyTemplatesInst); ok && apply.Select == nil &&
+			len(apply.Params) == 0 && len(apply.Sort) == 0 && !apply.usesXSLT10() {
+			return &sourceStreamPlan{rootApply: apply}
+		}
+	}
+
 	if len(inst.UseAccumulators) != 0 || inst.Validation == validationLax {
 		return nil
 	}
@@ -88,6 +105,13 @@ func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 	}
 
 	if len(inst.Body) != 1 {
+		if first, ok := inst.Body[0].(*copyOfInst); ok && motionlessSourceBody(inst.Body[1:]) {
+			if plan := planStreamCopy(first.Select, first); plan != nil {
+				plan.tail = inst.Body[1:]
+				return plan
+			}
+		}
+
 		return nil
 	}
 
@@ -107,6 +131,10 @@ func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 			}
 		}
 	case *xslSequenceInst:
+		if plan := planStreamAtomicProjection(body.Select); plan != nil {
+			return plan
+		}
+
 		return planStreamAggregate(body.Select)
 	}
 
@@ -181,7 +209,7 @@ func motionlessSourceAVT(template *avt) bool {
 
 func motionlessSourceExpression(expr *xpath.Expression) bool {
 	switch value := expr.AST().(type) {
-	case xpath.LiteralExpr:
+	case xpath.LiteralExpr, xpath.VariableExpr:
 		return true
 	case xpath.FunctionCall:
 		name, builtin := expr.StreamingFunction(value)
@@ -190,7 +218,7 @@ func motionlessSourceExpression(expr *xpath.Expression) bool {
 		}
 
 		switch name {
-		case "position", "last", "true", "false":
+		case lexicon.FnPosition, lexicon.FnLast, "true", lexicon.ValueFalse:
 			return len(value.Args) == 0
 		case "base-uri", "document-uri":
 			if len(value.Args) == 1 {
@@ -215,12 +243,12 @@ func planStreamCopy(selectExpr *xpath.Expression, inst *copyOfInst) *sourceStrea
 		return nil
 	}
 
-	path, ok := streamChildPath(selectExpr)
+	path, predicates, ok := selectExpr.StreamingFilteredChildPath(selectExpr.AST())
 	if !ok {
 		return nil
 	}
 
-	return &sourceStreamPlan{path: path, copy: inst}
+	return &sourceStreamPlan{path: path, predicates: predicates, copy: inst}
 }
 
 func streamChildPath(selectExpr *xpath.Expression) ([]tree.RecordStep, bool) {
@@ -261,6 +289,10 @@ func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
 		return &sourceStreamPlan{path: path, aggregate: name, textNodes: true}
 	}
 
+	if path, predicates, ok := selectExpr.StreamingFilteredChildPath(call.Args[0]); ok {
+		return &sourceStreamPlan{path: path, predicates: predicates, aggregate: name}
+	}
+
 	return nil
 }
 
@@ -270,25 +302,38 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 		return false
 	}
 
+	if inst.StreamPlan.constructor != nil {
+		return validation != validationStrict && inst.TypeName == "" && ec.canExecuteStreamConstructor(inst)
+	}
+
+	if inst.StreamPlan.rootApply != nil {
+		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == "" &&
+			ec.canApplyStreamedRootMode(inst, inst.StreamPlan.rootApply)
+	}
+
 	if inst.StreamPlan.apply != nil {
 		return validation != validationStrict && inst.TypeName == "" && ec.canApplyStreamedMode(inst.StreamPlan)
+	}
+
+	if inst.StreamPlan.projection != "" {
+		return validation != validationStrict && inst.TypeName == "" && len(ec.effectiveStripSpace()) == 0
 	}
 
 	if inst.StreamPlan.typeTest != nil && (validation == validationStrict || inst.TypeName != "") {
 		path := inst.StreamPlan.path
 
-		return sourceStreamingRequirement(ctx) != nil && len(path) == 1 && path[0].Descendants
+		return inst.StreamPlan.typeTest.attribute == nil && sourceStreamingRequirement(ctx) != nil && len(path) == 1 && path[0].Descendants
 	}
 
 	if validation == validationStrict || inst.TypeName != "" {
-		return sourceStreamingRequirement(ctx) != nil && ec.planStreamValidation(inst) != nil
+		return len(inst.StreamPlan.predicates) == 0 && len(inst.StreamPlan.tail) == 0 &&
+			sourceStreamingRequirement(ctx) != nil && ec.planStreamValidation(inst) != nil
 	}
-	// Until the reader carries the ambient xml:space separately, a grounded
-	// copy must use the existing document path when stripping is requested.
-	return inst.StreamPlan.copy == nil || len(ec.effectiveStripSpace()) == 0
+
+	return true
 }
 
-func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocumentInst, original, resolved string) error {
+func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocumentInst, path []tree.RecordStep, original, resolved string) error {
 	reader, err := ec.retrieveDocumentReader(ctx, resolved)
 	if err != nil {
 		if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
@@ -320,9 +365,19 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 		input = replay
 	}
 
-	plan := inst.StreamPlan
+	invocationPlan := *inst.StreamPlan
+	invocationPlan.path = path
+	plan := &invocationPlan
 
 	defer ec.withoutTemplateRule()()
+
+	if plan.constructor != nil {
+		return ec.executeStreamConstructor(ctx, inst, plan, options, input, reader, original, resolved)
+	}
+
+	if plan.rootApply != nil {
+		return ec.executeStreamedRootMode(ctx, inst, plan.rootApply, options, input, reader, original, resolved)
+	}
 
 	if plan.typeTest != nil && (inst.TypeName != "" || ec.effectiveValidation(inst.Validation) == validationStrict) {
 		return ec.executeSchemaInstanceStream(ctx, inst, options, input, reader, original)
@@ -332,29 +387,73 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 		return ec.executeValidatedSourceStream(ctx, plan, validation, options, input, reader, original)
 	}
 
-	var (
-		processingErr error
-		emit          func(*tree.Document) error
-	)
-	if plan.copy != nil {
-		emit = func(doc *tree.Document) error {
-			processingErr = ec.copyStreamedElement(ctx, plan.copy, doc)
+	return ec.executeStreamRecordPlan(ctx, inst, plan, options, input, reader, original, resolved)
+}
 
-			return processingErr
+type streamRecordEmitter func(*tree.Document) error
+
+func (ec *execContext) sourceRecordEmitter(ctx context.Context, plan *sourceStreamPlan, resolved string) (streamRecordEmitter, error) {
+	switch {
+	case plan.copy != nil:
+		return func(doc *tree.Document) error {
+			return ec.copyStreamedElement(ctx, plan.copy, doc)
+		}, nil
+	case plan.shallow != nil:
+		return func(doc *tree.Document) error {
+			return ec.shallowCopyStreamedElement(ctx, plan.shallow, doc)
+		}, nil
+	case plan.apply != nil:
+		var arguments streamedModeArguments
+
+		if plan.applyProjection {
+			var err error
+
+			arguments.regular, arguments.tunnel, err = ec.evaluateTemplateArguments(ctx, plan.apply.Params)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		return func(doc *tree.Document) error {
+			return ec.applyStreamedRecord(ctx, plan, doc, resolved, arguments)
+		}, nil
+	case plan.projection != "":
+		return func(doc *tree.Document) error {
+			return ec.projectStreamedAtomics(ctx, plan, doc.Root())
+		}, nil
+	default:
+		return nil, nil
+	}
+}
+
+func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *sourceDocumentInst, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {
+	emitter, err := ec.sourceRecordEmitter(ctx, plan, resolved)
+	if err != nil {
+		return errors.Join(err, reader.Close())
+	}
+
+	var attributes int
+
+	if plan.typeTest != nil && plan.typeTest.attribute != nil {
+		emitter = func(doc *tree.Document) error {
+			list := doc.Root().Attributes()
+			for _, attribute := range list {
+				if streamStepMatches(*plan.typeTest.attribute, attribute.Name) {
+					attributes++
+				}
+			}
+
+			return xpath.Charge(ctx, len(list))
 		}
 	}
 
-	if plan.shallow != nil {
-		emit = func(doc *tree.Document) error {
-			processingErr = ec.shallowCopyStreamedElement(ctx, plan.shallow, doc)
+	var processingErr error
 
-			return processingErr
-		}
-	}
+	var emit streamRecordEmitter
 
-	if plan.apply != nil {
+	if emitter != nil {
 		emit = func(doc *tree.Document) error {
-			processingErr = ec.applyStreamedRecord(ctx, plan, doc, resolved)
+			processingErr = emitter(doc)
 
 			return processingErr
 		}
@@ -369,6 +468,10 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 	}
 
 	if err != nil {
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return failure
+		}
+
 		return documentParsingError(original, err)
 	}
 
@@ -378,14 +481,29 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 
 	markCompletedSourceStream(ctx)
 
-	if plan.motionless {
+	return ec.finishStreamRecordPlan(ctx, inst, plan, count, attributes, original, resolved)
+}
+
+func (ec *execContext) finishStreamRecordPlan(ctx context.Context, inst *sourceDocumentInst, plan *sourceStreamPlan, count, attributes int, original, resolved string) error {
+	if plan.motionless || len(plan.tail) != 0 {
 		doc := xdm.NewDefaultDocument()
 		doc.SetURL(resolved)
+
+		if !plan.motionless {
+			remainder := *inst
+			remainder.Body = plan.tail
+
+			return ec.executeSourceDocumentBody(ctx, &remainder, doc, original, "")
+		}
 
 		return ec.executeSourceDocumentBody(ctx, inst, doc, original, "")
 	}
 
 	if plan.typeTest != nil {
+		if plan.typeTest.attribute != nil {
+			return ec.writeStreamTypeTest(ctx, plan, attributes, true)
+		}
+
 		typ := plan.typeTest.typ
 		untyped := typ.Space == xsd.Namespace && (typ.Local == "untyped" || typ.Local == lexicon.TypeAnyType)
 
@@ -402,7 +520,10 @@ func (ec *execContext) readStreamSelection(ctx context.Context, options xdm.Pars
 		})
 	}
 
-	return options.ReadSelectedRecords(ctx, input, records, plan.path, plan.shallow != nil, emit)
+	shallow := plan.shallow != nil || plan.typeTest != nil && plan.typeTest.attribute != nil
+	records.OmitAncestorContext = plan.projection != "" || plan.typeTest != nil && plan.typeTest.attribute != nil
+
+	return options.ReadSelectedRecords(ctx, input, records, plan.path, shallow, emit)
 }
 
 func (ec *execContext) sourceStreamInput(ctx context.Context, reader io.Reader, resolved string) (xdm.ParseOptions, io.Reader) {
@@ -454,6 +575,13 @@ func (ec *execContext) copyStreamedElement(ctx context.Context, inst *copyOfInst
 	doc, err := xdm.WrapDocument(ctx, snapshot)
 	if err != nil {
 		return err
+	}
+
+	if len(ec.effectiveStripSpace()) != 0 {
+		root := doc.DocumentElement()
+		preserve := childXMLSpacePreserve(root, tree.RecordParentPreservesSpace(snapshot))
+
+		ec.stripWhitespaceWithSpace(root, preserve, nil)
 	}
 
 	return ec.copyStreamedDocument(ctx, inst, doc)

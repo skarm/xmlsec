@@ -737,3 +737,161 @@ func TestXSLTMergeSourceValidationAttributes(t *testing.T) {
 		})
 	}
 }
+
+func TestXSLTStreamedConstructorReadsNestedSources(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:for-each select="/items/categories/category">
+					<xsl:variable name="category" select="string(@name)"/>
+					<xsl:source-document href="items.xml" streamable="yes">
+						<xsl:text expand-text="yes">{$category}:{count(/items/entry[@category = $category])};</xsl:text>
+					</xsl:source-document>
+				</xsl:for-each>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const count = 300
+	const expected = "blue:300;red:1;"
+
+	input := `<items><categories><category name="blue"/><category name="red"/></categories>` +
+		strings.Repeat(`<entry category="blue"/>`, count) + `<entry category="red"/></items>`
+	opens := 0
+	e := engine(t, transform.Config{
+		Limits: transform.Limits{MaxNodes: 128},
+		Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+			if uri != "https://example.test/items.xml" {
+				return nil, fmt.Errorf("unexpected URI %q", uri)
+			}
+			opens++
+
+			return io.NopCloser(strings.NewReader(input)), nil
+		}),
+	})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(result.Primary) != expected || opens != 3 {
+		t.Fatalf("nested streams returned %q after %d opens, want %q after 3 opens", result.Primary, opens, expected)
+	}
+}
+
+func TestXSLTStreamedConstructorScansPastExistsForAccumulator(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema" expand-text="yes">
+		<xsl:output method="text"/>
+		<xsl:accumulator name="counter" streamable="yes" initial-value="1" as="xs:integer">
+			<xsl:accumulator-rule match="entry" select="$value + 1"/>
+			<xsl:accumulator-rule match="bonus" phase="end" select="$value * 2"/>
+		</xsl:accumulator>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes" use-accumulators="counter">
+				<exists>{exists(//entry)}</exists><count>{accumulator-after('counter')}</count>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const count = 300
+	const expected = "true604"
+
+	input := `<items>` + strings.Repeat(`<entry/>`, count) + `<bonus><entry/></bonus></items>`
+	e := engine(t, transform.Config{
+		Limits: transform.Limits{MaxNodes: 128},
+		Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+			if uri != "https://example.test/items.xml" {
+				return nil, fmt.Errorf("unexpected URI %q", uri)
+			}
+
+			return io.NopCloser(strings.NewReader(input)), nil
+		}),
+	})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(result.Primary) != expected {
+		t.Fatalf("streamed accumulator result = %q, want %q", result.Primary, expected)
+	}
+}
+
+func TestXSLTStreamedConstructorDefersAccumulatorError(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:err="http://www.w3.org/2005/xqt-errors" expand-text="yes">
+		<xsl:output method="text"/>
+		<xsl:accumulator name="counter" streamable="yes" initial-value="1">
+			<xsl:accumulator-rule match="entry" select="$value idiv 0"/>
+		</xsl:accumulator>
+		<xsl:template name="start">
+			<xsl:try rollback-output="no">
+				<xsl:source-document href="items.xml" streamable="STREAMABLE" use-accumulators="counter">
+					BEFORE<xsl:text expand-text="yes">{accumulator-after('counter')}</xsl:text>
+				</xsl:source-document>
+				<xsl:catch errors="err:FOAR0001"><after>caught</after></xsl:catch>
+			</xsl:try>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	e := engine(t, transform.Config{
+		Resolver: transform.ResolverFunc(func(_ context.Context, _ string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(`<items><entry/></items>`)), nil
+		}),
+	})
+
+	for _, streaming := range []string{"yes", "no"} {
+		for _, prefix := range []string{"", "<before>prefix</before>"} {
+			source := strings.NewReplacer("STREAMABLE", streaming, "BEFORE", prefix).Replace(style)
+			sheet, err := e.CompileXSLT(t.Context(), []byte(source), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streaming == "yes",
+			})
+			if prefix != "" {
+				detail, ok := errors.AsType[*transform.Error](err)
+				if !ok || detail.Code != "XTDE3530" {
+					t.Fatalf("streamable=%s error after output = %v, want XTDE3530", streaming, err)
+				}
+
+				continue
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(result.Primary) != "caught" {
+				t.Fatalf("streamable=%s result = %q, want caught", streaming, result.Primary)
+			}
+		}
+	}
+}

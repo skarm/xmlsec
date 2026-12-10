@@ -74,7 +74,9 @@ Missing mandatory implementation and unknown dependencies remain failures.
 The standard profiles exclude W3C streaming and XQuery. The XSLT-only
 `-streaming-source-documents` option additionally checks the publisher's
 `source-document` test set through the bounded `xsl:source-document` path.
-Cases that require a broader streaming implementation remain inapplicable.
+It enables static streamability checks for the streaming cases and uses
+ordinary evaluation for the test set's `non-stream-*` controls. Cases that
+require a broader streaming implementation remain inapplicable.
 The `streamed_source_document` field identifies successful invocations that
 completed bounded reading. An expected language error can pass independently.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy

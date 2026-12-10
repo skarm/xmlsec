@@ -26,12 +26,6 @@ import (
 // concurrent use and honor the context when they perform blocking operations.
 type TSAConfig struct {
 	Signer crypto.Signer
-	// CertificateDER must contain digitalSignature key usage and a critical,
-	// timeStamping-only extended key usage.
-	CertificateDER []byte
-	// DedicatedSigningKey attests that the signer is reserved exclusively for
-	// time-stamping. The application must keep this property across deployments.
-	DedicatedSigningKey bool
 	// Clock provides trusted generation time. Returning an error or invalid
 	// time causes timeNotAvailable. There is no system-clock fallback.
 	Clock func(context.Context) (time.Time, error)
@@ -39,6 +33,15 @@ type TSAConfig struct {
 	// most 160 bits, unique for the TSA across processes, restarts and key
 	// rotation. A reservation is consumed even if no token is sent.
 	NextSerial func(context.Context) (*big.Int, error)
+	// Accuracy optionally reports the maximum clock uncertainty in whole
+	// microseconds, at most 24 hours.
+	Accuracy *time.Duration
+	// OnError optionally observes operational clock, allocator and signing
+	// errors. Backend details are never included in the DER response.
+	OnError func(context.Context, error)
+	// CertificateDER must contain digitalSignature key usage and a critical,
+	// timeStamping-only extended key usage.
+	CertificateDER []byte
 	// DefaultPolicy applies when the request lacks a policy. AdditionalPolicies
 	// are accepted only when the request specifies their exact OID.
 	DefaultPolicy      asn1.ObjectIdentifier
@@ -46,20 +49,17 @@ type TSAConfig struct {
 	// AllowedImprintHashes limits request hashes. Empty allows SHA-256,
 	// SHA-384 and SHA-512. Hash and RSAPSS select the CMS signing algorithm.
 	AllowedImprintHashes []crypto.Hash
-	Hash                 crypto.Hash
-	RSAPSS               bool
-	// Accuracy optionally reports the maximum clock uncertainty in whole
-	// microseconds, at most 24 hours.
-	Accuracy *time.Duration
 	// ExtraCertificates supplies additional path candidates when certReq is set.
 	ExtraCertificates [][]byte
+	Hash              crypto.Hash
 	// MaxRequestBytes and MaxResponseBytes default to their hard ceilings
 	// of 64 KiB and 16 MiB, respectively.
 	MaxRequestBytes  int
 	MaxResponseBytes int
-	// OnError optionally observes operational clock, allocator and signing
-	// errors. Backend details are never included in the DER response.
-	OnError func(context.Context, error)
+	// DedicatedSigningKey attests that the signer is reserved exclusively for
+	// time-stamping. The application must keep this property across deployments.
+	DedicatedSigningKey bool
+	RSAPSS              bool
 }
 
 // TSA issues RFC 3161 responses. It is also an HTTP handler for an

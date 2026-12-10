@@ -36,7 +36,7 @@ func (a *avt) staticValue() (string, bool) {
 	var sb strings.Builder
 
 	for _, p := range a.parts {
-		if p.expr != nil {
+		if p.expr != nil || p.err != nil {
 			return "", false
 		}
 
@@ -57,6 +57,10 @@ func (a *avt) evaluate(ctx context.Context, node xdm.Node) (string, error) {
 	var sb strings.Builder
 
 	for _, p := range a.parts {
+		if p.err != nil {
+			return "", p.err
+		}
+
 		if p.expr != nil {
 			var (
 				result *xpath.Result
@@ -107,6 +111,10 @@ func (a *avt) evaluateStatic(ctx context.Context, eval xpath.Evaluator, node xdm
 	var sb strings.Builder
 
 	for _, p := range a.parts {
+		if p.err != nil {
+			return "", p.err
+		}
+
 		if p.expr != nil {
 			if err := eval.ValidateExpression(ctx, p.expr); err != nil {
 				return "", err
@@ -404,6 +412,7 @@ func flattenArraysInSequence(seq xdm.Sequence) xdm.Sequence {
 type avtPart struct {
 	literal string
 	expr    *xpath.Expression
+	err     error // deferred error of a projected streaming expression
 }
 
 // compileAVT compiles an attribute value template string.

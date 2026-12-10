@@ -89,45 +89,11 @@ func (ec *execContext) onNoMatchShallowCopy(ctx context.Context, node xdm.Node, 
 	case xdm.ElementNode:
 		srcElem, _ := xdm.AsNode[*xdm.Element](node)
 
-		newElem, err := ec.resultDoc.CreateElement(srcElem.LocalName())
+		restoreOutput, err := ec.beginShallowCopyElement(srcElem)
 		if err != nil {
 			return err
 		}
-
-		for _, ns := range collectInScopeNamespaces(srcElem) {
-			_ = newElem.DeclareNamespace(ns.Prefix(), ns.URI())
-		}
-
-		if srcElem.URI() != "" {
-			_ = newElem.SetActiveNamespace(srcElem.Prefix(), srcElem.URI())
-		}
-
-		if err := ec.addNode(newElem); err != nil {
-			return err
-		}
-
-		if newElem.Parent() == nil {
-			if srcBase := xdm.NodeGetBase(srcElem.OwnerDocument(), srcElem); srcBase != "" {
-				xdm.SetNodeBaseURI(newElem, srcBase)
-			}
-		}
-
-		out := ec.currentOutput()
-		savedCurrent := out.current
-		savedSeqMode := out.sequenceMode
-		savedCapture := out.captureItems
-		out.current = newElem
-		// Temporarily disable sequenceMode and captureItems so that
-		// children are added to this element normally (not captured as
-		// separate items in the sequence). This mirrors execElement.
-		out.sequenceMode = false
-
-		out.captureItems = false
-		defer func() {
-			out.current = savedCurrent
-			out.sequenceMode = savedSeqMode
-			out.captureItems = savedCapture
-		}()
+		defer restoreOutput()
 		// Apply templates to attributes first (so user templates can
 		// intercept attribute nodes, e.g. match="w/@id"), then children.
 		if err := ec.applyTemplatesToAttributes(ctx, srcElem, mode, paramValues...); err != nil {
@@ -158,6 +124,39 @@ func (ec *execContext) onNoMatchShallowCopy(ctx context.Context, node xdm.Node, 
 	default:
 		return nil
 	}
+}
+
+func (ec *execContext) beginShallowCopyElement(src *xdm.Element) (func(), error) {
+	elem, err := ec.resultDoc.CreateElement(src.LocalName())
+	if err != nil {
+		return nil, err
+	}
+
+	for _, ns := range collectInScopeNamespaces(src) {
+		_ = elem.DeclareNamespace(ns.Prefix(), ns.URI())
+	}
+
+	if src.URI() != "" {
+		_ = elem.SetActiveNamespace(src.Prefix(), src.URI())
+	}
+
+	if err := ec.addNode(elem); err != nil {
+		return nil, err
+	}
+
+	if elem.Parent() == nil {
+		if base := xdm.NodeGetBase(src.OwnerDocument(), src); base != "" {
+			xdm.SetNodeBaseURI(elem, base)
+		}
+	}
+
+	out := ec.currentOutput()
+	current, sequenceMode, captureItems := out.current, out.sequenceMode, out.captureItems
+	out.current, out.sequenceMode, out.captureItems = elem, false, false
+
+	return func() {
+		out.current, out.sequenceMode, out.captureItems = current, sequenceMode, captureItems
+	}, nil
 }
 
 func (ec *execContext) onNoMatchDeepCopy(node xdm.Node) error {
@@ -374,6 +373,10 @@ func (ec *execContext) stripWhitespaceFromNode(root xdm.Node) {
 // per node, and keeps this pre-pass consistent with shouldStripWhitespace
 // (both ultimately consult stripVerdict) without calling it directly.
 func (ec *execContext) stripWhitespaceFromNodeInto(root xdm.Node, removed map[xdm.Node]struct{}) {
+	ec.stripWhitespaceWithSpace(root, inheritedXMLSpace(root) == lexicon.SpacePreserve, removed)
+}
+
+func (ec *execContext) stripWhitespaceWithSpace(root xdm.Node, preserve bool, removed map[xdm.Node]struct{}) {
 	const (
 		stripTraversalInitialCapacity = 32
 	)
@@ -381,7 +384,7 @@ func (ec *execContext) stripWhitespaceFromNodeInto(root xdm.Node, removed map[xd
 	// Use an explicit stack to avoid deep recursion on large documents.
 	stack := make([]stripStackFrame, 0, stripTraversalInitialCapacity)
 
-	stack = append(stack, stripStackFrame{node: root, preserve: inheritedXMLSpace(root) == lexicon.SpacePreserve})
+	stack = append(stack, stripStackFrame{node: root, preserve: preserve})
 	for len(stack) > 0 {
 		frame := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -441,30 +444,33 @@ func (ec *execContext) applyTemplatesToAttributes(ctx context.Context, element *
 }
 
 func onNoMatchShallowCopyDocumentNode(ctx context.Context, ec *execContext, node xdm.Node, mode string, paramValues []map[string]xdm.Sequence) error {
+	finish := ec.beginShallowCopyDocument(node)
+	err := ec.applyTemplatesToChildren(ctx, node, mode, paramValues...)
+	finish(err == nil)
+
+	return err
+}
+
+func (ec *execContext) beginShallowCopyDocument(node xdm.Node) func(success bool) {
 	out := ec.currentOutput()
-	if out.sequenceMode || out.captureItems {
-		tmpDoc := newCopyDocument(node)
-
-		frame := &outputFrame{doc: tmpDoc, current: tmpDoc}
-		ec.outputStack = append(ec.outputStack, frame)
-		savedResult := ec.resultDoc
-
-		ec.resultDoc = tmpDoc
-
-		err := ec.applyTemplatesToChildren(ctx, node, mode, paramValues...)
-		ec.resultDoc = savedResult
-		ec.outputStack = ec.outputStack[:len(ec.outputStack)-1]
-
-		if err != nil {
-			return err
-		}
-		// Always capture the document (even empty) so fn:base-uri works.
-		out.captureSequenceItems(xdm.ItemSlice{xdm.NodeItem{Node: tmpDoc}})
-
-		return nil
+	if !out.sequenceMode && !out.captureItems {
+		return func(bool) {}
 	}
 
-	return ec.applyTemplatesToChildren(ctx, node, mode, paramValues...)
+	copyDoc := newCopyDocument(node)
+	ec.outputStack = append(ec.outputStack, &outputFrame{doc: copyDoc, current: copyDoc})
+	result := ec.resultDoc
+	ec.resultDoc = copyDoc
+
+	return func(success bool) {
+		ec.resultDoc = result
+		ec.outputStack = ec.outputStack[:len(ec.outputStack)-1]
+
+		if success {
+			// Capture even an empty document so its base URI remains available.
+			out.captureSequenceItems(xdm.ItemSlice{xdm.NodeItem{Node: copyDoc}})
+		}
+	}
 }
 
 func onNoMatchDeepCopyDocumentNode(ec *execContext, node xdm.Node) error {

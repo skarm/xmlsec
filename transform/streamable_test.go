@@ -156,6 +156,156 @@ func TestXSLTSourceAppliesBoundedModeToCopies(t *testing.T) {
 	}
 }
 
+func TestXSLTStreamedProjectionAndFilteredCopy(t *testing.T) {
+	t.Parallel()
+
+	const start = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">`
+	const end = `</xsl:stylesheet>`
+	const nested = `<root><item code="a">A<item code="b">B</item>C</item><item code="c">D</item></root>`
+	for _, trial := range []struct {
+		name, style, value, expected string
+	}{
+		{
+			name:  "overlapping atomized selection",
+			value: strings.Replace(nested, "<root>", `<root xml:base="http://[">`, 1), expected: "ABC B D",
+			style: `<xsl:output method="text"/><xsl:template name="start">
+				<xsl:source-document href="items.xml" streamable="yes">
+					<xsl:sequence select="//item/Q{http://www.w3.org/2005/xpath-functions}data(.)"/>
+				</xsl:source-document>
+			</xsl:template>`,
+		},
+		{
+			name: "overlapping copied selection with a parameter", value: nested, expected: "a!b!c!",
+			style: `<xsl:output method="text"/><xsl:template match="/" name="start">
+				<xsl:variable name="suffix" select="'!'"/>
+				<xsl:source-document href="items.xml" streamable="yes">
+					<xsl:apply-templates select="//item/copy-of(.)"><xsl:with-param name="suffix" select="$suffix"/></xsl:apply-templates>
+				</xsl:source-document>
+			</xsl:template>
+			<xsl:template match="item"><xsl:param name="suffix"/><xsl:value-of select="concat(@code, $suffix)"/></xsl:template>`,
+		},
+		{
+			name:     "predicate evaluated once per open ancestor",
+			value:    `<root><group type="yes">` + strings.Repeat("<item/>", 1_000) + `</group><group type="no"><item/></group></root>`,
+			expected: "1000",
+			style: `<xsl:output method="text"/><xsl:template name="start">
+				<xsl:variable name="types" select="(for $i in 1 to 100 return 'miss', 'yes')"/>
+				<xsl:source-document href="items.xml" streamable="yes">
+					<xsl:sequence select="count(root/group[@type=$types]/item)"/>
+				</xsl:source-document>
+			</xsl:template>`,
+		},
+		{
+			name: "ancestor predicate preserves inherited xml:space",
+			value: `<root xml:space="preserve">` + strings.Repeat(`<item><leaf>skip</leaf></item>`, 200) +
+				`<item xml:id="  key  "><leaf><keep> </keep><strip xml:space="default"> </strip></leaf></item></root>`,
+			expected: `<leaf><keep> </keep><strip xml:space="default"/></leaf>!`,
+			style: `<xsl:output omit-xml-declaration="yes"/><xsl:strip-space elements="*"/><xsl:template name="start">
+				<xsl:variable name="key" select="'key'"/>
+				<xsl:source-document href="items.xml" streamable="yes">
+					<xsl:copy-of select="root/item[@xml:id=$key]/leaf"/><xsl:text>!</xsl:text>
+				</xsl:source-document>
+			</xsl:template>`,
+		},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			resolve := transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(trial.value)), nil
+			})
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 128, MaxOperations: 20_000}, Resolver: resolve})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(start+trial.style+end), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(output.Primary) != trial.expected {
+				t.Errorf("rendered result = %q, want %q", output.Primary, trial.expected)
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedConstructorMakesNumericComparisonInOrdinaryMode(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:template name="start">
+			<xsl:variable name="v" select="1"/>
+			<xsl:source-document href="items.xml" streamable="yes"><result n="{count(/r/i[@n=$v])}"/></xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	resolve := transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(`<r><i n="01"/><i n="2"/></r>`)), nil
+	})
+	e := engine(t, transform.Config{Resolver: resolve})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opt := transform.XSLTContext{Template: transform.Name{Local: "start"}}
+	output, err := sheet.Transform(t.Context(), nil, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(output.Primary) != `<result n="1"/>` {
+		t.Errorf("rendered result = %q, want one numeric match", output.Primary)
+	}
+
+	opt.RequireStreamedSourceDocuments = true
+	if _, err := sheet.Transform(t.Context(), nil, opt); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+		t.Errorf("guarded execution = %v, want unsupported streaming", err)
+	}
+}
+
+func TestXSLTStreamedConstructorKeepsEscapingAttributeOwnerInOrdinaryMode(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes"><xsl:for-each select="/r/item">
+				<xsl:variable name="v" select="@id"/>
+				<xsl:source-document href="target.xml" streamable="yes">
+					<xsl:apply-templates select="/s/i/copy-of(.)"><xsl:with-param name="saved" select="$v"/></xsl:apply-templates>
+				</xsl:source-document>
+			</xsl:for-each></xsl:source-document>
+		</xsl:template>
+		<xsl:template match="i"><xsl:param name="saved"/><xsl:value-of select="count($saved/../child)"/></xsl:template>
+	</xsl:stylesheet>`
+	resolve := transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+		if strings.HasSuffix(uri, "/items.xml") {
+			return io.NopCloser(strings.NewReader(`<r><item id="abc"><child/></item></r>`)), nil
+		}
+
+		return io.NopCloser(strings.NewReader(`<s><i/></s>`)), nil
+	})
+	e := engine(t, transform.Config{Resolver: resolve})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(output.Primary) != "1" {
+		t.Errorf("rendered result = %q, want one child of the attribute's owner", output.Primary)
+	}
+}
+
 func TestGuaranteedStreamableChildSelection(t *testing.T) {
 	t.Parallel()
 

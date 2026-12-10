@@ -574,6 +574,25 @@
     },
     {
       "suite": "xslt30",
+      "file": "tests/insn/source-document/_source-document-test-set.xml",
+      "name": "stream-210",
+      "version": "3.0",
+      "result": "<all-of><assert-result-document uri=\"product-1-result.xml\"><assert-xml><![CDATA[<root xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><product type=\"product-1\">\n        <foo>BOOT</foo>\n    </product><product type=\"product-1\">\n        <foo>HAT</foo>\n    </product></root>]]></assert-xml></assert-result-document><assert-result-document uri=\"product-3-result.xml\"><assert-xml><![CDATA[<root xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><product type=\"product-3\">\n        <foo>SCARF</foo>\n    </product></root>]]></assert-xml></assert-result-document></all-of>",
+      "reference": "https://www.w3.org/TR/xslt-30/#copy-of",
+      "reason": "The input has whitespace text children inside each selected product. The stylesheet leaves source whitespace intact and xsl:copy-of copies all children. Both secondary results must retain those text nodes in addition to the selected elements."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/source-document/_source-document-test-set.xml",
+      "name": "stream-210",
+      "version": "3.0",
+      "xsd_version": "1.1",
+      "result": "<all-of><assert-result-document uri=\"product-1-result.xml\"><assert-xml><![CDATA[<root xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><product type=\"product-1\">\n        <foo>BOOT</foo>\n    </product><product type=\"product-1\">\n        <foo>HAT</foo>\n    </product></root>]]></assert-xml></assert-result-document><assert-result-document uri=\"product-3-result.xml\"><assert-xml><![CDATA[<root xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><product type=\"product-3\">\n        <foo>SCARF</foo>\n    </product></root>]]></assert-xml></assert-result-document></all-of>",
+      "reference": "https://www.w3.org/TR/xslt-30/#copy-of",
+      "reason": "The source whitespace and recursive xsl:copy-of behavior are identical for this stylesheet under both XSD editions."
+    },
+    {
+      "suite": "xslt30",
       "file": "tests/decl/strip-space/_strip-space-test-set.xml",
       "name": "strip-space-009",
       "version": "3.0",

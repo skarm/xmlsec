@@ -91,6 +91,76 @@ func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, boo
 	return steps, true
 }
 
+// StreamAttributeEquality is a general comparison between one untyped input
+// attribute and a variable outside the streamed source.
+type StreamAttributeEquality struct {
+	Step      int
+	Attribute tree.RecordStep
+	Variable  string
+	Collation string
+}
+
+// StreamingFilteredChildPath permits named attribute equality tests in an
+// otherwise ordinary child path.
+func (e *Expression) StreamingFilteredChildPath(expression Expr) ([]tree.RecordStep, []StreamAttributeEquality, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return nil, nil, false
+	}
+
+	path.Steps = slices.Clone(path.Steps)
+
+	var equality []StreamAttributeEquality
+
+	for i := range path.Steps {
+		step := &path.Steps[i]
+		if len(step.Predicates) == 1 && streamingPosition(step.Predicates[0]) == 0 {
+			test, ok := e.streamingAttributeEquality(step.Predicates[0])
+			if !ok {
+				return nil, nil, false
+			}
+
+			test.Step = i
+			equality = append(equality, test)
+			step.Predicates = nil
+		}
+	}
+
+	steps, ok := e.StreamingChildPath(path)
+
+	return steps, equality, ok
+}
+
+func (e *Expression) streamingAttributeEquality(expression Expr) (StreamAttributeEquality, bool) {
+	comparison, ok := derefExpr(expression).(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return StreamAttributeEquality{}, false
+	}
+
+	path, ok := derefExpr(comparison.Left).(LocationPath)
+	variable, variableOK := derefExpr(comparison.Right).(VariableExpr)
+
+	if !ok || !variableOK || path.Absolute || len(path.Steps) != 1 {
+		return StreamAttributeEquality{}, false
+	}
+
+	step := path.Steps[0]
+	name, named := step.NodeTest.(xdm.NameTest)
+
+	if step.Axis != AxisAttribute || !named || name.Local == "*" || len(step.Predicates) != 0 {
+		return StreamAttributeEquality{}, false
+	}
+
+	attr, ok := e.streamingAttributeName(name)
+	lexical := variable.Name
+
+	if variable.Prefix != "" {
+		lexical = variable.Prefix + ":" + lexical
+	}
+
+	return StreamAttributeEquality{Attribute: attr, Variable: VariableKey(lexical, e.staticNamespaces), Collation: e.staticCollation}, ok
+}
+
 // StreamingTextParentPath identifies a child path ending in an unfiltered
 // text() step. Only unfiltered element steps may precede it.
 func (e *Expression) StreamingTextParentPath(expression Expr) ([]tree.RecordStep, bool) {
@@ -214,16 +284,70 @@ func streamingPosition(expression Expr) int {
 
 // StreamingFunction reports the expanded name of a static XPath function call.
 func (e *Expression) StreamingFunction(call FunctionCall) (string, bool) {
-	if call.Prefix == "" {
-		return call.Name, true
+	name := e.StreamingFunctionName(call)
+	return name.Name, name.URI == lexicon.NamespaceFn
+}
+
+// StreamingFunctionName resolves the static expanded name of a function call.
+func (e *Expression) StreamingFunctionName(call FunctionCall) QualifiedName {
+	return streamClassifier{namespaces: e.staticNamespaces}.qualifiedName(call.Prefix, call.Name, lexicon.NamespaceFn)
+}
+
+// StreamingContextProjection separates a streamable element selection and a
+// context-only function step. The caller decides which functions are admitted.
+func (e *Expression) StreamingContextProjection(expression Expr) ([]tree.RecordStep, FunctionCall, bool) {
+	step, ok := derefExpr(expression).(PathStepExpr)
+	if !ok || step.DescOrSelf {
+		return nil, FunctionCall{}, false
 	}
 
-	ns, ok := e.staticNamespaces[call.Prefix]
+	call, ok := derefExpr(step.Right).(FunctionCall)
+	if !ok || len(call.Args) != 1 {
+		return nil, FunctionCall{}, false
+	}
+
+	if _, ok := derefExpr(call.Args[0]).(ContextItemExpr); !ok {
+		return nil, FunctionCall{}, false
+	}
+
+	path, ok := e.StreamingCountPath(step.Left)
+
+	return path, call, ok && (!path[0].Descendants || len(path) == 1)
+}
+
+// StreamingAttributeParentPath separates a named attribute step from its
+// element-only parent path.
+func (e *Expression) StreamingAttributeParentPath(expression Expr) ([]tree.RecordStep, tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, tree.RecordStep{}, false
+	}
+
+	last := path.Steps[len(path.Steps)-1]
+	name, named := last.NodeTest.(xdm.NameTest)
+
+	if last.Axis != AxisAttribute || !named || len(last.Predicates) != 0 {
+		return nil, tree.RecordStep{}, false
+	}
+
+	attribute, ok := e.streamingAttributeName(name)
 	if !ok {
-		ns, _ = PredeclaredNamespace(call.Prefix)
+		return nil, tree.RecordStep{}, false
 	}
 
-	return call.Name, ns == lexicon.NamespaceFn
+	path.Steps = path.Steps[:len(path.Steps)-1]
+	parents, ok := e.StreamingChildPath(path)
+
+	return parents, attribute, ok
+}
+
+func (e *Expression) streamingAttributeName(name xdm.NameTest) (tree.RecordStep, bool) {
+	attribute, ok := e.streamingName(name)
+	if name.Prefix == "" && !name.URIQualified && name.URI == "" {
+		attribute.Space = ""
+	}
+
+	return attribute, ok
 }
 
 // StreamingTypeName resolves an element type test in its expression's static namespace context.

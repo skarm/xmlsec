@@ -159,7 +159,13 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	}
 
 	if ec.canExecuteSourceStream(ctx, inst, fragment) {
-		return ec.executeSourceStream(ctx, inst, uri, resolvedURI)
+		path, err := ec.prepareSourceStreamPath(ctx, inst.StreamPlan)
+		switch {
+		case err == nil:
+			return ec.executeSourceStream(ctx, inst, path, uri, resolvedURI)
+		case !errors.Is(err, ErrSourceStreamingUnavailable):
+			return err
+		}
 	}
 
 	if inst.Streamable && sourceStreamingRequirement(ctx) != nil {

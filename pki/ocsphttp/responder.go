@@ -37,26 +37,26 @@ type RequestAuthorizer func(context.Context, *pki.OCSPRequestMessage) ([]byte, e
 // authorization, status and signing. Hooks and the signer must support
 // concurrent use. The application owns the HTTP listener and its timeouts.
 type ResponderConfig struct {
+	Signer             crypto.Signer
+	StatusSource       StatusSource
+	AuthorizeRequester RequestAuthorizer
+	// Now supplies the response clock. Nil uses time.Now.
+	Now func() time.Time
 	// Path is the decoded POST route. Empty selects "/".
 	// GET appends one escaped request segment to this route.
 	Path                    string
-	Profile                 pki.OCSPProfile
-	StatusSource            StatusSource
-	AuthorizeRequester      RequestAuthorizer
-	RequireSignature        bool
-	Signer                  crypto.Signer
 	ResponderCertificateDER []byte
 	ResponderCRLs           [][]byte
 	Hash                    crypto.Hash
-	RSAPSS                  bool
-	OmitNonce               bool
+	// MaxRequestBytes defaults to 64 KiB, also the maximum.
+	MaxRequestBytes  int
+	Profile          pki.OCSPProfile
+	RequireSignature bool
+	RSAPSS           bool
+	OmitNonce        bool
 	// PrivateCache disables shared HTTP caching on externally authenticated
 	// routes. Authorization and Cookie requests automatically use private caching.
 	PrivateCache bool
-	// MaxRequestBytes defaults to 64 KiB, also the maximum.
-	MaxRequestBytes int
-	// Now supplies the response clock. Nil uses time.Now.
-	Now func() time.Time
 }
 
 // Responder is an http.Handler for the configured GET and POST route.
