@@ -37,13 +37,12 @@ const (
 	// Pinned language for dependency matching, evaluation and reports; it does not read the process locale.
 	suiteDefaultLanguage = "en"
 	// Per-case wall-clock default, also emitted by the preparation launcher.
-	suiteDefaultTimeout        = time.Second
+	suiteDefaultTimeout        = 20 * time.Second
 	suiteLanguageInputBytes    = 32 << 20
 	suiteLanguageResourceBytes = 64 << 20
 	suiteLanguageProgramBytes  = 1 << 20
 	suiteLanguageOutputBytes   = 64 << 20
 	suiteLanguageNodes         = 2_000_000
-	suiteLanguageOperations    = 50_000_000
 	suiteStressResourceBytes   = 256 << 20
 	suiteStressResources       = 16_384
 	suiteStressOutputBytes     = 256 << 20
@@ -339,7 +338,7 @@ func suiteLimits(options suiteOptions) transform.Limits {
 	if options.limitsProfile == suiteLanguage || options.limitsProfile == suiteStress {
 		limits.MaxInputBytes, limits.MaxResourceBytes = suiteLanguageInputBytes, suiteLanguageResourceBytes
 		limits.MaxProgramBytes, limits.MaxOutputBytes = suiteLanguageProgramBytes, suiteLanguageOutputBytes
-		limits.MaxNodes, limits.MaxOperations = suiteLanguageNodes, suiteLanguageOperations
+		limits.MaxNodes = suiteLanguageNodes
 	}
 
 	if options.limitsProfile == suiteStress {

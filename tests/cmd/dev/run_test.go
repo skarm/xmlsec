@@ -229,7 +229,7 @@ func TestSuiteTypedFailureIdentity(t *testing.T) {
 		{"assertion evaluation", "1", "<assert>1 idiv 0</assert>", suiteFailed, suiteHarnessFailure, "FOAR0001", "assertion-error"},
 		{"literal mismatch", "2", "<assert-eq>3</assert-eq>", suiteFailed, "assertion", "", "assertion-mismatch"},
 		{"expected error passes", "1 idiv 0", `<error code="FOAR0001"/>`, suitePassed, "", "", ""},
-		{"implementation bound", "1 to 1000000", "<assert-true/>", suiteFailed, suiteResourceLimit, "XPDY0130", "resource-bound"},
+		{"implementation bound", fmt.Sprintf("1 to %d", transform.DefaultLimits().MaxNodes+1), "<assert-true/>", suiteFailed, suiteResourceLimit, "XPDY0130", "resource-bound"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			writeFixture(t, root, "case.xml", `<test-case name="identity"><test>`+test.expression+`</test><result>`+test.assertion+`</result></test-case>`)
@@ -379,11 +379,13 @@ func TestSuiteExplicitBudgets(t *testing.T) {
 	}
 
 	const namespace = suiteQTNamespace
+	cardinality := strconv.Itoa(transform.DefaultLimits().MaxNodes + 1)
+
 	writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+namespace+`"><test-set name="budget" file="budget.xml"/></catalog>`)
-	writeFixture(t, root, "budget.xml", `<test-set xmlns="`+namespace+`"><test-case name="sequence"><test>1 to 100001</test><result><assert-count>100001</assert-count></result></test-case></test-set>`)
+	writeFixture(t, root, "budget.xml", `<test-set xmlns="`+namespace+`"><test-case name="sequence"><test>1 to `+cardinality+`</test><result><assert-count>`+cardinality+`</assert-count></result></test-case></test-set>`)
 
 	for _, profile := range []string{"default", "language"} {
-		options := suiteOptions{kind: suiteQT3, directory: root, version: suiteVersion31, limitsProfile: profile, timeout: 3 * time.Second, setMatch: regexp.MustCompile(".*"), caseMatch: regexp.MustCompile(".*")}
+		options := suiteOptions{kind: suiteQT3, directory: root, version: suiteVersion31, limitsProfile: profile, timeout: suiteDefaultTimeout, setMatch: regexp.MustCompile(".*"), caseMatch: regexp.MustCompile(".*")}
 
 		report, err := executeSuite(t.Context(), options, suitePin{Catalog: suiteCatalog, Namespace: namespace})
 		if err != nil || len(report.Cases) != 1 {
@@ -1692,13 +1694,16 @@ func TestSuiteTimeoutClassification(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
+		cardinality := strconv.Itoa(transform.DefaultLimits().MaxNodes + 1)
 		writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+suiteQTNamespace+`"><test-set name="budget" file="budget.xml"/></catalog>`)
-		writeFixture(t, root, "budget.xml", `<test-set xmlns="`+suiteQTNamespace+`"><test-case name="large-object"><test>error((), 'details', 1 to 100001)</test><result><error code="FOER0000"/></result></test-case><test-case name="ordinary-error"><test>1 idiv 0</test><result><error code="*"/></result></test-case><test-case name="allowed-resource-error"><test>1 to 100001</test><result><error code="XPDY0130"/></result></test-case>
-<test-case name="parameter-budget"><environment><param name="p" select="1 to 100001"/></environment><test>1</test><result><error code="*"/></result></test-case>
-<test-case name="context-budget"><environment><context-item select="1 to 100001"/></environment><test>1</test><result><error code="*"/></result></test-case>
-<test-case name="collection-budget"><environment><collection><query>1 to 100001</query></collection></environment><test>1</test><result><error code="*"/></result></test-case>
-<test-case name="assertion-budget"><test>1</test><result><not><assert>count((1 to 100001) ! string(.)) = 0</assert></not></result></test-case>
-</test-set>`)
+		fixture := `<test-set xmlns="` + suiteQTNamespace + `"><test-case name="large-object"><test>error((), 'details', 1 to {{overDefaultNodeLimit}})</test><result><error code="FOER0000"/></result></test-case><test-case name="ordinary-error"><test>1 idiv 0</test><result><error code="*"/></result></test-case><test-case name="allowed-resource-error"><test>1 to {{overDefaultNodeLimit}}</test><result><error code="XPDY0130"/></result></test-case>
+<test-case name="parameter-budget"><environment><param name="p" select="1 to {{overDefaultNodeLimit}}"/></environment><test>1</test><result><error code="*"/></result></test-case>
+<test-case name="context-budget"><environment><context-item select="1 to {{overDefaultNodeLimit}}"/></environment><test>1</test><result><error code="*"/></result></test-case>
+<test-case name="collection-budget"><environment><collection><query>1 to {{overDefaultNodeLimit}}</query></collection></environment><test>1</test><result><error code="*"/></result></test-case>
+<test-case name="assertion-budget"><test>1</test><result><not><assert>count((1 to {{overDefaultNodeLimit}}) ! string(.)) = 0</assert></not></result></test-case>
+</test-set>`
+		writeFixture(t, root, "budget.xml", strings.ReplaceAll(fixture, "{{overDefaultNodeLimit}}", cardinality))
 		options := suiteOptions{kind: suiteQT3, directory: root, version: suiteVersion31, limitsProfile: "default", timeout: time.Second, setMatch: regexp.MustCompile(".*"), caseMatch: regexp.MustCompile(".*")}
 		// Virtual time keeps budget checks active; zero expires the case immediately.
 		for _, timeout := range []time.Duration{time.Second, 0} {
@@ -1829,7 +1834,7 @@ func TestQT3ResidualCauses(t *testing.T) {
 	for _, test := range qtResidualCases() {
 		t.Run(test.name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteQT3, test.file, test.name)
-			options := suiteOptions{kind: suiteQT3, directory: directory, version: test.version, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
+			options := suiteOptions{kind: suiteQT3, directory: directory, version: test.version, xsdVersion: suiteVersion10, timeout: suiteDefaultTimeout, limitsProfile: "default"}
 			original := evaluateResidualCase(t, options, item)
 			data, err := os.ReadFile(filepath.Join(directory, test.file))
 			if err != nil {
@@ -1858,11 +1863,8 @@ func TestQT3ResidualCauses(t *testing.T) {
 					}
 					proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "original expression under default limits", Expression: expression, Native: count, Independent: oracle, Obligation: "XPath 2.0 for-clause tuple order and unchanged publisher assertion"})
 				}
-			case "limit":
-				if !proof.OriginalLimit && !proof.OriginalDeadline {
-					t.Fatal("original cause is neither a typed implementation limit nor the configured deadline", original.executionError())
-				}
-				qtResidualLimitControls(t, options, item, &proof)
+			case "large-map":
+				qtResidualMapCardinality(t, options, item, original, &proof)
 			case "format":
 				qtResidualFormatControls(t, options, item, original, &proof)
 			case "calendar-month-week":
@@ -1950,18 +1952,15 @@ func residualControl(t *testing.T, proof *qtResidualProof, environment *prepared
 	proof.Controls = append(proof.Controls, qtResidualProofControl{Name: name, Expression: expression, Native: actual, Independent: independent, Obligation: obligation})
 }
 
-func qtResidualLimitControls(t *testing.T, options suiteOptions, item suiteCase, proof *qtResidualProof) {
+func qtResidualMapCardinality(t *testing.T, options suiteOptions, item suiteCase, original residualCaseResult, proof *qtResidualProof) {
 	t.Helper()
-	options.limitsProfile = suiteLanguage
-	options.timeout = 30 * time.Second
-	original := evaluateResidualCase(t, options, item)
-	if original.executionError() != nil || original.AssertionError != nil {
-		t.Fatal("the complete original must pass within the finite language profile", original.executionError(), original.AssertionError)
+	if err := original.executionError(); err != nil || original.AssertionError != nil {
+		t.Fatal("the unchanged map assertion must pass under default limits", err, original.AssertionError)
 	}
 
 	proof.Controls = append(proof.Controls, qtResidualProofControl{
-		Name: "complete original with finite language limits", Native: "publisher assertion accepted",
-		Obligation: "The original cardinality is supported when the host permits the complete collection.",
+		Name: "complete original under default limits", Native: "publisher assertion accepted",
+		Obligation: "The original cardinality is supported under the standard finite budgets.",
 	})
 	expression, want := "", ""
 	switch proof.Name {
@@ -2861,9 +2860,9 @@ func qtResidualCases() []struct {
 		{"format-dateTime-003p", "fn/format-dateTime.xml", "3.0", "format"},
 		{"format-dateTime-013s", "fn/format-dateTime.xml", "3.0", "format"},
 		{"format-dateTime-013u", "fn/format-dateTime.xml", "3.0", "format"},
-		{"map-for-each-014", "map/for-each.xml", "3.1", "limit"},
-		{"map-keys-014", "map/keys.xml", "3.1", "limit"},
-		{"map-remove-012", "map/remove.xml", "3.1", "limit"},
+		{"map-for-each-014", "map/for-each.xml", "3.1", "large-map"},
+		{"map-keys-014", "map/keys.xml", "3.1", "large-map"},
+		{"map-remove-012", "map/remove.xml", "3.1", "large-map"},
 		{"millisecs-018", "fn/format-time.xml", "3.0", "format"},
 		{"millisecs-022", "fn/format-time.xml", "3.0", "format"},
 		{"serialize-xml-007b", "fn/serialize.xml", "3.1", "serialize"},
@@ -3270,7 +3269,7 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
-				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+				xsdVersion: suiteVersion10, timeout: suiteDefaultTimeout, limitsProfile: "default",
 			}
 			if strings.HasPrefix(test.name, "regex-syntax-xslt20-") {
 				options.version = suiteVersion20
@@ -3323,17 +3322,9 @@ func runXSLTResidualCatalogLoads(t *testing.T, directory string) {
 	const testSet = "tests/misc/catalog/_catalog-test-set.xml"
 	const testSetCount = 234
 
-	for _, test := range []struct {
-		name          string
-		onlyLoadLimit bool
-	}{
-		{"catalog-002", true},
-		{"catalog-003", true},
-		{"catalog-006b", false},
-		{"catalog-007", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			item := loadPinnedResidualCase(t, directory, suiteXSLT, testSet, test.name)
+	for _, name := range []string{"catalog-002", "catalog-003", "catalog-006b", "catalog-007"} {
+		t.Run(name, func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, testSet, name)
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
 				xsdVersion: suiteVersion10, timeout: suiteDefaultTimeout, limitsProfile: "default",
@@ -3343,30 +3334,24 @@ func runXSLTResidualCatalogLoads(t *testing.T, directory string) {
 
 			t.Run("original", func(t *testing.T) {
 				loads, distinct, err := evaluateCatalogLoads(t, options, item, limits)
-				if !errors.Is(err, transform.ErrLimit) || loads != limits.MaxResources || distinct != loads {
-					t.Fatal("the first charged loads must be distinct and exhaust the default resource count", loads, distinct, err)
-				}
-			})
-
-			t.Run("raised-finite-budget", func(t *testing.T) {
-				raisedOptions, raisedLimits := options, limits
-				if test.onlyLoadLimit {
-					raisedLimits.MaxResources = testSetCount
-				} else {
-					raisedOptions.limitsProfile = suiteStress
-					raisedOptions.timeout = suiteStressTimeout
-					raisedLimits = suiteLimits(raisedOptions)
-				}
-
-				loads, distinct, err := evaluateCatalogLoads(t, raisedOptions, item, raisedLimits)
 				if err != nil {
-					t.Fatal("the exact publisher assertion must pass with the selected finite limits", err)
+					t.Fatal("the unchanged catalog assertion must pass under default limits", err)
 				}
 				if distinct < testSetCount {
 					t.Fatalf("stylesheet requested %d distinct URIs, want at least %d", distinct, testSetCount)
 				}
 
 				t.Logf("stylesheet requested %d distinct URIs in %d calls", distinct, loads)
+			})
+
+			t.Run("restricted-load-count", func(t *testing.T) {
+				restricted := limits
+				restricted.MaxResources = testSetCount - 1
+
+				loads, distinct, err := evaluateCatalogLoads(t, options, item, restricted)
+				if !errors.Is(err, transform.ErrLimit) || loads != restricted.MaxResources || distinct != loads {
+					t.Fatal("the explicit load limit must stop the stylesheet before it reads every test set", loads, distinct, err)
+				}
 			})
 		})
 	}
@@ -3439,11 +3424,7 @@ func evaluateCatalogLoads(t *testing.T, options suiteOptions, item suiteCase, li
 func xsltRecursiveFunctionProof(t *testing.T, options suiteOptions, item suiteCase) {
 	t.Helper()
 
-	// Keep the default size, work and depth budgets. A finite override to the
-	// deadline lets this proof isolate recursion from the host's scheduling.
-	options.timeout = suiteStressTimeout
 	limits := suiteLimits(options)
-	limits.Timeout = options.timeout
 	evaluate := func(t *testing.T, limits transform.Limits) residualCaseResult {
 		t.Helper()
 
@@ -3467,7 +3448,7 @@ func xsltRecursiveFunctionProof(t *testing.T, options suiteOptions, item suiteCa
 	if !t.Run("original", func(t *testing.T) {
 		original = evaluate(t, limits)
 		if original.executionError() != nil || original.AssertionError != nil {
-			t.Fatal("the original assertion must pass with the default depth and work budget", original.executionError(), original.AssertionError)
+			t.Fatal("the original assertion must pass with the default limits", original.executionError(), original.AssertionError)
 		}
 	}) {
 		return

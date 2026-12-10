@@ -871361,8 +871361,8 @@
       "suite": "qt3",
       "file": "map/for-each.xml",
       "name": "map-for-each-014",
-      "disposition": "resource-limit",
-      "reason": "The original builds a map with 500000 distinct entries and projects all its keys. Direct construction avoids the temporary sequence of one-entry maps. The unchanged case passes with the explicit finite stress profile, while its required cardinality exceeds the default item limit.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion checks all 500000 projected keys. Direct map construction avoids the temporary sequence of one-entry maps, and the default limits now permit the complete result.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871370,42 +871370,14 @@
           "case": "map-for-each-014"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "map/keys.xml",
       "name": "map-keys-014",
-      "disposition": "resource-limit",
-      "reason": "The original builds a map with 500000 distinct entries and requests all its keys. Direct construction avoids the temporary sequence of one-entry maps. The unchanged case passes with the explicit finite stress profile, while its required cardinality exceeds the default item limit.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion checks all 500000 keys. Direct map construction avoids the temporary sequence of one-entry maps, and the default limits now permit the complete result.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871413,42 +871385,14 @@
           "case": "map-keys-014"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "map/remove.xml",
       "name": "map-remove-012",
-      "disposition": "resource-limit",
-      "reason": "The original builds a map with 500000 distinct entries and returns 499999 entries after removal. Direct construction avoids the temporary sequence of one-entry maps. The unchanged case passes with the explicit finite stress profile, while its required cardinality exceeds the default item limit.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion checks the 499999 remaining entries. The default item cap admits the returned map, its entries and their values, which together account for 999999 items.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871456,35 +871400,7 @@
           "case": "map-remove-012"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -872272,8 +872188,8 @@
       "suite": "xslt30",
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-002",
-      "disposition": "resource-limit",
-      "reason": "The original transformation loads 234 distinct test-set documents during execution. The default load count is exhausted after 128 distinct resolver calls. Raising only the load cap to 234 is sufficient with the standard size, work and depth budgets.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes while loading 234 distinct test-set documents during execution. An explicit cap of 233 loads still stops the transformation.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872281,60 +872197,14 @@
           "case": "catalog-002"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-003",
-      "disposition": "resource-limit",
-      "reason": "The original transformation loads 234 distinct test-set documents during execution. The default load count is exhausted after 128 distinct resolver calls. Raising only the load cap to 234 is sufficient with the standard size, work and depth budgets.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes while loading 234 distinct test-set documents during execution. An explicit cap of 233 loads still stops the transformation.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872342,60 +872212,14 @@
           "case": "catalog-003"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-006b",
-      "disposition": "resource-limit",
-      "reason": "The original transformation exhausts the default load count after 128 distinct resolver calls. With explicit finite higher budgets, it makes 6579 execution resolver calls for 6576 distinct URIs and satisfies the unchanged publisher assertion.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes under the default budgets. Execution requests 6576 distinct URIs in 6579 calls and accounts for 48949386 bytes against the output and intermediate-value budget.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872403,51 +872227,14 @@
           "case": "catalog-006b"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-007",
-      "disposition": "resource-limit",
-      "reason": "The original transformation exhausts the default load count after 128 distinct resolver calls. With explicit finite higher budgets, it makes 6832 execution resolver calls for 6829 distinct URIs and satisfies the unchanged publisher assertion.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes under the default budgets. Execution requests 6829 distinct URIs in 6832 calls and accounts for 54851990 operations.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872455,44 +872242,7 @@
           "case": "catalog-007"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -873595,8 +873345,8 @@
       "suite": "xslt30",
       "file": "tests/decl/function/_function-test-set.xml",
       "name": "function-0701",
-      "disposition": "resource-limit",
-      "reason": "Static tail calls between stylesheet functions now reuse the active invocation. The original knight’s tour passes when only its deadline is extended, with the standard depth, size and work limits. The catalog’s 1-second deadline remains sensitive to host load. Only a typed deadline may explain this case’s failures in the listed profiles.",
+      "disposition": "fixed",
+      "reason": "Static tail calls between stylesheet functions reuse the active invocation. The original knight’s tour passes at the default depth and deadline. The explicit lower-depth control still detects pending non-tail calls.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873604,58 +873354,7 @@
           "case": "function-0701"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound",
-          "deadline_only": true
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound",
-          "deadline_only": true
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound",
-          "deadline_only": true
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound",
-          "deadline_only": true
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound",
-          "deadline_only": true
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

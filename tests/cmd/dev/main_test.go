@@ -1032,7 +1032,7 @@ func TestLanguageResidualCoverage(t *testing.T) {
 		}
 		inventory := inventories[report.Suite]
 		count := len(inventory)
-		if len(report.Cases) != count || report.Totals[suiteSkipped] != 0 || settings["case_limit"] != float64(0) || settings["case_timeout"] != "1s" {
+		if len(report.Cases) != count || report.Totals[suiteSkipped] != 0 || settings["case_limit"] != float64(0) || settings["case_timeout"] != suiteDefaultTimeout.String() {
 			t.Fatal("proof requires the complete pinned catalog without skipped cases", file)
 		}
 		for setting, want := range map[string]any{

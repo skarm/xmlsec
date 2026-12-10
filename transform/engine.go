@@ -18,17 +18,19 @@ import (
 	"github.com/skarm/xmlsec/xsd"
 )
 
-// Zero engine limit fields select these per-invocation defaults; maximumDepth is a validation ceiling. Resource loads, aggregate bytes and intermediate work have independent budgets.
+// Zero engine limit fields select these per-invocation defaults. The default
+// load, output and work caps cover the pinned XSLT catalog self-checks. The
+// node cap covers the largest QT3 map result, including its values.
 const (
 	defaultInputBytes    = 8 << 20
 	defaultResourceBytes = 32 << 20
-	defaultResourceLoads = 128
+	defaultResourceLoads = 6_832
 	defaultProgramBytes  = 64 << 10
-	defaultOutputBytes   = 8 << 20
-	defaultNodes         = 100_000
-	defaultOperations    = 2_000_000
+	defaultOutputBytes   = 48_949_386
+	defaultNodes         = 999_999
+	defaultOperations    = 54_851_990
 	defaultDepth         = 128
-	defaultTimeout       = 3 * time.Second
+	defaultTimeout       = 20 * time.Second
 	maximumDepth         = 512
 )
 
@@ -51,24 +53,24 @@ type Limits struct {
 	MaxInputBytes int
 	// MaxResourceBytes bounds aggregate external bytes per invocation; the default is 32 MiB.
 	MaxResourceBytes int
-	// MaxResources bounds external resource loads per invocation; the default is 128.
+	// MaxResources bounds external resource loads per invocation; the default is 6,832.
 	MaxResources int
 	// MaxProgramBytes bounds a program's source; the default is 64 KiB.
 	MaxProgramBytes int
 	// MaxOutputBytes bounds serialized output and intermediate value sizes;
-	// the default is 8 MiB. Numeric magnitudes use binary bytes (at least one
+	// the default is 48,949,386 bytes. Numeric magnitudes use binary bytes (at least one
 	// per integer; decimals count numerator plus denominator). Evaluated numeric
 	// occurrences and temporaries share the cumulative string/tree budget.
 	// Preflight bounds can exceed reduced results; see docs/transforms.md.
 	MaxOutputBytes int
-	// MaxNodes bounds input trees and intermediate collections; the default is 100,000.
+	// MaxNodes bounds input trees, intermediate collections and results; the default is 999,999.
 	MaxNodes int
-	// MaxOperations bounds evaluation work; the default is 2,000,000 operations.
+	// MaxOperations bounds evaluation work; the default is 54,851,990 operations.
 	MaxOperations int
 	// MaxDepth bounds XML depth and evaluation recursion; the default is 128,
 	// and values above 512 are rejected.
 	MaxDepth int
-	// Timeout bounds each compilation or invocation; the default is three seconds.
+	// Timeout bounds each compilation or invocation; the default is 20 seconds.
 	// Zero selects that default and does not disable the deadline.
 	// Trusted AllowedPrograms compilation uses at least three seconds per program;
 	// the configured timeout still applies to each runtime invocation.

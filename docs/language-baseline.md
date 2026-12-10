@@ -7,7 +7,7 @@ revisions; [language-suites](language-suites.md) gives commands and prerequisite
 ## Catalog profiles
 
 The five primary runs use XSD 1.0, enabled XSLT assertions, default engine budgets
-and a one-second per-case deadline:
+and the runner's default per-case deadline:
 
 - QT3 with XPath 2.0, 3.0 and 3.1.
 - xslt30-test with XSLT 2.0 and 3.0.

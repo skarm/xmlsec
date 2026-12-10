@@ -30,7 +30,7 @@ go run ./tests/cmd/dev suites -suite=xslt30 -dir=/absolute/path/to/xslt30-test \
 
 QT3 versions are 2.0/3.0/3.1; XSLT versions are 2.0/3.0. `-sets` and `-match`
 are regular expressions. Omit filters and leave `-limit=0` for complete catalogs.
-The default per-case deadline is `-timeout=1s`.
+The default per-case deadline is `-timeout=20s`.
 
 `-xsd-version=1.0|1.1` selects datatype/regex rules; suite default is 1.0.
 `-xpath10-compatibility` selects explicitly matching QT3 dependencies; XSLT uses
@@ -39,8 +39,8 @@ Nested `fn:transform` retains its own assertion option.
 
 `-limits=default` uses public budgets. `-limits=language` expands input/resource
 reads to 32 MiB, aggregate resource/output budgets to 64 MiB, programs to 1 MiB,
-nodes to two million and work to fifty million operations. Other bounds and
-the case deadline remain in force. This does not change library defaults.
+and nodes to two million. The operation budget and case deadline come from the
+default profile.
 
 For the large catalog and map fixtures, `-limits=stress -timeout=30s` selects
 the same input and program limits as `language`, with 16,384 external loads,
@@ -75,15 +75,15 @@ resources, applicability rules and budgets all come from the selected catalog
 and execution profile. Reports record the correction file's SHA-256 digest and
 mark each evaluated replacement with `corrected_expectation`.
 
-To run both complete catalogs with the reviewed expectations, the expanded
-finite budgets and an offline snapshot for the declared remote XSLT fixture,
-use the following commands.
+The following commands run both complete catalogs with the reviewed expectations
+and default budgets. The XSLT run uses an offline snapshot for a catalog-declared
+remote fixture.
 
 ```sh
 go run ./tests/cmd/dev suites -suite=qt3 -dir=/path/to/qt3tests \
-  -version=3.1 -corrected-expectations -limits=stress -timeout=30s -report=/tmp/qt3-corrected.json
+  -version=3.1 -corrected-expectations -report=/tmp/qt3-corrected.json
 go run ./tests/cmd/dev suites -suite=xslt30 -dir=/path/to/xslt30-test \
-  -version=3.0 -assertions -corrected-expectations -limits=stress -timeout=30s \
+  -version=3.0 -assertions -corrected-expectations \
   -resource-snapshots=/path/to/manifest.json -report=/tmp/xslt-corrected.json
 ```
 
