@@ -301,11 +301,29 @@ func XMLSchemaVersion(ctx context.Context) int {
 	return schemaEdition11
 }
 
+// DeferredFocusSize is the size passed to Focus when the host can supply the
+// size on demand. A negative size without a provider still denotes absence.
+const DeferredFocusSize = -2
+
+type deferredFocusSizeKey struct{}
+
+// WithDeferredFocusSize supplies the size for an evaluation initialized with
+// DeferredFocusSize. Focus-dependent function items can retain the resolver
+// and invoke it concurrently. The resolver must use the caller's context and
+// must not depend on changes to the producing evaluation's state.
+func WithDeferredFocusSize(ctx context.Context, resolve func(context.Context) (int, error)) context.Context {
+	return context.WithValue(ctx, deferredFocusSizeKey{}, resolve)
+}
+
 func bindInvocationScope(ctx context.Context, ec *evalContext) {
 	if state, ok := ctx.Value(invocationScopeKey{}).(*invocationState); ok {
 		ec.invocation = state
 	} else {
 		ec.invocation = &invocationState{}
+	}
+
+	if ec.size == DeferredFocusSize {
+		ec.deferredFocusSize, _ = ctx.Value(deferredFocusSizeKey{}).(func(context.Context) (int, error))
 	}
 }
 

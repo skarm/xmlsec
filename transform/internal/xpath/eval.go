@@ -77,6 +77,7 @@ type evalContext struct {
 	xmlSchemaVersion       int
 	position               int
 	size                   int
+	deferredFocusSize      func(context.Context) (int, error)
 	depth                  int
 	maxRecursionDepth      int // snapshot of DefaultMaxRecursionDepth at newEvalCtx
 	opLimit                int

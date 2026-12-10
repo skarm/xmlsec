@@ -51,14 +51,8 @@ func evalLiteral(e LiteralExpr) (xdm.Sequence, error) {
 }
 
 func evalVariable(ctx context.Context, ec *evalContext, e VariableExpr) (xdm.Sequence, error) {
-	if ec.vars != nil {
-		if value, ok := ec.vars.Lookup(VariableKey(e.Name, ec.namespaces)); ok {
-			return enrichNodeItems(ctx, ec, value), nil
-		}
-
-		if value, ok := ec.vars.Lookup(e.Name); ok {
-			return enrichNodeItems(ctx, ec, value), nil
-		}
+	if value, ok := boundVariable(ec, e); ok {
+		return enrichNodeItems(ctx, ec, value), nil
 	}
 	// Fallback to lazy variable resolver (e.g. for XSLT global variables)
 	if ec.variableResolver != nil {
@@ -73,6 +67,18 @@ func evalVariable(ctx context.Context, ec *evalContext, e VariableExpr) (xdm.Seq
 	}
 
 	return nil, UndefinedVariableError(e.Name, ec.version)
+}
+
+func boundVariable(ec *evalContext, e VariableExpr) (xdm.Sequence, bool) {
+	if ec.vars == nil {
+		return nil, false
+	}
+
+	if value, ok := ec.vars.Lookup(VariableKey(e.Name, ec.namespaces)); ok {
+		return value, true
+	}
+
+	return ec.vars.Lookup(e.Name)
 }
 
 // enrichNodeItems ensures NodeItems in a sequence have their TypeAnnotation

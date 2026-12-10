@@ -31,6 +31,8 @@ func (v *vm) callRangeConsumer(ctx context.Context, ec *evalContext, call Functi
 		return v.callStringJoinRange(ctx, ec, call)
 	case nameFoldLeft, nameFoldRight:
 		return v.callIntegerRangeFold(ctx, ec, call, name)
+	case nameSum:
+		return v.callIntegerSquareSum(ctx, ec, call.Args[0])
 	}
 
 	plan := v.rangePlan(ec, call.Args[0])
@@ -86,6 +88,7 @@ func rangeConsumerName(ec *evalContext, call FunctionCall) string {
 	arity := len(call.Args)
 
 	eligible := name == fnNameCount && arity == builtinArityOne ||
+		name == nameSum && arity == builtinArityOne ||
 		name == fnNameCodepointsToString && arity == builtinArityOne ||
 		name == fnNameSubsequence && (arity == builtinArityTwo || arity == builtinArityThree) ||
 		name == fnNameStringJoin && (arity == builtinArityOne || arity == builtinArityTwo) ||

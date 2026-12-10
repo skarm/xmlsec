@@ -369,6 +369,9 @@ func (c *compiler) compileForEach(ctx context.Context, elem *xdm.Element) (*forE
 		return nil, err
 	}
 
+	_, isRange := expr.AST().(xpath.RangeExpr)
+	inst.DiscardRange = isRange && len(inst.Sort) == 0 && unreachableForEachBody(inst.Body)
+
 	return inst, nil
 }
 

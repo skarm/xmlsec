@@ -197,9 +197,10 @@ func (*chooseInst) instructionTag() {}
 type forEachInst struct {
 	sourceInfo
 	xpathNS
-	Select *xpath.Expression
-	Sort   []*sortKey
-	Body   []instruction
+	Select       *xpath.Expression
+	Sort         []*sortKey
+	Body         []instruction
+	DiscardRange bool // checks range operands when its body cannot produce a result
 }
 
 func (*forEachInst) instructionTag() {}

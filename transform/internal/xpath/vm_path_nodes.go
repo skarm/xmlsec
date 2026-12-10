@@ -436,6 +436,10 @@ func (v *vm) evalIntersectExceptExpr(ctx context.Context, ec *evalContext, e Int
 // which evalFilterExpr would reach through a sequence of node items.
 func (v *vm) evalFilterExpr(ctx context.Context, ec *evalContext, e FilterExpr) (xdm.Sequence, error) {
 	if _, ok := nodeListInstruction(v.program.instructions, e.Expr); !ok {
+		if seq, handled, err := v.evalPositionRangeFilter(ctx, ec, e); handled {
+			return seq, err
+		}
+
 		return evalFilterExpr(v.evalExpr, ctx, ec, e)
 	}
 

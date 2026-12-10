@@ -1253,7 +1253,13 @@ func (v *vm) evalFunctionInstruction(ctx context.Context, ec *evalContext, inst 
 func (v *vm) evalOperatorInstruction(ctx context.Context, ec *evalContext, inst vmInstruction) (xdm.Sequence, error) {
 	switch inst.op {
 	case vmOpBinary:
-		return vmEvalPayload(inst, func(e BinaryExpr) (xdm.Sequence, error) { return evalBinaryExpr(v.evalExpr, ctx, ec, e) })
+		return vmEvalPayload(inst, func(e BinaryExpr) (xdm.Sequence, error) {
+			if result, ok, err := v.evalFLWOREmptyComparison(ctx, ec, e); ok {
+				return result, err
+			}
+
+			return evalBinaryExpr(v.evalExpr, ctx, ec, e)
+		})
 	case vmOpUnary:
 		return vmEvalPayload(inst, func(e UnaryExpr) (xdm.Sequence, error) { return evalUnaryExpr(v.evalExpr, ctx, ec, e) })
 	case vmOpConcat:

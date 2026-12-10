@@ -65,7 +65,11 @@ func (s *characterSet) contains(r rune) bool {
 // complexity charges the binary searches, property predicates and subtraction
 // depth before evaluation. Large unions cannot consume unaccounted match work.
 func (s *characterSet) complexity() int {
-	cost := 1 + rangeSearchWorkWeight*bits.Len(uint(len(s.ranges)))
+	cost := 1
+	if len(s.ranges) > 1 || s.fold {
+		cost += rangeSearchWorkWeight * bits.Len(uint(len(s.ranges)))
+	}
+
 	for _, p := range s.properties {
 		cost += 1 + bits.Len(uint(len(p.table.R16)+len(p.table.R32)))
 	}
@@ -78,6 +82,10 @@ func (s *characterSet) complexity() int {
 }
 
 func (s *characterSet) rangeMember(r rune) bool {
+	if len(s.ranges) == 1 {
+		return r >= s.ranges[0].lo && r <= s.ranges[0].hi
+	}
+
 	at := sort.Search(len(s.ranges), func(i int) bool { return s.ranges[i].hi >= r })
 	return at < len(s.ranges) && s.ranges[at].lo <= r
 }

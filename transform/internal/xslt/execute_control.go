@@ -146,6 +146,11 @@ func (ec *execContext) restoreExecutionFocus(focus executionFocus) {
 }
 
 func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error {
+	if inst.DiscardRange {
+		eval := ec.withFocus(ec.scopedXPathEvaluator(ctx, ec.isCompatExpr(inst.Select)))
+		return eval.EvaluateRangeOperands(ec.xpathContext(ctx), inst.Select, ec.contextNode)
+	}
+
 	result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
 	if err != nil {
 		return err

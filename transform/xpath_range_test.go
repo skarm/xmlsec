@@ -74,6 +74,12 @@ func TestXPathIntegerRangeReduction(t *testing.T) {
 		{`fold-left(5 to 2, 42, function($acc, $item) {$acc + 2})`, "42"},
 		{`fold-left(1 to 3, 0, function($acc, $item) {$acc + $item})`, "6"},
 		{`fold-right(1 to 3, 0, function($item, $acc as xs:integer) {$acc + 2})`, "6"},
+		{`sum((-100000 to 100000) ! (. * .))`, "666676666700000"},
+		{`fn:sum((-4 to -2) ! (. * .))`, "29"},
+		{`sum((2 to 4) ! (. * .))`, "29"},
+		{`sum((4 to 2) ! (. * .))`, "0"},
+		{`sum(subsequence((-4 to 4), 2, 4) ! (. * .))`, "14"},
+		{`sum((10000000000 to 10000000001) ! (. * .))`, "200000000020000000001"},
 	} {
 		if got := text(t, evaluate(t, e, tc.source, transform.XPath31)); got != tc.want {
 			t.Errorf("%s = %q; want %q", tc.source, got, tc.want)
@@ -92,6 +98,7 @@ func TestXPathIntegerRangeReduction(t *testing.T) {
 		{`string-join(for $x in 1 to 1000 return 'x', 12)`, "XPTY0004"},
 		{`string-join(for $x in 3 to 2 return 'x', error(xs:QName('err:FOER0000')))`, "FOER0000"},
 		{`fold-left(1 div 2 to 1000, 0, function($acc, $item) {$acc + 1})`, "XPTY0004"},
+		{`sum((1 div 2 to 1000) ! (. * .))`, "XPTY0004"},
 	} {
 		_, err := query(t, e, tc.source, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
 		if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != tc.code {
@@ -115,12 +122,50 @@ func TestXPathIntegerRangeReductionLimits(t *testing.T) {
 		{transform.Limits{MaxOutputBytes: 64}, `codepoints-to-string(65536 to 66000)`},
 		{transform.Limits{MaxOperations: 64}, `string-join(for $x in 1 to 1000 return 'x')`},
 		{transform.Limits{MaxOutputBytes: 64}, `string-join(for $x in 1 to 1000 return 'α', ',')`},
+		{transform.Limits{MaxNodes: 10}, `sum((1 to 1000) ! (. * 2))`},
 		{transform.Limits{MaxOperations: 64}, `string-join(for $x in 1 to 99999999999999999999 return '', ',')`},
 	} {
 		e := engine(t, transform.Config{Limits: tc.limits})
 		_, err := query(t, e, tc.source, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
 		if !errors.Is(err, transform.ErrLimit) {
 			t.Errorf("%s with limits %+v: %v; want ErrLimit", tc.source, tc.limits, err)
+		}
+	}
+}
+
+func TestXPathIntegerSquareSumCompatibility(t *testing.T) {
+	t.Parallel()
+
+	e := engine(t, transform.Config{})
+	query, err := e.CompileXPath(t.Context(), `sum((1 to 3) ! (. * .)) instance of xs:double`, transform.XPathOptions{
+		Version: transform.XPath31, XPath10Compatibility: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := query.Evaluate(t.Context(), nil, transform.XPathContext{})
+	if err != nil || text(t, got) != "true" {
+		t.Errorf("compatibility square sum = %v, %v; want xs:double result", got, err)
+	}
+}
+
+func TestXPathIntegerSingletonSquareSumBudget(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		limits transform.Limits
+		number string
+		want   string
+	}{
+		{limits: transform.Limits{MaxOutputBytes: 13}, number: "100", want: "10000"},
+		{limits: transform.Limits{MaxOperations: 36}, number: "10000000000000000000000000000000", want: "1" + strings.Repeat("0", 62)},
+	} {
+		e := engine(t, transform.Config{Limits: test.limits})
+		source := "sum((" + test.number + " to " + test.number + ") ! (. * .))"
+		got, err := query(t, e, source, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
+		if err != nil || text(t, got) != test.want {
+			t.Errorf("%s = %v, %v; want %s", source, got, err, test.want)
 		}
 	}
 }

@@ -2,9 +2,11 @@ package xslt //nolint:testpackage // Exercises miscellaneous instructions throug
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func TestAnalyzeStringSetsSegmentFocusAndRestoresOuterFocus(t *testing.T) {
@@ -19,6 +21,146 @@ func TestAnalyzeStringSetsSegmentFocusAndRestoresOuterFocus(t *testing.T) {
 	doc := parseTestDocument(t, `<r><n id="first">[a12-b3]</n><n id="second">abc</n></r>`)
 	got, err := compileTestStylesheet(t, "", body).Transform(doc).Serialize(t.Context())
 	requireSerialization(t, got, err, "1/5:[|2/5:12a|3/5:-|4/5:3b|5/5:]|1/2:first;1/1:abc|2/2:second;", "")
+}
+
+func TestAnalyzeStringLastFollowsNestedAndCapturedFocus(t *testing.T) {
+	t.Parallel()
+
+	const template = `<xsl:template name="f:describe"><xsl:value-of select="position() || '/' || last()"/></xsl:template>`
+	const body = `<xsl:variable name="captured" as="function(*)*">
+		<xsl:analyze-string select="'[1-2]'" regex="([0-9])">
+			<xsl:matching-substring>
+				<xsl:sequence select="last#0, function-lookup(QName('http://www.w3.org/2005/xpath-functions','last'), 0)"/>
+			</xsl:matching-substring>
+		</xsl:analyze-string>
+	</xsl:variable>
+	<xsl:value-of select="$captured ! .()" separator=","/><xsl:text>;</xsl:text>
+	<xsl:analyze-string select="'a-b'" regex="([a-z])">
+		<xsl:matching-substring>
+			<xsl:call-template name="f:describe"/>
+			<xsl:for-each select="(2, 1)">
+				<xsl:sort select="if (last() eq 2) then . else -." data-type="number"/>
+				<xsl:value-of select="."/>
+			</xsl:for-each>
+			<xsl:analyze-string select="'#22'" regex="[0-9]+">
+				<xsl:matching-substring><xsl:call-template name="f:describe"/></xsl:matching-substring>
+			</xsl:analyze-string>
+			<xsl:value-of select="':' || regex-group(1) || ';'"/>
+		</xsl:matching-substring>
+	</xsl:analyze-string>`
+
+	got, err := compileTestStylesheet(t, template, body).Transform(parseTestDocument(t, `<r/>`)).Serialize(t.Context())
+	requireSerialization(t, got, err, "5,5,5,5;1/3122/2:a;3/3122/2:b;", "")
+}
+
+func TestAnalyzeStringCountsEmptyMatchesAfterNonemptyMatches(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:analyze-string select="'aaαaa'" regex="a*">
+		<xsl:matching-substring><xsl:value-of select="'M' || . || ':' || position() || '/' || last() || ';'"/></xsl:matching-substring>
+		<xsl:non-matching-substring><xsl:value-of select="'N' || . || ':' || position() || '/' || last() || ';'"/></xsl:non-matching-substring>
+	</xsl:analyze-string>`
+	got, err := compileTestStylesheet(t, "", body).Transform(parseTestDocument(t, `<r/>`)).Serialize(t.Context())
+	requireSerialization(t, got, err, "Maa:1/5;M:2/5;Nα:3/5;Maa:4/5;M:5/5;", "")
+}
+
+func TestAnalyzeStringStopsAfterBothPositionGuards(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:analyze-string select="string(.)" regex="[ab]">
+		<xsl:matching-substring>
+			<xsl:if test="position() le 2"><xsl:value-of select="."/></xsl:if>
+		</xsl:matching-substring>
+		<xsl:non-matching-substring>
+			<xsl:if test="position() lt 4"><xsl:value-of select="."/></xsl:if>
+		</xsl:non-matching-substring>
+	</xsl:analyze-string>`
+	ctx := xpath.WithBudget(t.Context(), 250, 30, 1<<17, 15)
+	doc := parseTestDocument(t, "<r>[a-b]"+strings.Repeat("x", 1<<15)+"a</r>")
+	got, err := compileTestStylesheet(t, "", body).Transform(doc).Serialize(ctx)
+	requireSerialization(t, got, err, "[a-", "")
+}
+
+func TestAnalyzeStringPositionGuardPreservesTrailingAndCapturedFocus(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:variable name="captured" as="function(*)*">
+		<xsl:analyze-string select="'[a-b]'" regex="[ab]">
+			<xsl:matching-substring>
+				<xsl:if test="position() eq 2"><xsl:sequence select="last#0"/></xsl:if>
+			</xsl:matching-substring>
+		</xsl:analyze-string>
+	</xsl:variable>
+	<xsl:value-of select="$captured ! .()"/>
+	<xsl:analyze-string select="'a-z'" regex="a">
+		<xsl:matching-substring>
+			<xsl:if test="position() le 2"><xsl:value-of select="."/></xsl:if>
+		</xsl:matching-substring>
+		<xsl:non-matching-substring>
+			<xsl:if test="position() le 2"><xsl:value-of select="."/></xsl:if>
+		</xsl:non-matching-substring>
+	</xsl:analyze-string>`
+	got, err := compileTestStylesheet(t, "", body).Transform(parseTestDocument(t, `<r/>`)).Serialize(t.Context())
+	requireSerialization(t, got, err, "5a-z", "")
+}
+
+func TestAnalyzeStringPositionGuardIgnoresUserFunction(t *testing.T) {
+	t.Parallel()
+
+	const decl = `<xsl:function name="f:position" as="xs:integer"><xsl:sequence select="1"/></xsl:function>`
+	const body = `<xsl:analyze-string select="'aa'" regex="a">
+		<xsl:matching-substring>
+			<xsl:if test="f:position() le 1"><xsl:value-of select="."/></xsl:if>
+		</xsl:matching-substring>
+	</xsl:analyze-string>`
+	got, err := compileTestStylesheet(t, decl, body).Transform(parseTestDocument(t, `<r/>`)).Serialize(t.Context())
+	requireSerialization(t, got, err, "aa", "")
+}
+
+func TestAnalyzeStringStopsAtFirstBodyErrorWithoutCountingUnusedFocus(t *testing.T) {
+	t.Parallel()
+
+	const throw = `error(QName('http://www.w3.org/2005/xqt-errors','FOAR0001'))`
+	const body = `<xsl:analyze-string select="string(.)" regex="a">
+		<xsl:matching-substring><xsl:sequence select="` + throw + `"/></xsl:matching-substring>
+	</xsl:analyze-string>`
+	doc := parseTestDocument(t, "<r>a"+strings.Repeat("x", 1<<15)+"</r>")
+	for _, trial := range []struct {
+		name, stylesheet string
+		err              error
+	}{
+		{"unused_context_size", body, &xdm.Error{Code: "FOAR0001"}},
+		{"demanded_context_size", strings.Replace(body, throw, "last()", 1), xpath.ErrBudget},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := xpath.WithBudget(t.Context(), 200, 30, 1<<17, 15)
+			got, err := compileTestStylesheet(t, "", trial.stylesheet).Transform(doc).Serialize(ctx)
+			if got != "" || !errors.Is(err, trial.err) {
+				t.Fatalf("output = %q, %v; want typed %v and no output", got, err, trial.err)
+			}
+		})
+	}
+}
+
+func TestAnalyzeStringKeepsMatchLimitInBothPasses(t *testing.T) {
+	t.Parallel()
+
+	for _, selectExpr := range []string{".", "last()"} {
+		t.Run(selectExpr, func(t *testing.T) {
+			t.Parallel()
+
+			body := `<xsl:analyze-string select="'aa'" regex="a">
+				<xsl:matching-substring><xsl:sequence select="` + selectExpr + `"/></xsl:matching-substring>
+			</xsl:analyze-string>`
+			inv := compileTestStylesheet(t, "", body).Transform(parseTestDocument(t, `<r/>`))
+			got, err := inv.MaxResourceBytes(1).Serialize(t.Context())
+			if got != "" || !errors.Is(err, ErrResourceTooLarge) {
+				t.Fatalf("output = %q, %v; want typed match limit and no output", got, err)
+			}
+		})
+	}
 }
 
 func TestAnalyzeStringKeepsSegmentConstructorScopes(t *testing.T) {

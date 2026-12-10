@@ -793,11 +793,22 @@ func fnIndexOf(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 
 func fnLast(ctx context.Context, _ []xdm.Sequence) (xdm.Sequence, error) {
 	fc := getFnContext(ctx)
-	if fc == nil || (fc.node == nil && fc.contextItem == nil) || fc.size <= 0 {
-		return nil, &xdm.Error{Code: lexicon.ErrXPDY0002, Message: "last() requires a context size"}
+	if fc != nil && (fc.node != nil || fc.contextItem != nil) {
+		if fc.size > 0 {
+			return xdm.SingleInteger(int64(fc.size)), nil
+		}
+
+		if fc.size == DeferredFocusSize && fc.deferredFocusSize != nil {
+			size, err := fc.deferredFocusSize(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			return xdm.SingleInteger(int64(size)), nil
+		}
 	}
 
-	return xdm.SingleInteger(int64(fc.size)), nil
+	return nil, &xdm.Error{Code: lexicon.ErrXPDY0002, Message: "last() requires a context size"}
 }
 
 func fnPosition(ctx context.Context, _ []xdm.Sequence) (xdm.Sequence, error) {

@@ -88,6 +88,10 @@ type Program struct {
 	code []instruction
 	// anchoredClass accelerates boolean matching of exactly one character.
 	anchoredClass *instruction
+	// prefixRange is an obligatory ASCII character before any branch.
+	prefixRange *interval
+	// linear indicates that execution cannot branch or revisit an instruction.
+	linear bool
 	// byteSearch recognizes a literal ASCII byte with an optional prefix byte.
 	byteSearch literalByteSearch
 	// start identifies the entry instruction in code.
@@ -115,6 +119,8 @@ const (
 	opInitialize
 	opRepeat
 	opIncrement
+	opTerminalRun
+	opDelimitedRun
 )
 
 type instruction struct {
@@ -132,6 +138,7 @@ type instruction struct {
 	absolute  bool
 	end       bool
 	multiline bool
+	delimiter rune
 }
 
 type (
@@ -211,6 +218,8 @@ func Compile(source string, options Options) (*Program, error) {
 	}
 
 	program.anchoredClass = program.anchoredCharacterClass()
+	program.prefixRange = program.leadingASCIIRange()
+	program.linear = program.isLinear()
 	program.byteSearch = compileLiteralByteSearch(root)
 
 	return program, nil
@@ -345,22 +354,12 @@ func (p *Program) anchoredCharacterClass() *instruction {
 		return nil
 	}
 
-	at := start.x
-	for p.code[at].op == opSave {
-		at = p.code[at].x
-	}
-
-	class := &p.code[at]
+	class := p.afterSaves(start.x)
 	if class.op != opChar {
 		return nil
 	}
 
-	at = class.x
-	for p.code[at].op == opSave {
-		at = p.code[at].x
-	}
-
-	end := p.code[at]
+	end := p.afterSaves(class.x)
 	if end.op != opAnchor || !end.end || end.multiline || p.code[end.x].op != opMatch {
 		return nil
 	}
@@ -371,6 +370,16 @@ func (p *Program) anchoredCharacterClass() *instruction {
 // Each streams non-overlapping matches using byte offsets for captures.
 // A zero limit means no matches, and a negative limit means uncapped.
 func (p *Program) Each(ctx context.Context, s string, limit int, work Work, fn func([]int) bool) error {
+	return p.each(ctx, s, limit, work, false, fn)
+}
+
+// EachIncludingAdjacentEmpty applies the XSLT analyze-string rule that an
+// empty match immediately after a nonempty match is a separate segment.
+func (p *Program) EachIncludingAdjacentEmpty(ctx context.Context, s string, limit int, work Work, fn func([]int) bool) error {
+	return p.each(ctx, s, limit, work, true, fn)
+}
+
+func (p *Program) each(ctx context.Context, s string, limit int, work Work, adjacentEmpty bool, fn func([]int) bool) error {
 	m, err := newMachine(ctx, p, s, work)
 	if err != nil {
 		return err
@@ -388,16 +397,14 @@ func (p *Program) Each(ctx context.Context, s string, limit int, work Work, fn f
 		}
 
 		empty := loc[0] == loc[1]
-		if !empty || loc[0] != previousEnd {
+		if adjacentEmpty || !empty || loc[0] != previousEnd {
 			count++
-
 			if !fn(loc) {
 				return nil
 			}
 		}
 
 		previousEnd = loc[1]
-
 		pos = loc[1]
 		if empty {
 			if pos == len(s) {
@@ -500,6 +507,27 @@ func (p *Program) emitGroup(n *btGroup, next int) (int, error) {
 }
 
 func (p *Program) emitRepeat(n *btRepeat, next int) (int, error) {
+	if run, ok := p.simpleRepeat(n, next); ok {
+		loop, err := p.append(run)
+		if err != nil {
+			return 0, err
+		}
+
+		if run.op == opDelimitedRun || n.least == 1 {
+			body, err := p.emit(n.node, loop)
+			if err != nil {
+				return 0, err
+			}
+
+			p.code[loop].y = body
+			if n.least == 1 {
+				return body, nil
+			}
+		}
+
+		return loop, nil
+	}
+
 	// Plain stars use a split, so matching work and memory never grow with
 	// an artificial repeat count. Visited states break zero-width cycles.
 	if n.most < 0 && n.least <= 1 {
@@ -550,6 +578,68 @@ func (p *Program) emitRepeat(n *btRepeat, next int) (int, error) {
 	p.code[loop].x = body
 
 	return p.append(instruction{op: opInitialize, index: id, x: loop})
+}
+
+// A terminal greedy repeat cannot need to backtrack. A lazy repeat followed
+// by a literal can defer opening a branch until the literal can start.
+func (p *Program) simpleRepeat(n *btRepeat, next int) (instruction, bool) {
+	character, ok := n.node.(*btChar)
+	if !ok || n.most >= 0 || n.least > 1 {
+		return instruction{}, false
+	}
+
+	run := instruction{set: character.set, cost: character.set.complexity(), x: next}
+	following := p.afterSaves(next)
+
+	if !n.lazy && following.op == opMatch {
+		run.op = opTerminalRun
+		return run, true
+	}
+
+	if n.lazy && following.op == opLiteral && len(following.text) != 0 && !following.fold {
+		run.op, run.delimiter = opDelimitedRun, following.text[0]
+		return run, true
+	}
+
+	return instruction{}, false
+}
+
+func (p *Program) afterSaves(at int) *instruction {
+	for p.code[at].op == opSave {
+		at = p.code[at].x
+	}
+
+	return &p.code[at]
+}
+
+func (p *Program) leadingASCIIRange() *interval {
+	first := p.afterSaves(p.start)
+	if first.op != opChar {
+		return nil
+	}
+
+	set := first.set
+	if set.fold || set.negate || set.subtract != nil || len(set.properties) != 0 || len(set.ranges) != 1 {
+		return nil
+	}
+
+	if r := &set.ranges[0]; r.lo >= 0 && r.hi < utf8.RuneSelf {
+		return r
+	}
+
+	return nil
+}
+
+func (p *Program) isLinear() bool {
+	for _, step := range p.code {
+		switch step.op {
+		case opMatch, opSave, opChar, opLiteral, opAnchor, opTerminalRun:
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // AppendReplacement expands normalized ${n}/$$ tokens, charging each fragment
@@ -635,11 +725,25 @@ func (m *machine) find(from int) ([]int, error) {
 		return m.findLiteralByte(from, plan)
 	}
 
-	m.resetSeen()
+	attempt := m.attempt
+	if m.program.linear {
+		attempt = m.attemptLinear
+	} else {
+		m.resetSeen()
+	}
 
 	m.cells = 0
 	for at := from; at <= len(m.source); {
-		match, err := m.attempt(at)
+		if prefix := m.program.prefixRange; prefix != nil {
+			var err error
+
+			at, err = m.findASCIIRange(at, *prefix)
+			if err != nil || at == len(m.source) {
+				return nil, err
+			}
+		}
+
+		match, err := attempt(at)
 		if err != nil || match != nil {
 			return match, err
 		}
@@ -653,6 +757,62 @@ func (m *machine) find(from int) ([]int, error) {
 	}
 
 	return nil, nil
+}
+
+// A linear program writes every capture on success and has no saved branches
+// or states to deduplicate. Only the returned offsets need storage.
+func (m *machine) attemptLinear(start int) ([]int, error) {
+	p := m.program
+	groups := p.groups + 1
+
+	if captureOffsetsPerGroup*groups > m.work.MaxCells {
+		return nil, ErrLimit
+	}
+
+	if err := m.charge(groups); err != nil {
+		return nil, err
+	}
+
+	s := state{pc: p.start, pos: start, caps: make([]int, captureOffsetsPerGroup*groups)}
+
+	for {
+		if err := m.charge(1); err != nil {
+			return nil, err
+		}
+
+		i := p.code[s.pc]
+		if i.op == opMatch {
+			s.caps[0], s.caps[1] = start, s.pos
+			return s.caps, nil
+		}
+
+		advance, err := m.execute(&s, i, nil)
+		if err != nil || !advance {
+			return nil, err
+		}
+	}
+}
+
+func (m *machine) findASCIIRange(from int, prefix interval) (int, error) {
+	const prefixScanChunkBytes = 16
+
+	for from < len(m.source) {
+		if err := m.charge(1); err != nil {
+			return 0, err
+		}
+
+		end := from + min(prefixScanChunkBytes, len(m.source)-from)
+		for at := from; at < end; at++ {
+			r := rune(m.source[at])
+			if r >= prefix.lo && r <= prefix.hi {
+				return at, nil
+			}
+		}
+
+		from = end
+	}
+
+	return from, m.ctx.Err()
 }
 
 // A single ASCII literal cannot match inside a UTF-8 character. Scan chunks
@@ -816,9 +976,57 @@ func (m *machine) execute(s *state, i instruction, stack *stateStack) (bool, err
 		s.pc = i.x
 	case opRepeat:
 		return m.repeat(s, i, stack)
+	case opTerminalRun, opDelimitedRun:
+		return m.matchCharacterRun(s, i, stack)
 	}
 
 	return true, nil
+}
+
+func (m *machine) matchCharacterRun(s *state, i instruction, stack *stateStack) (bool, error) {
+	for s.pos < len(m.source) {
+		if err := m.charge(i.cost); err != nil {
+			return false, err
+		}
+
+		r, n := utf8.DecodeRuneInString(m.source[s.pos:])
+		if i.op == opDelimitedRun && r == i.delimiter {
+			branch := *s
+			branch.pc = i.y
+
+			if err := stack.push(m, branch); err != nil {
+				return false, err
+			}
+
+			s.pc = i.x
+
+			return true, nil
+		}
+
+		if !i.set.contains(r) {
+			break
+		}
+
+		s.pos += n
+
+		if i.op == opDelimitedRun {
+			// Extended visited keys serialize the counters and captures.
+			if m.simpleSeen == nil {
+				if err := m.charge(stack.weight); err != nil {
+					return false, err
+				}
+			}
+
+			fresh, err := m.visit(*s, stack.cells)
+			if err != nil || !fresh {
+				return false, err
+			}
+		}
+	}
+
+	s.pc = i.x
+
+	return i.op == opTerminalRun, nil
 }
 
 func (m *machine) character(s *state, i instruction) (bool, error) {

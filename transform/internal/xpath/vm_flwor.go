@@ -2,9 +2,120 @@ package xpath
 
 import (
 	"context"
+	"errors"
+	"math/big"
 
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
+
+var errFLWORItemFound = errors.New("FLWOR result is not empty")
+
+// When a comparison only needs to know whether a for expression yielded any
+// items, stop the tuple pipeline on its first nonempty return. The expression
+// that produces the tuples is still evaluated normally. Eligibility checks the
+// return expression because later iterations must not have observable callbacks.
+func (v *vm) evalFLWOREmptyComparison(ctx context.Context, ec *evalContext, e BinaryExpr) (xdm.Sequence, bool, error) {
+	if e.Op != TokenEquals && e.Op != TokenEq {
+		return nil, false, nil
+	}
+
+	zero, ok := instructionExpr[LiteralExpr](v, e.Right)
+	if !ok {
+		return nil, false, nil
+	}
+
+	value, ok := zero.Value.(*big.Int)
+	if !ok || value.Sign() != 0 {
+		return nil, false, nil
+	}
+
+	call, ok := instructionExpr[FunctionCall](v, e.Left)
+	if !ok || rangeConsumerName(ec, call) != fnNameCount {
+		return nil, false, nil
+	}
+
+	forExpr, ok := instructionExpr[FLWORExpr](v, call.Args[0])
+	if !ok || len(forExpr.Clauses) != 1 {
+		return nil, false, nil
+	}
+
+	binding, ok := forExpr.Clauses[0].(ForClause)
+	if !ok || !v.isPureFLWORReturn(ec, forExpr.Return, VariableKey(binding.Var, ec.namespaces)) {
+		return nil, false, nil
+	}
+
+	inner := *ec
+	// count() and its FLWOR argument each take an expression frame.
+	inner.depth += 2
+
+	if inner.maxRecursionDepth > disabledLocalRecursionLimit && inner.depth > inner.maxRecursionDepth {
+		return nil, true, ErrRecursionLimit
+	}
+
+	consumer := tupleConsumerFunc(func(scope *variableScope) error {
+		oldScope := inner.pushScope(scope)
+		result, err := v.evalExpr(ctx, &inner, forExpr.Return)
+		inner.restoreScope(oldScope)
+
+		if err != nil {
+			return err
+		}
+
+		if xdm.SequenceLen(result) != 0 {
+			return errFLWORItemFound
+		}
+
+		return nil
+	})
+
+	err := iterateFLWORClauses(v.evalExpr, ctx, &inner, forExpr.Clauses, 0, inner.vars, consumer)
+	if err != nil && !errors.Is(err, errFLWORItemFound) {
+		return nil, true, err
+	}
+
+	return xdm.SingleBoolean(err == nil), true, ctx.Err()
+}
+
+func (v *vm) isPureFLWORReturn(ec *evalContext, expr Expr, binding string) bool {
+	payload, ok := instructionExpr[Expr](v, expr)
+	if !ok {
+		return false
+	}
+
+	switch e := payload.(type) {
+	case LiteralExpr:
+		return true
+	case SequenceExpr:
+		return len(e.Items) == 0
+	case VariableExpr:
+		key := VariableKey(e.Name, ec.namespaces)
+		if key == binding {
+			return true
+		}
+
+		// Looking up an existing local binding has no variable resolver call.
+		if ec.vars == nil {
+			return false
+		}
+
+		_, found := ec.vars.Lookup(key)
+
+		return found
+	case BinaryExpr:
+		switch e.Op {
+		case TokenEquals, TokenEq, TokenStar, TokenDiv, TokenMod:
+			return v.isPureFLWORReturn(ec, e.Left, binding) && v.isPureFLWORReturn(ec, e.Right, binding)
+		}
+	case FunctionCall:
+		if len(e.Args) == 1 && localFunctionName(ec, e.Prefix, e.Name) == nameFloor && !builtinFunctionShadowed(ec, e, nameFloor) {
+			return v.isPureFLWORReturn(ec, e.Args[0], binding)
+		}
+	case IfExpr:
+		return v.isPureFLWORReturn(ec, e.Cond, binding) && v.isPureFLWORReturn(ec, e.Then, binding) && v.isPureFLWORReturn(ec, e.Else, binding)
+	}
+
+	return false
+}
 
 // For bindings change the variable scope without changing the focus. Reuse
 // later, scope-independent location paths across tuples of one FLWOR

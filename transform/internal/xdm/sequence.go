@@ -79,6 +79,13 @@ func NodesFrom(seq Sequence) ([]Node, bool) {
 		return nil, true
 	}
 
+	// A lazy atomic sequence may report a very large length. Establish that
+	// its first item is a node before reserving any node storage.
+	first, ok := seq.Get(0).(NodeItem)
+	if !ok || first.ResultTreeFragment {
+		return nil, false
+	}
+
 	nodes, ok := AppendSequenceNodes(make([]Node, 0, seq.Len()), seq)
 	if !ok {
 		return nil, false

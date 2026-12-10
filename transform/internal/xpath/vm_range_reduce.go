@@ -224,3 +224,92 @@ func (v *vm) integerFoldStep(callback Expr, name string) *big.Int {
 
 	return literal
 }
+
+// Sum a mapped integer range before its square sequence is materialized.
+// The multiplication must be exactly the two context items so it cannot
+// observe a different focus, depend on a binding, or raise its own type error.
+func (v *vm) callIntegerSquareSum(ctx context.Context, ec *evalContext, arg Expr) (xdm.Sequence, bool, error) {
+	if ec.xpath10CompatMode() {
+		return nil, false, nil
+	}
+
+	mapped, ok := instructionExpr[SimpleMapExpr](v, arg)
+	if !ok {
+		return nil, false, nil
+	}
+
+	square, ok := instructionExpr[BinaryExpr](v, mapped.Right)
+	if !ok || square.Op != TokenStar {
+		return nil, false, nil
+	}
+
+	_, leftDot := instructionExpr[ContextItemExpr](v, square.Left)
+	_, rightDot := instructionExpr[ContextItemExpr](v, square.Right)
+
+	if !leftDot || !rightDot {
+		return nil, false, nil
+	}
+
+	plan := v.rangePlan(ec, mapped.Left)
+	if plan == nil {
+		return nil, false, nil
+	}
+
+	inner := *ec
+	inner.depth++
+
+	values, err := v.evalRangePlan(ctx, &inner, plan)
+	if err != nil {
+		return nil, true, err
+	}
+
+	if values.first == nil {
+		return xdm.SingleInteger(0), true, nil
+	}
+
+	// The skipped multiplication and its context item each take an expression
+	// frame in the ordinary evaluator.
+	if inner.maxRecursionDepth > disabledLocalRecursionLimit && inner.depth+2 > inner.maxRecursionDepth {
+		return nil, true, ErrRecursionLimit
+	}
+
+	if values.first.Cmp(values.last) == 0 {
+		if values.first.IsInt64() {
+			n := values.first.Int64()
+			result, err := integerArithInt64(ctx, TokenStar, n, n)
+
+			return result, true, err
+		}
+
+		result, err := integerArith(ctx, TokenStar, values.first, values.first)
+
+		return result, true, err
+	}
+
+	// The polynomial n(n+1)(2n+1)/6 has finite difference n² for all
+	// integers, including negative n. Bound its operands and intermediates
+	// before constructing them.
+	bound := addBits(max(values.first.BitLen(), values.last.BitLen()), 2)
+	product := addBits(addBits(bound, bound), bound)
+
+	if err := preflightNumeric(ctx, bound, bound, bound, product, product); err != nil {
+		return nil, true, err
+	}
+
+	before := new(big.Int).Sub(values.first, big.NewInt(1))
+	total := integerSquarePrefix(values.last)
+	total.Sub(total, integerSquarePrefix(before))
+
+	return xdm.SingleIntegerBig(total), true, nil
+}
+
+func integerSquarePrefix(n *big.Int) *big.Int {
+	next := new(big.Int).Add(n, big.NewInt(1))
+	factor := new(big.Int).Lsh(n, 1)
+	factor.Add(factor, big.NewInt(1))
+
+	product := new(big.Int).Mul(n, next)
+	product.Mul(product, factor)
+
+	return product.Quo(product, big.NewInt(6))
+}

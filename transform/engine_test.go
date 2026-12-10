@@ -473,7 +473,8 @@ func TestXSLTImplementationLimitCodes(t *testing.T) {
 	}
 	e := engine(t, transform.Config{Limits: transform.Limits{MaxOperations: 256}})
 	s := stylesheet(t, e, sheet(version30, `<xsl:param name="input"/><xsl:template name="start"><xsl:analyze-string select="$input" regex="z"><xsl:non-matching-substring>x</xsl:non-matching-substring></xsl:analyze-string></xsl:template>`))
-	_, err := s.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: nameStart}, Parameters: transform.Bindings{{Local: "input"}: transform.Values(transform.String(strings.Repeat("a", 10000)))}})
+	// Even one streaming pass over this input exceeds the work limit.
+	_, err := s.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: nameStart}, Parameters: transform.Bindings{{Local: "input"}: transform.Values(transform.String(strings.Repeat("a", 20000)))}})
 	var detail *transform.Error
 	if !errors.Is(err, transform.ErrLimit) || !errors.As(err, &detail) || detail.Code != "" {
 		t.Fatal("analyze-string budget must not become XTDE1140", err)

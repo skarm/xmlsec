@@ -62,10 +62,15 @@ func (r *Regex) FindAllSubmatchIndex(ctx context.Context, s string, n int) ([][]
 // stops early, and EachSubmatchIndex returns nil, as soon as fn returns false.
 //
 // Matches are streamed with full input context, including multi-line anchors.
+// The XSLT iterator includes empty matches adjacent to a nonempty match.
 // limit caps the number of matches; a non-positive value selects no cap.
 // Cancellation and work/storage limits are checked during enumeration.
 func (r *Regex) EachSubmatchIndex(ctx context.Context, s string, limit int, fn func(m []int) bool) error {
-	return r.inner.eachStringSubmatchIndex(ctx, s, limit, fn)
+	if limit <= 0 {
+		limit = regexUnlimitedMatches
+	}
+
+	return r.inner.program.EachIncludingAdjacentEmpty(ctx, s, limit, patternWork(ctx), fn)
 }
 
 func xsdRegexError(err error) error {

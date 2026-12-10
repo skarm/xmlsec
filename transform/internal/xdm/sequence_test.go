@@ -41,6 +41,10 @@ func TestRangeSequenceBoundaries(t *testing.T) {
 		t.Fatalf("overflowing range length: %d", seq.Len())
 	}
 
+	if nodes, ok := xdm.NodesFrom(seq); ok || nodes != nil {
+		t.Fatal("an integer range cannot be converted to a node sequence")
+	}
+
 	// A huge range must permit bounded consumption without materializing it.
 	for item := range seq.Items() {
 		atomic, ok := item.(xdm.AtomicValue)

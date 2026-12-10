@@ -208,6 +208,70 @@ func TestSimpleSearchLimitsAndOffsets(t *testing.T) {
 	}
 }
 
+func TestCharacterRunsAndRequiredPrefix(t *testing.T) {
+	for _, test := range []struct {
+		pattern string
+		input   string
+		offsets [][]int
+	}{
+		{pattern: `(([A-Z])([a-z]+))`, input: "α Ab A Bob! Zø", offsets: [][]int{{3, 5, 3, 5, 3, 4, 4, 5}, {8, 11, 8, 11, 8, 9, 9, 11}}},
+		{pattern: `^((.*?);b)$`, input: "a;c;b", offsets: [][]int{{0, 5, 0, 5, 0, 3}}},
+		{pattern: `^(.*?);b$`, input: "a\n;b"},
+		{pattern: `([α-ω]+)`, input: "xαβy", offsets: [][]int{{1, 5, 1, 5}}},
+	} {
+		t.Run(test.pattern+"/"+test.input, func(t *testing.T) {
+			p := compileTest(t, test.pattern, patternpkg.Options{})
+
+			var offsets [][]int
+			err := p.Each(t.Context(), test.input, -1, patternpkg.Work{}, func(match []int) bool {
+				offsets = append(offsets, match)
+				return true
+			})
+			if err != nil || !slices.EqualFunc(offsets, test.offsets, slices.Equal[[]int]) {
+				t.Fatal(offsets, err)
+			}
+		})
+	}
+
+	for _, test := range []struct {
+		pattern string
+		input   string
+	}{
+		{`[A-Z][a-z]+`, strings.Repeat("-", 128)},
+		{`([a-z]+)`, strings.Repeat("a", 128)},
+		{`^(.*?);b$`, strings.Repeat("a", 128)},
+	} {
+		p := compileTest(t, test.pattern, patternpkg.Options{})
+		if _, err := p.Match(t.Context(), test.input, patternpkg.Work{MaxSteps: 5}); !errors.Is(err, patternpkg.ErrLimit) {
+			t.Fatalf("%q: work limit was not enforced: %v", test.pattern, err)
+		}
+	}
+
+	p := compileTest(t, `[A-Z]+`, patternpkg.Options{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	err := p.Each(ctx, "A", -1, patternpkg.Work{}, func([]int) bool {
+		cancel()
+		return true
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation after the final match was lost", err)
+	}
+
+	input := "x" + strings.Repeat("a", 32) + ";bx"
+	work := patternpkg.Work{MaxSteps: 160}
+	withoutReference := compileTest(t, `^([a-z])([a-z]+?);bx$`, patternpkg.Options{})
+	if matched, err := withoutReference.Match(t.Context(), input, work); err != nil || !matched {
+		t.Fatal("ordinary lazy repeat exceeded the same budget", matched, err)
+	}
+
+	withReference := compileTest(t, `^([a-z])([a-z]+?);b\1$`, patternpkg.Options{})
+	if _, err := withReference.Match(t.Context(), input, work); !errors.Is(err, patternpkg.ErrLimit) {
+		t.Fatal("encoding visited states with backreferences exceeded its work limit", err)
+	}
+}
+
 func TestConcurrentProgram(t *testing.T) {
 	p := compileTest(t, `^([α-ω]+)\1$`, patternpkg.Options{})
 

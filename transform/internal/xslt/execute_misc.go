@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"sync"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
@@ -36,8 +37,6 @@ type analyzeStringSource struct {
 }
 
 func (ec *execContext) execAnalyzeString(ctx context.Context, inst *analyzeStringInst) error {
-	const unboundedRegexMatches = -1
-
 	const (
 		errCodeFORX0001 = "FORX0001"
 	)
@@ -86,47 +85,15 @@ func (ec *execContext) execAnalyzeString(ctx context.Context, inst *analyzeStrin
 		}
 	}
 
-	// XSLT 3.0 removed the XTDE1150 error for zero-length regex matches.
-	// Zero-length matches are handled by advancing past each one to avoid
-	// infinite loops (see below).
-	// Bound the number of matches against the execution resource budget. An
-	// empty- or near-empty-matching regex matches at every character boundary,
-	// so an N-byte input yields ~N matches; accumulating every match (e.g. via
-	// FindAllSubmatchIndex) would amplify a bounded input string into millions
-	// of match/segment allocations and exhaust memory before a cancelled
-	// context can intervene. The streamable paths enumerate one match at a time
-	// and the per-resource byte cap (MaxResourceBytes; <0 selects unbounded)
-	// caps how many they will surface; the default cap is far above any
-	// legitimate match count. The shared pattern engine checks cancellation
-	// and operation/storage limits throughout both streaming passes.
-	maxMatches := unboundedRegexMatches
+	// Empty matches are allowed in XSLT 3.0 and can occur at every character
+	// boundary. Stream the results and enforce the per-resource match cap
+	// before handing each match to either branch.
+	matches := analyzeStringMatches{regex: re, input: input.text, limit: -1}
 	if limit := resolveResourceLimit(ec.resourceLimit()); limit >= 0 {
-		maxMatches = max(clampInt64ToInt(limit), 1)
+		matches.limit = max(clampInt64ToInt(limit), 1)
 	}
 
-	// findLimit caps how many matches EachSubmatchIndex may produce. The callback
-	// rejects once it observes match maxMatches+1, so the enumeration must be able
-	// to surface that one extra match; passing maxMatches+1 lets the callback see
-	// it. A non-positive maxMatches (unbounded cap) and an int overflow both fall
-	// back to -1 (no enumeration limit).
-	findLimit := unboundedRegexMatches
-
-	if maxMatches >= 0 {
-		if n := maxMatches + 1; n > 0 {
-			findLimit = n
-		}
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	totalSegments, err := countAnalyzeStringSegments(ctx, re, input.text, maxMatches, findLimit)
-	if err != nil {
-		return err
-	}
-
-	return ec.executeAnalyzeStringSegments(ctx, inst, re, input.text, findLimit, totalSegments)
+	return ec.executeAnalyzeStringSegments(ctx, inst, matches)
 }
 
 func (ec *execContext) analyzeStringInput(ctx context.Context, inst *analyzeStringInst) (analyzeStringSource, error) {
@@ -174,7 +141,16 @@ func (ec *execContext) analyzeStringInput(ctx context.Context, inst *analyzeStri
 	return analyzeStringSource{text: input, version2: isV2}, nil
 }
 
-func (ec *execContext) executeAnalyzeStringSegments(ctx context.Context, inst *analyzeStringInst, re *xpath.Regex, input string, findLimit, totalSegments int) error {
+func (ec *execContext) executeAnalyzeStringSegments(ctx context.Context, inst *analyzeStringInst, matches analyzeStringMatches) error {
+	matchBound, matchBounded := positionGuardUpperBound(inst.MatchingBody)
+	gapBound, gapBounded := positionGuardUpperBound(inst.NonMatchingBody)
+	bounded := matchBounded && gapBounded
+
+	lastPosition := max(matchBound, gapBound)
+	if bounded && lastPosition == 0 {
+		return ctx.Err()
+	}
+
 	defer ec.withoutTemplateRule()()
 
 	// Save and restore context state
@@ -194,24 +170,36 @@ func (ec *execContext) executeAnalyzeStringSegments(ctx context.Context, inst *a
 		ec.regexGroups = savedGroups
 	}()
 
+	// A branch that only needs the item or position can run as soon as its
+	// span is known. A call to last() still sees the complete segment count.
+	focus := analyzeStringFocus{matches: matches}
+	ctx = xpath.WithDeferredFocusSize(ctx, focus.resolve)
+
 	segIdx := 0
+	reachedLastPosition := func() bool { return bounded && segIdx >= lastPosition }
+
 	// runSegment sets the focus for one segment and executes its body.
-	runSegment := func(start, end int, body []instruction, groups []string) error {
+	runSegment := func(start, end int, body []instruction, offsets []int) error {
 		segIdx++
 
 		if len(body) == 0 {
 			return nil
 		}
 
-		var text string
-		if len(groups) > 0 {
-			text = groups[0]
+		var (
+			groups []string
+			text   string
+		)
+
+		if offsets == nil {
+			text = analyzeStringPart(matches.input, start, end)
 		} else {
-			text = analyzeStringPart(input, start, end)
+			groups = analyzeStringGroups(matches.input, offsets)
+			text = groups[0]
 		}
 
 		ec.position = segIdx
-		ec.size = totalSegments
+		ec.size = xpath.DeferredFocusSize
 		ec.contextItem = xdm.AtomicValue{TypeName: xdm.TypeString, Value: text}
 		ec.contextNode = nil
 		ec.currentNode = nil
@@ -221,66 +209,23 @@ func (ec *execContext) executeAnalyzeStringSegments(ctx context.Context, inst *a
 		return ec.executeSequenceConstructor(ctx, body)
 	}
 
-	// Second pass: re-stream the matches and execute each segment's body as its
-	// span is discovered. Like the count pass, matches are never accumulated.
-	pos := 0
-
-	var execErr error
-
-	execIterErr := re.EachSubmatchIndex(ctx, input, findLimit, func(m []int) bool {
-		if err := ctx.Err(); err != nil {
-			execErr = err
-			return false
+	complete, err := matches.eachSegment(ctx, func(start, end int, offsets []int) (bool, error) {
+		body := inst.NonMatchingBody
+		if offsets != nil {
+			body = inst.MatchingBody
 		}
 
-		start, end := m[0], m[1]
-		if start > pos {
-			if err := runSegment(pos, start, inst.NonMatchingBody, nil); err != nil {
-				execErr = err
-				return false
-			}
-		}
+		err := runSegment(start, end, body, offsets)
 
-		if len(inst.MatchingBody) == 0 {
-			segIdx++
-			pos = end
-
-			return true
-		}
-
-		groups := analyzeStringGroups(input, m)
-
-		if err := runSegment(start, end, inst.MatchingBody, groups); err != nil {
-			execErr = err
-			return false
-		}
-
-		pos = end
-
-		return true
+		return !reachedLastPosition(), err
 	})
-
-	if execErr != nil {
-		return execErr
+	if err != nil || !complete {
+		// If we stopped early, a saved last() function can still request the
+		// real context size. Do not cache the number of segments seen so far.
+		return err
 	}
 
-	if execIterErr != nil {
-		if failure := preserveControlFailure(ctx, execIterErr); failure != nil {
-			return failure
-		}
-
-		return dynamicErrorCause(errCodeXTDE1140, execIterErr, "xsl:analyze-string regex match error: %v", execIterErr)
-	}
-
-	if pos < len(input) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if err := runSegment(pos, len(input), inst.NonMatchingBody, nil); err != nil {
-			return err
-		}
-	}
+	focus.complete(segIdx)
 
 	return nil
 }
@@ -878,55 +823,128 @@ func (ec *execContext) configureDynamicCollation(eval xpath.Evaluator) xpath.Eva
 	return eval
 }
 
-// countAnalyzeStringSegments streams matches and rejects the first over-budget
-// match before segment output or an input-sized match list can be built.
-func countAnalyzeStringSegments(ctx context.Context, re *xpath.Regex, input string, maxMatches, findLimit int) (int, error) {
-	totalSegments := 0
+type analyzeStringMatches struct {
+	regex *xpath.Regex
+	input string
+	limit int
+}
+
+func (matches analyzeStringMatches) each(ctx context.Context, visit func([]int) (bool, error)) error {
+	const unlimitedMatches = -1
+
 	matchCount := 0
-	pos := 0
 
-	var earlyErr error
+	var visitErr error
 
-	countErr := re.EachSubmatchIndex(ctx, input, findLimit, func(m []int) bool {
-		if err := ctx.Err(); err != nil {
-			earlyErr = err
+	iterErr := matches.regex.EachSubmatchIndex(ctx, matches.input, unlimitedMatches, func(m []int) bool {
+		if visitErr = ctx.Err(); visitErr != nil {
 			return false
 		}
 
 		matchCount++
-		if maxMatches >= 0 && matchCount > maxMatches {
-			earlyErr = fmt.Errorf("xsl:analyze-string produced more than %d matches: %w", maxMatches, ErrResourceTooLarge)
-
+		if matches.limit >= 0 && matchCount > matches.limit {
+			visitErr = fmt.Errorf("xsl:analyze-string produced more than %d matches: %w", matches.limit, ErrResourceTooLarge)
 			return false
 		}
 
-		if m[0] > pos {
-			totalSegments++
-		}
+		more, err := visit(m)
+		visitErr = err
 
-		totalSegments++
-		pos = m[1]
-
-		return true
+		return more && err == nil
 	})
 
-	if earlyErr != nil {
-		return 0, earlyErr
+	if visitErr != nil {
+		return visitErr
 	}
 
-	if countErr != nil {
-		if failure := preserveControlFailure(ctx, countErr); failure != nil {
-			return 0, failure
+	if iterErr != nil {
+		if failure := preserveControlFailure(ctx, iterErr); failure != nil {
+			return failure
 		}
 
-		return 0, dynamicErrorCause(errCodeXTDE1140, countErr, "xsl:analyze-string regex match error: %v", countErr)
+		return dynamicErrorCause(errCodeXTDE1140, iterErr, "xsl:analyze-string regex match error: %v", iterErr)
 	}
 
-	if pos < len(input) {
+	return nil
+}
+
+// eachSegment interleaves matches and gaps in XSLT focus order. A false
+// result means the visitor stopped before the full focus size was known.
+func (matches analyzeStringMatches) eachSegment(ctx context.Context, visit func(int, int, []int) (bool, error)) (bool, error) {
+	pos := 0
+	complete := true
+
+	err := matches.each(ctx, func(m []int) (bool, error) {
+		if m[0] > pos {
+			more, err := visit(pos, m[0], nil)
+			if err != nil || !more {
+				complete = false
+				return false, err
+			}
+		}
+
+		pos = m[1]
+		more, err := visit(m[0], pos, m)
+		complete = more
+
+		return more, err
+	})
+	if err != nil || !complete {
+		return false, err
+	}
+
+	if pos < len(matches.input) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
+		_, err = visit(pos, len(matches.input), nil)
+	}
+
+	return err == nil, err
+}
+
+func (matches analyzeStringMatches) countSegments(ctx context.Context) (int, error) {
+	totalSegments := 0
+
+	_, err := matches.eachSegment(ctx, func(int, int, []int) (bool, error) {
 		totalSegments++
+		return true, nil
+	})
+
+	return totalSegments, err
+}
+
+// Function references to last() can outlive the instruction and be invoked
+// concurrently. Keep only the count after a successful pass. A read that is
+// cancelled or exceeds its caller's budget does not cache a failure.
+type analyzeStringFocus struct {
+	mu      sync.Mutex
+	matches analyzeStringMatches
+	size    int
+}
+
+func (focus *analyzeStringFocus) resolve(ctx context.Context) (int, error) {
+	focus.mu.Lock()
+	matches, size := focus.matches, focus.size
+	focus.mu.Unlock()
+
+	if matches.regex == nil {
+		return size, nil
 	}
 
-	return totalSegments, nil
+	size, err := matches.countSegments(ctx)
+	if err == nil {
+		focus.complete(size)
+	}
+
+	return size, err
+}
+
+func (focus *analyzeStringFocus) complete(size int) {
+	focus.mu.Lock()
+	focus.size, focus.matches = size, analyzeStringMatches{}
+	focus.mu.Unlock()
 }
 
 // analyzeStringSelectTypeOK reports whether an atomized select value is usable as

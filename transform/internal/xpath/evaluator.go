@@ -370,7 +370,8 @@ func (e Evaluator) ContextItem(item xdm.Item) Evaluator {
 // configuration once instead of three times, for callers that set a new focus
 // on every evaluation. A nil item leaves the context to the node passed to
 // Evaluate, a nonpositive position and zero size select the default of 1. A negative size
-// represents an absent context size (for a streamable XSLT merge action).
+// represents an absent context size (for a streamable XSLT merge action), or
+// a size supplied on demand when set to DeferredFocusSize with a provider.
 func (e Evaluator) Focus(item xdm.Item, position, size int) Evaluator {
 	out := e.clone()
 	out.cfg.contextItem = item
@@ -660,6 +661,27 @@ func (e Evaluator) EvaluateEBV(ctx context.Context, expr *Expression, node xdm.N
 	}
 
 	return expr.program.executeEBV(ctx, ec)
+}
+
+// EvaluateRangeOperands checks the operands of a compiled integer range
+// without constructing its sequence when the host discards every item.
+func (e Evaluator) EvaluateRangeOperands(ctx context.Context, expr *Expression, node xdm.Node) error {
+	ec, err := e.prepareEvaluation(ctx, expr, node)
+	if err != nil {
+		return err
+	}
+
+	program := expr.program
+	machine := vm{program: program}
+	plan := machine.rangePlan(ec, compiledExprRef{index: program.root})
+
+	if plan == nil || plan.leaf == nil {
+		return fmt.Errorf("xpath: expression is not an integer range")
+	}
+
+	_, err = machine.evalRangePlan(ctx, ec, plan)
+
+	return err
 }
 
 func (e Evaluator) prepareEvaluation(ctx context.Context, expr *Expression, node xdm.Node) (*evalContext, error) {

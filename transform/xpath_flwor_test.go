@@ -121,3 +121,51 @@ func TestXPathFLWORPathReuseKeepsResultLimit(t *testing.T) {
 		t.Errorf("oversized result with a reused binding path: %v; want ErrLimit", err)
 	}
 }
+func TestXPathFLWOREmptyComparisonStopsAfterFirstItem(t *testing.T) {
+	t.Parallel()
+
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxOperations: 100}})
+	for _, test := range []struct {
+		expression string
+		want       string
+	}{
+		{`count(for $i in 1 to 1000 return if ($i mod 2 = 0) then $i else ()) eq 0`, "false"},
+		{`count(for $i in 1 to 3 return if ($i = 5) then $i else ()) = 0`, "true"},
+		{`count(for $i in 3 to 2 return if (1 div $i = 0) then $i else ()) = 0`, "true"},
+	} {
+		got, err := query(t, e, test.expression, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
+		if err != nil || text(t, got) != test.want {
+			t.Errorf("%s = %v, %v; want %s", test.expression, got, err, test.want)
+		}
+	}
+
+	failure := `count(for $i in 0 to 4 return if (1 div $i = 1) then $i else ()) = 0`
+	_, err := query(t, e, failure, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "FOAR0001" {
+		t.Fatalf("error before the first item = %v; want FOAR0001", err)
+	}
+}
+
+func TestXPathFLWOREmptyComparisonKeepsHostCallbacks(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	e := engine(t, transform.Config{Functions: []transform.Function{{
+		Name:  transform.Name{Space: namespaceApplication, Local: "floor"},
+		Arity: 1,
+		Call: func(context.Context, []transform.Sequence) (transform.Sequence, error) {
+			calls++
+			return transform.Values(transform.Integer(1)), nil
+		},
+	}}})
+	expression, err := e.CompileXPath(t.Context(), `count(for $i in 1 to 4 return if (fn:floor($i) = 1) then $i else ()) = 0`,
+		transform.XPathOptions{Version: transform.XPath31, Namespaces: map[string]string{"fn": namespaceApplication}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := expression.Evaluate(t.Context(), nil, transform.XPathContext{})
+	if err != nil || calls != 4 || text(t, got) != "false" {
+		t.Fatalf("callback comparison = %v, %v after %d calls; want false after 4 calls", got, err, calls)
+	}
+}

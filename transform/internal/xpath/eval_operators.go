@@ -507,6 +507,25 @@ func evalFilterExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, 
 // Each item becomes the context item; numeric predicates select by position.
 func applySequencePredicate(evalFn exprEvaluator, ctx context.Context, ec *evalContext, seq xdm.Sequence, pred Expr) (xdm.Sequence, error) {
 	size := xdm.SequenceLen(seq)
+	if size == 0 {
+		return nil, nil
+	}
+
+	if index, known := sequencePredicateIndex(ec, pred); known {
+		// Evaluate the predicate once to retain the normal expression work,
+		// depth and cancellation checks. Its integer value is independent
+		// of the focus because it is a literal or an already bound variable.
+		if _, err := evalFn(ctx, ec, pred); err != nil {
+			return nil, err
+		}
+
+		if index < focusPositionOrigin || index > int64(size) {
+			return nil, nil
+		}
+
+		return xdm.ItemSlice{seq.Get(int(index) - focusPositionOrigin)}, nil
+	}
+
 	result := make(xdm.ItemSlice, 0, size)
 	i := 0
 
@@ -538,6 +557,31 @@ func applySequencePredicate(evalFn exprEvaluator, ctx context.Context, ec *evalC
 	}
 
 	return result, nil
+}
+
+func sequencePredicateIndex(ec *evalContext, pred Expr) (int64, bool) {
+	switch p := pred.(type) {
+	case LiteralExpr:
+		if integer, ok := p.Value.(*big.Int); ok {
+			return boundedPredicateIndex(integer), true
+		}
+	case VariableExpr:
+		if seq, found := boundVariable(ec, p); found && xdm.SequenceLen(seq) == singlePredicateResult {
+			if atomic, ok := seq.Get(0).(xdm.AtomicValue); ok && xdm.PromoteSchemaType(atomic).TypeName == xdm.TypeInteger {
+				return boundedPredicateIndex(atomic.BigInt()), true
+			}
+		}
+	}
+
+	return 0, false
+}
+
+func boundedPredicateIndex(value *big.Int) int64 {
+	if value.IsInt64() {
+		return value.Int64()
+	}
+
+	return 0 // The integer cannot match any position in an indexed Go sequence.
 }
 
 func evalPathExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e PathExpr) (xdm.Sequence, error) {
