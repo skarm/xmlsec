@@ -57,6 +57,9 @@ type XSLTOptions struct {
 type XSLTContext struct {
 	// Context supplies invocation time, timezone, language and trace output.
 	Context DynamicContext
+	// OnWarning receives the stylesheet's requested mode warnings synchronously
+	// during execution. Nil discards warnings. These are separate from xsl:message.
+	OnWarning func(string)
 	// ResultMode defaults to ResultRaw. It affects Execute and all entry points;
 	// serialized Transform output still follows the stylesheet's output settings.
 	ResultMode ResultMode
@@ -229,6 +232,9 @@ func (s *Stylesheet) prepare(ctx context.Context, d *Document, options XSLTConte
 	collector := outputCollector{ctx: ctx, output: output, limit: s.engine.limits.MaxOutputBytes}
 
 	invocation = invocation.CollectionResolver(s.engine.collectionResolver()).GlobalParameters(parameters).MessageHandler(&collector).TraceWriter(checkedTrace{ctx: ctx, writer: traceWriter(options.Context.TraceWriter)}).BaseOutputURI(options.BaseOutputURI)
+	if options.OnWarning != nil {
+		invocation = invocation.OnWarning(options.OnWarning)
+	}
 	if s.engine.resolver != nil {
 		invocation = invocation.URIResolver(resourceAdapter{engine: s.engine})
 	}

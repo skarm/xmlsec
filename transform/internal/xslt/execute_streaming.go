@@ -566,6 +566,12 @@ func (ec *execContext) execMerge(ctx context.Context, inst *mergeInst) error {
 	resolved.Sources = definitions
 	inst = &resolved
 
+	// Effective merge-key options belong to the enclosing focus. Check their
+	// compatibility before reading input documents or evaluating row keys.
+	if err := validateMergeSourceCollations(inst.Sources); err != nil {
+		return err
+	}
+
 	sources, err := ec.gatherAllMergeSources(ctx, inst.Sources)
 	if err != nil {
 		return err
@@ -578,10 +584,6 @@ func (ec *execContext) execMerge(ctx context.Context, inst *mergeInst) error {
 	for i, key := range keys {
 		orders[i].desc = key.Order == lexicon.OutputDescending
 		dataTypes[i] = key.DataType
-	}
-
-	if err := validateMergeSourceCollations(inst.Sources); err != nil {
-		return err
 	}
 
 	collations, err := ec.resolveMergeCollations(ctx, inst.Sources[0].Keys)

@@ -105,6 +105,7 @@ type compileConfig struct {
 
 type transformConfig struct {
 	msgHandler            MessageHandler
+	onWarning             func(string)
 	resultDocHandler      ResultDocumentHandler
 	collectionResolver    xpath.CollectionResolver
 	uriResolver           xpath.URIResolver // resolver for fn:doc, fn:unparsed-text, fn:json-doc

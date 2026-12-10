@@ -175,6 +175,7 @@ type execContext struct {
 	errSourceLine                int                     // source line of last-executed instruction (for xsl:catch)
 	errSourceModule              string                  // source module of last-executed instruction (for xsl:catch)
 	msgHandler                   MessageHandler
+	onWarning                    func(string)
 	transformConfig              *transformConfig
 	currentTime                  time.Time // stable fn:current-* value for whole transformation
 	dynamicProperties            xpath.DynamicProperties
@@ -2237,7 +2238,7 @@ func (ec *execContext) executeInstruction(ctx context.Context, inst instruction)
 	}
 
 	switch inst.(type) {
-	case *applyTemplatesInst, *callTemplateInst, *tailNamedTemplateCall, *nextMatchInst, *applyImportsInst:
+	case *applyTemplatesInst, *tailApplyTemplates, *callTemplateInst, *tailNamedTemplateCall, *nextMatchInst, *applyImportsInst:
 		return ec.executeTemplateInstruction(ctx, inst)
 	case *valueOfInst, *textInst, *literalTextInst, *elementInst, *attributeInst, *commentInst, *piInst, *copyInst, *copyOfInst, *literalResultElement, *resultDocumentInst, *xslSequenceInst, *wherePopulatedInst, *onEmptyInst, *onNonEmptyInst, *namespaceInst, *mapInst, *mapEntryInst, *documentInst:
 		return ec.executeOutputInstruction(ctx, inst)
@@ -2261,7 +2262,14 @@ func (ec *execContext) checkImplicitPrimaryOutput() error {
 func (ec *execContext) executeTemplateInstruction(ctx context.Context, inst instruction) error {
 	switch v := inst.(type) {
 	case *applyTemplatesInst:
-		return ec.execApplyTemplates(ctx, v)
+		return ec.execApplyTemplates(ctx, v, nil)
+	case *tailApplyTemplates:
+		tail := v.tail
+		if v.inForEach && ec.size != 1 {
+			tail = nil
+		}
+
+		return ec.execApplyTemplates(ctx, v.applyTemplatesInst, tail)
 	case *callTemplateInst:
 		return ec.execCallTemplate(ctx, v)
 	case *tailNamedTemplateCall:

@@ -390,9 +390,11 @@ func (ec *execContext) captureFunctionContext() *execContext {
 			config.rawResultHandler, config.primaryItemsHandler = nil, nil
 			config.resultDocHandler, config.annotationHandler = nil, nil
 			config.msgHandler = nil
+			config.onWarning = nil
 		}
 
 		lexical.msgHandler = nil
+		lexical.onWarning = nil
 
 		lexical.functionLexical = lexical
 		ec.functionLexical = lexical
@@ -733,6 +735,7 @@ func functionExecution(ctx context.Context, lexical *execContext) (*execContext,
 		local := lexical.functionInvocation(ctx)
 		if caller != nil {
 			local.msgHandler = caller.msgHandler
+			local.onWarning = caller.onWarning
 
 			local.resourceOwner = caller
 			if caller.resourceOwner != nil {

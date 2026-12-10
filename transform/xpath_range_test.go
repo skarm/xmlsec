@@ -2,6 +2,7 @@ package transform_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/skarm/xmlsec/transform"
@@ -48,6 +49,108 @@ func TestXPathIntegerRangeConsumers(t *testing.T) {
 		value, err := query(t, e, expression, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
 		if !errors.Is(err, transform.ErrLimit) {
 			t.Errorf("%s: ordinary large result = %v, %v; want ErrLimit", expression, value, err)
+		}
+	}
+}
+
+func TestXPathIntegerRangeReduction(t *testing.T) {
+	t.Parallel()
+
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 10}})
+	for _, tc := range []struct {
+		source, want string
+	}{
+		{`string-length(codepoints-to-string(65536 to 66535))`, "1000"},
+		{`codepoints-to-string(subsequence(9 to 1000, 1, 2))`, "\t\n"},
+		{`codepoints-to-string(2 to 1)`, ""},
+		{`fn:string-join(for $x in subsequence(1 to 1000, 2, 13) return 'α', 'β')`, strings.Repeat("αβ", 12) + "α"},
+		{`string-length(string-join(for $x in 1 to 500000 return 'x'))`, "500000"},
+		{`fn:string-join(for $x in 1 to 99999999999999999999 return '', '')`, ""},
+		{`string-join(for $x in 3 to 2 return 'x', ',')`, ""},
+		{`(string-join(for $x in 1 to 3 return 'x', ?))('|')`, "x|x|x"},
+		{`Q{http://www.w3.org/2005/xpath-functions}fold-left(1 to 1000000, 5, function($acc, $item) {$acc + 2})`, "2000005"},
+		{`fn:fold-right(subsequence(1 to 1000, 3, 25), 5, function($item, $acc) {$acc + 2})`, "55"},
+		{`fold-right(1 to 99999999999999999999, 2, function($item, $acc) {$acc + 3})`, "299999999999999999999"},
+		{`fold-left(5 to 2, 42, function($acc, $item) {$acc + 2})`, "42"},
+		{`fold-left(1 to 3, 0, function($acc, $item) {$acc + $item})`, "6"},
+		{`fold-right(1 to 3, 0, function($item, $acc as xs:integer) {$acc + 2})`, "6"},
+	} {
+		if got := text(t, evaluate(t, e, tc.source, transform.XPath31)); got != tc.want {
+			t.Errorf("%s = %q; want %q", tc.source, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		source, code string
+	}{
+		{`codepoints-to-string(65536 to 1114112)`, "FOCH0001"},
+		{`codepoints-to-string(55295 to 55296)`, "FOCH0001"},
+		{`codepoints-to-string(65533 to 65534)`, "FOCH0001"},
+		{`codepoints-to-string(9 to 11)`, "FOCH0001"},
+		{`codepoints-to-string(-1 to 10)`, "FOCH0001"},
+		{`codepoints-to-string(99999999999999999999 to 100000000000000000000)`, "FOCH0001"},
+		{`string-join(for $x in 1 to 1000 return 'x', 12)`, "XPTY0004"},
+		{`string-join(for $x in 3 to 2 return 'x', error(xs:QName('err:FOER0000')))`, "FOER0000"},
+		{`fold-left(1 div 2 to 1000, 0, function($acc, $item) {$acc + 1})`, "XPTY0004"},
+	} {
+		_, err := query(t, e, tc.source, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
+		if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != tc.code {
+			t.Errorf("%s: %v; want %s", tc.source, err, tc.code)
+		}
+	}
+}
+
+func TestXPathIntegerRangeReductionLimits(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		limits transform.Limits
+		source string
+	}{
+		{transform.Limits{MaxNodes: 10}, `for $x in 1 to 1000 return 'x'`},
+		{transform.Limits{MaxNodes: 10}, `fold-left(1 to 1000, 0, function($acc, $item) {$acc + $item})`},
+		{transform.Limits{MaxNodes: 10}, `fold-right(1 to 1000, 0, function($item as xs:string, $acc) {$acc + 1})`},
+		{transform.Limits{MaxNodes: 10}, `string-join(for $x in 1 to 1000 return string($x))`},
+		{transform.Limits{MaxOperations: 64}, `codepoints-to-string(65536 to 66000)`},
+		{transform.Limits{MaxOutputBytes: 64}, `codepoints-to-string(65536 to 66000)`},
+		{transform.Limits{MaxOperations: 64}, `string-join(for $x in 1 to 1000 return 'x')`},
+		{transform.Limits{MaxOutputBytes: 64}, `string-join(for $x in 1 to 1000 return 'α', ',')`},
+		{transform.Limits{MaxOperations: 64}, `string-join(for $x in 1 to 99999999999999999999 return '', ',')`},
+	} {
+		e := engine(t, transform.Config{Limits: tc.limits})
+		_, err := query(t, e, tc.source, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
+		if !errors.Is(err, transform.ErrLimit) {
+			t.Errorf("%s with limits %+v: %v; want ErrLimit", tc.source, tc.limits, err)
+		}
+	}
+}
+
+func TestXPathIntegerRangeFoldCompatibility(t *testing.T) {
+	t.Parallel()
+
+	e := engine(t, transform.Config{})
+	for _, tc := range []struct {
+		call, want string
+	}{
+		{`fold-left(1 to 3, 5, function($acc, $item) {$acc + 0})`, "5"},
+		{`fold-left(1 to 3, 5, function($acc, $item) {$acc + 2})`, "11"},
+		{`fold-right(1 to 3, 5, function($item, $acc) {$acc + 0})`, "5"},
+		{`fold-right(1 to 3, 5, function($item, $acc) {$acc + 2})`, "11"},
+	} {
+		for _, mode := range []struct {
+			compatible bool
+			resultType string
+		}{{false, "xs:integer"}, {true, "xs:double"}} {
+			source := "let $sum := " + tc.call + " return $sum instance of " + mode.resultType + " and $sum eq " + tc.want
+			q, err := e.CompileXPath(t.Context(), source, transform.XPathOptions{Version: transform.XPath31, XPath10Compatibility: mode.compatible})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := q.Evaluate(t.Context(), nil, transform.XPathContext{})
+			if err != nil || text(t, result) != "true" {
+				t.Errorf("%s with compatibility %t = %v, %v; want true", source, mode.compatible, result, err)
+			}
 		}
 	}
 }

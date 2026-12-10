@@ -890,8 +890,6 @@ func recordSuiteFailure(result *suiteOutcome, executionErr, assertionErr error) 
 		}
 
 		result.FailureCause = "untyped-resource-failure"
-	case result.Kind == suiteHarnessFailure && strings.Contains(result.Reason, `assertion "assert-warning" is not implemented`):
-		result.FailureCause = "unsupported-warning"
 	case result.Kind == suiteHarnessFailure && assertionErr != nil:
 		result.FailureCause = "assertion-error"
 	case result.Kind == suiteHarnessFailure:

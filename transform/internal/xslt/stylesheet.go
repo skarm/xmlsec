@@ -204,6 +204,8 @@ type modeDef struct {
 	Typed               string // "strict", "lax", "unspecified", "yes", "no"
 	Visibility          string // "public", "private", "final"
 	OnMultipleMatch     string // "use-last", "fail"
+	WarnNoMatch         modeWarning
+	WarnMultipleMatch   modeWarning
 	ImportPrec          int
 	Implicit            bool // created from a template rule, with no matching xsl:expose
 	Streamable          bool
@@ -213,6 +215,15 @@ type modeDef struct {
 	conflictVisibility  bool
 	conflictOnMultiple  bool
 	conflictAccumulator bool
+}
+
+// modeWarning tracks the import precedence of the explicit attribute, which
+// may differ from that of the highest-precedence declaration of the mode.
+type modeWarning struct {
+	precedence int
+	explicit   bool
+	enabled    bool
+	conflict   bool
 }
 
 // attributeSetPart represents a single xsl:attribute-set declaration.

@@ -5,6 +5,7 @@ package xslt
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -29,7 +30,11 @@ const (
 	conflictCandidateStop
 )
 
-func (ec *execContext) applyTemplates(ctx context.Context, node xdm.Node, mode string, paramValues ...map[string]xdm.Sequence) error {
+func (ec *execContext) applyTemplates(ctx context.Context, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
+	return ec.applyTemplatesWithTail(ctx, node, mode, params, nil)
+}
+
+func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node, mode string, params map[string]xdm.Sequence, tail *tailTemplateRule) error {
 	initialCall := ec.initialTemplateCall
 	ec.initialTemplateCall = false
 
@@ -37,56 +42,74 @@ func (ec *execContext) applyTemplates(ctx context.Context, node xdm.Node, mode s
 		return nil
 	}
 
-	ec.depth++
-	if ec.depth > xpath.DepthLimit(ctx, maxRecursionDepth) {
-		ec.depth--
-		return xpath.ErrRecursionLimit
-	}
-	defer func() { ec.depth-- }()
-
+	limit := xpath.DepthLimit(ctx, maxRecursionDepth)
 	mode, restoreMode := ec.pushMode(mode)
 	defer restoreMode()
 
-	// Collect param values if any
-	var pv map[string]xdm.Sequence
-	if len(paramValues) > 0 {
-		pv = paramValues[0]
+	sameMode := tail != nil && mode == tail.mode && ec.currentModePackage == tail.modePackage
+	if !sameMode {
+		if ec.depth >= limit {
+			return xpath.ErrRecursionLimit
+		}
+
+		ec.depth++
+		defer func() { ec.depth-- }()
 	}
 
+	tmpl, err := ec.selectNodeTemplate(ctx, node, mode)
+	if err != nil {
+		return err
+	}
+
+	if sameMode {
+		// Matching still happens with the caller's focus and mode. Only a
+		// return to the same rule can reuse its frame after that focus closes.
+		if tmpl == tail.target {
+			tail.node, tail.parameters, tail.tunnel = node, params, ec.tunnelParams
+
+			return nil
+		}
+
+		if ec.depth >= limit {
+			return xpath.ErrRecursionLimit
+		}
+
+		ec.depth++
+		defer func() { ec.depth-- }()
+	}
+
+	if tmpl == nil {
+		return ec.applyBuiltinRules(ctx, node, mode, params)
+	}
+
+	if initialCall {
+		if err := ec.checkInitialTemplateParameters(tmpl); err != nil {
+			return err
+		}
+	}
+
+	return ec.executeTemplate(ctx, tmpl, node, mode, params)
+}
+
+func (ec *execContext) selectNodeTemplate(ctx context.Context, node xdm.Node, mode string) (*template, error) {
 	// XTTE3100: typed="yes" mode rejects untyped nodes
 	// XTTE3110: typed="no" mode rejects typed nodes
 	if md := ec.lookupModeDef(mode); md != nil {
 		switch md.Typed {
 		case lexicon.ValueYes, lexicon.ValueTrue, booleanDigitTrue, validationStrict, validationLax:
 			if !ec.nodeIsTyped(node) {
-				return dynamicError(errCodeXTTE3100,
+				return nil, dynamicError(errCodeXTTE3100,
 					"mode %q has typed=%q but node is untyped", mode, md.Typed)
 			}
 		case lexicon.ValueNo, lexicon.ValueFalse, booleanDigitFalse:
 			if ec.nodeIsTyped(node) {
-				return dynamicError(errCodeXTTE3110,
+				return nil, dynamicError(errCodeXTTE3110,
 					"mode %q has typed=%q but node is typed", mode, md.Typed)
 			}
 		}
 	}
 
-	tmpl, err := ec.findBestTemplate(ctx, node, mode)
-	if err != nil {
-		return err
-	}
-
-	if tmpl != nil {
-		if initialCall {
-			if err := ec.checkInitialTemplateParameters(tmpl); err != nil {
-				return err
-			}
-		}
-
-		return ec.executeTemplate(ctx, tmpl, node, mode, pv)
-	}
-
-	// Use built-in template rules
-	return ec.applyBuiltinRules(ctx, node, mode, paramValues...)
+	return ec.findBestTemplate(ctx, node, mode)
 }
 
 // lookupModeDef returns the modeDef for the given mode name.
@@ -155,24 +178,46 @@ func (ec *execContext) findBestTemplate(ctx context.Context, node xdm.Node, mode
 		return nil, err
 	}
 
+	warnings := ec.modeWarnings(mode)
 	if best == nil {
+		if warnings != nil && warnings.WarnNoMatch.enabled {
+			ec.onWarning(fmt.Sprintf("No user-defined template matches a node in mode %q", mode))
+		}
+
 		return nil, nil //nolint:nilnil // No matching template is an ordinary lookup miss.
 	}
 
-	if ec.onMultipleMatchFail(mode) {
+	fail := ec.onMultipleMatchFail(mode)
+	warn := warnings != nil && warnings.WarnMultipleMatch.enabled
+
+	if fail || warn {
 		conflict := ec.hasConflictingMatch(ctx, node, mode, best)
 		if err := ec.takePatternError(); err != nil {
 			return nil, err
 		}
 
 		if conflict {
-			return nil, dynamicError(errCodeXTDE0540,
-				"ambiguous rule match for node %v in mode %q (on-multiple-match=fail)",
-				node, mode)
+			if warn {
+				ec.onWarning(fmt.Sprintf("Ambiguous rule match for a node in mode %q", mode))
+			}
+
+			if fail {
+				return nil, dynamicError(errCodeXTDE0540,
+					"ambiguous rule match for node %v in mode %q (on-multiple-match=fail)",
+					node, mode)
+			}
 		}
 	}
 
 	return best, nil
+}
+
+func (ec *execContext) modeWarnings(mode string) *modeDef {
+	if ec.onWarning == nil {
+		return nil
+	}
+
+	return ec.lookupModeDef(mode)
 }
 
 // findFirstMatch returns the first template in the list that matches the
@@ -360,19 +405,33 @@ func (ec *execContext) findAtomicTemplate(ctx context.Context, item xdm.Item, mo
 		return nil, err
 	}
 
+	warnings := ec.modeWarnings(mode)
 	if best == nil {
+		if warnings != nil && warnings.WarnNoMatch.enabled {
+			ec.onWarning(fmt.Sprintf("No user-defined template matches a non-node item in mode %q", mode))
+		}
+
 		return nil, nil //nolint:nilnil // No matching template is an ordinary lookup miss.
 	}
 
-	if ec.onMultipleMatchFail(mode) {
+	fail := ec.onMultipleMatchFail(mode)
+	warn := warnings != nil && warnings.WarnMultipleMatch.enabled
+
+	if fail || warn {
 		conflict := ec.hasConflictingAtomicMatch(ctx, item, mode, best)
 		if err := ec.takePatternError(); err != nil {
 			return nil, err
 		}
 
 		if conflict {
-			return nil, dynamicError(errCodeXTDE0540,
-				"ambiguous rule match for atomic item in mode %q (on-multiple-match=fail)", mode)
+			if warn {
+				ec.onWarning(fmt.Sprintf("Ambiguous rule match for a non-node item in mode %q", mode))
+			}
+
+			if fail {
+				return nil, dynamicError(errCodeXTDE0540,
+					"ambiguous rule match for atomic item in mode %q (on-multiple-match=fail)", mode)
+			}
 		}
 	}
 
@@ -555,7 +614,15 @@ func (ec *execContext) executeAtomicTemplate(ctx context.Context, tmpl *template
 	return ec.executeSequenceConstructor(ctx, tmpl.Body)
 }
 
-func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node xdm.Node, mode string, paramOverrides ...map[string]xdm.Sequence) error {
+func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
+	if tmpl.Match == nil || tmpl.As != "" || tmpl.OriginalTemplate != nil || ec.currentModePackage == nil {
+		return ec.executeNodeTemplateBody(ctx, tmpl, node, mode, tmpl.Body, params)
+	}
+
+	return ec.executeTemplateRuleCalls(ctx, tmpl, node, mode, params)
+}
+
+func (ec *execContext) executeNodeTemplateBody(ctx context.Context, tmpl *template, node xdm.Node, mode string, body []instruction, params map[string]xdm.Sequence) error {
 	if tmpl.Visibility == visAbstract {
 		return dynamicError(errCodeXTDE3052, "abstract template %q was invoked without an implementation", tmpl.Name)
 	}
@@ -633,16 +700,17 @@ func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node
 		return err
 	}
 
+	// Template bodies have their own lexical scope. Caller locals are
+	// evaluated when constructing arguments and cannot shadow globals here.
+	savedVars := ec.localVars
+	ec.localVars = nil
 	ec.pushVarScope()
-	defer ec.popVarScope()
+	defer func() {
+		ec.popVarScope()
+		ec.localVars = savedVars
+	}()
 
-	// Collect param overrides
-	var po map[string]xdm.Sequence
-	if len(paramOverrides) > 0 {
-		po = paramOverrides[0]
-	}
-
-	if err := ec.bindTemplateParams(ctx, tmpl.Params, po, func(p *param) (xdm.Sequence, error) {
+	if err := ec.bindTemplateParams(ctx, tmpl.Params, params, func(p *param) (xdm.Sequence, error) {
 		return ec.nodeTemplateParamDefault(ctx, p, ec.contextNode)
 	}); err != nil {
 		return err
@@ -653,7 +721,7 @@ func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node
 		return ec.executeTemplateBodyWithAs(ctx, tmpl)
 	}
 
-	return ec.executeSequenceConstructor(ctx, tmpl.Body)
+	return ec.executeSequenceConstructor(ctx, body)
 }
 
 func (ec *execContext) bindTemplateParams(ctx context.Context, params []*param, overrides map[string]xdm.Sequence, defaultValue func(*param) (xdm.Sequence, error)) error {

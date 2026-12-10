@@ -358,6 +358,11 @@ func (c *compiler) mergeModeDefinition(md *modeDef, streamableStr string) {
 
 	// Check for conflicting declarations at the same import precedence
 	if existing, ok := c.stylesheet.modeDefs[name]; ok {
+		md.WarnNoMatch = mergeModeWarning(existing.WarnNoMatch, md.WarnNoMatch)
+		md.WarnMultipleMatch = mergeModeWarning(existing.WarnMultipleMatch, md.WarnMultipleMatch)
+		existing.WarnNoMatch = md.WarnNoMatch
+		existing.WarnMultipleMatch = md.WarnMultipleMatch
+
 		if existing.ImportPrec == c.importPrec {
 			mergeSamePrecedenceMode(existing, md, streamableStr != "")
 
@@ -618,6 +623,9 @@ func readModePolicies(elem *xdm.Element, md *modeDef) error {
 		return err
 	}
 
+	md.WarnNoMatch = modeWarningAttribute(elem, nameWarningOnNoMatch, md.ImportPrec)
+	md.WarnMultipleMatch = modeWarningAttribute(elem, nameWarningOnMultipleMatch, md.ImportPrec)
+
 	if raw, present := elem.GetAttribute(xslAttrVisibility); present {
 		md.Visibility = strings.Trim(raw, lexicon.XMLWhitespace)
 		switch md.Visibility {
@@ -642,6 +650,26 @@ func readModePolicies(elem *xdm.Element, md *modeDef) error {
 	}
 
 	return nil
+}
+
+func modeWarningAttribute(elem *xdm.Element, name string, precedence int) modeWarning {
+	value, present := elem.GetAttribute(name)
+	enabled, _ := parseXSDBool(value) // Grammar validation checks explicit values.
+
+	return modeWarning{precedence: precedence, explicit: present, enabled: enabled}
+}
+
+func mergeModeWarning(previous, current modeWarning) modeWarning {
+	switch {
+	case !current.explicit:
+		return previous
+	case !previous.explicit || current.precedence > previous.precedence:
+		return current
+	case current.precedence == previous.precedence:
+		previous.conflict = previous.conflict || current.enabled != previous.enabled
+	}
+
+	return previous
 }
 
 func validateModeFlags(elem *xdm.Element) error {

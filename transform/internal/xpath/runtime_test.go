@@ -232,7 +232,7 @@ func TestRegexCacheBoundsRetainedBytes(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			cache.LoadOrStore(xpathRegexCacheKey{source, "q"}, compiled)
+			cache.LoadOrStore(xpathRegexCacheKey{pattern: source, flags: "q"}, compiled)
 		}
 
 		runtime.GC()
@@ -298,6 +298,35 @@ func TestRegexCacheEvictionAndCancellation(t *testing.T) {
 	}
 }
 
+func TestRegexCacheUsesValidationProfile(t *testing.T) {
+	var owner evaluationRuntime
+	ctx := withFnContext(t.Context(), &evalContext{runtime: &owner})
+
+	for _, test := range []struct {
+		pattern, flags, code string
+		xpath, xsd           int
+	}{
+		{pattern: "[a-b-c]", xpath: 31, xsd: 11},
+		{pattern: "[a-b-c]", xpath: 31, xsd: 10, code: lexicon.ErrFORX0002},
+		{pattern: "a", flags: "q", xpath: 31, xsd: 10},
+		{pattern: "a", flags: "q", xpath: 20, xsd: 10, code: errCodeFORX0001},
+	} {
+		_, err := compileXPathRegexForVersion(WithXMLSchemaVersion(ctx, test.xsd), test.pattern, test.flags, test.xpath)
+		if test.code == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			continue
+		}
+
+		var detail *xdm.Error
+		if !errors.As(err, &detail) || detail.Code != test.code {
+			t.Fatalf("%q/%q: got %v, want %s", test.pattern, test.flags, err, test.code)
+		}
+	}
+}
+
 func TestRegexCacheConcurrentWeightAndOversizedAdmission(t *testing.T) {
 	cache := newRegexLRUCache(128)
 
@@ -313,7 +342,7 @@ func TestRegexCacheConcurrentWeightAndOversizedAdmission(t *testing.T) {
 					return
 				}
 
-				cache.LoadOrStore(xpathRegexCacheKey{source, "q"}, compiled)
+				cache.LoadOrStore(xpathRegexCacheKey{pattern: source, flags: "q"}, compiled)
 			}
 		})
 	}

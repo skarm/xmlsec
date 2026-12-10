@@ -25,6 +25,9 @@ func TestMatchSemantics(t *testing.T) {
 		{`^a{1001}$`, strings.Repeat("a", 1001), patternpkg.Options{}, true},
 		{`^a{1001}$`, strings.Repeat("a", 1000), patternpkg.Options{}, false},
 		{`^a{1001,}$`, strings.Repeat("a", 1002), patternpkg.Options{}, true},
+		{`a{99999999999999999999999999999}`, "aaa", patternpkg.Options{}, false},
+		{`a{099999999999999999999999999999,100000000000000000000000000000}`, "aaa", patternpkg.Options{}, false},
+		{`^a{0003,99999999999999999999999999999}$`, "aaa", patternpkg.Options{}, true},
 		{`^(a?){3}b$`, "b", patternpkg.Options{}, true},
 		{`^(a?)*b$`, "b", patternpkg.Options{}, true},
 		{`^(ab)\1$`, "abab", patternpkg.Options{}, true},
@@ -105,7 +108,7 @@ func TestMatchCapturesAndStreaming(t *testing.T) {
 }
 
 func TestLimitsAndCancellation(t *testing.T) {
-	anchor := compileTest(t, `^{1000000}`, patternpkg.Options{})
+	anchor := compileTest(t, `^{99999999999999999999999999999}`, patternpkg.Options{})
 	if _, err := anchor.Match(t.Context(), "x", patternpkg.Work{MaxSteps: 10}); !errors.Is(err, patternpkg.ErrLimit) {
 		t.Fatal("zero-width repeat escaped the work budget", err)
 	}
@@ -132,17 +135,18 @@ func TestLimitsAndCancellation(t *testing.T) {
 		t.Fatal("cancellation lost", err)
 	}
 
-	for _, source := range []string{strings.Repeat("(", 129) + "a" + strings.Repeat(")", 129), `a{999999999999999999999999999999999999}`} {
-		if _, err := patternpkg.Compile(source, patternpkg.Options{}); !errors.Is(err, patternpkg.ErrLimit) {
-			t.Fatalf("unbounded compilation: %v", err)
-		}
+	source := strings.Repeat("(", 129) + "a" + strings.Repeat(")", 129)
+	if _, err := patternpkg.Compile(source, patternpkg.Options{}); !errors.Is(err, patternpkg.ErrLimit) {
+		t.Fatalf("unbounded compilation: %v", err)
 	}
 
 	for _, source := range []string{
 		`[`, `()\2`, `(a\1)`, `\1(a)`, `[z-a]`, `a{3,2}`, `a**`, `\x{110000}`,
+		`a{100000000000000000000000000000,099999999999999999999999999999}`,
+		`a{99999999999999999999999999999x}`,
 		`(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l\123)`,
 	} {
-		if _, err := patternpkg.Compile(source, patternpkg.Options{}); err == nil {
+		if _, err := patternpkg.Compile(source, patternpkg.Options{}); err == nil || errors.Is(err, patternpkg.ErrLimit) {
 			t.Fatalf("malformed pattern accepted: %s", source)
 		}
 	}
@@ -152,6 +156,55 @@ func TestLimitsAndCancellation(t *testing.T) {
 	_, err := patternpkg.AppendReplacement(nil, `${1}${1}`, "capture", []int{0, 7, 0, 7}, func(n int) error { charged += n; return patternpkg.ErrLimit })
 	if !errors.Is(err, patternpkg.ErrLimit) || charged != 7 {
 		t.Fatal("unbounded replacement", charged, err)
+	}
+}
+
+func TestSimpleSearchLimitsAndOffsets(t *testing.T) {
+	p := compileTest(t, ",", patternpkg.Options{})
+	input := "\xffα," + strings.Repeat("a", 64) + ","
+
+	var positions []int
+	err := p.Each(t.Context(), input, -1, patternpkg.Work{MaxSteps: 4}, func(match []int) bool {
+		positions = append(positions, match...)
+		return true
+	})
+	if err != nil || !slices.Equal(positions, []int{3, 4, 68, 69}) {
+		t.Fatal(positions, err)
+	}
+
+	if _, err := p.Match(t.Context(), strings.Repeat("a", 65), patternpkg.Work{MaxSteps: 1}); !errors.Is(err, patternpkg.ErrLimit) {
+		t.Fatal("literal scan exceeded its work limit", err)
+	}
+
+	if _, err := p.Match(t.Context(), ",", patternpkg.Work{MaxCells: 1}); !errors.Is(err, patternpkg.ErrLimit) {
+		t.Fatal("literal scan exceeded its capture limit", err)
+	}
+
+	p = compileTest(t, `\r?\n`, patternpkg.Options{})
+	positions = nil
+	err = p.Each(t.Context(), strings.Repeat("a", 63)+"\r\n\n\r", -1, patternpkg.Work{}, func(match []int) bool {
+		positions = append(positions, match...)
+		return true
+	})
+	if err != nil || !slices.Equal(positions, []int{63, 65, 65, 66}) {
+		t.Fatal(positions, err)
+	}
+
+	class := compileTest(t, `^(([α-ω]))$`, patternpkg.Options{})
+	for _, s := range []string{"", "δ", "δδ", "\nδ", "x", "\xff"} {
+		matches, err := class.Match(t.Context(), s, patternpkg.Work{})
+		loc := false
+		eachErr := class.Each(t.Context(), s, 1, patternpkg.Work{}, func(match []int) bool {
+			loc = slices.Equal(match, []int{0, len(s), 0, len(s), 0, len(s)})
+			return false
+		})
+		if err != nil || eachErr != nil || matches != loc || matches != (s == "δ") {
+			t.Fatalf("%q: match=%t, correct captures=%t, errors=%v, %v", s, matches, loc, err, eachErr)
+		}
+	}
+
+	if _, err := class.Match(t.Context(), "δ", patternpkg.Work{MaxSteps: 1}); !errors.Is(err, patternpkg.ErrLimit) {
+		t.Fatal("anchored class exceeded its work limit", err)
 	}
 }
 

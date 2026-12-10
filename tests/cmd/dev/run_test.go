@@ -1243,6 +1243,67 @@ func TestSuiteTerminatedMessages(t *testing.T) {
 	}
 }
 
+func TestSuiteModeWarningAssertions(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+suiteXSLTNamespace+`"><test-set name="warnings" file="warnings.xml"/></catalog>`)
+	writeFixture(t, root, "warning.xsl", `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">
+		<xsl:mode name="m" on-no-match="shallow-skip" warning-on-no-match="true"/>
+		<xsl:template name="start"><xsl:message>message</xsl:message><xsl:apply-templates select="1" mode="m"/></xsl:template>
+		<xsl:template name="message"><xsl:message>message</xsl:message></xsl:template>
+		<xsl:template name="stop"><xsl:apply-templates select="1" mode="m"/><xsl:message terminate="yes">stop</xsl:message></xsl:template>
+		<xsl:template name="limit"><xsl:apply-templates select="1" mode="m"/><xsl:call-template name="recurse"/></xsl:template>
+		<xsl:template name="recurse"><xsl:call-template name="recurse"/><xsl:text>after</xsl:text></xsl:template>
+	</xsl:stylesheet>`)
+
+	cases := []struct{ name, template, assertion, status, kind string }{
+		{"emitted", "start", `<all-of><assert-warning/><assert-message><assert-string-value>message</assert-string-value></assert-message></all-of>`, suitePassed, ""},
+		{"not-emitted", "message", `<not><assert-warning/></not>`, suitePassed, ""},
+		{"message-only", "message", `<assert-warning/>`, suiteFailed, "assertion"},
+		{"warning-then-error", "stop", `<assert-warning/>`, suiteFailed, "assertion"},
+		{"warning-and-error", "stop", `<all-of><assert-warning/><error code="XTMM9000"/></all-of>`, suitePassed, ""},
+		{"warning-or-incorrect-error", "stop", `<any-of><assert-warning/><error code="FOAR0001"/></any-of>`, suiteFailed, "assertion"},
+		{"warning-or-correct-error", "stop", `<any-of><assert-warning/><error code="XTMM9000"/></any-of>`, suitePassed, ""},
+		{"warning-then-limit", "limit", `<any-of><assert-warning/><error code="XTMM9000"/></any-of>`, suiteFailed, suiteResourceLimit},
+	}
+	var catalog strings.Builder
+	fmt.Fprintf(&catalog, `<test-set xmlns="%s">`, suiteXSLTNamespace)
+	for _, control := range cases {
+		fmt.Fprintf(&catalog, `<test-case name="%s"><test><stylesheet file="warning.xsl"/><initial-template name="%s"/></test><result>%s</result></test-case>`, control.name, control.template, control.assertion)
+	}
+	catalog.WriteString("</test-set>")
+	writeFixture(t, root, "warnings.xml", catalog.String())
+
+	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: time.Second, setMatch: regexp.MustCompile(".*"), caseMatch: regexp.MustCompile(".*")}
+	report, err := executeSuite(t.Context(), options, suitePin{Catalog: suiteCatalog, Namespace: suiteXSLTNamespace})
+	if err != nil || len(report.Cases) != len(cases) {
+		t.Fatal(report, err)
+	}
+	for index, control := range cases {
+		outcome := report.Cases[index]
+		if outcome.Name != control.name || outcome.Status != control.status || outcome.Kind != control.kind {
+			t.Errorf("%s outcome = %#v; want %s/%s", control.name, outcome, control.status, control.kind)
+		}
+	}
+
+	warning := &suiteNode{XMLName: xml.Name{Local: "assert-warning"}}
+	evaluation := &suiteEvaluation{environment: &preparedSuiteEnvironment{}, warningEmitted: true, err: transform.ErrUnsupported}
+	if err := checkSuiteAssertion(t.Context(), evaluation, warning); !errors.Is(err, transform.ErrUnsupported) {
+		t.Fatal("warning must retain unsupported execution error", err)
+	}
+
+	evaluation.err = errors.Join(&transform.Error{Code: "XPDY0130"}, transform.ErrLimit)
+	explicit := &suiteNode{XMLName: xml.Name{Local: "all-of"}, Children: []*suiteNode{
+		warning, {XMLName: xml.Name{Local: "error"}, Attributes: []xml.Attr{{Name: xml.Name{Local: "code"}, Value: "XPDY0130"}}},
+	}}
+	if err := checkSuiteAssertion(t.Context(), evaluation, explicit); err != nil {
+		t.Fatal("warning and explicitly matched standard limit code", err)
+	}
+}
+
 func TestSuiteXSLTSchemaResources(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -1658,8 +1719,19 @@ func TestQT3ResidualCauses(t *testing.T) {
 			defer func() { proofs = append(proofs, proof) }()
 			switch test.category {
 			case "fixed":
-				if original.executionError() != nil || original.AssertionError != nil {
+				// An expected XPath error is a successful publisher outcome
+				// when the unchanged assertion has checked its error code.
+				if original.PrepareError != nil || original.AssertionError != nil {
 					t.Fatal("the unmodified publisher assertion must now pass", original.executionError(), original.AssertionError)
+				}
+				if test.name == "ForExpr013" {
+					expression := "count((" + requiredSuiteChild(t, item.node, "test").Text + "))"
+					count := strconv.Itoa(original.Evaluation.sequence.Len())
+					oracle := residualSaxonQuery(t, expression, filepath.Join(directory, "prod", "ForClause", "fsx.xml"))
+					if oracle != count {
+						t.Fatal(oracle, count)
+					}
+					proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "original expression under default limits", Expression: expression, Native: count, Independent: oracle, Obligation: "XPath 2.0 for-clause tuple order and unchanged publisher assertion"})
 				}
 			case "limit":
 				if !proof.OriginalLimit && !proof.OriginalDeadline {
@@ -1759,35 +1831,12 @@ func qtResidualLimitControls(t *testing.T, options suiteOptions, item suiteCase,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if proof.Name == "ForExpr013" {
-		control := evaluateResidualCase(t, options, item)
-		if control.executionError() != nil || control.AssertionError != nil {
-			t.Fatal("raised bounded profile did not reproduce publisher value", control.executionError(), control.AssertionError)
-		}
-		evaluation := control.Evaluation
-		expression := "count((" + requiredSuiteChild(t, item.node, "test").Text + "))"
-		want := strconv.Itoa(evaluation.sequence.Len())
-		oracle := residualSaxonQuery(t, expression, filepath.Join(options.directory, "prod", "ForClause", "fsx.xml"))
-		if oracle != want {
-			t.Fatal(oracle, want)
-		}
-		proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "same source and publisher assertion; explicit language profile and 30s case deadline", Expression: expression, Native: want, Independent: oracle, Obligation: "XPath20 2.3.1 implementation limits; exact unmodified publisher input/output"})
-		return
-	}
 	if proof.Name == "fn-transform-27" {
 		qtResidualTransform27Controls(t, options, item, environment, proof)
 		return
 	}
 	expression, want := "", ""
 	switch proof.Name {
-	case "cbcl-codepoints-to-string-005":
-		expression, want = `string-length(codepoints-to-string(65536 to 65539))`, "4"
-	case "cbcl-matches-004":
-		expression, want = `matches('aaa','a{4}')`, "false"
-	case "environment-variable-012":
-		expression, want = strings.ReplaceAll(requiredSuiteChild(t, item.node, "test").Text, "1024 * 1024", "1000"), "true"
-	case "fold-left-020", "fold-right-013":
-		expression, want = strings.ReplaceAll(requiredSuiteChild(t, item.node, "test").Text, "1000000", "1000"), "1000"
 	case "map-for-each-014", "map-keys-014":
 		expression, want = `let $result := (`+strings.ReplaceAll(requiredSuiteChild(t, item.node, "test").Text, "500000", "1000")+`) return count($result)=1000 and $result=1 and $result=1000`, "true"
 	case "map-remove-012":
@@ -1796,12 +1845,6 @@ func qtResidualLimitControls(t *testing.T, options suiteOptions, item suiteCase,
 		t.Fatal("missing case-specific limit control", proof.Name)
 	}
 	residualControl(t, proof, environment, options.version, "bounded same-operator control", expression, want, "XPath implementation-limit permission; the operator succeeds with independently verified bounded operands")
-	if proof.Name == "cbcl-codepoints-to-string-005" {
-		residualControl(t, proof, environment, options.version, "semantic invalid scalar remains FOCH0001", `codepoints-to-string(1114112)`, "FOCH0001", "FO 5.2.1 invalid Unicode codepoint error independent of range materialization")
-	}
-	if proof.Name == "cbcl-matches-004" {
-		residualControl(t, proof, environment, options.version, "actual invalid regex remains FORX0002", `matches('aaa','a{')`, "FORX0002", "FO matches invalid grammar differs from valid enormous quantifier implementation cap")
-	}
 }
 
 func requiredSuiteChild(t *testing.T, node *suiteNode, name string) *suiteNode {
@@ -1815,11 +1858,14 @@ func requiredSuiteChild(t *testing.T, node *suiteNode, name string) *suiteNode {
 
 func qtResidualTransform27Controls(t *testing.T, options suiteOptions, item suiteCase, environment *preparedSuiteEnvironment, proof *qtResidualProof) {
 	t.Helper()
-	original := evaluateSuiteCase(t.Context(), options, item, environment)
-	if original.err != nil || residualSequenceText(t, original.sequence) != "true" {
-		t.Fatal("raised original case", original.err, residualSequenceText(t, original.sequence))
+	original := evaluateResidualCase(t, options, item)
+	if original.executionError() != nil || residualSequenceText(t, original.Evaluation.sequence) != "true" {
+		t.Fatal("raised original case", original.executionError(), original.Evaluation)
 	}
-	proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "original expression with raised bounded profile and fixed host clock", Native: "true", Obligation: "FO31 16.3.2 cache option has no effect on transformation result; repeated results may be identical"})
+	if original.AssertionError == nil || requiredSuiteChild(t, item.node, suiteResultVariable).child("assert-false") == nil {
+		t.Fatal("publisher must still reject the true result from the fixed invocation clock", original.AssertionError)
+	}
+	proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "original expression and assertion under raised bounded profile and fixed host clock", Native: "true; publisher asserts false", Obligation: "FO31 16.3.2 cache option has no effect on transformation result; repeated results may be identical"})
 	bounded := strings.NewReplacer("-100000", "-100", "+100000", "+100").Replace(requiredSuiteChild(t, item.node, "test").Text)
 	for _, cache := range []string{"false()", "true()"} {
 		expression := strings.ReplaceAll(bounded, `"cache":false()`, `"cache":`+cache)
@@ -2530,7 +2576,7 @@ func residualSerializationVariant(t *testing.T, options suiteOptions, item suite
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := evaluateCompiledXSLTSuite(t.Context(), item, environment, compiled)
+	result, err := evaluateCompiledXSLTSuite(t.Context(), item, environment, compiled, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2652,20 +2698,20 @@ func qtResidualCases() []struct {
 		category string
 	}{
 		{"format-date-011", "fn/format-date.xml", "3.1", "calendar-month-week"},
-		{"ForExpr013", "prod/ForClause.xml", "2.0", "limit"},
-		{"cbcl-codepoints-to-string-005", "fn/codepoints-to-string.xml", "2.0", "limit"},
+		{"ForExpr013", "prod/ForClause.xml", "2.0", "fixed"},
+		{"cbcl-codepoints-to-string-005", "fn/codepoints-to-string.xml", "2.0", "fixed"},
 		{"cbcl-count-001", "fn/count.xml", "2.0", "fixed"},
-		{"cbcl-matches-004", "fn/matches.xml", "2.0", "limit"},
+		{"cbcl-matches-004", "fn/matches.xml", "2.0", "fixed"},
 		{"cbcl-subsequence-010", "fn/subsequence.xml", "2.0", "fixed"},
 		{"cbcl-subsequence-011", "fn/subsequence.xml", "2.0", "fixed"},
 		{"cbcl-subsequence-012", "fn/subsequence.xml", "2.0", "fixed"},
 		{"cbcl-subsequence-013", "fn/subsequence.xml", "2.0", "fixed"},
 		{"cbcl-subsequence-014", "fn/subsequence.xml", "2.0", "fixed"},
-		{"environment-variable-012", "fn/environment-variable.xml", "3.1", "limit"},
+		{"environment-variable-012", "fn/environment-variable.xml", "3.1", "fixed"},
 		{"fn-transform-27", "fn/transform.xml", "3.1", "limit"},
 		{"fn-transform-43", "fn/transform.xml", "3.1", "transform43"},
-		{"fold-left-020", "fn/fold-left.xml", "3.1", "limit"},
-		{"fold-right-013", "fn/fold-right.xml", "3.1", "limit"},
+		{"fold-left-020", "fn/fold-left.xml", "3.1", "fixed"},
+		{"fold-right-013", "fn/fold-right.xml", "3.1", "fixed"},
 		{"format-dateTime-002g", "fn/format-dateTime.xml", "3.0", "format"},
 		{"format-dateTime-002h", "fn/format-dateTime.xml", "3.0", "format"},
 		{"format-dateTime-002i", "fn/format-dateTime.xml", "3.0", "format"},
@@ -2880,7 +2926,9 @@ func evaluateXSLTResidualSourceEdit(t *testing.T, options suiteOptions, item sui
 	compiled, err := environment.engine.CompileXSLT(t.Context(), controlled, settings)
 	evaluation := &suiteEvaluation{environment: environment, options: options, item: item, err: err}
 	if err == nil {
-		evaluation.result, evaluation.err = evaluateCompiledXSLTSuite(t.Context(), item, environment, compiled)
+		evaluation.result, evaluation.err = evaluateCompiledXSLTSuite(t.Context(), item, environment, compiled, func(string) {
+			evaluation.warningEmitted = true
+		})
 		if evaluation.result != nil {
 			evaluation.sequence = evaluation.result.Primary()
 			if environment.output != nil && evaluation.err == nil {
@@ -2984,11 +3032,12 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 			if strings.HasPrefix(test.name, "regex-syntax-xslt20-") {
 				options.version = suiteVersion20
 			}
+			regexParameters := strings.HasPrefix(test.name, "regex-syntax-")
 			t.Run("original", func(t *testing.T) {
 				original := evaluateResidualCase(t, options, item)
-				if test.name == "call-template-1002" {
+				if regexParameters || test.name == "call-template-1002" || test.name == "call-template-1003" {
 					if original.executionError() != nil || original.AssertionError != nil {
-						t.Fatal("the unchanged named tail-recursion assertion must pass", original.executionError(), original.AssertionError)
+						t.Fatal("the unchanged assertion must pass under default limits", original.executionError(), original.AssertionError)
 					}
 
 					return
@@ -2998,6 +3047,9 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 					t.Fatal("original must retain the typed resource cause", original.executionError())
 				}
 			})
+			if regexParameters {
+				return
+			}
 			t.Run("raised-finite-budget", func(t *testing.T) {
 				if test.name == "call-template-1002" || test.name == "call-template-1003" {
 					xsltResidualBoundedRecursion(t, options, item, test.name)
@@ -3015,7 +3067,7 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 					limits.MaxOutputBytes, limits.MaxDepth = 256<<20, 512
 				}
 				limits.Timeout = 30 * time.Second
-				if test.name == "normalize-unicode-008" || strings.HasPrefix(test.name, "result-document-150") {
+				if strings.HasPrefix(test.name, "result-document-150") {
 					xsltResidualBoundedRegexInput(t, options, item, limits, test.name)
 					return
 				}
@@ -3028,6 +3080,13 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 				controlled := evaluateSuiteCase(ctx, options, item, environment)
 				if err := checkSuiteAssertion(ctx, controlled, item.node.child(suiteResultVariable)); err != nil {
 					t.Fatal("the unchanged publisher assertion must pass under the explicit raised finite limits", controlled.err, err)
+				}
+				if test.name == "normalize-unicode-008" {
+					main := suiteFileURI(filepath.Join(item.base, test.name+".xsl"))
+					expression := `empty(transform(map{'stylesheet-location':'` + strings.ReplaceAll(main, "'", "''") + `','source-node':parse-xml('<dummy/>'),'delivery-format':'raw'})?output//failure)`
+					if got := residualSaxonQuery(t, expression, ""); got != suiteTrue {
+						t.Fatal("independent original complete Unicode fixture", got)
+					}
 				}
 			})
 		})
@@ -3042,50 +3101,25 @@ func xsltResidualBoundedRegexInput(t *testing.T, options suiteOptions, item suit
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name == "normalize-unicode-008" {
-		path := filepath.Join(item.base, "NormalizationTest.txt")
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines := bytes.SplitAfter(raw, []byte("\n"))
-		end, vectors := 0, 0
-		for _, line := range lines {
-			end += len(line)
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 && trimmed[0] != '#' && trimmed[0] != '@' {
-				vectors++
-			}
-			if vectors == 1 {
-				break
-			}
-		}
-		if vectors != 1 || end >= len(raw) {
-			t.Fatal("one nonempty bounded published Unicode vector is required")
-		}
-		resolver := &xsltResidualModuleResolver{base: environment.resources, edits: map[string][]xsltResidualModuleEdit{"NormalizationTest.txt": {{string(raw), string(raw[:end])}}}}
-		xsltResidualEngineWithLimits(t, options, environment, limits, resolver, resolver, nil)
-	} else {
-		text, err := environment.query(ctx, `string(.)`, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		original := residualSequenceText(t, text)
-		matches := regexp.MustCompile(`[A-Z][a-z]+`).FindAllStringIndex(original, 161)
-		if len(matches) != 161 {
-			t.Fatal("the full original input must exceed the bounded regex prefix")
-		}
-		prefix := original[:matches[159][1]]
-		var source bytes.Buffer
-		source.WriteString("<doc>")
-		if err := xml.EscapeText(&source, []byte(prefix)); err != nil {
-			t.Fatal(err)
-		}
-		source.WriteString("</doc>")
-		environment.document, err = environment.engine.Parse(ctx, source.Bytes())
-		if err != nil {
-			t.Fatal(err)
-		}
+	text, err := environment.query(ctx, `string(.)`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := residualSequenceText(t, text)
+	matches := regexp.MustCompile(`[A-Z][a-z]+`).FindAllStringIndex(original, 161)
+	if len(matches) != 161 {
+		t.Fatal("the full original input must exceed the bounded regex prefix")
+	}
+	prefix := original[:matches[159][1]]
+	var source bytes.Buffer
+	source.WriteString("<doc>")
+	if err := xml.EscapeText(&source, []byte(prefix)); err != nil {
+		t.Fatal(err)
+	}
+	source.WriteString("</doc>")
+	environment.document, err = environment.engine.Parse(ctx, source.Bytes())
+	if err != nil {
+		t.Fatal(err)
 	}
 	controlled := evaluateSuiteCase(ctx, options, item, environment)
 	if err := checkSuiteAssertion(ctx, controlled, item.node.child(suiteResultVariable)); err != nil {
@@ -3093,13 +3127,6 @@ func xsltResidualBoundedRegexInput(t *testing.T, options suiteOptions, item suit
 	}
 	main := filepath.Join(item.base, name+".xsl")
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
-	if name == "normalize-unicode-008" {
-		expression := `empty(transform(map{'stylesheet-location':` + quote(suiteFileURI(main)) + `,'source-node':parse-xml('<dummy/>'),'delivery-format':'raw'})?output//failure)`
-		if got := residualSaxonQuery(t, expression, ""); got != suiteTrue {
-			t.Fatal("independent original complete Unicode fixture", got)
-		}
-		return
-	}
 	// The independent processor evaluates the complete unmodified original
 	// source. Native evaluates its exact text prefix, retaining every position
 	// inspected by the publisher assertion.
@@ -3389,7 +3416,7 @@ func runXSLTResidualExplicitResources(t *testing.T, directory string) {
 		file string
 		code string
 	}{
-		{"merge-008", "tests/insn/merge/_merge-test-set.xml", "FODC0002"},
+		{"merge-008", "tests/insn/merge/_merge-test-set.xml", "XTDE2210"},
 		{"merge-097", "tests/insn/merge/_merge-test-set.xml", "FODC0002"},
 		{"unparsed-text-2003", "tests/fn/unparsed-text/_unparsed-text-test-set.xml", ""},
 	} {
@@ -3400,8 +3427,8 @@ func runXSLTResidualExplicitResources(t *testing.T, directory string) {
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			if original.AssertionError == nil || residualErrorCode(original.executionError()) != test.code {
-				t.Fatal("unchanged offline resource residual", original.executionError(), original.AssertionError)
+			if (original.AssertionError == nil) != (test.name == "merge-008") || residualErrorCode(original.executionError()) != test.code {
+				t.Fatal("offline resource outcome", original.executionError(), original.AssertionError)
 			}
 			environment, err := prepareSuiteEnvironment(t.Context(), options, item)
 			if err != nil {
@@ -3680,15 +3707,6 @@ func runXSLTResidualWhitespace(t *testing.T, directory string) {
 	}
 }
 
-func withoutXSLTResidualWarnings(node *suiteNode) *suiteNode {
-	cloned := cloneResidualNode(node)
-	cloned.Children = slices.DeleteFunc(cloned.Children, func(child *suiteNode) bool { return child.XMLName.Local == "assert-warning" })
-	for index, child := range cloned.Children {
-		cloned.Children[index] = withoutXSLTResidualWarnings(child)
-	}
-	return cloned
-}
-
 func runXSLTResidualWarnings(t *testing.T, directory string) {
 	t.Helper()
 	for _, name := range []string{"mode-0802", "mode-0804", "mode-1427", "mode-1440", "mode-1442"} {
@@ -3699,12 +3717,8 @@ func runXSLTResidualWarnings(t *testing.T, directory string) {
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			if original.executionError() != nil || original.AssertionError == nil || !strings.Contains(original.AssertionError.Error(), `assertion "assert-warning" is not implemented`) {
-				t.Fatal("the sole unsupported assertion must be the optional diagnostic", original.executionError(), original.AssertionError)
-			}
-			assertions := withoutXSLTResidualWarnings(item.node.child(suiteResultVariable))
-			if err := checkSuiteAssertion(t.Context(), original.Evaluation, assertions); err != nil {
-				t.Fatal("all unchanged output and xsl:message assertions must pass", err)
+			if original.executionError() != nil || original.AssertionError != nil || !original.Evaluation.warningEmitted {
+				t.Fatal("requested mode warnings must satisfy the original assertions", original.executionError(), original.AssertionError)
 			}
 			messages := original.Evaluation.result.Messages()
 			wantMessages := 0
@@ -3719,13 +3733,26 @@ func runXSLTResidualWarnings(t *testing.T, directory string) {
 			if !bytes.Contains(diagnostics, []byte("Ambiguous rule match")) && !bytes.Contains(diagnostics, []byte("No user-defined template")) {
 				t.Fatal("the independent positive control must observe the requested warning", string(diagnostics))
 			}
-			source, _, err := suiteStylesheetSource(options, original.Environment)
+			source, compileOptions, err := suiteStylesheetSource(options, original.Environment)
 			if err != nil {
 				t.Fatal(err)
 			}
 			noWarning := regexp.MustCompile(`warning-on-(multiple|no)-match="[^"]*"`).ReplaceAll(source, []byte(`warning-on-$1-match="no"`))
 			if bytes.Equal(source, noWarning) {
 				t.Fatal("the diagnostic control must change the requested warning attribute")
+			}
+			compiled, err := original.Environment.engine.CompileXSLT(t.Context(), noWarning, compileOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resultWithoutWarnings, err := evaluateCompiledXSLTSuite(t.Context(), item, original.Environment, compiled, func(text string) {
+				t.Errorf("unexpected processor warning %q", text)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resultWithoutWarnings.Messages()) != wantMessages {
+				t.Fatal("xsl:message must still reach its own channel", resultWithoutWarnings.Messages())
 			}
 			controlledPath := filepath.Join(t.TempDir(), "no-warning.xsl")
 			if err := os.WriteFile(controlledPath, noWarning, 0o600); err != nil {
@@ -3744,6 +3771,10 @@ func runXSLTResidualWarnings(t *testing.T, directory string) {
 			}
 			if !slices.Equal(xsltResidualXMLTokens(t, actual, false, true), xsltResidualXMLTokens(t, oracle, false, true)) {
 				t.Fatal("suppressing optional diagnostics must retain the same result", string(actual), string(oracle))
+			}
+			withoutWarnings, err := resultWithoutWarnings.Serialize(t.Context())
+			if err != nil || !bytes.Equal(actual, withoutWarnings.Primary) {
+				t.Fatal("reported warnings must not change the result", string(actual), withoutWarnings, err)
 			}
 		})
 	}

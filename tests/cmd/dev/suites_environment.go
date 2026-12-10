@@ -882,12 +882,52 @@ func suiteParameterValue(ctx context.Context, environment *preparedSuiteEnvironm
 		return transform.Sequence{}, suiteHarness("parameter requires a select expression or source URI and no child content")
 	}
 
+	// A standalone XPath string literal is catalog data, already bounded
+	// by the catalog file limit. Bind it without compiling it as a program.
+	if literal, ok := suiteParameterStringLiteral(expression); ok {
+		if err := ctx.Err(); err != nil {
+			return transform.Sequence{}, err
+		}
+
+		return transform.Values(transform.String(literal)), nil
+	}
+
 	value, err := scoped.query(ctx, expression, bindings)
 	if err != nil {
 		return transform.Sequence{}, suiteHarness("parameter %s: %w", node.attr(lexicon.AttrName), err)
 	}
 
 	return value, nil
+}
+
+func suiteParameterStringLiteral(expression string) (string, bool) {
+	expression = strings.Trim(expression, " \t\r\n")
+	if len(expression) < 2 || (expression[0] != '\'' && expression[0] != '"') {
+		return "", false
+	}
+
+	quote := expression[0]
+	body := expression[1:]
+
+	for at := 0; at < len(body); {
+		end := strings.IndexByte(body[at:], quote)
+		if end < 0 {
+			break
+		}
+
+		at += end + 1
+		if at == len(body) {
+			return strings.ReplaceAll(body[:at-1], strings.Repeat(string(quote), 2), string(quote)), true
+		}
+
+		if body[at] != quote {
+			break
+		}
+
+		at++
+	}
+
+	return "", false
 }
 
 func loadSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) error {

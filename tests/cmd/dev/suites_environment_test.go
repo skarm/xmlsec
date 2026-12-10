@@ -1,6 +1,53 @@
 package main
 
-import "testing"
+import (
+	"encoding/xml"
+	"strings"
+	"testing"
+
+	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/transform"
+)
+
+func TestSuiteParameterStringLiteral(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		expression string
+		want       string
+		literal    bool
+	}{
+		{expression: " \t''\n", literal: true},
+		{expression: `'l''été "chaud"'`, want: `l'été "chaud"`, literal: true},
+		{expression: `"a""b"`, want: `a"b`, literal: true},
+		{expression: `'a' || 'b'`},
+		{expression: `'a''`},
+		{expression: `'a' (: comment :)`},
+	} {
+		got, ok := suiteParameterStringLiteral(test.expression)
+		if got != test.want || ok != test.literal {
+			t.Errorf("%q: literal = (%q, %t), want (%q, %t)", test.expression, got, ok, test.want, test.literal)
+		}
+	}
+
+	engine, err := transform.NewEngine(transform.Config{Limits: transform.Limits{MaxProgramBytes: 32}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	literal := strings.Repeat("é", 64)
+	node := &suiteNode{Attributes: []xml.Attr{{Name: xml.Name{Local: lexicon.AttrSelect}, Value: "'" + literal + "'"}}}
+	got, err := suiteParameterValue(t.Context(), &preparedSuiteEnvironment{engine: engine}, node)
+	if err != nil || got.Len() != 1 {
+		t.Fatalf("catalog parameter = %v, %v", got, err)
+	}
+
+	item, _ := got.At(0)
+	actual, err := item.Text()
+	if err != nil || actual != literal {
+		t.Fatalf("catalog parameter text = %q, %v", actual, err)
+	}
+}
 
 func TestSuiteDependencyDistinguishesUnsupportedFromUnknown(t *testing.T) {
 	t.Parallel()

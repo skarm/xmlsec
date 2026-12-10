@@ -7,6 +7,7 @@ package pattern
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -253,7 +254,7 @@ func (p *btParser) parseBraces(at int) (least, most, end int, err error) {
 	lo, hi, found := strings.Cut(body, ",")
 
 	least, err = parseCount(lo)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrLimit) {
 		return 0, 0, 0, fmt.Errorf("invalid quantifier {%s}: %w", body, err)
 	}
 
@@ -266,11 +267,14 @@ func (p *btParser) parseBraces(at int) (least, most, end int, err error) {
 	}
 
 	most, err = parseCount(hi)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrLimit) {
 		return 0, 0, 0, fmt.Errorf("invalid quantifier {%s}: %w", body, err)
 	}
 
-	if most < least {
+	// Counters saturate at MaxInt, beyond any iteration count the matcher
+	// can reach within its work budget. Compare the original bounds exactly.
+	lo, hi = strings.TrimLeft(lo, "0"), strings.TrimLeft(hi, "0")
+	if len(lo) > len(hi) || (len(lo) == len(hi) && lo > hi) {
 		return 0, 0, 0, p.errf("invalid quantifier {%s}", body)
 	}
 
@@ -541,17 +545,27 @@ func parseCount(s string) (int, error) {
 	}
 
 	n := 0
+	overflow := false
 
-	for _, c := range s {
+	for i := range len(s) {
+		c := s[i]
 		if c < '0' || c > '9' {
 			return 0, errors.New("invalid repeat count")
 		}
 
-		if n > (int(^uint(0)>>1)-int(c-'0'))/10 {
-			return 0, ErrLimit
+		digit := int(c - '0')
+		if n > (math.MaxInt-digit)/10 {
+			n = math.MaxInt
+			overflow = true
+
+			continue
 		}
 
-		n = n*10 + int(c-'0')
+		n = n*10 + digit
+	}
+
+	if overflow {
+		return n, ErrLimit
 	}
 
 	return n, nil

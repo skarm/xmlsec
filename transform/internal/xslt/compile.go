@@ -1624,6 +1624,14 @@ func compilePreparedModeDefs(c *compiler) error {
 			return staticError(errCodeXTSE0545, "conflicting on-multiple-match values for mode %q", name)
 		}
 
+		if md.WarnNoMatch.conflict {
+			return staticError(errCodeXTSE0545, "conflicting warning-on-no-match values for mode %q", name)
+		}
+
+		if md.WarnMultipleMatch.conflict {
+			return staticError(errCodeXTSE0545, "conflicting warning-on-multiple-match values for mode %q", name)
+		}
+
 		if md.conflictAccumulator {
 			return staticError(errCodeXTSE0545, "conflicting use-accumulators values for mode %q", name)
 		}

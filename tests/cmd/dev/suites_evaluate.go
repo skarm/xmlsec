@@ -11,13 +11,14 @@ import (
 )
 
 type suiteEvaluation struct {
-	environment  *preparedSuiteEnvironment
-	options      suiteOptions
-	item         suiteCase
-	sequence     transform.Sequence
-	result       *transform.Result
-	err          error
-	secondaryURI string
+	environment    *preparedSuiteEnvironment
+	options        suiteOptions
+	item           suiteCase
+	sequence       transform.Sequence
+	result         *transform.Result
+	err            error
+	secondaryURI   string
+	warningEmitted bool
 }
 
 func (e *suiteEvaluation) prepareOutput(ctx context.Context) error {
@@ -113,7 +114,9 @@ func evaluateSuiteCase(ctx context.Context, options suiteOptions, item suiteCase
 	if options.kind == suiteQT3 {
 		evaluation.sequence, evaluation.err = evaluateQT3(ctx, options, item, environment)
 	} else {
-		evaluation.result, evaluation.err = evaluateXSLTSuite(ctx, options, item, environment)
+		evaluation.result, evaluation.err = evaluateXSLTSuite(ctx, options, item, environment, func(string) {
+			evaluation.warningEmitted = true
+		})
 		if evaluation.result != nil {
 			evaluation.sequence = evaluation.result.Primary()
 			if environment.output != nil && evaluation.err == nil {
@@ -159,7 +162,7 @@ func evaluateQT3(ctx context.Context, options suiteOptions, item suiteCase, envi
 	return query.Evaluate(ctx, environment.document, transform.XPathContext{Variables: environment.variables, ContextItem: environment.contextItem, Context: suiteDynamicContext(environment.currentTime)})
 }
 
-func evaluateXSLTSuite(ctx context.Context, options suiteOptions, item suiteCase, environment *preparedSuiteEnvironment) (*transform.Result, error) {
+func evaluateXSLTSuite(ctx context.Context, options suiteOptions, item suiteCase, environment *preparedSuiteEnvironment, warn func(string)) (*transform.Result, error) {
 	test := item.node.child("test")
 	if test == nil {
 		return nil, suiteHarness("test invocation is missing")
@@ -174,12 +177,12 @@ func evaluateXSLTSuite(ctx context.Context, options suiteOptions, item suiteCase
 		return nil, err
 	}
 
-	return evaluateCompiledXSLTSuite(ctx, item, environment, compiled)
+	return evaluateCompiledXSLTSuite(ctx, item, environment, compiled, warn)
 }
 
 // evaluateCompiledXSLTSuite applies the catalog invocation to an already compiled
 // stylesheet, keeping compilation and invocation independently reproducible.
-func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment *preparedSuiteEnvironment, compiled *transform.Stylesheet) (*transform.Result, error) {
+func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment *preparedSuiteEnvironment, compiled *transform.Stylesheet, warn func(string)) (*transform.Result, error) {
 	test := item.node.child("test")
 	if test == nil {
 		return nil, suiteHarness("test invocation is missing")
@@ -190,6 +193,8 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 	environment.executionVersion = fmt.Sprintf("%d.%d", compiled.Version()/10, compiled.Version()%10)
 
 	invocation := transform.XSLTContext{Parameters: environment.variables, Context: suiteDynamicContext(environment.currentTime), BaseOutputURI: environment.baseOutputURI}
+	invocation.OnWarning = warn
+
 	if environment.output.attr("serialize") != suiteYes {
 		invocation.ResultMode = transform.ResultDefault
 

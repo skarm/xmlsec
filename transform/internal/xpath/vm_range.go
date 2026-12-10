@@ -8,7 +8,7 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
 
-// A range plan stays inside count/subsequence and never exposes an oversized
+// A range plan stays inside built-in range consumers and never exposes an oversized
 // XDM sequence to a variable, callback, or general-purpose iterator.
 type vmRangePlan struct {
 	leaf  *RangeExpr
@@ -24,6 +24,13 @@ func (v *vm) callRangeConsumer(ctx context.Context, ec *evalContext, call Functi
 	name := rangeConsumerName(ec, call)
 	if name == "" {
 		return nil, false, nil
+	}
+
+	switch name {
+	case fnNameStringJoin:
+		return v.callStringJoinRange(ctx, ec, call)
+	case nameFoldLeft, nameFoldRight:
+		return v.callIntegerRangeFold(ctx, ec, call, name)
 	}
 
 	plan := v.rangePlan(ec, call.Args[0])
@@ -47,6 +54,12 @@ func (v *vm) callRangeConsumer(ctx context.Context, ec *evalContext, call Functi
 		}
 
 		return xdm.SingleIntegerBig(n), true, nil
+	}
+
+	if name == fnNameCodepointsToString {
+		result, err := rangeCodepointsToString(ctx, ec, values)
+
+		return result, true, err
 	}
 
 	values, err = v.sliceRange(ctx, ec, values, call)
@@ -73,7 +86,10 @@ func rangeConsumerName(ec *evalContext, call FunctionCall) string {
 	arity := len(call.Args)
 
 	eligible := name == fnNameCount && arity == builtinArityOne ||
-		name == fnNameSubsequence && (arity == builtinArityTwo || arity == builtinArityThree)
+		name == fnNameCodepointsToString && arity == builtinArityOne ||
+		name == fnNameSubsequence && (arity == builtinArityTwo || arity == builtinArityThree) ||
+		name == fnNameStringJoin && (arity == builtinArityOne || arity == builtinArityTwo) ||
+		(name == nameFoldLeft || name == nameFoldRight) && arity == builtinArityThree
 	if ec.version == xpathVersion10 || !eligible {
 		return ""
 	}
@@ -84,8 +100,7 @@ func rangeConsumerName(ec *evalContext, call FunctionCall) string {
 		}
 	}
 
-	if call.Prefix == "" && call.Name == name && ec.functions[name] != nil ||
-		ec.fnsNS[QualifiedName{URI: NSFn, Name: name}] != nil || !functionVisible(ec.version, NSFn, name, arity) {
+	if builtinFunctionShadowed(ec, call, name) || !functionVisible(ec.version, NSFn, name, arity) {
 		return ""
 	}
 
@@ -175,6 +190,37 @@ func (r integerRange) size() *big.Int {
 	n := new(big.Int).Sub(r.last, r.first)
 
 	return n.Add(n, big.NewInt(1))
+}
+
+func rangeCodepointsToString(ctx context.Context, ec *evalContext, r integerRange) (xdm.Sequence, error) {
+	if r.first == nil {
+		return xdm.SingleString(""), nil
+	}
+
+	first, err := itemToCodepoint(xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: r.first})
+	if err != nil {
+		return nil, err
+	}
+
+	// Because the range is contiguous, its first character identifies the
+	// entire permitted block. Check both endpoints before streaming any output.
+	blockEnd := xmlCodepointBlockEnd(first, ec.allowXML11Chars)
+	if blockEnd == 0 {
+		return nil, invalidXMLCodepoint(first)
+	}
+
+	if r.last.Cmp(big.NewInt(int64(blockEnd))) > 0 {
+		_, err := itemToCodepoint(xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(blockEnd) + 1})
+		if err != nil {
+			return nil, err
+		}
+
+		return nil, invalidXMLCodepoint(blockEnd + 1)
+	}
+
+	rangeItems := xdm.NewRangeSequence(int64(first), r.last.Int64())
+
+	return fnCodepointsToString(ec.fnContext(ctx), []xdm.Sequence{rangeItems})
 }
 
 func (r integerRange) trim(ctx context.Context, ec *evalContext, window sequenceWindow) (integerRange, error) {

@@ -209,8 +209,9 @@ func newTransformExecContext(ctx context.Context, source *xdm.Document, ss *Styl
 		ec.globalContextItem, ec.globalContextAbsent = cfg.globalContextItem, cfg.globalContextAbsent
 	}
 
-	if cfg != nil && cfg.msgHandler != nil {
+	if cfg != nil {
 		ec.msgHandler = cfg.msgHandler
+		ec.onWarning = cfg.onWarning
 	}
 
 	if cfg != nil && cfg.traceWriter != nil {

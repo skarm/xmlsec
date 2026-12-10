@@ -52,7 +52,7 @@ func (ec *execContext) pushTunnelArguments(tunnel map[string]xdm.Sequence) func(
 	return func() { ec.tunnelParams = saved }
 }
 
-func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTemplatesInst) error {
+func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTemplatesInst, tail *tailTemplateRule) error {
 	items, err := ec.selectApplyTemplateItems(ctx, inst)
 	if err != nil {
 		return err
@@ -91,6 +91,10 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 		ec.inMergeAction = savedInMerge
 	}()
 
+	if len(items) != 1 {
+		tail = nil
+	}
+
 	// Dispatch each selected item in sequence order. Node items go through
 	// template matching for nodes; atomic values, arrays, and maps use the
 	// XSLT 3.0 atomic dispatch rules.
@@ -102,7 +106,7 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 		ec.position = i + 1
 
 		if ni, ok := item.(xdm.NodeItem); ok {
-			if err := ec.applyTemplates(ctx, ni.Node, mode, paramValues); err != nil {
+			if err := ec.applyTemplatesWithTail(ctx, ni.Node, mode, paramValues, tail); err != nil {
 				return err
 			}
 

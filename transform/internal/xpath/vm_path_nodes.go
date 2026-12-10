@@ -642,6 +642,13 @@ func localFunctionName(ec *evalContext, prefix, name string) string {
 	return local
 }
 
+// builtinFunctionShadowed reports whether a registered binding takes
+// precedence over the call already identified as belonging to the fn namespace.
+func builtinFunctionShadowed(ec *evalContext, call FunctionCall, name string) bool {
+	return call.Prefix == "" && call.Name == name && ec.functions[name] != nil ||
+		ec.fnsNS[QualifiedName{URI: NSFn, Name: name}] != nil
+}
+
 // vmOperand is an evaluated operand: the node list of a node-list producer,
 // or the sequence of any other expression.
 type vmOperand struct {

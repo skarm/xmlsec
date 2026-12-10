@@ -33,6 +33,7 @@ const (
 	fnNameTranslate        = "translate"
 	fnNameContains         = "contains"
 	fnNameStartsWith       = "starts-with"
+	fnNameEndsWith         = "ends-with"
 	fnNameSubstringBefore  = "substring-before"
 	fnNameSubstringAfter   = "substring-after"
 	fnNameMatches          = "matches"
@@ -52,13 +53,11 @@ const (
 func lookupFunctionsString(name string) (*builtinFunc, bool) {
 	// Standard string-function local names; concat alone keeps an unbounded maximum arity.
 	const (
-		fnNameCodepointsToString = "codepoints-to-string"
 		fnNameStringToCodepoints = "string-to-codepoints"
 		fnNameCompare            = "compare"
 		fnNameCodepointEqual     = "codepoint-equal"
 		fnNameUpperCase          = "upper-case"
 		fnNameLowerCase          = "lower-case"
-		fnNameEndsWith           = "ends-with"
 		fnNameReplace            = "replace"
 		variadicConcatArity      = -1
 	)
@@ -192,11 +191,6 @@ func fnCodepointsToString(ctx context.Context, args []xdm.Sequence) (xdm.Sequenc
 		xml11 = ec.allowXML11Chars
 	}
 
-	isValid := isValidXMLCodepoint
-	if xml11 {
-		isValid = isValidXML11Codepoint
-	}
-
 	// Fast path: singleton integer (common in unicode-90 where each codepoint
 	// is mapped individually via codepoints-to-string(.))
 	if xdm.SequenceLen(seq) == singleCodepointInput {
@@ -205,8 +199,8 @@ func fnCodepointsToString(ctx context.Context, args []xdm.Sequence) (xdm.Sequenc
 			return nil, err
 		}
 
-		if !isValid(cp) {
-			return nil, &xdm.Error{Code: lexicon.ErrFOCH0001, Message: fmt.Sprintf("invalid XML character [x%X]", cp)}
+		if xmlCodepointBlockEnd(cp, xml11) == 0 {
+			return nil, invalidXMLCodepoint(cp)
 		}
 
 		return xdm.SingleString(string(rune(cp))), nil // #nosec G115 -- The XML code point validation above bounds cp to 0..0x10FFFF.
@@ -220,8 +214,8 @@ func fnCodepointsToString(ctx context.Context, args []xdm.Sequence) (xdm.Sequenc
 			return nil, err
 		}
 
-		if !isValid(cp) {
-			return nil, &xdm.Error{Code: lexicon.ErrFOCH0001, Message: fmt.Sprintf("invalid XML character [x%X]", cp)}
+		if xmlCodepointBlockEnd(cp, xml11) == 0 {
+			return nil, invalidXMLCodepoint(cp)
 		}
 
 		if err := ChargeString(ctx, utf8.RuneLen(rune(cp))); err != nil { // #nosec G115 -- The XML code point validation above bounds cp to 0..0x10FFFF.
@@ -232,6 +226,10 @@ func fnCodepointsToString(ctx context.Context, args []xdm.Sequence) (xdm.Sequenc
 	}
 
 	return xdm.SingleString(b.String()), nil
+}
+
+func invalidXMLCodepoint(cp int) error {
+	return &xdm.Error{Code: lexicon.ErrFOCH0001, Message: fmt.Sprintf("invalid XML character [x%X]", cp)}
 }
 
 // itemToCodepoint enforces xs:integer, without narrowing arbitrary-precision
@@ -262,45 +260,28 @@ func itemToCodepoint(item xdm.Item) (int, error) {
 	return int(value), nil
 }
 
-// isValidXMLCodepoint returns true if the codepoint is a valid XML character.
-// Per XML 1.0 §2.2: #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]
-func isValidXMLCodepoint(cp int) bool {
-	if cp == 0x9 || cp == 0xA || cp == 0xD {
-		return true
+// xmlCodepointBlockEnd gives the last codepoint in cp's contiguous XML Char
+// range, or zero when cp itself is forbidden. XML 1.1 includes restricted
+// control characters other than NUL.
+func xmlCodepointBlockEnd(cp int, xml11 bool) int {
+	switch {
+	case cp >= 0x20 && cp <= 0xD7FF, xml11 && cp >= 1 && cp <= 0xD7FF:
+		return 0xD7FF
+	case cp >= 0xE000 && cp <= 0xFFFD:
+		return 0xFFFD
+	case cp >= 0x10000 && cp <= utf8.MaxRune:
+		return utf8.MaxRune
+	case cp == 0x9, cp == 0xA:
+		return 0xA
+	case cp == 0xD:
+		return 0xD
+	default:
+		return 0
 	}
-
-	if cp >= 0x20 && cp <= 0xD7FF {
-		return true
-	}
-
-	if cp >= 0xE000 && cp <= 0xFFFD {
-		return true
-	}
-
-	if cp >= 0x10000 && cp <= utf8.MaxRune {
-		return true
-	}
-
-	return false
 }
 
-// isValidXML11Codepoint extends the XML 1.0 check to also accept XML 1.1
-// restricted characters (0x01-0x1F except 0x00). XSLT 3.0 processors need
-// these for features like xml-to-json with escaped="1".
-func isValidXML11Codepoint(cp int) bool {
-	if cp >= 0x1 && cp <= 0xD7FF {
-		return true
-	}
-
-	if cp >= 0xE000 && cp <= 0xFFFD {
-		return true
-	}
-
-	if cp >= 0x10000 && cp <= utf8.MaxRune {
-		return true
-	}
-
-	return false
+func isValidXMLCodepoint(cp int) bool {
+	return xmlCodepointBlockEnd(cp, false) != 0
 }
 
 func fnStringToCodepoints(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
@@ -405,26 +386,9 @@ func fnConcat(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 }
 
 func fnStringJoin(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	sep := ""
-
-	if len(args) > builtinArityOne {
-		if getFnContext(ctx).xpath10CompatMode() {
-			// The separator's expected type is xs:string, so XPath 1.0 compatibility
-			// mode converts it with fn:string applied to its first item.
-			sv, err := xpath10CompatStringItem(args[1])
-			if err != nil {
-				return nil, err
-			}
-
-			sep, _ = sv.Value.(string)
-		} else {
-			var err error
-
-			sep, err = coerceArgToStringRequired(ctx, args[1])
-			if err != nil {
-				return nil, err
-			}
-		}
+	sep, err := stringJoinSeparator(ctx, args)
+	if err != nil {
+		return nil, err
 	}
 	// Atomize the entire sequence (expands list types to multiple items).
 	atoms, err := AtomizeSequence(args[0])
@@ -456,6 +420,27 @@ func fnStringJoin(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error
 	}
 
 	return xdm.SingleString(b.String()), nil
+}
+
+func stringJoinSeparator(ctx context.Context, args []xdm.Sequence) (string, error) {
+	if len(args) <= builtinArityOne {
+		return "", nil
+	}
+
+	if getFnContext(ctx).xpath10CompatMode() {
+		// In XPath 1.0 compatibility mode xs:string parameters use fn:string
+		// applied to the first item.
+		sv, err := xpath10CompatStringItem(args[1])
+		if err != nil {
+			return "", err
+		}
+
+		sep, _ := sv.Value.(string)
+
+		return sep, nil
+	}
+
+	return coerceArgToStringRequired(ctx, args[1])
 }
 
 func fnSubstring(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
@@ -1695,6 +1680,8 @@ type (
 	xpathRegexCacheKey struct {
 		pattern string
 		flags   string
+		version int
+		schema  int
 	}
 )
 
@@ -1841,18 +1828,57 @@ func compileXPathRegexForVersion(ctx context.Context, source, flags string, vers
 		return nil, pattern.ErrLimit
 	}
 
+	schema := XMLSchemaVersion(ctx)
+	ec := getFnContext(ctx)
+
+	if ec == nil || ec.runtime == nil || len(source) > xpathRegexCacheKeyBytes || len(flags) > xpathRegexCacheKeyBytes-len(source) {
+		return compileXPathRegexProfile(ctx, source, flags, version, schema)
+	}
+
+	// A cache lookup only hashes the two strings; validation and compilation
+	// are charged when the selected language profile encounters a new pattern.
+	const regexHashChunkBytes = 64
+	if err := Charge(ctx, 1+(len(source)+len(flags))/regexHashChunkBytes); err != nil {
+		return nil, err
+	}
+
+	cache := ec.runtime.regexCache()
+	key := xpathRegexCacheKey{pattern: source, flags: flags, version: version, schema: schema}
+
+	if cached, ok := cache.Load(key); ok {
+		return cached, nil
+	}
+
+	// Dynamic keys may be slices of much larger caller-owned strings.
+	key.pattern, key.flags = strings.Clone(source), strings.Clone(flags)
+
+	compiled, err := compileXPathRegexProfile(ctx, key.pattern, key.flags, version, schema)
+	if err != nil {
+		return nil, err
+	}
+
+	actual, _ := cache.LoadOrStore(key, compiled)
+
+	return actual, nil
+}
+
+func compileXPathRegexProfile(ctx context.Context, source, flags string, version, schema int) (*compiledXPathRegex, error) {
+	if err := Charge(ctx, len(flags)); err != nil {
+		return nil, err
+	}
+
 	if err := checkVersionRegex(ctx, source, flags, version); err != nil {
 		return nil, err
 	}
 
-	if XMLSchemaVersion(ctx) == schemaEdition10 && !strings.ContainsRune(flags, regexLiteralRune) {
+	if schema == schemaEdition10 && !strings.ContainsRune(flags, regexLiteralRune) {
+		if err := Charge(ctx, len(source)); err != nil {
+			return nil, err
+		}
+
 		checked := source
 		if strings.ContainsRune(flags, regexFreeSpacingRune) {
 			checked = stripFreeSpacing(checked)
-		}
-
-		if err := Charge(ctx, len(checked)); err != nil {
-			return nil, err
 		}
 
 		if err := xpathregex.ValidateXSD10(checked); err != nil {
@@ -1860,27 +1886,7 @@ func compileXPathRegexForVersion(ctx context.Context, source, flags string, vers
 		}
 	}
 
-	ec := getFnContext(ctx)
-	if ec == nil || ec.runtime == nil {
-		return compileXPathRegexUncached(source, flags)
-	}
-
-	cache := ec.runtime.regexCache()
-	key := xpathRegexCacheKey{pattern: source, flags: flags}
-
-	if cached, ok := cache.Load(key); ok {
-		return cached, nil
-	}
-
-	// Dynamic keys may be slices of much larger caller-owned strings. Bound
-	// retained key bytes and compile from owned strings on a cache miss.
-	if len(source) > xpathRegexCacheKeyBytes || len(flags) > xpathRegexCacheKeyBytes-len(source) {
-		return compileXPathRegexUncached(source, flags)
-	}
-
-	key.pattern, key.flags = strings.Clone(source), strings.Clone(flags)
-
-	compiled, err := compileXPathRegexUncached(key.pattern, key.flags)
+	compiled, err := compileXPathRegexUncached(source, flags)
 	if err != nil {
 		return nil, err
 	}
@@ -1889,9 +1895,7 @@ func compileXPathRegexForVersion(ctx context.Context, source, flags string, vers
 		return nil, err
 	}
 
-	actual, _ := cache.LoadOrStore(key, compiled)
-
-	return actual, nil
+	return compiled, nil
 }
 
 func compileXPathRegexUncached(source, flags string) (*compiledXPathRegex, error) {

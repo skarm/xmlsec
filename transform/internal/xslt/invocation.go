@@ -53,6 +53,8 @@ type invocationConfig struct {
 	matchSelection xdm.Sequence
 	// msgHandler receives xsl:message content on the executing goroutine.
 	msgHandler MessageHandler
+	// onWarning receives mode warnings on the executing goroutine.
+	onWarning func(string)
 	// resultDocHandler receives secondary result trees and serialization settings.
 	resultDocHandler ResultDocumentHandler
 	// rawResultHandler receives principal XDM items before tree serialization.
@@ -216,6 +218,14 @@ func (inv Invocation) SetInitialModeParameter(name string, value xdm.Sequence) I
 func (inv Invocation) MessageHandler(r MessageHandler) Invocation {
 	out := inv.clone()
 	out.cfg.msgHandler = r
+
+	return out
+}
+
+// OnWarning sets the callback for requested mode warnings.
+func (inv Invocation) OnWarning(warn func(string)) Invocation {
+	out := inv.clone()
+	out.cfg.onWarning = warn
 
 	return out
 }
@@ -617,6 +627,7 @@ func (inv Invocation) toTransformConfig() *transformConfig {
 
 	// Handlers
 	tcfg.msgHandler = c.msgHandler
+	tcfg.onWarning = c.onWarning
 	tcfg.resultDocHandler = c.resultDocHandler
 	tcfg.rawResultHandler = c.rawResultHandler
 	tcfg.primaryItemsHandler = c.primaryItemsHandler

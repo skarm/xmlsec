@@ -870895,8 +870895,8 @@
       "suite": "qt3",
       "file": "prod/ForClause.xml",
       "name": "ForExpr013",
-      "disposition": "resource-limit",
-      "reason": "The original pinned filesystem FLWOR reaches typed ErrLimit under default work/storage bounds or the typed one-second deadline, whichever is reached first. Selecting the explicit bounded language profile with a separately identified 30-second control deadline reproduces the exact publisher XML assertion; Saxon independently agrees on the output count with the same source document.",
+      "disposition": "fixed",
+      "reason": "Repeated scope-invariant location paths within one compiled for expression reuse their conservatively identified pure evaluation. The unchanged publisher assertion now passes under the default work budget.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -870904,51 +870904,14 @@
           "case": "ForExpr013"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "fn/codepoints-to-string.xml",
       "name": "cbcl-codepoints-to-string-005",
-      "disposition": "resource-limit",
-      "reason": "The original 65536..1114112 range exceeds the intermediate-sequence limit before codepoints-to-string reaches its final invalid scalar. Typed ErrLimit is preserved. A bounded valid scalar range succeeds and the isolated 1114112 scalar raises FOCH0001 in native and independent execution.",
+      "disposition": "fixed",
+      "reason": "The integer range is checked for its first invalid XML character before materializing any sequence; the unchanged publisher assertion now receives FOCH0001.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -870956,44 +870919,7 @@
           "case": "cbcl-codepoints-to-string-005"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -871014,8 +870940,8 @@
       "suite": "qt3",
       "file": "fn/matches.xml",
       "name": "cbcl-matches-004",
-      "disposition": "resource-limit",
-      "reason": "The syntactically valid enormous quantifier exceeds the regular-expression implementation cap and remains a typed raw ErrLimit. Bounded a{4} matching returns false; genuinely malformed a{ raises FORX0002 in both engines.",
+      "disposition": "fixed",
+      "reason": "The regex parser validates the exact decimal bounds and keeps a bounded runtime counter. The unchanged valid quantifier compiles and returns false on the short input; descending bounds and malformed digits remain syntax errors.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871023,53 +870949,7 @@
           "case": "cbcl-matches-004"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -871150,8 +871030,8 @@
       "suite": "qt3",
       "file": "fn/environment-variable.xml",
       "name": "environment-variable-012",
-      "disposition": "resource-limit",
-      "reason": "The million-item name-construction range exceeds the sequence budget before environment lookup, preserving typed ErrLimit. The same expression with an explicit bounded 1000-item range succeeds and returns true in native and independent execution.",
+      "disposition": "fixed",
+      "reason": "The repeated constant string input is joined directly from its integer range under the string-output and work budgets. The unchanged environment-variable lookup succeeds with the original input.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871159,35 +871039,7 @@
           "case": "environment-variable-012"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -871279,8 +871131,8 @@
       "suite": "qt3",
       "file": "fn/fold-left.xml",
       "name": "fold-left-020",
-      "disposition": "resource-limit",
-      "reason": "The original one-million-item range exceeds the intermediate-sequence budget before the fold, preserving typed ErrLimit. The unchanged fold function over an explicit bounded 1000-item range returns 1000 in native and independent execution.",
+      "disposition": "fixed",
+      "reason": "The fold reduces the integer counter directly from the range cardinality for the recognized pure accumulator, preserving numeric, cancellation, and work limits. The unchanged large-range result passes.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871288,51 +871140,14 @@
           "case": "fold-left-020"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "fn/fold-right.xml",
       "name": "fold-right-013",
-      "disposition": "resource-limit",
-      "reason": "The original one-million-item range exceeds the intermediate-sequence budget before the fold, preserving typed ErrLimit. The unchanged fold function over an explicit bounded 1000-item range returns 1000 in native and independent execution.",
+      "disposition": "fixed",
+      "reason": "The fold reduces the integer counter directly from the range cardinality for the recognized pure accumulator, preserving numeric, cancellation, and work limits. The unchanged large-range result passes.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871340,44 +871155,7 @@
           "case": "fold-right-013"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -872571,8 +872349,8 @@
       "suite": "xslt30",
       "file": "tests/insn/call-template/_call-template-test-set.xml",
       "name": "call-template-1003",
-      "disposition": "resource-limit",
-      "reason": "The unchanged 1000-call original exceeds the bounded public recursion cap and retains a typed resource failure. The explicit 100-call private source variant produces the expected base-case output; ready Saxon independently produces both the full original publisher vector and the bounded control. The hard production depth cap is unchanged.",
+      "disposition": "fixed",
+      "reason": "A tail-position apply-templates to the same template rule and mode on a single selected item reuses the active frame after rule selection. The unchanged deep recursion completes within the default budget.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872580,44 +872358,7 @@
           "case": "call-template-1003"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -874762,8 +874503,8 @@
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-008",
-      "disposition": "fixture",
-      "reason": "The exact stylesheet requests undeclared legacy TestInputs aliases and fails resource resolution. Explicitly mapping only those aliases to the already pinned log files reaches the unchanged expected merge-key error assertion.",
+      "disposition": "fixed",
+      "reason": "Effective merge-key comparison options are checked before retrieving merge sources. The unchanged incompatible collations raise XTDE2210 before the unavailable source can hide that error.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -874771,44 +874512,7 @@
           "case": "merge-008"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTDE2210\", got transform execute XSLT [FODC0002]: FODC0002: cannot load document \"suite:/tests/insn/merge/TestInputs/merge/log-file-1.xml\": resource: unavailable resource"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTDE2210\", got transform execute XSLT [FODC0002]: FODC0002: cannot load document \"suite:/tests/insn/merge/TestInputs/merge/log-file-1.xml\": resource: unavailable resource"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTDE2210\", got transform execute XSLT [FODC0002]: FODC0002: cannot load document \"suite:/tests/insn/merge/TestInputs/merge/log-file-1.xml\": resource: unavailable resource"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTDE2210\", got transform execute XSLT [FODC0002]: FODC0002: cannot load document \"suite:/tests/insn/merge/TestInputs/merge/log-file-1.xml\": resource: unavailable resource"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -875126,8 +874830,8 @@
       "suite": "xslt30",
       "file": "tests/attr/mode/_mode-test-set.xml",
       "name": "mode-0802",
-      "disposition": "optional-feature",
-      "reason": "Exact original computes the required result and explicit xsl:messages; only assert-warning is unsupported. Native has no optional mode warning channel. Independent original emits the warning, while changing only warning-on-*=no suppresses it with identical output; REC6.6.1 explicitly permits ignoring these attributes.",
+      "disposition": "fixed",
+      "reason": "The named modes accept whitespace around the boolean warning-on-multiple-match setting and report a real diagnostic for equally ranked matches. The unchanged XSLT assertion observes the warning separately from messages.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -875135,51 +874839,14 @@
           "case": "mode-0802"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/attr/mode/_mode-test-set.xml",
       "name": "mode-0804",
-      "disposition": "optional-feature",
-      "reason": "Exact original computes the required result and explicit xsl:messages; only assert-warning is unsupported. Native has no optional mode warning channel. Independent original emits the warning, while changing only warning-on-*=no suppresses it with identical output; REC6.6.1 explicitly permits ignoring these attributes.",
+      "disposition": "fixed",
+      "reason": "The winning mode reports a real multiple-match diagnostic for equally ranked candidate rules. The unchanged XSLT assertion observes the warning separately from messages.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -875187,51 +874854,14 @@
           "case": "mode-0804"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/attr/mode/_mode-test-set.xml",
       "name": "mode-1427",
-      "disposition": "optional-feature",
-      "reason": "Exact original computes the required result and explicit xsl:messages; only assert-warning is unsupported. Native has no optional mode warning channel. Independent original emits the warning, while changing only warning-on-*=no suppresses it with identical output; REC6.6.1 explicitly permits ignoring these attributes.",
+      "disposition": "fixed",
+      "reason": "The named mode honors warning-on-no-match=yes and reports a real diagnostic before its built-in rule. The unchanged XSLT assertion observes the warning separately from messages.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -875239,44 +874869,7 @@
           "case": "mode-1427"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -875334,8 +874927,8 @@
       "suite": "xslt30",
       "file": "tests/attr/mode/_mode-test-set.xml",
       "name": "mode-1440",
-      "disposition": "optional-feature",
-      "reason": "Exact original computes the required result and explicit xsl:messages; only assert-warning is unsupported. Native has no optional mode warning channel. Independent original emits the warning, while changing only warning-on-*=no suppresses it with identical output; REC6.6.1 explicitly permits ignoring these attributes.",
+      "disposition": "fixed",
+      "reason": "The effective mode definition reports the requested no-match diagnostic. The unchanged XSLT assertion observes the warning separately from messages.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -875343,51 +874936,14 @@
           "case": "mode-1440"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/attr/mode/_mode-test-set.xml",
       "name": "mode-1442",
-      "disposition": "optional-feature",
-      "reason": "Exact original computes the required result and explicit xsl:messages; only assert-warning is unsupported. Native has no optional mode warning channel. Independent original emits the warning, while changing only warning-on-*=no suppresses it with identical output; REC6.6.1 explicitly permits ignoring these attributes.",
+      "disposition": "fixed",
+      "reason": "The named mode accepts the boolean digit 1 for warning-on-no-match. The unchanged XSLT assertion observes the real diagnostic.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -875395,44 +874951,7 @@
           "case": "mode-1442"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "harness",
-          "error_codes": [
-            ""
-          ],
-          "cause": "unsupported-warning",
-          "signature": "harness: assertion \"assert-warning\" is not implemented"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -875464,7 +874983,7 @@
       "file": "tests/fn/normalize-unicode/_normalize-unicode-test-set.xml",
       "name": "normalize-unicode-008",
       "disposition": "resource-limit",
-      "reason": "The exact original has a typed pattern-work resource failure under default budgets; that fixed regex-work guard is unchanged. A private bounded prefix of the original Unicode/text resource, with the stylesheet and complete publisher assertions unchanged, passes under finite host limits. Ready Saxon independently evaluates the complete original fixture and satisfies its exact expected result/error, proving the bounded-input cause rather than changing language semantics.",
+      "reason": "The complete original corpus and publisher assertion pass with the explicit language budget and a 30-second case deadline; the independent processor confirms the original result. The ordinary profiles still reach a work or time limit. The bounded literal delimiter scan removes the former regex iteration limit without raising production limits.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -876372,8 +875891,8 @@
       "suite": "xslt30",
       "file": "tests/misc/regex-syntax/_regex-syntax-test-set.xml",
       "name": "regex-syntax-0986",
-      "disposition": "resource-limit",
-      "reason": "The exact original retains a typed resource/deadline failure under the recorded default limits. The same original stylesheet, supplied inputs and complete publisher assertion pass after an explicit finite increase in host budgets (without weakening production limits or altering expected values).",
+      "disposition": "fixed",
+      "reason": "Catalog string literals are bound as fixture data, and regex validation and matching reuse bounded compiled paths. The unchanged XML NameStartChar corpus passes within the default budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -876381,42 +875900,14 @@
           "case": "regex-syntax-0986"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/misc/regex-syntax/_regex-syntax-test-set.xml",
       "name": "regex-syntax-0987",
-      "disposition": "resource-limit",
-      "reason": "The exact original retains a typed resource/deadline failure under the recorded default limits. The same original stylesheet, supplied inputs and complete publisher assertion pass after an explicit finite increase in host budgets (without weakening production limits or altering expected values).",
+      "disposition": "fixed",
+      "reason": "Catalog string literals are bound as fixture data, and regex validation and matching reuse bounded compiled paths. The unchanged XML NameChar corpus passes within the default budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -876424,35 +875915,7 @@
           "case": "regex-syntax-0987"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -876583,8 +876046,8 @@
       "suite": "xslt30",
       "file": "tests/misc/regex-syntax-xslt20/_regex-syntax-xslt20-test-set.xml",
       "name": "regex-syntax-xslt20-0986",
-      "disposition": "resource-limit",
-      "reason": "The exact original retains a typed resource/deadline failure under the recorded default limits. The same original stylesheet, supplied inputs and complete publisher assertion pass after an explicit finite increase in host budgets (without weakening production limits or altering expected values).",
+      "disposition": "fixed",
+      "reason": "Catalog string literals are bound as fixture data, and regex validation and matching reuse bounded compiled paths. The unchanged XSLT 2.0 XML NameStartChar corpus passes within the default budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -876592,24 +876055,14 @@
           "case": "regex-syntax-xslt20-0986"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/misc/regex-syntax-xslt20/_regex-syntax-xslt20-test-set.xml",
       "name": "regex-syntax-xslt20-0987",
-      "disposition": "resource-limit",
-      "reason": "The exact original retains a typed resource/deadline failure under the recorded default limits. The same original stylesheet, supplied inputs and complete publisher assertion pass after an explicit finite increase in host budgets (without weakening production limits or altering expected values).",
+      "disposition": "fixed",
+      "reason": "Catalog string literals are bound as fixture data, and regex validation and matching reuse bounded compiled paths. The unchanged XSLT 2.0 XML NameChar corpus passes within the default budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -876617,17 +876070,7 @@
           "case": "regex-syntax-xslt20-0987"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

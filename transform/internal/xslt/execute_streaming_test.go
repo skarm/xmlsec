@@ -273,6 +273,44 @@ func TestMergeIncompatibleKeysPreserveErrorIdentity(t *testing.T) {
 	}
 }
 
+func TestMergeKeyOptionsCheckedBeforeSourceRetrieval(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:merge>
+		<xsl:merge-source select="doc('urn:merge:first')/r"><xsl:merge-key select="." lang="en"/></xsl:merge-source>
+		<xsl:merge-source select="doc('urn:merge:second')/r"><xsl:merge-key select="." lang="{r/@lang}"/></xsl:merge-source>
+		<xsl:merge-action><xsl:value-of select="count(current-merge-group())"/></xsl:merge-action>
+	</xsl:merge>`
+	ss := compileTestStylesheet(t, "", body)
+	for _, control := range []struct {
+		lang, output, code string
+		requests           int
+	}{
+		{"de", "", errCodeXTDE2210, 0},
+		{"en", "2", "", 2},
+	} {
+		t.Run(control.lang, func(t *testing.T) {
+			t.Parallel()
+
+			requests := 0
+			resolver := contractURIResolver(func(_ context.Context, uri string) (io.ReadCloser, error) {
+				requests++
+				if uri != "urn:merge:first" && uri != "urn:merge:second" {
+					return nil, fmt.Errorf("unexpected merge source %q", uri)
+				}
+
+				return io.NopCloser(strings.NewReader(`<r>merge key</r>`)), nil
+			})
+			source := parseTestDocument(t, `<r lang="`+control.lang+`"/>`)
+			got, err := ss.Transform(source).URIResolver(resolver).Serialize(t.Context())
+			requireSerialization(t, got, err, control.output, control.code)
+			if requests != control.requests {
+				t.Fatalf("source requests = %d, want %d", requests, control.requests)
+			}
+		})
+	}
+}
+
 func TestExecMergeDocumentSources(t *testing.T) {
 	t.Parallel()
 	const base = "https://example.test/reports/main.xsl"

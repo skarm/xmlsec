@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -6529,6 +6530,92 @@ func TestXSLTAtomicNextMatchFallback(t *testing.T) {
 			t.Parallel()
 			source := dispatchRegressionSheet(test.declarations, `<xsl:apply-templates select="1" mode="m"/>`)
 			dispatchRegressionCheck(t, source, test.want, "")
+		})
+	}
+}
+
+func TestXSLTModeWarnings(t *testing.T) {
+	e := engine(t, transform.Config{})
+	doc, err := e.Parse(t.Context(), []byte(`<r><missing/></r>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := dispatchRegressionSheet(`
+		<xsl:mode name="m" warning-on-no-match=" yes " warning-on-multiple-match="1" on-no-match="deep-skip"/>
+		<xsl:mode name="m" warning-on-no-match="true"/>
+		<xsl:mode name="quiet" warning-on-no-match="false" warning-on-multiple-match="0" on-no-match="deep-skip"/>
+		<xsl:template match="r" mode="m quiet">A</xsl:template>
+		<xsl:template match="r" mode="m quiet">B</xsl:template>
+		<xsl:template match=".[. instance of xs:integer]" mode="m quiet">C</xsl:template>
+		<xsl:template match=".[. instance of xs:integer]" mode="m quiet">D</xsl:template>`, `
+		<xsl:apply-templates select="(r, r/missing, 1, 'miss')" mode="m"/>
+		<xsl:apply-templates select="(r, r/missing, 1, 'miss')" mode="quiet"/>`)
+	compiled, err := e.CompileXSLT(t.Context(), []byte(sheet), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var warnings []string
+	out, err := compiled.Transform(t.Context(), doc, transform.XSLTContext{Template: transform.Name{Local: "start"}, OnWarning: func(message string) {
+		warnings = append(warnings, message)
+	}})
+	if err != nil || out == nil || string(out.Primary) != "BDBD" || len(out.Messages) != 0 {
+		t.Fatal(out, err)
+	}
+	expected := []string{
+		`Ambiguous rule match for a node in mode "m"`,
+		`No user-defined template matches a node in mode "m"`,
+		`Ambiguous rule match for a non-node item in mode "m"`,
+		`No user-defined template matches a non-node item in mode "m"`,
+	}
+	if !slices.Equal(warnings, expected) {
+		t.Fatalf("warnings = %q, want %q", warnings, expected)
+	}
+}
+
+func TestXSLTModeWarningImportPrecedence(t *testing.T) {
+	const base = `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">
+		<xsl:mode name="m" warning-on-no-match="yes" on-no-match="deep-skip"/>
+		<xsl:mode name="m" warning-on-no-match="no"/>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(ctx context.Context, uri string) (io.ReadCloser, error) {
+		if uri != "urn:mode" {
+			return nil, fmt.Errorf("unexpected URI %q", uri)
+		}
+
+		return io.NopCloser(strings.NewReader(base)), ctx.Err()
+	})})
+	for _, control := range []struct {
+		name        string
+		declaration string
+		wantWarning bool
+	}{
+		{"unresolved", `<xsl:mode name="m"/>`, false},
+		{"overridden", `<xsl:mode name="m" warning-on-no-match="no"/>`, false},
+		{"warning", `<xsl:mode name="m" warning-on-no-match="yes"/>`, true},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			source := dispatchRegressionSheet(`<xsl:import href="urn:mode"/>`+control.declaration, `<xsl:apply-templates select="1" mode="m"/>`)
+			// xsl:import must precede all other top-level declarations.
+			source = strings.Replace(source, `<xsl:output method="text"/><xsl:import href="urn:mode"/>`, `<xsl:import href="urn:mode"/><xsl:output method="text"/>`, 1)
+			compiled, err := e.CompileXSLT(t.Context(), []byte(source), transform.XSLTOptions{})
+			if control.name == "unresolved" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTSE0545" {
+					t.Fatal("expected XTSE0545", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var warned bool
+			_, err = compiled.Execute(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}, OnWarning: func(string) {
+				warned = true
+			}})
+			if err != nil || warned != control.wantWarning {
+				t.Fatalf("warning = %t, want %t; error=%v", warned, control.wantWarning, err)
+			}
 		})
 	}
 }

@@ -5,6 +5,7 @@ import "github.com/skarm/xmlsec/internal/lexicon"
 // Package-shared spellings support function dispatch, grammar keywords,
 // formatting labels and diagnostics. Their established case remains significant.
 const (
+	fnNameCodepointsToString    = "codepoints-to-string"
 	fnNameStringJoin            = "string-join"
 	fnNameFormatDate            = "format-date"
 	fnNameFormatDateTime        = "format-dateTime"

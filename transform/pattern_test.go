@@ -178,8 +178,10 @@ func TestPatternBudgetErrors(t *testing.T) {
 		t.Fatal("XSLT limit cause lost", err)
 	}
 
-	q := query(t, e, `matches('a','a{999999999999999999999999999999999999}')`, transform.XPath31)
-	if _, err := q.Evaluate(t.Context(), nil, transform.XPathContext{}); !errors.Is(err, transform.ErrLimit) {
+	q := query(t, e, `matches('a',$pattern)`, transform.XPath31)
+	pattern := strings.Repeat("(", 129) + "a" + strings.Repeat(")", 129)
+	params := transform.Bindings{{Local: "pattern"}: transform.Values(transform.String(pattern))}
+	if _, err := q.Evaluate(t.Context(), nil, transform.XPathContext{Variables: params}); !errors.Is(err, transform.ErrLimit) {
 		t.Fatal("compile limit cause lost", err)
 	}
 

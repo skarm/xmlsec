@@ -1145,6 +1145,24 @@ func (v *vm) evalExprBody(ctx context.Context, ec *evalContext, expr Expr) (xdm.
 	return dispatchExpr(v.evalExpr, ctx, ec, expr)
 }
 
+// instructionExpr inspects a lowered value without evaluating it. The VM keeps
+// leaf expressions inline and stores other expressions in indexed instructions.
+func instructionExpr[T Expr](v *vm, expr Expr) (T, bool) {
+	var zero T
+
+	ref, ok := expr.(compiledExprRef)
+	if !ok {
+		return AsExpr[T](expr)
+	}
+
+	instruction := v.program.instructions[ref.index]
+	if instruction.ebv {
+		return zero, false
+	}
+
+	return AsExpr[T](instruction.payload)
+}
+
 func (v *vm) evalInstruction(ctx context.Context, ec *evalContext, ref compiledExprRef) (xdm.Sequence, error) {
 	if ref.index < 0 || ref.index >= len(v.program.instructions) {
 		return nil, fmt.Errorf("%w: invalid VM instruction %d", ErrUnsupportedExpr, ref.index)
@@ -1177,7 +1195,7 @@ func (v *vm) evalInstruction(ctx context.Context, ec *evalContext, ref compiledE
 	case vmOpUnaryLookup:
 		return vmEvalPayload(inst, func(e UnaryLookupExpr) (xdm.Sequence, error) { return evalUnaryLookupExpr(v.evalExpr, ctx, ec, e) })
 	case vmOpFLWOR:
-		return vmEvalPayload(inst, func(e FLWORExpr) (xdm.Sequence, error) { return evalFLWOR(v.evalExpr, ctx, ec, e) })
+		return vmEvalPayload(inst, func(e FLWORExpr) (xdm.Sequence, error) { return v.evalFLWOR(ctx, ec, e) })
 	case vmOpQuantified:
 		return vmEvalPayload(inst, func(e QuantifiedExpr) (xdm.Sequence, error) { return evalQuantifiedExpr(v.evalExpr, ctx, ec, e) })
 	case vmOpIf:

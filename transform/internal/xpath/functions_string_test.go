@@ -19,6 +19,7 @@ func TestCodepointsToStringCharacterPolicy(t *testing.T) {
 		{"xml_10_boundary_characters", `codepoints-to-string((9, 10, 13, 32, 55295, 57344, 65533, 65536, 1114111))`, "\t\n\r \ud7ff\ue000\ufffd\U00010000\U0010ffff", "", false},
 		{"xml_10_rejects_restricted_character", `codepoints-to-string(1)`, "", "FOCH0001", false},
 		{"xml_11_accepts_restricted_characters", `codepoints-to-string((1, 31, 65536))`, "\x01\x1f\U00010000", "", true},
+		{"xml_11_accepts_restricted_character_range", `codepoints-to-string(29 to 33)`, "\x1d\x1e\x1f !", "", true},
 		{"xml_11_rejects_null", `codepoints-to-string(0)`, "", "FOCH0001", true},
 		{"xml_11_rejects_surrogate", `codepoints-to-string((65, 55296))`, "", "FOCH0001", true},
 		{"xml_11_rejects_noncharacter", `codepoints-to-string(65534)`, "", "FOCH0001", true},

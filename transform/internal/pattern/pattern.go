@@ -86,6 +86,10 @@ type Work struct {
 type Program struct {
 	// code holds the immutable instructions shared by matching invocations.
 	code []instruction
+	// anchoredClass accelerates boolean matching of exactly one character.
+	anchoredClass *instruction
+	// byteSearch recognizes a literal ASCII byte with an optional prefix byte.
+	byteSearch literalByteSearch
 	// start identifies the entry instruction in code.
 	start int
 	// groups counts capture groups for per-match capture storage.
@@ -131,6 +135,12 @@ type instruction struct {
 }
 
 type (
+	literalByteSearch struct {
+		required byte
+		optional byte
+		hasByte  bool
+		hasLead  bool
+	}
 	counter struct {
 		count int
 		prior int
@@ -200,7 +210,57 @@ func Compile(source string, options Options) (*Program, error) {
 		return nil, err
 	}
 
+	program.anchoredClass = program.anchoredCharacterClass()
+	program.byteSearch = compileLiteralByteSearch(root)
+
 	return program, nil
+}
+
+func compileLiteralByteSearch(root btNode) literalByteSearch {
+	if b, ok := asciiAtom(root); ok {
+		return literalByteSearch{required: b, hasByte: true}
+	}
+
+	sequence, ok := root.(*btSeq)
+	if !ok || len(sequence.items) != 2 {
+		return literalByteSearch{}
+	}
+
+	lead, ok := sequence.items[0].(*btRepeat)
+	if !ok || lead.least != 0 || lead.most != 1 {
+		return literalByteSearch{}
+	}
+
+	a, first := asciiAtom(lead.node)
+	b, second := asciiAtom(sequence.items[1])
+
+	if !first || !second || a == b {
+		return literalByteSearch{}
+	}
+
+	return literalByteSearch{required: b, optional: a, hasByte: true, hasLead: true}
+}
+
+func asciiAtom(node btNode) (byte, bool) {
+	switch n := node.(type) {
+	case *btLiteral:
+		if !n.fold && len(n.text) == 1 {
+			r := n.text[0]
+			if r >= 0 && r < utf8.RuneSelf {
+				return byte(r), true
+			}
+		}
+	case *btChar:
+		s := n.set
+		if !s.fold && !s.negate && s.subtract == nil && len(s.properties) == 0 && len(s.ranges) == 1 {
+			r := s.ranges[0].lo
+			if r == s.ranges[0].hi && r >= 0 && r < utf8.RuneSelf {
+				return byte(r), true
+			}
+		}
+	}
+
+	return 0, false
 }
 
 // CacheCost estimates retained storage conservatively, saturating at limit.
@@ -255,9 +315,57 @@ func (p *Program) Match(ctx context.Context, s string, work Work) (bool, error) 
 		return false, err
 	}
 
+	// A fully anchored single character class needs neither capture offsets
+	// nor a visited-state table when the caller only wants a boolean.
+	if class := p.anchoredClass; class != nil {
+		if err := m.charge(1); err != nil {
+			return false, err
+		}
+
+		r, n := utf8.DecodeRuneInString(s)
+		if n == 0 || n != len(s) {
+			return false, nil
+		}
+
+		if err := m.charge(class.cost); err != nil {
+			return false, err
+		}
+
+		return class.set.contains(r), nil
+	}
+
 	loc, err := m.find(0)
 
 	return loc != nil, err
+}
+
+func (p *Program) anchoredCharacterClass() *instruction {
+	start := p.code[p.start]
+	if start.op != opAnchor || start.end || start.multiline {
+		return nil
+	}
+
+	at := start.x
+	for p.code[at].op == opSave {
+		at = p.code[at].x
+	}
+
+	class := &p.code[at]
+	if class.op != opChar {
+		return nil
+	}
+
+	at = class.x
+	for p.code[at].op == opSave {
+		at = p.code[at].x
+	}
+
+	end := p.code[at]
+	if end.op != opAnchor || !end.end || end.multiline || p.code[end.x].op != opMatch {
+		return nil
+	}
+
+	return class
 }
 
 // Each streams non-overlapping matches using byte offsets for captures.
@@ -523,6 +631,10 @@ func newMachine(ctx context.Context, p *Program, s string, work Work) (*machine,
 }
 
 func (m *machine) find(from int) ([]int, error) {
+	if plan := m.program.byteSearch; plan.hasByte {
+		return m.findLiteralByte(from, plan)
+	}
+
 	m.resetSeen()
 
 	m.cells = 0
@@ -541,6 +653,38 @@ func (m *machine) find(from int) ([]int, error) {
 	}
 
 	return nil, nil
+}
+
+// A single ASCII literal cannot match inside a UTF-8 character. Scan chunks
+// directly, checking the work limit and cancellation before each chunk.
+func (m *machine) findLiteralByte(from int, plan literalByteSearch) ([]int, error) {
+	const literalScanChunkBytes = 64
+
+	for cursor := from; cursor < len(m.source); {
+		if err := m.charge(1); err != nil {
+			return nil, err
+		}
+
+		end := cursor + min(literalScanChunkBytes, len(m.source)-cursor)
+		if offset := strings.IndexByte(m.source[cursor:end], plan.required); offset >= 0 {
+			if m.work.MaxCells < captureOffsetsPerGroup {
+				return nil, ErrLimit
+			}
+
+			stop := cursor + offset
+			start := stop
+
+			if plan.hasLead && stop > from && m.source[stop-1] == plan.optional {
+				start--
+			}
+
+			return []int{start, stop + 1}, nil
+		}
+
+		cursor = end
+	}
+
+	return nil, m.charge(1)
 }
 
 func (m *machine) attempt(start int) ([]int, error) {

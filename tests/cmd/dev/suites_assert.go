@@ -33,13 +33,29 @@ const (
 )
 
 func checkSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, assertion *suiteNode) error {
+	matchedError, err := matchSuiteAssertion(ctx, evaluation, assertion)
+	if err != nil {
+		return err
+	}
+
+	if evaluation.err != nil && !matchedError {
+		return fmt.Errorf("unexpected execution error: %w", evaluation.err)
+	}
+
+	return nil
+}
+
+// matchSuiteAssertion records whether an assertion matched the execution error.
+// Diagnostics can accompany a failure, but observing them cannot accept a
+// failure unless the chosen assertion branches also match its error code.
+func matchSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, assertion *suiteNode) (bool, error) {
 	if assertion == nil {
-		return suiteHarness("missing result assertion")
+		return false, suiteHarness("missing result assertion")
 	}
 
 	var harness *suiteHarnessError
 	if errors.As(evaluation.err, &harness) {
-		return harness
+		return false, harness
 	}
 
 	// Assertion expressions have their own catalog namespace scope, including
@@ -53,67 +69,98 @@ func checkSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, asser
 	switch assertion.XMLName.Local {
 	case suiteResultVariable, "all-of":
 		if len(assertion.Children) == 0 {
-			return suiteHarness("empty result assertion")
+			return false, suiteHarness("empty result assertion")
 		}
 
+		var matchedError bool
 		for _, child := range assertion.Children {
-			if err := checkSuiteAssertion(ctx, evaluation, child); err != nil {
-				return err
+			matched, err := matchSuiteAssertion(ctx, evaluation, child)
+			if err != nil {
+				return false, err
 			}
+
+			matchedError = matchedError || matched
 		}
 
-		return nil
+		return matchedError, nil
 	case "any-of":
-		var problems []error
-
-		for _, child := range assertion.Children {
-			if err := checkSuiteAssertion(ctx, evaluation, child); err == nil {
-				return nil
-			} else {
-				problems = append(problems, err)
-			}
-		}
-
-		if len(problems) == 0 {
-			return suiteHarness("empty any-of assertion")
-		}
-
-		return errors.Join(problems...)
+		return matchSuiteAnyAssertion(ctx, evaluation, assertion.Children)
 	case "not":
 		if evaluation.err != nil {
-			return fmt.Errorf("execution failed before a negated result assertion: %w", evaluation.err)
+			return false, fmt.Errorf("execution failed before a negated result assertion: %w", evaluation.err)
 		}
 
 		if len(assertion.Children) != 1 {
-			return suiteHarness("not requires one assertion")
+			return false, suiteHarness("not requires one assertion")
 		}
 
-		err := checkSuiteAssertion(ctx, evaluation, assertion.Children[0])
+		_, err := matchSuiteAssertion(ctx, evaluation, assertion.Children[0])
 		if errors.As(err, &harness) {
-			return err
+			return false, err
 		}
 
 		if err == nil {
-			return errors.New("negated assertion succeeded")
+			return false, errors.New("negated assertion succeeded")
 		}
 
-		return nil
+		return false, nil
 	case "error":
-		return suiteErrorAssertion(evaluation.err, assertion.attr("code"), suiteScopedNamespaces(evaluation.environment, assertion))
+		err := suiteErrorAssertion(evaluation.err, assertion.attr("code"), evaluation.environment.namespaces)
+
+		return err == nil, err
 	case "assert-serialization-error":
-		_, err := evaluation.serialized(ctx)
-		return suiteErrorAssertion(err, assertion.attr("code"), suiteScopedNamespaces(evaluation.environment, assertion))
+		_, serializationErr := evaluation.serialized(ctx)
+		err := suiteErrorAssertion(serializationErr, assertion.attr("code"), evaluation.environment.namespaces)
+
+		return err == nil, err
 	case "assert-result-document":
-		return suiteSecondaryAssertion(ctx, evaluation, assertion)
+		return false, suiteSecondaryAssertion(ctx, evaluation, assertion)
 	case "assert-message":
-		return suiteMessageAssertion(ctx, evaluation, assertion)
+		return false, suiteMessageAssertion(ctx, evaluation, assertion)
+	case "assert-warning":
+		if evaluation.warningEmitted {
+			return false, nil
+		}
+
+		return false, errors.New("no processor warning was emitted")
 	default:
 		if evaluation.err != nil {
-			return fmt.Errorf("unexpected execution error: %w", evaluation.err)
+			return false, fmt.Errorf("unexpected execution error: %w", evaluation.err)
 		}
 
-		return checkSuiteValueAssertion(ctx, evaluation, assertion)
+		return false, checkSuiteValueAssertion(ctx, evaluation, assertion)
 	}
+}
+
+func matchSuiteAnyAssertion(ctx context.Context, evaluation *suiteEvaluation, children []*suiteNode) (bool, error) {
+	if len(children) == 0 {
+		return false, suiteHarness("empty any-of assertion")
+	}
+
+	var (
+		problems          []error
+		matchedDiagnostic bool
+	)
+
+	for _, child := range children {
+		matched, err := matchSuiteAssertion(ctx, evaluation, child)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+
+		if matched || evaluation.err == nil {
+			return matched, nil
+		}
+
+		matchedDiagnostic = true
+	}
+
+	if matchedDiagnostic {
+		return false, nil
+	}
+
+	return false, errors.Join(problems...)
 }
 
 func suiteSecondaryAssertion(ctx context.Context, evaluation *suiteEvaluation, assertion *suiteNode) error {
