@@ -331,28 +331,12 @@ func (o ParseOptions) parseDTDText(ctx context.Context, text string, rawBytes in
 }
 
 func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Document, error) {
-	if nilcheck.IsNil(source) {
-		return nil, ErrMalformed
-	}
-
-	captured := dtdProbeReader{source: source}
-
-	probe, err := o.newDocumentReader(ctx, &captured, false)
+	replay, present, err := o.ProbeDTD(ctx, source)
 	if err != nil {
 		return nil, err
 	}
 
-	probe.input.dtdProbe, probe.stopAtRoot, probe.compatibleVersions = true, true, true
-
-	_, probeErr := probe.parse(ctx)
-	if probeErr != nil && !errors.Is(probeErr, errDTDPresent) {
-		return nil, probeErr
-	}
-
-	captured.replay = true
-
-	replay := io.MultiReader(bytes.NewReader(captured.prefix.Bytes()), &captured)
-	if !errors.Is(probeErr, errDTDPresent) {
+	if !present {
 		parser, err := o.newDocumentReader(ctx, replay, false)
 		if err != nil {
 			return nil, err
@@ -369,6 +353,32 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 	}
 
 	return o.parseDTDText(ctx, text, rawBytes)
+}
+
+// ProbeDTD identifies a DOCTYPE without reading the whole source. The returned
+// reader replays the bounded prolog and any prefetched bytes and errors.
+func (o ParseOptions) ProbeDTD(ctx context.Context, source io.Reader) (io.Reader, bool, error) {
+	if nilcheck.IsNil(source) {
+		return nil, false, ErrMalformed
+	}
+
+	captured := dtdProbeReader{source: source}
+
+	probe, err := o.newDocumentReader(ctx, &captured, false)
+	if err != nil {
+		return nil, false, err
+	}
+
+	probe.input.dtdProbe, probe.stopAtRoot, probe.compatibleVersions = true, true, true
+
+	_, probeErr := probe.parse(ctx)
+	if probeErr != nil && !errors.Is(probeErr, errDTDPresent) {
+		return nil, false, probeErr
+	}
+
+	captured.replay = true
+
+	return io.MultiReader(bytes.NewReader(captured.prefix.Bytes()), &captured), errors.Is(probeErr, errDTDPresent), nil
 }
 
 type dtdOutput struct {

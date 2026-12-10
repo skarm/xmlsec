@@ -5,10 +5,13 @@ package xpath
 
 import (
 	"maps"
+	"math"
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
 
@@ -49,6 +52,178 @@ func (e *Expression) StreamInfo() StreamInfo {
 		UsedFunctions:   maps.Clone(s.usedFunctions),
 		IsContextItem:   s.isContextItem,
 	}
+}
+
+// StreamingChildPath identifies an element-only child path over the streamed
+// document node. A single terminal integer predicate is bounded per parent.
+func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := derefExpr(expression).(LocationPath)
+	if !ok || len(path.Steps) == 0 {
+		return nil, false
+	}
+
+	steps := make([]tree.RecordStep, 0, len(path.Steps))
+	for i, step := range path.Steps {
+		name, named := step.NodeTest.(xdm.NameTest)
+		if step.Axis != AxisChild || !named {
+			return nil, false
+		}
+
+		selected, ok := e.streamingName(name)
+		if !ok {
+			return nil, false
+		}
+
+		if len(step.Predicates) != 0 {
+			if i != len(path.Steps)-1 || len(step.Predicates) != 1 {
+				return nil, false
+			}
+
+			selected.Position = streamingPosition(step.Predicates[0])
+			if selected.Position == 0 {
+				return nil, false
+			}
+		}
+
+		steps = append(steps, selected)
+	}
+
+	return steps, true
+}
+
+// StreamingTextParentPath identifies a child path ending in an unfiltered
+// text() step. Only unfiltered element steps may precede it.
+func (e *Expression) StreamingTextParentPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, false
+	}
+
+	last := path.Steps[len(path.Steps)-1]
+
+	test, text := last.NodeTest.(xdm.TypeTest)
+	if last.Axis != AxisChild || !text || test.Kind != xdm.NodeKindText {
+		return nil, false
+	}
+
+	for _, step := range path.Steps {
+		if len(step.Predicates) != 0 {
+			return nil, false
+		}
+	}
+
+	path.Steps = path.Steps[:len(path.Steps)-1]
+
+	return e.StreamingCountPath(path)
+}
+
+// StreamingCountPath also permits a leading descendant search. Counting
+// matched start tags requires no grounding, even for nested matches.
+func (e *Expression) StreamingCountPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) == 0 {
+		return nil, false
+	}
+
+	steps := path.Steps
+	if first := steps[0]; first.Axis == AxisSelf && len(first.Predicates) == 0 {
+		if node, ok := first.NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
+			steps = steps[1:]
+		}
+	}
+
+	if len(steps) > 1 && steps[0].Axis == AxisDescendantOrSelf && len(steps[0].Predicates) == 0 {
+		if node, ok := steps[0].NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
+			path.Steps = steps[1:]
+			return e.descendantCountPath(path)
+		}
+	}
+
+	if len(steps) > 0 && steps[0].Axis == AxisDescendant {
+		path.Steps = slices.Clone(steps)
+		path.Steps[0].Axis = AxisChild
+
+		return e.descendantCountPath(path)
+	}
+
+	return e.StreamingChildPath(path)
+}
+
+func sourceLocationPath(expression Expr) (LocationPath, bool) {
+	switch path := derefExpr(expression).(type) {
+	case LocationPath:
+		return path, true
+	case PathExpr:
+		if _, contextItem := derefExpr(path.Filter).(ContextItemExpr); contextItem && path.Path != nil {
+			return *path.Path, true
+		}
+	}
+
+	return LocationPath{}, false
+}
+
+func (e *Expression) descendantCountPath(path LocationPath) ([]tree.RecordStep, bool) {
+	for _, step := range path.Steps {
+		if len(step.Predicates) != 0 {
+			return nil, false
+		}
+	}
+
+	result, ok := e.StreamingChildPath(path)
+	if ok {
+		result[0].Descendants = true
+	}
+
+	return result, ok
+}
+
+func (e *Expression) streamingName(name xdm.NameTest) (tree.RecordStep, bool) {
+	selected := tree.RecordStep{
+		Name:         tree.Name{Local: name.Local, Space: name.URI},
+		AnyLocal:     name.Local == "*",
+		AnyNamespace: name.Prefix == "*",
+	}
+	if name.URIQualified || name.URI != "" || selected.AnyNamespace {
+		return selected, true
+	}
+
+	if name.Prefix == "" {
+		selected.AnyNamespace = selected.AnyLocal
+		selected.Space = e.staticNamespaces[""]
+
+		return selected, true
+	}
+
+	var ok bool
+
+	selected.Space, ok = e.staticNamespaces[name.Prefix]
+
+	return selected, ok
+}
+
+func streamingPosition(expression Expr) int {
+	literal, _ := derefExpr(expression).(LiteralExpr)
+
+	integer, ok := literal.Value.(*big.Int)
+	if !ok || integer.Sign() <= 0 || !integer.IsInt64() || integer.Int64() > int64(math.MaxInt) {
+		return 0
+	}
+
+	return int(integer.Int64())
+}
+
+// StreamingFunction reports the expanded name of a static XPath function call.
+func (e *Expression) StreamingFunction(call FunctionCall) (string, bool) {
+	if call.Prefix == "" {
+		return call.Name, true
+	}
+
+	ns, ok := e.staticNamespaces[call.Prefix]
+	if !ok {
+		ns, _ = PredeclaredNamespace(call.Prefix)
+	}
+
+	return call.Name, ns == lexicon.NamespaceFn
 }
 
 // WalkExpr visits the shared XPath syntax tree, calling fn for each expression.

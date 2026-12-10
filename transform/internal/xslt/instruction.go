@@ -479,6 +479,7 @@ type sourceDocumentInst struct {
 	Validation      string // "strict", "lax", "preserve", "strip"
 	TypeName        string // resolved QName for type attribute
 	Body            []instruction
+	StreamPlan      *sourceStreamPlan
 }
 
 func (*sourceDocumentInst) instructionTag() {}

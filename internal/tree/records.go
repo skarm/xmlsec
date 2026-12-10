@@ -11,6 +11,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/xmlchar"
 )
 
 // RecordOptions selects disjoint XML subtrees and bounds each record
@@ -30,6 +31,23 @@ type RecordOptions struct {
 	MaxRecords int
 }
 
+// RecordStep matches an expanded child name. A nonzero Position selects one
+// matching child of each parent and is only supported on the final step.
+type RecordStep struct {
+	Name
+	AnyLocal     bool
+	AnyNamespace bool
+	Descendants  bool // The first step may start below the document element when counting.
+	Position     int
+}
+
+// RootRecordHooks inspect the enclosing root when its immediate children are
+// streamed as separate records. The attribute slice is borrowed for Start.
+type RootRecordHooks struct {
+	Start func(Name, []Attribute) error
+	Text  func(whitespaceOnly bool) error
+}
+
 // ReadRecords validates an XML stream and emits independent immutable record
 // snapshots. Memory is bounded by one record/token plus ancestor metadata;
 // retaining snapshots in emit is the caller's choice. Earlier callbacks and
@@ -41,8 +59,54 @@ func ReadRecords(ctx context.Context, src io.Reader, options RecordOptions, emit
 
 // ReadRecords applies the parser policy; per-record limits come from options.
 func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options RecordOptions, emit func(*Document) error) error {
-	if ctx == nil || nilcheck.IsNil(src) || emit == nil || len(options.Path) == 0 {
+	if emit == nil {
 		return ErrMalformed
+	}
+
+	steps := make([]RecordStep, len(options.Path))
+	for i, name := range options.Path {
+		steps[i].Name = name
+	}
+
+	_, err := o.readSelectedRecords(ctx, src, options, steps, false, false, emit, nil, RootRecordHooks{})
+
+	return err
+}
+
+// ReadSelectedRecords scans an element path without retaining its ancestors.
+// A nil emit counts matching start tags without building their subtrees. An
+// emitted copy retains in-scope namespaces and the effective parent base URI,
+// without synthesizing inherited XML attributes on the selected element.
+// With shallow selection the snapshot contains just the element start tag.
+func (o ParseOptions) ReadSelectedRecords(ctx context.Context, src io.Reader, options RecordOptions, steps []RecordStep, shallow bool, emit func(*Document) error) (int, error) {
+	return o.readSelectedRecords(ctx, src, options, slices.Clone(steps), true, shallow, emit, nil, RootRecordHooks{})
+}
+
+// CountSelectedText counts text-node children of matching elements. The filter
+// receives the parent name, whether xml:space is preserve, and whether the
+// complete text node consists only of XML whitespace.
+func (o ParseOptions) CountSelectedText(ctx context.Context, src io.Reader, options RecordOptions, steps []RecordStep, filter func(Name, bool, bool) bool) (int, error) {
+	if filter == nil {
+		return 0, ErrMalformed
+	}
+
+	return o.readSelectedRecords(ctx, src, options, slices.Clone(steps), true, false, nil, filter, RootRecordHooks{})
+}
+
+func (o ParseOptions) ReadRootRecords(ctx context.Context, src io.Reader, options RecordOptions, hooks RootRecordHooks, emit func(*Document) error) error {
+	if emit == nil {
+		return ErrMalformed
+	}
+
+	anyElement := RecordStep{AnyLocal: true, AnyNamespace: true}
+	_, err := o.readSelectedRecords(ctx, src, options, []RecordStep{anyElement, anyElement}, true, false, emit, nil, hooks)
+
+	return err
+}
+
+func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, options RecordOptions, steps []RecordStep, exactAttributes, shallow bool, emit func(*Document) error, textFilter func(Name, bool, bool) bool, hooks RootRecordHooks) (int, error) {
+	if ctx == nil || nilcheck.IsNil(src) || len(steps) == 0 {
+		return 0, ErrMalformed
 	}
 
 	limits := options.Limits
@@ -51,19 +115,15 @@ func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options Re
 	}
 
 	if err := limits.Validate(); err != nil {
-		return err
+		return 0, err
 	}
 
-	if options.MaxInputBytes < 0 || options.MaxRecords < 0 || len(options.Path) > limits.MaxDepth {
-		return ErrLimit
+	if options.MaxInputBytes < 0 || options.MaxRecords < 0 || len(steps) > limits.MaxDepth {
+		return 0, ErrLimit
 	}
 
-	options.Path = slices.Clone(options.Path)
-
-	for _, name := range options.Path {
-		if !NCName(name.Local) {
-			return ErrMalformed
-		}
+	if !validRecordSteps(steps, emit != nil, textFilter != nil) {
+		return 0, ErrMalformed
 	}
 
 	maximum := options.MaxInputBytes
@@ -73,18 +133,22 @@ func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options Re
 
 	input, err := newXMLInput(ctx, src, maximum, limits.MaxBytes)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	p := readerParser(input, limits)
 	p.relativeNamespaces = o.AllowRelativeNamespaces
 	p.singleByteEncodings = o.AllowSingleByteEncodings
 	p.allowXML11 = o.AllowXML11
-	records := recordState{parser: &p, options: options, emit: emit}
+	p.compatibleVersions = exactAttributes && o.AllowDTD
+	records := recordState{
+		parser: &p, steps: steps, maxRecords: options.MaxRecords, emit: emit,
+		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, rootHooks: hooks, shallow: shallow,
+	}
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 
 		offset := p.decoder.InputOffset()
@@ -97,36 +161,69 @@ func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options Re
 				break
 			}
 
-			return fmt.Errorf("%w: %w", ErrMalformed, err)
+			return 0, fmt.Errorf("%w: %w", ErrMalformed, err)
 		}
 
 		if err := records.token(token, offset); err != nil {
-			return err
+			return 0, err
 		}
 	}
 
 	if p.doc.root == nil || len(p.stack) != 0 {
-		return fmt.Errorf("%w: missing or unclosed root", ErrMalformed)
+		return 0, fmt.Errorf("%w: missing or unclosed root", ErrMalformed)
 	}
 
 	if p.encoding.name != nameUTF8 && !p.encoding.bom && !p.seenDecl {
-		return ErrMalformed
+		return 0, ErrMalformed
 	}
 
-	return ctx.Err()
+	return records.count, ctx.Err()
+}
+
+func validRecordSteps(steps []RecordStep, emits, countsText bool) bool {
+	for i, step := range steps {
+		if !step.AnyLocal && !NCName(step.Local) || step.Position < 0 {
+			return false
+		}
+
+		if step.Position > 0 && (i < len(steps)-1 || countsText || steps[0].Descendants) {
+			return false
+		}
+
+		if step.Descendants && (i != 0 || emits) {
+			return false
+		}
+	}
+
+	return true
 }
 
 type recordState struct {
-	parser   *documentParser
-	options  RecordOptions
-	emit     func(*Document) error
-	selected *Node
-	start    int64
-	count    int
+	parser          *documentParser
+	steps           []RecordStep
+	maxRecords      int
+	emit            func(*Document) error
+	selected        *Node
+	start           int64
+	count           int
+	parent          *Node
+	position        int
+	exactAttributes bool
+	baseURI         string
+	textFilter      func(Name, bool, bool) bool
+	hasText         bool
+	nonWhitespace   bool
+	rootHooks       RootRecordHooks
+	shallow         bool
 }
 
 func (r *recordState) token(token xml.Token, offset int64) error {
 	p := r.parser
+	if r.textFilter != nil {
+		if err := r.observeText(token); err != nil {
+			return err
+		}
+	}
 	if _, text := token.(*xml.CharData); !text {
 		if err := p.flushText(); err != nil {
 			return err
@@ -137,10 +234,20 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 		return err
 	}
 
-	if _, start := token.(*xml.StartElement); start && r.selected == nil && r.matches() {
-		r.selected = p.stack[len(p.stack)-1].node
-		r.start = offset
-		p.count = 1
+	if err := r.observeRoot(token); err != nil {
+		return err
+	}
+
+	if _, start := token.(*xml.StartElement); start && r.selected == nil && r.textFilter == nil && r.matches() {
+		if r.emit == nil {
+			if err := r.addRecord(); err != nil {
+				return err
+			}
+		} else {
+			r.selected = p.stack[len(p.stack)-1].node
+			r.start = offset
+			p.count = 1
+		}
 	}
 
 	if r.selected != nil {
@@ -149,28 +256,9 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 			return ErrLimit
 		}
 
-		if _, end := token.(*xml.EndElement); end && len(p.stack) == len(r.options.Path)-1 {
-			if r.options.MaxRecords > 0 && r.count >= r.options.MaxRecords {
-				return ErrLimit
-			}
-
-			node := r.selected
-
-			node.NS = inheritedRecordNamespaces(node)
-
-			if err := inheritRecordAttributes(node); err != nil {
-				return err
-			}
-
-			if len(node.Attrs)+len(node.NS) > p.doc.limits.MaxAttributesPerElement || len(node.NS)+1 > p.doc.limits.namespaceLimit() {
-				return ErrLimit
-			}
-
-			node.Parent = nil
-			doc := &Document{root: node, children: []*Node{node}, limits: p.doc.limits, inputBytes: int(size), xml11: p.doc.xml11}
-
-			r.count++
-			if err := r.emit(doc); err != nil {
+		_, end := token.(*xml.EndElement)
+		if r.shallow || end && len(p.stack) == len(r.steps)-1 {
+			if err := r.emitRecord(int(size)); err != nil {
 				return err
 			}
 
@@ -191,16 +279,165 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 	return nil
 }
 
+func (r *recordState) observeRoot(token xml.Token) error {
+	if len(r.parser.stack) != 1 {
+		return nil
+	}
+
+	switch value := token.(type) {
+	case *xml.StartElement:
+		if r.rootHooks.Start != nil {
+			root := r.parser.stack[0].node
+			return r.rootHooks.Start(root.Name, root.Attrs)
+		}
+	case *xml.CharData:
+		if r.rootHooks.Text != nil {
+			return r.rootHooks.Text(xmlchar.IsAllSpace(string(*value)))
+		}
+	}
+
+	return nil
+}
+
+func (r *recordState) observeText(token xml.Token) error {
+	if text, ok := token.(*xml.CharData); ok {
+		if len(*text) != 0 && len(r.parser.stack) >= len(r.steps) {
+			r.hasText = true
+			r.nonWhitespace = r.nonWhitespace || !xmlchar.IsAllSpace(string(*text))
+		}
+
+		return nil
+	}
+
+	if !r.hasText {
+		return nil
+	}
+
+	r.hasText = false
+	spaceOnly := !r.nonWhitespace
+
+	r.nonWhitespace = false
+	if r.matches() {
+		parent := r.parser.stack[len(r.parser.stack)-1].node
+		if r.textFilter(parent.Name, preservedRecordSpace(parent), spaceOnly) {
+			return r.addRecord()
+		}
+	}
+
+	return nil
+}
+
+func preservedRecordSpace(parent *Node) bool {
+	for node := parent; node != nil; node = node.Parent {
+		for _, attr := range node.Attrs {
+			if attr.Name == (Name{Space: XMLNamespace, Local: xmlSpaceName}) {
+				return attr.Value == lexicon.SpacePreserve
+			}
+		}
+	}
+
+	return false
+}
+
+func (r *recordState) addRecord() error {
+	if r.count == math.MaxInt || r.maxRecords > 0 && r.count >= r.maxRecords {
+		return ErrLimit
+	}
+
+	r.count++
+
+	return nil
+}
+
+func (r *recordState) emitRecord(size int) error {
+	if err := r.addRecord(); err != nil {
+		return err
+	}
+
+	node := r.selected
+	if r.shallow {
+		// The parser still needs the in-scope bindings and parent of
+		// the open element while it validates the remaining input.
+		snapshot := *node
+		node = &snapshot
+	}
+
+	node.NS = inheritedRecordNamespaces(node)
+	limits := r.parser.doc.limits
+
+	base := r.baseURI
+	if r.exactAttributes {
+		var err error
+
+		base, err = selectedRecordParentBase(base, node.Parent)
+		if err != nil {
+			return err
+		}
+	} else if err := inheritRecordAttributes(node); err != nil {
+		return err
+	}
+
+	if len(node.Attrs)+len(node.NS) > limits.MaxAttributesPerElement || len(node.NS)+1 > limits.namespaceLimit() {
+		return ErrLimit
+	}
+
+	node.Parent = nil
+
+	doc := &Document{root: node, children: []*Node{node}, limits: limits, inputBytes: size, xml11: r.parser.doc.xml11}
+	if r.exactAttributes && base != "" {
+		SetBaseURI(doc, base)
+	}
+
+	return r.emit(doc)
+}
+
+func selectedRecordParentBase(retrieval string, parent *Node) (string, error) {
+	base, err := recordBaseURI(parent)
+	if err != nil || base == "" {
+		return retrieval, err
+	}
+
+	parentRef, err := parseXMLBase(base)
+	if err != nil || parentRef.IsAbs() || retrieval == "" {
+		return base, err
+	}
+
+	retrievalRef, err := parseXMLBase(retrieval)
+	if err != nil {
+		return "", err
+	}
+
+	return ResolveURIReference(retrievalRef, parentRef).String(), nil
+}
+
 func (r *recordState) matches() bool {
 	stack := r.parser.stack
-	if len(stack) != len(r.options.Path) {
+
+	depth := len(stack) - len(r.steps)
+	if depth < 0 || depth > 0 && !r.steps[0].Descendants {
 		return false
 	}
 
-	for i, frame := range stack {
-		if frame.node.Name != r.options.Path[i] {
+	for i, frame := range stack[depth:] {
+		step, name := r.steps[i], frame.node.Name
+		if !step.AnyLocal && step.Local != name.Local || !step.AnyNamespace && step.Space != name.Space {
 			return false
 		}
+	}
+
+	if position := r.steps[len(r.steps)-1].Position; position > 0 {
+		parent := stack[len(stack)-1].node.Parent
+		if parent != r.parent {
+			r.parent, r.position = parent, 0
+		}
+
+		if r.position == position {
+			return false
+		}
+
+		r.position++
+
+		return r.position == position
 	}
 
 	return true

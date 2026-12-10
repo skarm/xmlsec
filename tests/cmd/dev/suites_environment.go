@@ -70,6 +70,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 		compatibilityDeclared bool
 	)
 
+	probeSourceDocuments := options.streamingSourceDocuments && item.setNode.attr("name") == suiteSourceDocumentSet
 	for _, source := range []struct {
 		node  *suiteNode
 		scope string
@@ -79,7 +80,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 				continue
 			}
 
-			issue := suiteDependencyIssue(options, dependency, source.scope)
+			issue := suiteDependencyIssue(options, dependency, source.scope, probeSourceDocuments)
 			compatibilityDeclared = compatibilityDeclared || issue.Kind == suiteDependencyFeature && issue.Value == suiteXPath10Feature
 
 			if issue.Status != "" {
@@ -128,7 +129,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 	return "", "", issues
 }
 
-func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope string) suiteApplicabilityIssue {
+func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope string, probeSourceDocuments bool) suiteApplicabilityIssue {
 	matcher := suiteDependencyMatcherFor(dependency)
 	kind := matcher.Kind
 	issue := suiteApplicabilityIssue{
@@ -141,6 +142,10 @@ func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope str
 		issue.Reason = fmt.Sprintf("%s=%q", kind, issue.Value)
 
 		return issue
+	}
+
+	if probeSourceDocuments && requiresSuiteStreaming(matcher.Kind, matcher.Value, matcher.Satisfied) {
+		matched = true // The invocation must demonstrate bounded execution.
 	}
 
 	if matched && kind == "combinations_for_numbering" && issue.Range != "" {
@@ -158,6 +163,36 @@ func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope str
 	}
 
 	return issue
+}
+
+const (
+	suiteSourceDocumentSet = "source-document"
+	suiteStreamingFeature  = "streaming"
+)
+
+func requiresSuiteStreaming(kind, value, satisfied string) bool {
+	return kind == suiteDependencyFeature && value == suiteStreamingFeature && satisfied != suiteFalse && satisfied != "0"
+}
+
+func suiteRequiresStreamedDocuments(item suiteCase) bool {
+	if item.setNode.attr("name") != suiteSourceDocumentSet {
+		return false
+	}
+
+	for _, node := range []*suiteNode{item.setNode, item.node} {
+		for _, dependency := range suiteNodeDependencies(node) {
+			if dependency == item.ignoredSetDependency && node == item.setNode {
+				continue
+			}
+
+			matcher := suiteDependencyMatcherFor(dependency)
+			if requiresSuiteStreaming(matcher.Kind, matcher.Value, matcher.Satisfied) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func suiteEnvironmentIssues(options suiteOptions, item suiteCase) []suiteApplicabilityIssue {
@@ -250,7 +285,8 @@ func suiteSourceRequirements(source *suiteNode, allowXML11 bool) (string, string
 
 func suiteSourceIssues(source *suiteNode, allowXML11 bool) []suiteApplicabilityIssue {
 	var issues []suiteApplicabilityIssue
-	for _, name := range []string{"xinclude", "streaming", "defines-stylesheet"} {
+
+	for _, name := range []string{"xinclude", suiteStreamingFeature, "defines-stylesheet"} {
 		value := strings.Trim(source.attr(name), " \t\r\n")
 		if value == "" || value == suiteFalse || value == "0" {
 			continue
@@ -508,7 +544,7 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 	switch name {
 	case "schemaImport", "schemaValidation", "typedData", "schema_aware":
 		return options.schemaAware, true
-	case "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", "streaming", "streaming-fallback", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
+	case "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", suiteStreamingFeature, "streaming-fallback", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
 		return false, true
 	case suiteXPath10Feature:
 		return options.xpath10Compatibility, true
@@ -532,27 +568,28 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 }
 
 type preparedSuiteEnvironment struct {
-	xmlVersion       string
-	schemaAware      bool
-	hasSchema        bool
-	engine           *transform.Engine
-	document         *transform.Document
-	namespaces       map[string]string
-	variables        transform.Bindings
-	baseURI          string
-	collation        string
-	contextItem      transform.Value
-	contextSpecified bool
-	staticParameters transform.Bindings
-	stylesheet       suiteEnvironmentRef
-	decimalFormats   map[transform.Name]map[string]string
-	resources        *suiteResourceResolver
-	documents        map[string]*transform.Document
-	output           *suiteNode
-	baseOutputURI    string
-	executionVersion string
-	currentTime      time.Time
-	language         string
+	xmlVersion               string
+	schemaAware              bool
+	requireStreamedDocuments bool
+	hasSchema                bool
+	engine                   *transform.Engine
+	document                 *transform.Document
+	namespaces               map[string]string
+	variables                transform.Bindings
+	baseURI                  string
+	collation                string
+	contextItem              transform.Value
+	contextSpecified         bool
+	staticParameters         transform.Bindings
+	stylesheet               suiteEnvironmentRef
+	decimalFormats           map[transform.Name]map[string]string
+	resources                *suiteResourceResolver
+	documents                map[string]*transform.Document
+	output                   *suiteNode
+	baseOutputURI            string
+	executionVersion         string
+	currentTime              time.Time
+	language                 string
 }
 
 func (e *preparedSuiteEnvironment) dynamicContext() transform.DynamicContext {
@@ -988,6 +1025,7 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 	}
 
 	environment := &preparedSuiteEnvironment{xmlVersion: suiteXMLVersionName(options), schemaAware: options.schemaAware, hasSchema: schema != nil, currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
+	environment.requireStreamedDocuments = options.streamingSourceDocuments && suiteRequiresStreamedDocuments(item)
 	suiteNamespaceDeclarations(item.setNode, environment.namespaces)
 	suiteNamespaceDeclarations(item.node, environment.namespaces)
 

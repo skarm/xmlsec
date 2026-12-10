@@ -12,6 +12,28 @@ import (
 	"github.com/skarm/xmlsec/transform"
 )
 
+func TestSuiteStreamingSourceDocumentApplicability(t *testing.T) {
+	t.Parallel()
+
+	options := suiteOptions{kind: suiteXSLT, version: suiteVersion30, streamingSourceDocuments: true}
+	for _, name := range []string{"source-document", "merge"} {
+		set, _, err := decodeSuiteNode([]byte(`<test-set name="`+name+`">
+			<test-case name="test"><dependency type="feature" value="streaming"/></test-case>
+		</test-set>`), filepath.Join(t.TempDir(), "set.xml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := suiteCase{setNode: set, node: set.child("test-case")}
+		status, reason := suiteApplicability(options, item)
+		if name == "source-document" && (status != "" || !suiteRequiresStreamedDocuments(item)) {
+			t.Errorf("bounded source probe: status=%q reason=%q", status, reason)
+		}
+		if name == "merge" && (status != suiteNotApplicable || suiteRequiresStreamedDocuments(item)) {
+			t.Errorf("broader streaming case: status=%q reason=%q", status, reason)
+		}
+	}
+}
+
 func TestSuiteApplicabilityCorrectionRequiresBothExactDependencies(t *testing.T) {
 	t.Parallel()
 

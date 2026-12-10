@@ -123,11 +123,15 @@ func TestXSLTResultDelivery(t *testing.T) {
 			t.Fatal(item, result, err)
 		}
 
-		result, err := compiled.Execute(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: nameStart}, ResultMode: transform.ResultDocument})
+		for _, requireStreaming := range []bool{false, true} {
+			result, err := compiled.Execute(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: nameStart}, ResultMode: transform.ResultDocument, RequireStreamedSourceDocuments: requireStreaming,
+			})
 
-		var detail *transform.Error
-		if result != nil || !errors.As(err, &detail) || detail.Code != errCodeSENR0001 {
-			t.Fatal(item, result, err)
+			var detail *transform.Error
+			if result != nil || !errors.As(err, &detail) || detail.Code != errCodeSENR0001 {
+				t.Fatal(item, requireStreaming, result, err)
+			}
 		}
 	}
 }

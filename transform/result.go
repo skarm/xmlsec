@@ -234,6 +234,10 @@ func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTConte
 		}
 	}()
 
+	var streaming *xslt.SourceStreamRequirement
+	if options.RequireStreamedSourceDocuments {
+		ctx, streaming = xslt.RequireSourceStreaming(ctx)
+	}
 	execution, err := invocation.Execute(ctx)
 	if err != nil {
 		return nil, xsltError(opExecuteXSLT, err)
@@ -280,6 +284,12 @@ func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTConte
 		}
 
 		result.secondary[uri] = ownSequence(output.Items)
+	}
+
+	if streaming != nil {
+		if err := streaming.Check(ctx.Err()); err != nil {
+			return nil, xsltError(opExecuteXSLT, err)
+		}
 	}
 
 	return result, nil

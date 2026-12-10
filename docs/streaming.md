@@ -77,6 +77,24 @@ engine limits. Storage includes one grounded subtree and its result, parser
 tokens and ancestor context. Partial output can precede a later input or
 output error. Unsupported stylesheet forms fail at compilation.
 
+## Streamed source documents
+
+`xsl:source-document streamable="yes"` reads supported XML resources through
+the stylesheet resolver. It can count named elements or their text nodes,
+test whether a selection is empty, make a shallow element copy, or ground
+disjoint subtrees for `xsl:copy-of`. The parser checks the entire XML source.
+During execution it retains the open ancestors, the current parser token and
+any subtree currently being grounded. The transform still retains its result.
+
+`XSLTContext.RequireStreamedSourceDocuments` requires execution to reach a
+supported source and returns `ErrSourceStreamingUnavailable` if a streamed
+source needs another execution path. It covers validation of each selected
+copy with a schema. It also permits strict or named-type validation of an
+attribute-free source root containing one repeated global simple element.
+That path validates every child, including children outside the selection.
+Root assertions, identity constraints, alternate governing types and more
+general content models require the tree validator.
+
 ## Serialization
 
 `Result.WriterTo(ctx)` and `WriteSecondary` serialize a chosen result;

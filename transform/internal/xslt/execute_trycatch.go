@@ -415,7 +415,7 @@ func preserveControlFailure(ctx context.Context, err error) error {
 		return failure
 	}
 
-	if errors.Is(err, ErrResourceTooLarge) {
+	if errors.Is(err, ErrResourceTooLarge) || errors.Is(err, ErrSourceStreamingUnavailable) {
 		return err
 	}
 

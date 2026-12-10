@@ -96,6 +96,24 @@ func (o ParseOptions) ReadRecords(ctx context.Context, r io.Reader, options tree
 	return o.parserOptions().ReadRecords(ctx, r, options, emit)
 }
 
+// ReadSelectedRecords scans expanded child names under the XDM XML input policy.
+func (o ParseOptions) ReadSelectedRecords(ctx context.Context, r io.Reader, options tree.RecordOptions, steps []tree.RecordStep, shallow bool, emit func(*tree.Document) error) (int, error) {
+	return o.parserOptions().ReadSelectedRecords(ctx, r, options, steps, shallow, emit)
+}
+
+func (o ParseOptions) CountSelectedText(ctx context.Context, r io.Reader, options tree.RecordOptions, steps []tree.RecordStep, filter func(tree.Name, bool, bool) bool) (int, error) {
+	return o.parserOptions().CountSelectedText(ctx, r, options, steps, filter)
+}
+
+func (o ParseOptions) ReadRootRecords(ctx context.Context, r io.Reader, options tree.RecordOptions, hooks tree.RootRecordHooks, emit func(*tree.Document) error) error {
+	return o.parserOptions().ReadRootRecords(ctx, r, options, hooks, emit)
+}
+
+// ProbeDTD identifies a DOCTYPE while retaining the prefetched input for replay.
+func (o ParseOptions) ProbeDTD(ctx context.Context, r io.Reader) (io.Reader, bool, error) {
+	return o.parserOptions().ProbeDTD(ctx, r)
+}
+
 func (o ParseOptions) wrapDocument(ctx context.Context, doc *tree.Document) (*Document, error) {
 	if o.BeforeWrap != nil {
 		if err := o.BeforeWrap(ctx, doc); err != nil {

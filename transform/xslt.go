@@ -60,6 +60,10 @@ type XSLTContext struct {
 	// OnWarning receives the stylesheet's requested mode warnings synchronously
 	// during execution. Nil discards warnings. These are separate from xsl:message.
 	OnWarning func(string)
+	// RequireStreamedSourceDocuments requires at least one xsl:source-document
+	// to use the bounded reader and disables tree fallback for sources marked
+	// streamable. This checks source execution independently of streamable modes.
+	RequireStreamedSourceDocuments bool
 	// ResultMode defaults to ResultRaw. It affects Execute and all entry points;
 	// serialized Transform output still follows the stylesheet's output settings.
 	ResultMode ResultMode
@@ -89,6 +93,10 @@ type XSLTContext struct {
 	// arguments retains positional arguments for the named function entry point.
 	arguments []Sequence
 }
+
+// ErrSourceStreamingUnavailable indicates that the invocation could not use
+// the bounded source-document reader as requested.
+var ErrSourceStreamingUnavailable = xslt.ErrSourceStreamingUnavailable
 
 // Message retains xsl:message output without publishing it to a global stream.
 type Message struct {

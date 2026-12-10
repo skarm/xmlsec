@@ -132,6 +132,7 @@ type suiteOptions struct {
 	xsdVersion               string
 	xmlVersion               string
 	schemaAware              bool
+	streamingSourceDocuments bool
 	xpath10Compatibility     bool
 	xsltAssertions           bool
 	setMatch                 *regexp.Regexp
@@ -160,6 +161,7 @@ type suiteOutcome struct {
 	CorrectedExpectation   bool                      `json:"corrected_expectation,omitempty"`
 	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
+	StreamedSourceDocument bool                      `json:"streamed_source_document,omitempty"`
 	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
 }
 
@@ -445,6 +447,7 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "XML Schema edition for datatypes, regexes, and optional schema-aware processing: 1.0 or 1.1")
 	flags.StringVar(&options.xmlVersion, suiteXMLVersionAttribute, suiteVersion10, "language input profile: 1.0 or 1.1")
 	flags.BoolVar(&options.schemaAware, "schema-aware", false, "enable validation and typed processing with catalog-declared schemas")
+	flags.BoolVar(&options.streamingSourceDocuments, "streaming-source-documents", false, "probe actual bounded execution for XSLT 3.0 source-document cases")
 	flags.BoolVar(&options.xsltAssertions, "assertions", false, "enable XSLT assertion checking in direct and nested transforms")
 	flags.BoolVar(&options.xpath10Compatibility, "xpath10-compatibility", false, "enable the XPath 1.0 compatibility property for modern QT3 expressions")
 	flags.BoolVar(&options.correctedExpectations, "corrected-expectations", false, "apply the reviewed, revision-bound W3C catalog expectation corrections")
@@ -478,6 +481,10 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 		options.version == suiteVersion31 && options.kind == suiteQT3 || options.version == suiteVersion10 && options.kind == suiteXSLT
 	if !validVersion {
 		return options, errors.New("select XPath 2.0/3.0/3.1 or XSLT 1.0/2.0/3.0")
+	}
+
+	if options.streamingSourceDocuments && (options.kind != suiteXSLT || options.version != suiteVersion30) {
+		return options, errors.New("-streaming-source-documents requires XSLT 3.0")
 	}
 
 	if options.limitsProfile != "default" && options.limitsProfile != suiteLanguage && options.limitsProfile != suiteStress {
@@ -847,6 +854,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			"xslt_assertions":             options.xsltAssertions,
 			"unicode_version":             unicode.Version,
 			"w3c_streaming":               false,
+			"streaming_source_documents":  options.streamingSourceDocuments,
 			"assertion_language":          "XPath 3.1 through the public engine",
 			"network":                     false,
 			"allow_single_byte_encodings": true,
@@ -1024,12 +1032,22 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 
 	evaluation := evaluateSuiteCase(ctx, options, item, environment)
 	executionErr = evaluation.err
-
 	result.ExecutionVersion = environment.executionVersion
+	result.StreamedSourceDocument = environment.requireStreamedDocuments && evaluation.result != nil
 
 	if failure := suiteDeadlineFailure(ctx, evaluation.err); failure != nil {
 		executionErr = failure
 		result.Status, result.Kind, result.Reason = suiteFailed, suiteResourceLimit, failure.Error()
+
+		return result
+	}
+
+	if errors.Is(executionErr, transform.ErrSourceStreamingUnavailable) && suiteBudgetFailure(ctx, executionErr) == nil {
+		result.Status = suiteNotApplicable
+		result.Reason = "case requires streaming beyond the bounded source-document execution profile"
+		result.ApplicabilityIssues = append(result.ApplicabilityIssues, suiteApplicabilityIssue{
+			Scope: "execution", Kind: "source-document-streaming", Status: result.Status, Reason: result.Reason,
+		})
 
 		return result
 	}

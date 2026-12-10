@@ -71,7 +71,12 @@ applicable case also means failure. Outcomes are:
 - `not-applicable`: a known dependency excludes the selected profile.
 
 Missing mandatory implementation and unknown dependencies remain failures.
-W3C streaming and XQuery are outside these profiles.
+The standard profiles exclude W3C streaming and XQuery. The XSLT-only
+`-streaming-source-documents` option additionally checks the publisher's
+`source-document` test set through the bounded `xsl:source-document` path.
+Cases that require a broader streaming implementation remain inapplicable.
+The `streamed_source_document` field identifies successful invocations that
+completed bounded reading. An expected language error can pass independently.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,6 +13,162 @@ import (
 	"github.com/skarm/xmlsec/transform"
 	"github.com/skarm/xmlsec/xsd"
 )
+
+func TestXSLTStreamedCopyValidatesOnlySelectedFragments(t *testing.T) {
+	t.Parallel()
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:element name="entry"><xs:complexType><xs:simpleContent><xs:extension base="xs:integer">
+				<xs:attribute name="kind" type="xs:string" default="number"/>
+			</xs:extension></xs:simpleContent></xs:complexType></xs:element>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:variable name="result" as="element()">
+				<xsl:source-document href="source.xml" streamable="yes">
+					<xsl:copy-of select="/feed/entry[INDEX]" validation="strict"/>
+				</xsl:source-document>
+			</xsl:variable>
+			<xsl:value-of select="(data($result) instance of xs:integer, data($result), $result/@kind, exists($result/@xml:lang))" separator="|"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const resource = `<feed xml:lang="en"><entry>not an integer</entry><entry>42</entry>`
+	for _, index := range []int{1, 2} {
+		t.Run(strconv.Itoa(index), func(t *testing.T) {
+			t.Parallel()
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true,
+				Limits:                  transform.Limits{MaxNodes: 160},
+				Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+					if uri != "https://example.test/source.xml" {
+						return nil, fmt.Errorf("unexpected URI %q", uri)
+					}
+					return io.NopCloser(io.MultiReader(strings.NewReader(resource),
+						strings.NewReader(strings.Repeat(`<entry>ignored</entry>`, 1000)), strings.NewReader(`</feed>`))), nil
+				}),
+			})
+			compiled, err := e.CompileXSLT(t.Context(), []byte(strings.Replace(style, "INDEX", strconv.Itoa(index), 1)), transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := compiled.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true})
+			if index == 1 {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTTE1510" {
+					t.Fatalf("validation error = %v, want XTTE1510", err)
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(result.Primary) != "true|42|number|false" {
+				t.Fatalf("streamed typed result = %q", result.Primary)
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedSourceValidatesEntireSimpleSequence(t *testing.T) {
+	t.Parallel()
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:element name="entry" type="xs:integer"/>
+			<xs:complexType name="Feed"><xs:sequence><xs:element ref="entry" minOccurs="2" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+			<xs:element name="feed" type="Feed"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:variable name="result" as="element()">
+				<xsl:source-document href="source.xml" streamable="yes" MODE>
+					<xsl:copy-of select="/feed/entry[2]" validation="preserve"/>
+				</xsl:source-document>
+			</xsl:variable>
+			<xsl:value-of select="(data($result) instance of xs:integer, data($result))" separator="|"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	for _, test := range []struct{ name, mode, root, tail, expectedCode string }{
+		{"strict", `validation="strict"`, "feed", "", ""},
+		{"named type", `type="Feed"`, "feed", "", ""},
+		{"strict validates unselected leaf", `validation="strict"`, "feed", `<entry>invalid</entry>`, "XTTE1510"},
+		{"named type validates unselected leaf", `type="Feed"`, "feed", `<entry>invalid</entry>`, "XTTE1540"},
+		{"strict validates envelope", `validation="strict"`, "feed", `<unexpected/>`, "XTTE1510"},
+		{"strict rejects undeclared root", `validation="strict"`, "unknown", "", "XTTE1512"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true,
+				Limits:                  transform.Limits{MaxNodes: 160},
+				Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+					if uri != "https://example.test/source.xml" {
+						return nil, fmt.Errorf("unexpected URI %q", uri)
+					}
+					return io.NopCloser(io.MultiReader(strings.NewReader("<"+test.root+`><entry>1</entry><entry>42</entry>`),
+						strings.NewReader(strings.Repeat(`<entry>0</entry>`, 200)), strings.NewReader(test.tail+"</"+test.root+">"))), nil
+				}),
+			})
+			compiled, err := e.CompileXSLT(t.Context(), []byte(strings.Replace(style, "MODE", test.mode, 1)), transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := compiled.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true})
+			if test.expectedCode != "" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != test.expectedCode {
+					t.Fatalf("validation error = %v, want %s", err, test.expectedCode)
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(result.Primary) != "true|42" {
+				t.Fatalf("streamed typed result = %q", result.Primary)
+			}
+		})
+	}
+}
+
+func TestXSLTSourceValidationPreservesSimpleContentWhitespace(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:element name="entry" type="xs:string"/>
+			<xs:element name="feed"><xs:complexType><xs:sequence><xs:element ref="entry"/></xs:sequence></xs:complexType></xs:element>
+		</xs:schema></xsl:import-schema>
+		<xsl:strip-space elements="*"/>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:variable name="result" as="element()">
+				<xsl:source-document href="source.xml" streamable="yes" validation="strict">
+					<xsl:copy-of select="feed/entry" validation="preserve"/>
+				</xsl:source-document>
+			</xsl:variable>
+			<xsl:value-of select="(string-length(data($result)), count($result/text()))" separator="|"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{
+		EnableXSLTSchemaImports: true,
+		Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(`<feed><entry>   </entry></feed>`)), nil
+		}),
+	})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, requireStreaming := range []bool{false, true} {
+		result, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: requireStreaming})
+		if err != nil {
+			t.Fatalf("streaming required=%t: %v", requireStreaming, err)
+		}
+		if string(result.Primary) != "3|1" {
+			t.Errorf("streaming required=%t: result=%q, want 3|1", requireStreaming, result.Primary)
+		}
+	}
+}
 
 func TestXSLTSchemaImportsInlineAndResolved(t *testing.T) {
 	t.Parallel()

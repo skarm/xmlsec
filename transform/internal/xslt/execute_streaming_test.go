@@ -47,6 +47,67 @@ func TestSourceDocumentRestoresFocusAndReusesDocument(t *testing.T) {
 	}
 }
 
+func TestSourceDocumentBoundedSelections(t *testing.T) {
+	t.Parallel()
+
+	const source = `<r xmlns:p="urn:record"><g><p:n>ignored</p:n><p:n>text<![CDATA[!]]><!--split-->after</p:n><p:n/></g><g><p:n/><p:n xml:space="preserve"> </p:n><p:n> </p:n></g></r>`
+	for _, tc := range []struct{ name, body, want string }{
+		{"descendants", `<xsl:value-of select="count(.//Q{urn:record}n)"/>`, "6"},
+		{"positions", `<xsl:value-of select="count(r/g/Q{urn:record}n[2])"/>`, "2"},
+		{"text", `<xsl:value-of select="count(//Q{urn:record}n/text())"/>`, "4"},
+		{"shallow copy", `<xsl:for-each select="/r"><xsl:copy/></xsl:for-each>`, `<r xmlns:p="urn:record"/>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			output := "text"
+			if tc.name == "shallow copy" {
+				output = "xml"
+			}
+			doc := parseTestDocument(t, `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0">
+				<xsl:output method="`+output+`" omit-xml-declaration="yes"/>
+				<xsl:strip-space elements="*"/>
+				<xsl:template match="/">
+					<xsl:source-document href="data.xml" streamable="yes">`+tc.body+`</xsl:source-document>
+				</xsl:template></xsl:stylesheet>`)
+			sheet, err := NewCompiler().BaseURI("https://example.test/main.xsl").Compile(t.Context(), doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, requirement := RequireSourceStreaming(t.Context())
+			resolver := contractURIResolver(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(source)), nil
+			})
+			result, err := sheet.Transform(parseTestDocument(t, `<input/>`)).URIResolver(resolver).Serialize(ctx)
+			requireSerialization(t, result, requirement.Check(err), tc.want, "")
+		})
+	}
+}
+
+func TestSourceDocumentCaughtOpenErrorDoesNotCompleteStream(t *testing.T) {
+	t.Parallel()
+
+	doc := stylesheetDocument(t, "", `
+		<xsl:try>
+			<xsl:source-document href="missing.xml" streamable="yes"/>
+			<xsl:catch errors="*" select="'fallback'"/>
+		</xsl:try>`)
+	sheet, err := NewCompiler().BaseURI("https://example.test/main.xsl").Compile(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := contractURIResolver(func(context.Context, string) (io.ReadCloser, error) {
+		return nil, errors.New("missing resource")
+	})
+	ctx, requirement := RequireSourceStreaming(t.Context())
+	result, err := sheet.Transform(parseTestDocument(t, `<input/>`)).URIResolver(resolver).Serialize(ctx)
+	if err != nil || result != "fallback" {
+		t.Fatalf("caught missing source: got %q, %v", result, err)
+	}
+	if err := requirement.Check(nil); !errors.Is(err, ErrSourceStreamingUnavailable) {
+		t.Fatalf("bounded stream completion: got %v, want unavailable", err)
+	}
+}
+
 func TestExecIterateCompletionAndFocus(t *testing.T) {
 	t.Parallel()
 	const body = `

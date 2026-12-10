@@ -194,6 +194,7 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 
 	invocation := transform.XSLTContext{Parameters: environment.variables, Context: environment.dynamicContext(), BaseOutputURI: environment.baseOutputURI}
 	invocation.OnWarning = warn
+	invocation.RequireStreamedSourceDocuments = environment.requireStreamedDocuments
 
 	if environment.output.attr("serialize") != suiteYes {
 		invocation.ResultMode = transform.ResultDefault

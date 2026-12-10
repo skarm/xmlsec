@@ -208,7 +208,9 @@ func (ec *execContext) onNoMatchDeepCopy(node xdm.Node) error {
 // be stripped, per the schema classifier, xsl:strip-space/preserve-space rules,
 // and DTD element-only content — everything shouldStripWhitespace decides
 // EXCEPT the xml:space ancestor override, which the caller applies afterward.
-func (ec *execContext) stripVerdict(elem *xdm.Element) bool { return ec.isElementStripped(elem) }
+func (ec *execContext) stripVerdict(elem *xdm.Element) bool {
+	return !ec.hasSimpleContent(ec.typeAnnotations[elem]) && ec.isElementStripped(elem)
+}
 
 // shouldStripWhitespace returns true if a text node is whitespace-only
 // and its parent element matches a strip-space pattern or has element-only
@@ -224,7 +226,8 @@ func (ec *execContext) stripVerdict(elem *xdm.Element) bool { return ec.isElemen
 // Without schema type annotations, stripVerdict is a strip-rule scan plus a DTD
 // lookup, which is cheaper than reading the text (a copy), so it runs before
 // the whitespace check and the common no-strip case never reads the text. With
-// annotations, stripVerdict walks the ancestors, so the text check runs first.
+// annotations, stripVerdict also classifies the element's type, so the text
+// check runs first.
 func (ec *execContext) shouldStripWhitespace(node xdm.Node) bool {
 	elem, ok := textStripParent(node)
 	if !ok {
@@ -236,10 +239,6 @@ func (ec *execContext) shouldStripWhitespace(node xdm.Node) bool {
 			return false
 		}
 	} else if !isWhitespaceOnlyText(node) || !ec.stripVerdict(elem) {
-		return false
-	}
-
-	if ec.hasSimpleContent(ec.typeAnnotations[elem]) {
 		return false
 	}
 
@@ -304,6 +303,10 @@ func (ec *execContext) xmlSpacePreserve(elem *xdm.Element) bool {
 // preserve-space overrides strip-space for the same element.
 // Uses the effective (package-scoped) strip/preserve rules.
 func (ec *execContext) isElementStripped(elem *xdm.Element) bool {
+	return ec.isExpandedNameStripped(elem.LocalName(), elem.URI())
+}
+
+func (ec *execContext) isExpandedNameStripped(local, space string) bool {
 	stripRules := ec.effectiveStripSpace()
 	if len(stripRules) == 0 {
 		return false
@@ -315,7 +318,7 @@ func (ec *execContext) isElementStripped(elem *xdm.Element) bool {
 	stripOrder := -1
 
 	for _, nt := range stripRules {
-		if !matchSpaceNameTest(nt, elem) {
+		if !matchSpaceExpandedName(nt, local, space) {
 			continue
 		}
 
@@ -335,7 +338,7 @@ func (ec *execContext) isElementStripped(elem *xdm.Element) bool {
 	// authoritative (import precedence, then specificity).
 	stripRank := packSpaceRank(stripPrec, stripPriority)
 	for _, nt := range ec.effectivePreserveSpace() {
-		if matchSpaceNameTest(nt, elem) && (rankSpaceRule(nt) > stripRank || rankSpaceRule(nt) == stripRank && nt.SpaceOrder >= stripOrder) {
+		if matchSpaceExpandedName(nt, local, space) && (rankSpaceRule(nt) > stripRank || rankSpaceRule(nt) == stripRank && nt.SpaceOrder >= stripOrder) {
 			return false
 		}
 	}
@@ -506,10 +509,6 @@ func packSpaceRank(importPrec, priority int) int {
 // nameTest pattern. The namespace URI of a prefixed or default-namespace name
 // is resolved at compile time (nt.URI / nt.HasURI), using the namespace context
 // in scope at the declaration, so no runtime binding map is consulted here.
-func matchSpaceNameTest(nt nameTest, elem *xdm.Element) bool {
-	return matchSpaceExpandedName(nt, elem.LocalName(), elem.URI())
-}
-
 func matchSpaceExpandedName(nt nameTest, local, uri string) bool {
 	if nt.Local == "*" && nt.Prefix == "" && !nt.HasURI {
 		return true // "*" matches all

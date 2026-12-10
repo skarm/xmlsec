@@ -135,8 +135,8 @@ func (ec *execContext) storeAccumulatorResource(key accumulatorResourceKey, doc 
 	ec.addAccumulatorGrant(doc, accumulatorGrant(names, key.scope))
 }
 
-// execSourceDocument executes xsl:source-document by loading the referenced
-// document into a DOM tree and executing the body with that document as context.
+// execSourceDocument executes xsl:source-document with a streamed or
+// materialized resource as required by its sequence constructor.
 func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocumentInst) error {
 	uri, err := inst.Href.evaluate(ctx, ec.contextNode)
 	if err != nil {
@@ -144,6 +144,9 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	}
 
 	docURI, fragment := splitURIFragment(uri)
+	if strings.ContainsRune(uri, '\\') {
+		return dynamicError("FODC0005", "xsl:source-document invalid URI %q", uri)
+	}
 
 	effectiveBase := inst.BaseURI
 	if effectiveBase == "" {
@@ -151,14 +154,21 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	}
 
 	resolvedURI := resolveAgainstBaseURI(uripath.EscapeResourceReference(docURI), escapeResourceBase(effectiveBase))
+	if err := ec.CheckRead(ctx, resolvedURI); err != nil {
+		return err
+	}
+
+	if ec.canExecuteSourceStream(ctx, inst, fragment) {
+		return ec.executeSourceStream(ctx, inst, uri, resolvedURI)
+	}
+
+	if inst.Streamable && sourceStreamingRequirement(ctx) != nil {
+		return ErrSourceStreamingUnavailable
+	}
 
 	cacheKey := ec.accumulatorResourceKey(resolvedURI, inst.UseAccumulators, false, false)
 	if ce := ec.effectiveStylesheet(); ce.schemaAware {
 		cacheKey = cacheKey.withValidation(ec.effectiveValidation(inst.Validation), inst.TypeName)
-	}
-
-	if err := ec.CheckRead(ctx, resolvedURI); err != nil {
-		return err
 	}
 
 	doc, err := ec.cachedAccumulatorResource(ctx, cacheKey)
@@ -181,21 +191,31 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 			return documentParsingError(uri, err)
 		}
 
-		if ec.effectiveStylesheet().schemaAware {
-			if err := ec.validateSchemaDocument(ctx, doc, ec.effectiveValidation(inst.Validation), inst.TypeName); err != nil {
-				return err
-			}
-		}
-
-		// Apply xsl:strip-space to the loaded document so that whitespace-only
-		// text nodes are removed before XPath evaluation sees them.
-		if len(ec.effectiveStripSpace()) > 0 {
-			ec.stripWhitespaceFromDoc(doc)
+		if err := ec.prepareSourceDocument(ctx, inst, doc); err != nil {
+			return err
 		}
 
 		ec.storeAccumulatorResource(cacheKey, doc, inst.UseAccumulators)
 	}
 
+	return ec.executeSourceDocumentBody(ctx, inst, doc, uri, fragment)
+}
+
+func (ec *execContext) prepareSourceDocument(ctx context.Context, inst *sourceDocumentInst, doc *xdm.Document) error {
+	if ec.effectiveStylesheet().schemaAware {
+		if err := ec.validateSchemaDocument(ctx, doc, ec.effectiveValidation(inst.Validation), inst.TypeName); err != nil {
+			return err
+		}
+	}
+
+	if len(ec.effectiveStripSpace()) > 0 {
+		ec.stripWhitespaceFromDoc(doc)
+	}
+
+	return nil
+}
+
+func (ec *execContext) executeSourceDocumentBody(ctx context.Context, inst *sourceDocumentInst, doc *xdm.Document, uri, fragment string) error {
 	startNode := xdm.Node(doc)
 	if fragment != "" {
 		elem := doc.GetElementByID(fragment)

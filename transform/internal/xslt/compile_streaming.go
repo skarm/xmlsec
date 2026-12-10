@@ -71,6 +71,9 @@ func (c *compiler) compileSourceDocument(ctx context.Context, elem *xdm.Element)
 	}
 
 	inst.Body = body
+	if inst.Streamable {
+		inst.StreamPlan = planSourceStream(inst)
+	}
 
 	return inst, nil
 }
