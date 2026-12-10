@@ -198,6 +198,7 @@ func suiteRequiresStreamedDocuments(item suiteCase) bool {
 func suiteEnvironmentIssues(options suiteOptions, item suiteCase) []suiteApplicabilityIssue {
 	allowXML11 := options.xmlVersion == suiteVersion11
 	stylesheetIssues := suiteStylesheetIssues(item.node.child("test"), allowXML11)
+
 	selected := item.node.child("environment")
 	if selected == nil {
 		return stylesheetIssues
@@ -568,28 +569,28 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 }
 
 type preparedSuiteEnvironment struct {
-	xmlVersion               string
-	schemaAware              bool
-	requireStreamedDocuments bool
-	hasSchema                bool
+	currentTime              time.Time
+	contextItem              transform.Value
 	engine                   *transform.Engine
 	document                 *transform.Document
 	namespaces               map[string]string
 	variables                transform.Bindings
-	baseURI                  string
-	collation                string
-	contextItem              transform.Value
-	contextSpecified         bool
 	staticParameters         transform.Bindings
-	stylesheet               suiteEnvironmentRef
 	decimalFormats           map[transform.Name]map[string]string
 	resources                *suiteResourceResolver
 	documents                map[string]*transform.Document
 	output                   *suiteNode
+	stylesheet               suiteEnvironmentRef
+	xmlVersion               string
+	baseURI                  string
+	collation                string
 	baseOutputURI            string
 	executionVersion         string
-	currentTime              time.Time
 	language                 string
+	schemaAware              bool
+	requireStreamedDocuments bool
+	hasSchema                bool
+	contextSpecified         bool
 }
 
 func (e *preparedSuiteEnvironment) dynamicContext() transform.DynamicContext {
@@ -617,18 +618,18 @@ func (e *preparedSuiteEnvironment) query(ctx context.Context, expression string,
 }
 
 type suiteResourceResolver struct {
-	root                 string
 	resources            map[string]string
 	unavailable          map[string]string // declared remote files; this runner never fetches them
 	snapshots            map[string]suiteResourceSnapshot
 	collections          map[string]transform.Sequence
 	uriCollections       map[string][]string
-	directoryCollections bool
-	packages             []suitePackage
-	lowestPackageVersion bool
-	fileLimit            int
 	mediaTypes           map[string]string
 	documentValidation   map[string]transform.DocumentValidationMode
+	root                 string
+	packages             []suitePackage
+	fileLimit            int
+	directoryCollections bool
+	lowestPackageVersion bool
 }
 
 func (r *suiteResourceResolver) DocumentValidation(uri string) transform.DocumentValidationMode {
@@ -1685,8 +1686,18 @@ func registerSuiteResource(root, base string, resources *suiteResourceResolver, 
 		return "", err
 	}
 
-	info, err := os.Stat(path)
+	relative, err := filepath.Rel(root, path)
 	if err != nil {
+		return "", err
+	}
+
+	checkout, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+
+	info, statErr := checkout.Stat(relative)
+	if err := errors.Join(statErr, checkout.Close()); err != nil {
 		return "", err
 	}
 

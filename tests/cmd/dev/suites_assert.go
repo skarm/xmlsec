@@ -74,6 +74,7 @@ func matchSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, asser
 		}
 
 		var matchedError bool
+
 		for _, child := range assertion.Children {
 			matched, err := matchSuiteAssertion(ctx, evaluation, child)
 			if err != nil {

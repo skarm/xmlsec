@@ -399,12 +399,14 @@ func (p *Program) each(ctx context.Context, s string, limit int, work Work, adja
 		empty := loc[0] == loc[1]
 		if adjacentEmpty || !empty || loc[0] != previousEnd {
 			count++
+
 			if !fn(loc) {
 				return nil
 			}
 		}
 
 		previousEnd = loc[1]
+
 		pos = loc[1]
 		if empty {
 			if pos == len(s) {

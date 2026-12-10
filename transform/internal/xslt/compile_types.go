@@ -54,20 +54,20 @@ func (c *compiler) schemaDeclsForValidation() xpath.SchemaDeclarations {
 	return c.stylesheet.schemaDeclarations()
 }
 
-func (s *Stylesheet) schemaDeclarations() xpath.SchemaDeclarations {
-	if s == nil {
+func (ss *Stylesheet) schemaDeclarations() xpath.SchemaDeclarations {
+	if ss == nil {
 		return nil
 	}
 
-	if s.schemaImportsEnabled {
-		return s.schemaImports
+	if ss.schemaImportsEnabled {
+		return ss.schemaImports
 	}
 
-	if !s.schemaImported {
+	if !ss.schemaImported {
 		return nil
 	}
 
-	return schematypes.Declarations{Schema: s.schema}
+	return schematypes.Declarations{Schema: ss.schema}
 }
 
 // validateAsSequenceType checks compile-time validity of an as= sequenceType
@@ -276,19 +276,9 @@ func checkStrictModeFirstStep(steps []xpath.Step, yield func(xdm.NameTest) bool)
 	return true
 }
 
-// resolveXSDTypeName normalizes a QName type reference (e.g., "xs:ID",
-// "xsd:integer", or "Q{http://www.w3.org/2001/XMLSchema}ID") to the
-// canonical "xs:..." prefix form used by xpath constants. A bare (unprefixed)
-// name is resolved against no namespace.
-func resolveXSDTypeName(qname string, nsBindings map[string]string) string {
-	return resolveXSDTypeNameNS(qname, nsBindings, "", false)
-}
-
-// resolveXSDTypeNameNS is like resolveXSDTypeName but resolves a bare
-// (unprefixed) non-builtin type name against the in-scope xpath-default-namespace
-// when one is in effect. Per XSLT/XPath, an unprefixed type name in an @as/@type
-// attribute takes the default element/type namespace; a built-in xs: name and a
-// prefixed/EQName form are unaffected.
+// resolveXSDTypeNameNS resolves a QName type reference to its canonical
+// xs:... or expanded-name form. Bare type names use the in-scope
+// xpath-default-namespace when one is in effect.
 func resolveXSDTypeNameNS(qname string, nsBindings map[string]string, xpathDefaultNS string, hasXPathDefaultNS bool) string {
 	qname = strings.TrimSpace(qname)
 	if qname == "" {

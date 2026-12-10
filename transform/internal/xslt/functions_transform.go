@@ -184,9 +184,9 @@ func (legacyNodeSetFunction) Call(ctx context.Context, args []xdm.Sequence) (xdm
 	return args[0], ctx.Err()
 }
 
-func (s *Stylesheet) addLegacyNodeSet(ctx context.Context, functions map[xpath.QualifiedName]xpath.Function) {
+func (ss *Stylesheet) addLegacyNodeSet(ctx context.Context, functions map[xpath.QualifiedName]xpath.Function) {
 	name := legacyNodeSetName()
-	if s.legacyExtensions && s.processorLanguage() >= processorXSLT20 && xpath.FunctionsFromContext(ctx)[name] == nil {
+	if ss.legacyExtensions && ss.processorLanguage() >= processorXSLT20 && xpath.FunctionsFromContext(ctx)[name] == nil {
 		functions[name] = legacyNodeSetFunction{}
 	}
 }
@@ -292,6 +292,7 @@ func (ec *execContext) xsltEvaluateFunctionsNS(ctx context.Context) map[xpath.Qu
 		if _, legacy := function.(legacyNodeSetFunction); legacy {
 			continue
 		}
+
 		if name.URI == xpath.NSFn && !xpath.StandardFunctionAcceptsArity(name.URI, name.Name, function.MinArity()) {
 			continue
 		}

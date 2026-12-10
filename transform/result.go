@@ -238,6 +238,7 @@ func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTConte
 	if options.RequireStreamedSourceDocuments {
 		ctx, streaming = xslt.RequireSourceStreaming(ctx)
 	}
+
 	execution, err := invocation.Execute(ctx)
 	if err != nil {
 		return nil, xsltError(opExecuteXSLT, err)

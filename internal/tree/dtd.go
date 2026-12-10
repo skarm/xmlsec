@@ -173,6 +173,7 @@ func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions,
 	var result strings.Builder
 
 	checked := false
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", 0, err
@@ -738,56 +739,8 @@ func (m *dtdMetadata) visit(node *Node) error {
 
 	switch node.Kind {
 	case ElementNode:
-		if m.baseIndex >= len(m.output.bases) {
-			return ErrMalformed
-		}
-
-		if base := m.output.bases[m.baseIndex]; base != "" {
-			if m.doc.nodeBases == nil {
-				m.doc.nodeBases = make(map[*Node]string)
-			}
-
-			m.doc.nodeBases[node] = base
-		}
-
-		m.baseIndex++
-
-		name := node.Name.Local
-		if node.Prefix != "" {
-			name = node.Prefix + ":" + name
-		}
-
-		if m.state.elementOnly[name] {
-			// XDM construction discards whitespace classified by the DTD as
-			// element-content whitespace, independent of XSLT strip rules.
-			node.Children = slices.DeleteFunc(node.Children, func(child *Node) bool {
-				return child.Kind == TextNode && strings.IndexFunc(child.Data, func(r rune) bool {
-					return !xmlchar.IsSpace(r)
-				}) < 0
-			})
-		}
-
-		for i := range node.Attrs {
-			attribute := &node.Attrs[i]
-
-			attrName := attribute.Name.Local
-			if attribute.Prefix != "" {
-				attrName = attribute.Prefix + ":" + attrName
-			}
-
-			if declaration, ok := m.state.attributes[name][attrName]; ok {
-				kind := DTDNoType
-				switch declaration.kind {
-				case lexicon.TypeID:
-					kind = DTDID
-				case lexicon.TypeIDREF:
-					kind = DTDIDRef
-				case lexicon.TypeIDREFS:
-					kind = DTDIDRefs
-				}
-
-				SetAttributeDTDType(m.doc, node, attribute.Name, kind)
-			}
+		if err := m.visitElement(node); err != nil {
+			return err
 		}
 	case CommentNode, PINode:
 		if m.fixIndex >= len(m.output.fixes) || m.output.fixes[m.fixIndex].kind != node.Kind {
@@ -802,6 +755,62 @@ func (m *dtdMetadata) visit(node *Node) error {
 	for _, child := range node.Children {
 		if err := m.visit(child); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+func (m *dtdMetadata) visitElement(node *Node) error {
+	if m.baseIndex >= len(m.output.bases) {
+		return ErrMalformed
+	}
+
+	if base := m.output.bases[m.baseIndex]; base != "" {
+		if m.doc.nodeBases == nil {
+			m.doc.nodeBases = make(map[*Node]string)
+		}
+
+		m.doc.nodeBases[node] = base
+	}
+
+	m.baseIndex++
+
+	name := node.Name.Local
+	if node.Prefix != "" {
+		name = node.Prefix + ":" + name
+	}
+
+	if m.state.elementOnly[name] {
+		// XDM construction discards whitespace classified by the DTD as
+		// element-content whitespace, independent of XSLT strip rules.
+		node.Children = slices.DeleteFunc(node.Children, func(child *Node) bool {
+			return child.Kind == TextNode && strings.IndexFunc(child.Data, func(r rune) bool {
+				return !xmlchar.IsSpace(r)
+			}) < 0
+		})
+	}
+
+	for i := range node.Attrs {
+		attribute := &node.Attrs[i]
+
+		attrName := attribute.Name.Local
+		if attribute.Prefix != "" {
+			attrName = attribute.Prefix + ":" + attrName
+		}
+
+		if declaration, ok := m.state.attributes[name][attrName]; ok {
+			kind := DTDNoType
+			switch declaration.kind {
+			case lexicon.TypeID:
+				kind = DTDID
+			case lexicon.TypeIDREF:
+				kind = DTDIDRef
+			case lexicon.TypeIDREFS:
+				kind = DTDIDRefs
+			}
+
+			SetAttributeDTDType(m.doc, node, attribute.Name, kind)
 		}
 	}
 

@@ -87,6 +87,7 @@ func (s *characterSet) rangeMember(r rune) bool {
 	}
 
 	at := sort.Search(len(s.ranges), func(i int) bool { return s.ranges[i].hi >= r })
+
 	return at < len(s.ranges) && s.ranges[at].lo <= r
 }
 

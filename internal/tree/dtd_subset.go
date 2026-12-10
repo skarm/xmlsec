@@ -740,6 +740,7 @@ func (s *dtdScanner) element() {
 			}
 		} else {
 			elementOnly = true
+
 			s.group(1)
 			s.quantifier()
 		}

@@ -180,12 +180,7 @@ func motionlessSourceAVT(template *avt) bool {
 }
 
 func motionlessSourceExpression(expr *xpath.Expression) bool {
-	parsed, err := xpath.Parse(expr.String())
-	if err != nil {
-		return false
-	}
-
-	switch value := parsed.(type) {
+	switch value := expr.AST().(type) {
 	case xpath.LiteralExpr:
 		return true
 	case xpath.FunctionCall:
@@ -233,12 +228,7 @@ func streamChildPath(selectExpr *xpath.Expression) ([]tree.RecordStep, bool) {
 		return nil, false
 	}
 
-	expression, err := xpath.Parse(selectExpr.String())
-	if err != nil {
-		return nil, false
-	}
-
-	return selectExpr.StreamingChildPath(expression)
+	return selectExpr.StreamingChildPath(selectExpr.AST())
 }
 
 func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
@@ -246,10 +236,7 @@ func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
 		return nil
 	}
 
-	expression, err := xpath.Parse(selectExpr.String())
-	if err != nil {
-		return nil
-	}
+	expression := selectExpr.AST()
 
 	if instance, ok := expression.(xpath.InstanceOfExpr); ok {
 		return planStreamInstanceOf(selectExpr, instance)

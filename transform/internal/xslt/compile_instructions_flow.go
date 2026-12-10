@@ -1204,26 +1204,8 @@ func (c *compiler) compileEvaluate(ctx context.Context, elem *xdm.Element) (inst
 		inst.WithParamsExpr = wpExpr
 	}
 
-	// as (optional type name)
-	inst.As = getAttr(elem, nameAs)
-	if inst.As != "" {
-		if err := c.validateAsSequenceType(ctx, elem, inst.As, "xsl:evaluate"); err != nil {
-			return nil, err
-		}
-
-		st, err := xpath.ParseSequenceType(inst.As)
-		if err != nil {
-			return nil, err
-		}
-
-		defaultNS, _ := c.declarationDefaultNamespace(elem)
-
-		bound, err := xpath.BindSequenceType(ctx, st, inst.Namespaces, defaultNS)
-		if err != nil {
-			return nil, err
-		}
-
-		inst.ResultType = &bound
+	if err := c.compileEvaluateResultType(ctx, elem, inst); err != nil {
+		return nil, err
 	}
 
 	// schema-aware (optional avt that evaluates to boolean)
@@ -1247,6 +1229,32 @@ func (c *compiler) compileEvaluate(ctx context.Context, elem *xdm.Element) (inst
 	}
 
 	return inst, nil
+}
+
+func (c *compiler) compileEvaluateResultType(ctx context.Context, elem *xdm.Element, inst *evaluateInst) error {
+	// as (optional type name)
+	inst.As = getAttr(elem, nameAs)
+	if inst.As != "" {
+		if err := c.validateAsSequenceType(ctx, elem, inst.As, "xsl:evaluate"); err != nil {
+			return err
+		}
+
+		st, err := xpath.ParseSequenceType(inst.As)
+		if err != nil {
+			return err
+		}
+
+		defaultNS, _ := c.declarationDefaultNamespace(elem)
+
+		bound, err := xpath.BindSequenceType(ctx, st, inst.Namespaces, defaultNS)
+		if err != nil {
+			return err
+		}
+
+		inst.ResultType = &bound
+	}
+
+	return nil
 }
 
 func (c *compiler) compileEvaluateParams(ctx context.Context, elem *xdm.Element, inst *evaluateInst) error {

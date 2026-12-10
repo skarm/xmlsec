@@ -1067,6 +1067,7 @@ func matchNameTest(_ context.Context, ec *execContext, nt xdm.NameTest, node xdm
 	if nodeLocal != nt.Local || nodeURI != expectedURI {
 		return false
 	}
+
 	return true
 }
 

@@ -31,12 +31,7 @@ func streamAppliesToCopy(expr *xpath.Expression) bool {
 		return false
 	}
 
-	parsed, err := xpath.Parse(expr.String())
-	if err != nil {
-		return false
-	}
-
-	call, ok := parsed.(xpath.FunctionCall)
+	call, ok := expr.AST().(xpath.FunctionCall)
 	if !ok {
 		return false
 	}

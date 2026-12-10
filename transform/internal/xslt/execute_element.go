@@ -255,6 +255,7 @@ func (ec *execContext) validateConstructedElement(ctx context.Context, elem *xdm
 		// while preserving existing annotations on child nodes.
 		ec.stripSchemaNode(elem)
 		ec.annotateNode(elem, xdm.TypeAnyType)
+
 		return nil
 	case validationStrict, validationLax:
 		return ec.validateSchemaElement(ctx, elem, validation, "")

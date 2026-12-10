@@ -242,6 +242,7 @@ func (c Compiler) toCompileConfig() *compileConfig {
 func compile(ctx context.Context, doc *xdm.Document, cfg *compileConfig) (*Stylesheet, error) {
 	processor := 0
 	schemaAware := false
+
 	if cfg != nil {
 		processor = cfg.processorVersion
 		schemaAware = cfg.schema != nil || cfg.schemaImports

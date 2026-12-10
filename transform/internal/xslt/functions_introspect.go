@@ -435,6 +435,7 @@ func (ec *execContext) builtinFunctionAvailable(uri, local string, arity int) bo
 
 func introspectionElementAvailable(ctx context.Context, args []xdm.Sequence, stylesheet *Stylesheet) (xdm.Sequence, error) {
 	processor := stylesheet.processorLanguage()
+
 	name, err := introspectionArgumentName(ctx, args, xpath.FnDefaultXMLNamespace(ctx), errCodeXTDE1440, processor)
 	if err != nil {
 		return nil, err

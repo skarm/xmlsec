@@ -556,6 +556,33 @@ func TestSchemaLocationHintsVisibleWithoutResolution(t *testing.T) {
 	}
 }
 
+func TestStreamEnvelopeFixedAttributeDoesNotAliasSchema(t *testing.T) {
+	t.Parallel()
+
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:element name="item" type="xs:string"/>
+		<xs:element name="root"><xs:complexType>
+			<xs:sequence><xs:element ref="item" maxOccurs="unbounded"/></xs:sequence>
+			<xs:attribute name="version" type="xs:string" fixed="original"/>
+		</xs:complexType></xs:element>
+	</xs:schema>`
+	compiled := schema(t, source, xsd.CompileOptions{})
+	root := document.Name{Local: "root"}
+	plan, ok := compiled.PlanStreamEnvelope(root, document.Name{})
+	if !ok || len(plan.Attributes) != 1 || plan.Attributes[0].Fixed == nil {
+		t.Fatalf("expected stream envelope with a fixed attribute, got %#v", plan)
+	}
+
+	*plan.Attributes[0].Fixed = "changed"
+	repeat, ok := compiled.PlanStreamEnvelope(root, document.Name{})
+	if !ok || len(repeat.Attributes) != 1 || repeat.Attributes[0].Fixed == nil || *repeat.Attributes[0].Fixed != "original" {
+		t.Fatalf("expected a fresh copy of the fixed attribute, got %#v", repeat)
+	}
+	if _, err := compiled.Validate(t.Context(), xml(t, `<root version="original"><item>x</item></root>`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidateElementOmitsOnlyDocumentIntegrity(t *testing.T) {
 	t.Parallel()
 

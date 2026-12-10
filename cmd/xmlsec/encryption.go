@@ -248,23 +248,8 @@ func (c encryptionCommand) options(ctx context.Context) (encryptionOptions, erro
 		return opt, usageError("-key-name requires -transport direct")
 	}
 
-	if c.transport != nameRSA {
-		if c.labelFile != "" || c.oaepHash != cliDefaultHashName {
-			return opt, usageError("OAEP options require -transport rsa")
-		}
-	} else {
-		h, err := parseHash(c.oaepHash)
-		if err != nil {
-			return opt, err
-		}
-
-		opt.rsa.OAEP = &xmlenc.OAEPParameters{Hash: h}
-		if c.labelFile != "" {
-			opt.rsa.OAEP.Label, err = readInputContext(ctx, c.labelFile, nil, cliMaxOAEPLabelBytes)
-			if err != nil {
-				return opt, err
-			}
-		}
+	if err := c.configureOAEP(ctx, &opt.rsa); err != nil {
+		return opt, err
 	}
 
 	if c.resources != "" {
@@ -293,6 +278,29 @@ func (c encryptionCommand) options(ctx context.Context) (encryptionOptions, erro
 	}
 
 	return opt, nil
+}
+
+func (c encryptionCommand) configureOAEP(ctx context.Context, options *xmlenc.RSAOptions) error {
+	if c.transport != nameRSA {
+		if c.labelFile != "" || c.oaepHash != cliDefaultHashName {
+			return usageError("OAEP options require -transport rsa")
+		}
+	} else {
+		h, err := parseHash(c.oaepHash)
+		if err != nil {
+			return err
+		}
+
+		options.OAEP = &xmlenc.OAEPParameters{Hash: h}
+		if c.labelFile != "" {
+			options.OAEP.Label, err = readInputContext(ctx, c.labelFile, nil, cliMaxOAEPLabelBytes)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func (c encryptionCommand) selection(doc *document.Document) (document.Element, error) {

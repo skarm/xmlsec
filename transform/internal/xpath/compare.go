@@ -1334,6 +1334,7 @@ func compareBinary(op TokenType, a, b []byte) bool {
 
 func compareExpandedNames(op TokenType, a, b xdm.AtomicValue) (bool, error) {
 	left, right := a.QNameVal(), b.QNameVal()
+
 	switch op {
 	case TokenEq:
 		return left.URI == right.URI && left.Local == right.Local, nil

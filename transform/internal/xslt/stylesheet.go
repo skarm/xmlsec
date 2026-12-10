@@ -128,6 +128,8 @@ type Stylesheet struct {
 	globalContextModules map[string]*globalContextItemDef
 	characterMaps        map[string]*characterMapDef // name -> character map definition
 	parseOptions         *xdm.ParseOptions           // caller-injected base parseOptions from the compiler (forwarded to runtime + fn:transform nested compiles); nil = hardened default
+	schema               *xsd.Schema
+	schemaImports        schemaImportSet
 	// version retains the principal module's declared stylesheet version.
 	version string
 	// defaultMode selects the mode used when invocation entry does not supply one.
@@ -161,11 +163,9 @@ type Stylesheet struct {
 	// dynamicEvaluationDisabled records whether the host disallows xsl:evaluate.
 	dynamicEvaluationDisabled bool
 	legacyExtensions          bool
-	schema                    *xsd.Schema
 	schemaAware               bool // a pinned schema is available in this processor profile
 	schemaImported            bool
 	schemaImportsEnabled      bool
-	schemaImports             schemaImportSet
 	isPackage                 bool // true when compiled from xsl:package root
 	declaredModes             bool // xsl:package/@declared-modes (default true)
 }

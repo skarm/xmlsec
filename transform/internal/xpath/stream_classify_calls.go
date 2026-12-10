@@ -82,18 +82,16 @@ func streamSpecialFunction(name string, args []StreamClass, ctx StreamContext) (
 		}
 
 		return streamOperation(StreamAtomic, StreamInspection, args...), true
-	case streamCopyOf, "string", "data", "normalize-space", "string-length", "number":
+	case streamCopyOf, "snapshot":
 		c := streamImplicitArg(args, ctx)
 
-		kinds := StreamAtomic | StreamNumeric
-		if name == streamCopyOf {
-			kinds = c.Kinds
-		}
-
-		return streamOperation(kinds, StreamAbsorption, c), true
-	case "snapshot":
-		c := streamImplicitArg(args, ctx)
 		return streamOperation(c.Kinds, StreamAbsorption, c), true
+	case "string", "normalize-space":
+		return streamOperation(StreamAtomic, StreamAbsorption, streamImplicitArg(args, ctx)), true
+	case "string-length", "number":
+		return streamOperation(StreamNumeric, StreamAbsorption, streamImplicitArg(args, ctx)), true
+	case "data":
+		return streamOperation(StreamAtomic|StreamNumeric, StreamAbsorption, streamImplicitArg(args, ctx)), true
 
 	case "head", "tail", "outermost", "zero-or-one", "exactly-one", "one-or-more", "unordered", "subsequence", "remove", "insert-before", "trace":
 		return streamTransmittingFunction(name, args), true
@@ -208,7 +206,7 @@ func streamStylesheetCall(fn StreamFunctionDecl, args []StreamClass) StreamClass
 		}
 
 		usage = StreamAbsorption
-	case "inspection":
+	case "inspection", "ascent":
 		usage = StreamInspection
 	}
 
@@ -224,19 +222,27 @@ func streamStylesheetCall(fn StreamFunctionDecl, args []StreamClass) StreamClass
 	}
 
 	c := CombineStreamOperands(ops...)
-	if c.Sweep != StreamFreeRanging && first.Posture != StreamGrounded {
-		switch fn.Category {
-		case "shallow-descent", "deep-descent":
-			if first.Posture != StreamStriding {
-				return StreamInvalid()
-			}
+	if fn.Category == "ascent" {
+		if c.Sweep != StreamMotionless {
+			return StreamInvalid()
+		}
 
-			c.Sweep = StreamConsuming
-			if fn.Category == "deep-descent" {
-				c.Posture = StreamCrawling
-			}
-		case "ascent":
+		// Inspection classifies the use of the argument. An ancestor
+		// returned from a streamed argument still belongs to that stream.
+		if first.Posture != StreamGrounded {
 			c.Posture = StreamClimbing
+		}
+	}
+
+	if c.Sweep != StreamFreeRanging && first.Posture != StreamGrounded &&
+		(fn.Category == "shallow-descent" || fn.Category == "deep-descent") {
+		if first.Posture != StreamStriding {
+			return StreamInvalid()
+		}
+
+		c.Sweep = StreamConsuming
+		if fn.Category == "deep-descent" {
+			c.Posture = StreamCrawling
 		}
 	}
 

@@ -252,6 +252,7 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 	spec.InResponseTo = r.ID()
 	spec.SOAPContext = r.ResponseBinding() == metadata.PAOS || r.ResponseBinding() == metadata.HTTPArtifact
 	spec.Assertion.ChannelBindings = protocol.CloneChannelBindings(request.channels)
+
 	spec.Assertion.HolderOfKeyCertificate = bytes.Clone(a.HolderOfKeyCertificate)
 	if forwarded != nil {
 		spec.Assertion.AuthenticatingAuthorities = forwarded.authorities

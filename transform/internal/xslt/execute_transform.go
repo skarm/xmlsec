@@ -112,18 +112,7 @@ func executeTransform(ctx context.Context, source *xdm.Document, ss *Stylesheet,
 		return nil, err
 	}
 
-	if cfg != nil && cfg.rawSequence {
-		for uri, doc := range ec.resultDocuments {
-			items := ec.resultDocItems[uri]
-			if items == nil {
-				for child := range xdm.Children(doc) {
-					items = xdm.ItemSlice(append(xdm.Materialize(items), xdm.NodeItem{Node: child}))
-				}
-			}
-
-			cfg.valueResults[uri] = ValueResult{Document: doc, Items: items, Output: ec.resultDocOutputDefs[uri]}
-		}
-	} else if err := ec.serializeSecondaryResults(ctx); err != nil {
+	if err := ec.prepareSecondaryResults(ctx, cfg); err != nil {
 		return nil, err
 	}
 
@@ -153,6 +142,25 @@ func executeTransform(ctx context.Context, source *xdm.Document, ss *Stylesheet,
 	}
 
 	return resultDoc, nil
+}
+
+func (ec *execContext) prepareSecondaryResults(ctx context.Context, cfg *transformConfig) error {
+	if cfg != nil && cfg.rawSequence {
+		for uri, doc := range ec.resultDocuments {
+			items := ec.resultDocItems[uri]
+			if items == nil {
+				for child := range xdm.Children(doc) {
+					items = xdm.ItemSlice(append(xdm.Materialize(items), xdm.NodeItem{Node: child}))
+				}
+			}
+
+			cfg.valueResults[uri] = ValueResult{Document: doc, Items: items, Output: ec.resultDocOutputDefs[uri]}
+		}
+	} else {
+		return ec.serializeSecondaryResults(ctx)
+	}
+
+	return nil
 }
 
 func newTransformExecContext(ctx context.Context, source *xdm.Document, ss *Stylesheet, cfg *transformConfig) *execContext {

@@ -429,27 +429,33 @@ func (c *compiler) collectTopLevelImports(ctx context.Context, root *xdm.Element
 			}
 		}
 
-		if elem.URI() == lexicon.NamespaceXSLT {
-			switch elem.LocalName() {
-			case lexicon.XSLTElementImportSchema:
-				if err := c.compileImportSchema(ctx, elem); err != nil {
-					return err
-				}
-			case lexicon.XSLTElementImport, lexicon.XSLTElementInclude:
-				if err := c.collectTopLevelModule(ctx, elem); err != nil {
-					return err
-				}
-			case lexicon.XSLTElementUsePackage:
-				if c.insideImport {
-					return staticError(errCodeXTSE3008, "xsl:use-package is not allowed in an imported stylesheet module")
-				}
-
-				*c.modulePackageUses = append(*c.modulePackageUses, pendingPackageUse{element: elem, root: root, baseURI: c.baseURI})
-			}
+		if err := c.collectPreprocessedImport(ctx, root, elem); err != nil {
+			return err
 		}
 	}
 
 	removeExcludedChildren(root, excluded)
+
+	return nil
+}
+
+func (c *compiler) collectPreprocessedImport(ctx context.Context, root, elem *xdm.Element) error {
+	if elem.URI() != lexicon.NamespaceXSLT {
+		return nil
+	}
+
+	switch elem.LocalName() {
+	case lexicon.XSLTElementImportSchema:
+		return c.compileImportSchema(ctx, elem)
+	case lexicon.XSLTElementImport, lexicon.XSLTElementInclude:
+		return c.collectTopLevelModule(ctx, elem)
+	case lexicon.XSLTElementUsePackage:
+		if c.insideImport {
+			return staticError(errCodeXTSE3008, "xsl:use-package is not allowed in an imported stylesheet module")
+		}
+
+		*c.modulePackageUses = append(*c.modulePackageUses, pendingPackageUse{element: elem, root: root, baseURI: c.baseURI})
+	}
 
 	return nil
 }

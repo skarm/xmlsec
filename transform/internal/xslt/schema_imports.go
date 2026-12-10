@@ -205,64 +205,64 @@ func (s schemaImportSet) SchemaTypeContentKind(typeName string) (xpath.ContentTy
 	return d.SchemaTypeContentKind(typeName)
 }
 
-func (s *Stylesheet) typeValidationSchema(name document.Name) *xsd.Schema {
-	if s.schemaImportsEnabled {
+func (ss *Stylesheet) typeValidationSchema(name document.Name) *xsd.Schema {
+	if ss.schemaImportsEnabled {
 		if name == (document.Name{Space: lexicon.NamespaceXSD, Local: lexicon.TypeUntypedAtomic}) {
 			name.Local = lexicon.TypeString
 		}
 
-		return s.schemaImports.forType(name)
+		return ss.schemaImports.forType(name)
 	}
 
-	if s.schemaImported || name.Space == lexicon.NamespaceXSD {
-		return s.schema
+	if ss.schemaImported || name.Space == lexicon.NamespaceXSD {
+		return ss.schema
 	}
 
 	return nil
 }
 
-func (s *Stylesheet) elementValidationSchema(name document.Name, typeName string) *xsd.Schema {
-	if !s.schemaImportsEnabled {
-		if s.schemaImported {
-			return s.schema
+func (ss *Stylesheet) elementValidationSchema(name document.Name, typeName string) *xsd.Schema {
+	if !ss.schemaImportsEnabled {
+		if ss.schemaImported {
+			return ss.schema
 		}
 
 		return nil
 	}
 
 	if typeName != "" {
-		return s.typeValidationSchema(schematypes.ExpandedName(typeName))
+		return ss.typeValidationSchema(schematypes.ExpandedName(typeName))
 	}
 
-	if schema := s.schemaImports.forElement(name); schema != nil {
+	if schema := ss.schemaImports.forElement(name); schema != nil {
 		return schema
 	}
 
-	return s.schema
+	return ss.schema
 }
 
-func (s *Stylesheet) attributeValidationSchema(name document.Name, typeName string) *xsd.Schema {
-	if !s.schemaImportsEnabled {
-		if s.schemaImported {
-			return s.schema
+func (ss *Stylesheet) attributeValidationSchema(name document.Name, typeName string) *xsd.Schema {
+	if !ss.schemaImportsEnabled {
+		if ss.schemaImported {
+			return ss.schema
 		}
 
 		return nil
 	}
 
 	if typeName != "" {
-		return s.typeValidationSchema(schematypes.ExpandedName(typeName))
+		return ss.typeValidationSchema(schematypes.ExpandedName(typeName))
 	}
 
 	if name == (document.Name{Space: lexicon.NamespaceXML, Local: "id"}) {
-		return s.typeValidationSchema(document.Name{Space: lexicon.NamespaceXSD, Local: "ID"})
+		return ss.typeValidationSchema(document.Name{Space: lexicon.NamespaceXSD, Local: "ID"})
 	}
 
-	if schema := s.schemaImports.forAttribute(name); schema != nil {
+	if schema := ss.schemaImports.forAttribute(name); schema != nil {
 		return schema
 	}
 
-	return s.schema
+	return ss.schema
 }
 
 type schemaImportDeclaration struct {

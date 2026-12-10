@@ -278,8 +278,10 @@ func (s streamScope) applyTemplates(inst *applyTemplatesInst) xpath.StreamClass 
 
 	params := s.callParameters(inst.Params, nil)
 	if selected.Posture != xpath.StreamGrounded {
-		mode := s.selectMode(inst.Mode)
-		if selected.Posture != xpath.StreamStriding || len(inst.Sort) != 0 || !s.isStreamableMode(mode) {
+		// XSLT 3.0 §19.8.4.5 treats #current as a streamable mode
+		// for this check, even when the caller's mode is not known.
+		if selected.Posture != xpath.StreamStriding || len(inst.Sort) != 0 ||
+			inst.Mode != modeCurrent && !s.isStreamableMode(s.selectMode(inst.Mode)) {
 			return xpath.StreamInvalid()
 		}
 	}
@@ -295,8 +297,6 @@ func (s streamScope) applyTemplates(inst *applyTemplatesInst) xpath.StreamClass 
 
 func (s streamScope) selectMode(mode string) string {
 	switch mode {
-	case modeCurrent:
-		return s.mode
 	case "", modeDefault:
 		mode = s.check.sheet.defaultMode
 	}

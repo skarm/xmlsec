@@ -43,6 +43,7 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 	}
 
 	limit := xpath.DepthLimit(ctx, maxRecursionDepth)
+
 	mode, restoreMode := ec.pushMode(mode)
 	defer restoreMode()
 
@@ -685,6 +686,7 @@ func (ec *execContext) executeNodeTemplateBody(ctx context.Context, tmpl *templa
 	// evaluated when constructing arguments and cannot shadow globals here.
 	savedVars := ec.localVars
 	ec.localVars = nil
+
 	ec.pushVarScope()
 	defer func() {
 		ec.popVarScope()

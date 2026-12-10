@@ -581,6 +581,7 @@ func TestDocumentNodeFromAbsentNode(t *testing.T) {
 		}
 	}
 }
+
 func TestQuantifiedElementNameProjectionReusesOnlyInvariantOperands(t *testing.T) {
 	t.Parallel()
 

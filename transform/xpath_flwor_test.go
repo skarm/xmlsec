@@ -122,6 +122,7 @@ func TestXPathFLWORPathReuseKeepsResultLimit(t *testing.T) {
 		t.Errorf("oversized result with a reused binding path: %v; want ErrLimit", err)
 	}
 }
+
 func TestXPathFLWOREmptyComparisonStopsAfterFirstItem(t *testing.T) {
 	t.Parallel()
 

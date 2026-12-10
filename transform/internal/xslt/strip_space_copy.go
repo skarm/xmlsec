@@ -77,6 +77,7 @@ func (ec *execContext) prepareInputNode(ctx context.Context, node xdm.Node) (xdm
 
 		ec.inputTrees[key] = prepared
 		ec.importInputValidation(root, validation, prepared.nodes, strip)
+
 		for original, copied := range prepared.nodes {
 			ec.inputOriginalNodes[copied] = original
 		}
@@ -150,6 +151,7 @@ func (ec *execContext) copyAndStripTree(ctx context.Context, src xdm.Node, valid
 
 			return preserveSimpleContent || !ec.shouldStripWhitespace(n)
 		}
+
 		x, y := a.FirstChild(), b.FirstChild()
 		for x != nil && y != nil {
 			nx, ny := x.NextSibling(), y.NextSibling()

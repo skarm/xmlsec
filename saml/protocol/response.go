@@ -125,10 +125,6 @@ type VerifiedAssertion struct {
 // VerifyResponse authenticates and validates a solicited response and its signed assertion
 // under explicit expectations.
 func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ResponseOptions) (*VerifiedAssertion, error) {
-	const (
-		minimumWebResponseChildren = 2
-	)
-
 	if o.Proof != nil && !o.Proof.Covers(d) {
 		return nil, ErrConditions
 	}
@@ -181,10 +177,14 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 	}
 
 	children, e := xmlutil.Children(root)
-	if e != nil || len(children) < minimumWebResponseChildren {
+	if e != nil || len(children) < 2 {
 		return nil, ErrProfile
 	}
 
+	return verifyWebResponseChildren(ctx, d, children, keys, o, l, decryption, responseID, hasDestination)
+}
+
+func verifyWebResponseChildren(ctx context.Context, d *document.Document, children []document.Element, keys []crypto.PublicKey, o ResponseOptions, l Limits, decryption *decryptionState, responseID string, hasDestination bool) (*VerifiedAssertion, error) {
 	pos := 0
 
 	hasIssuer := children[0].Name() == xmlutil.Name(AssertionNamespace, xmlNameIssuer)
@@ -205,7 +205,7 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 			return nil, ErrProfile
 		}
 
-		if e = targetSignature(ctx, d, root, keys, o.Policy); e != nil {
+		if e := targetSignature(ctx, d, d.Root(), keys, o.Policy); e != nil {
 			return nil, e
 		}
 

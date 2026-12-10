@@ -159,9 +159,14 @@ func streamEnvelopeAttributes(uses []*backend.AttrUse) ([]StreamAttribute, bool)
 			return nil, false
 		}
 
+		var fixed *string
+		if use.Fixed != nil {
+			fixed = new(*use.Fixed)
+		}
+
 		allowed = append(allowed, StreamAttribute{
 			Name:     document.Name{Space: use.Name.NS, Local: use.Name.Local},
-			Required: use.Required, Fixed: use.Fixed,
+			Required: use.Required, Fixed: fixed,
 		})
 	}
 

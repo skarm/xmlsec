@@ -142,21 +142,9 @@ func (q *XPath) Evaluate(ctx context.Context, d *Document, options XPathContext)
 		return Sequence{}, returned1
 	}
 
-	position, size := options.Position, options.Size
-	if position < 0 || size < 0 {
-		return Sequence{}, wrap(opEvaluateXPath, ErrInput)
-	}
-
-	if position == 0 {
-		position = 1
-	}
-
-	if size == 0 {
-		size = 1
-	}
-
-	if position > size {
-		return Sequence{}, wrap(opEvaluateXPath, ErrInput)
+	position, size, err := xpathFocusPosition(options)
+	if err != nil {
+		return Sequence{}, wrap(opEvaluateXPath, err)
 	}
 
 	evaluator := q.evaluator.Variables(variables).Position(position).Size(size).TraceWriter(io.Discard)
@@ -208,6 +196,27 @@ func (q *XPath) Evaluate(ctx context.Context, d *Document, options XPathContext)
 	}
 
 	return ownSequence(result.Sequence()), nil
+}
+
+func xpathFocusPosition(options XPathContext) (int, int, error) {
+	position, size := options.Position, options.Size
+	if position < 0 || size < 0 {
+		return 0, 0, ErrInput
+	}
+
+	if position == 0 {
+		position = 1
+	}
+
+	if size == 0 {
+		size = 1
+	}
+
+	if position > size {
+		return 0, 0, ErrInput
+	}
+
+	return position, size, nil
 }
 
 func nativeBindings(ctx context.Context, bindings Bindings, limits Limits) (map[string]xdm.Sequence, error) {
@@ -277,24 +286,9 @@ func (e *Engine) CompileXPath(ctx context.Context, source string, options XPathO
 		return nil, wrapXPath(opCompileXPath, ErrUnsupported, options.Version)
 	}
 
-	namespaces := maps.Clone(options.Namespaces)
-	if namespaces == nil {
-		namespaces = make(map[string]string)
-	}
-
-	if version != XPath10 {
-		for prefix, uri := range namespaces {
-			namespaces[prefix] = xmlchar.CollapseSpace(uri)
-		}
-
-		if err := xpath.CheckStaticNamespaces(namespaces); err != nil {
-			return nil, wrapXPath(opCompileXPath, err, version)
-		}
-	}
-
-	namespaces[lexicon.PrefixXML] = lexicon.NamespaceXML
-	if version == XPath10 && namespaces[""] != "" {
-		return nil, wrapXPath(opCompileXPath, fmt.Errorf("%w: XPath 1.0 has no default element namespace", ErrInput), options.Version)
+	namespaces, err := xpathCompileNamespaces(options, version)
+	if err != nil {
+		return nil, err
 	}
 
 	expression, err := xpath.NewCompiler().Context(ctx).Language(int(version), namespaces).Compile(source)
@@ -366,6 +360,30 @@ func (e *Engine) CompileXPath(ctx context.Context, source string, options XPathO
 	}
 
 	return &XPath{engine: e, expression: expression, evaluator: evaluator, version: version, namespaces: namespaces, freeVariables: freeVariables}, nil
+}
+
+func xpathCompileNamespaces(options XPathOptions, version XPathVersion) (map[string]string, error) {
+	namespaces := maps.Clone(options.Namespaces)
+	if namespaces == nil {
+		namespaces = make(map[string]string)
+	}
+
+	if version != XPath10 {
+		for prefix, uri := range namespaces {
+			namespaces[prefix] = xmlchar.CollapseSpace(uri)
+		}
+
+		if err := xpath.CheckStaticNamespaces(namespaces); err != nil {
+			return nil, wrapXPath(opCompileXPath, err, version)
+		}
+	}
+
+	namespaces[lexicon.PrefixXML] = lexicon.NamespaceXML
+	if version == XPath10 && namespaces[""] != "" {
+		return nil, wrapXPath(opCompileXPath, fmt.Errorf("%w: XPath 1.0 has no default element namespace", ErrInput), options.Version)
+	}
+
+	return namespaces, nil
 }
 
 // XPath 3.0/3.1 §2.3 requires XPDY0130 when an implementation limit is

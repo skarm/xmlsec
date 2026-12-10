@@ -84,6 +84,7 @@ func parseTextDeclaration(text string, allowXML11 bool) (string, bool, error) {
 	}
 
 	xml11 := false
+
 	if attrs[0].Name == (xml.Name{Local: lexicon.DeclVersion}) {
 		version := attrs[0].Value
 

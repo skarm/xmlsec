@@ -1104,6 +1104,7 @@ func (run *documentAtomicRun) appendSequenceNodeCopies(dst []xdm.Node, node xdm.
 	}
 
 	run.ec.preserveTemporaryCopyAnnotations(node, copied)
+
 	return append(dst, copied), nil
 }
 

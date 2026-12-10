@@ -134,26 +134,8 @@ func checkSequenceType(ctx context.Context, seq xdm.Sequence, st sequenceType, e
 		count = xdm.SequenceLen(seq)
 	}
 
-	switch st.Occurrence {
-	case occurrenceEmptySequence: // empty-sequence() — must be empty
-		if count != 0 {
-			return nil, dynamicError(errCode, "%s: required empty-sequence(), got %d items", context, count)
-		}
-
-		return seq, nil
-	case occurrenceExactlyOne: // exactly one
-		if count != 1 {
-			return nil, dynamicError(errCode, "%s: required exactly 1 item, got %d", context, count)
-		}
-	case '?': // zero or one
-		if count > 1 {
-			return nil, dynamicError(errCode, "%s: required 0 or 1 items, got %d", context, count)
-		}
-	case '+': // one or more
-		if count == 0 {
-			return nil, dynamicError(errCode, "%s: required 1 or more items, got 0", context)
-		}
-	case '*': // zero or more — always valid
+	if err := checkSequenceCardinality(st, count, errCode, context); err != nil {
+		return nil, err
 	}
 
 	if count == 0 {
@@ -177,6 +159,30 @@ func checkSequenceType(ctx context.Context, seq xdm.Sequence, st sequenceType, e
 	}
 
 	return result, nil
+}
+
+func checkSequenceCardinality(st sequenceType, count int, errCode, context string) error {
+	switch st.Occurrence {
+	case occurrenceEmptySequence: // empty-sequence() — must be empty
+		if count != 0 {
+			return dynamicError(errCode, "%s: required empty-sequence(), got %d items", context, count)
+		}
+	case occurrenceExactlyOne: // exactly one
+		if count != 1 {
+			return dynamicError(errCode, "%s: required exactly 1 item, got %d", context, count)
+		}
+	case '?': // zero or one
+		if count > 1 {
+			return dynamicError(errCode, "%s: required 0 or 1 items, got %d", context, count)
+		}
+	case '+': // one or more
+		if count == 0 {
+			return dynamicError(errCode, "%s: required 1 or more items, got 0", context)
+		}
+	case '*': // zero or more — always valid
+	}
+
+	return nil
 }
 
 // isAtomicTargetType returns true when the item type string names an atomic

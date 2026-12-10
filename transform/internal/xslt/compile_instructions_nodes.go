@@ -1089,6 +1089,7 @@ func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.El
 	if err := checkValidationTypeExclusive(elem, lexicon.NamespaceXSLT); err != nil {
 		return err
 	}
+
 	if uas, ok := elem.GetAttributeNS(nameUseAttributeSets, lexicon.NamespaceXSLT); ok {
 		for name := range strings.FieldsSeq(uas) {
 			resolved := resolveQName(name, c.nsBindings)
@@ -1124,6 +1125,7 @@ func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.El
 				return err
 			}
 		}
+
 		lre.DefaultValidation = c.validationMode(dvAttr)
 	}
 

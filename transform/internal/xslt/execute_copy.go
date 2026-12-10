@@ -551,6 +551,7 @@ func (ec *execContext) preserveCopyOfAnnotations(source xdm.Node, out *outputFra
 
 		return
 	}
+
 	if !out.sequenceMode || len(out.pendingItems) <= pendingBefore {
 		ec.transferAnnotationsForCopy(source, out.current, lastBefore)
 		return
@@ -1188,5 +1189,6 @@ func latestCapturedCopy(out *outputFrame, lastBefore xdm.Node, pendingBefore int
 		item, _ := items[len(items)-1].(xdm.NodeItem)
 		return item.Node
 	}
+
 	return nil
 }

@@ -135,10 +135,12 @@ func (s *serializationItems) node(node xdm.Node) bool {
 		err    error
 		source *xdm.Element
 	)
+
 	if element, ok := node.(*xdm.Element); ok {
 		if s.retainSource {
 			source = element
 		}
+
 		node, err = elementWithInScopeNamespaces(element)
 	} else if parent := node.Parent(); parent != nil && parent.Type() == xdm.ElementNode {
 		// The normalized sequence gives a selected PI/comment a new document

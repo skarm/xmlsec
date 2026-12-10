@@ -166,6 +166,7 @@ func (c *compiler) checkTypeAttrSchemaAware(_ context.Context, elemName, typeNam
 
 		return nil
 	}
+
 	name := schematypes.ExpandedName(resolved)
 
 	info, found := c.stylesheet.typeValidationSchema(name).LookupType(name)
@@ -301,6 +302,7 @@ func (c *compiler) compileInstructionPayload(ctx context.Context, elem *xdm.Elem
 			}
 
 			inst, err := c.compileFallback(ctx, elem)
+
 			return inst, false, err
 		}
 	}
@@ -310,8 +312,8 @@ func (c *compiler) compileInstructionPayload(ctx context.Context, elem *xdm.Elem
 	return inst, true, err
 }
 
-func (s *Stylesheet) supportsLegacySaxonOutput(uri, local string) bool {
-	return s.legacyExtensions && s.processorLanguage() >= processorXSLT20 &&
+func (ss *Stylesheet) supportsLegacySaxonOutput(uri, local string) bool {
+	return ss.legacyExtensions && ss.processorLanguage() >= processorXSLT20 &&
 		uri == "http://icl.com/saxon" && local == nameOutput
 }
 

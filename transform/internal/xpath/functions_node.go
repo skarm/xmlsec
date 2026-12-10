@@ -1018,6 +1018,7 @@ func fnParseXMLFragment(ctx context.Context, args []xdm.Sequence) (xdm.Sequence,
 	ec := getFnContext(ctx)
 
 	options := ec.xmlParseOptions()
+
 	options.BeforeWrap = chargeParsedDocument
 	if ec != nil && ec.baseURI != "" {
 		options.BaseURI = ec.baseURI

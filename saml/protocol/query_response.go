@@ -279,12 +279,7 @@ func parseAuthorityAssertion(ctx context.Context, d *document.Document, o Assert
 
 	i := signedMessagePrefixChildren
 	if i < len(cs) && cs[i].Name() == xmlutil.Name(AssertionNamespace, xmlNameSubject) {
-		sub, err := tree.ScopeDocument(d, cs[i])
-		if err != nil {
-			return nil, err
-		}
-
-		if err = validateQuerySubject(sub); err != nil {
+		if err := validateAuthoritySubject(d, cs[i]); err != nil {
 			return nil, err
 		}
 
@@ -337,6 +332,15 @@ func parseAuthorityAssertion(ctx context.Context, d *document.Document, o Assert
 	}
 
 	return verifiedResult(ctx, a)
+}
+
+func validateAuthoritySubject(d *document.Document, subject document.Element) error {
+	scoped, err := tree.ScopeDocument(d, subject)
+	if err != nil {
+		return err
+	}
+
+	return validateQuerySubject(scoped)
 }
 
 func authorityConditions(e document.Element, o AssertionOptions, a *VerifiedAuthorityAssertion) error {

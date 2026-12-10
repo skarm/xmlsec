@@ -39,57 +39,56 @@ type evalContextFrame struct {
 }
 
 type evalContext struct {
-	node                 xdm.Node
-	contextItem          xdm.Item    // non-nil when context item is not a node (simple map over atomics)
-	uriResolver          URIResolver // custom URI resolver for fn:unparsed-text, fn:doc, etc.
-	resourceReads        xdm.ResourceReadPolicy
-	collectionResolver   CollectionResolver
-	variableResolver     VariableResolver   // lazy resolver for variables not in static scope
-	functionResolver     FunctionResolver   // lazy resolver for functions (not visible to function-lookup)
-	schemaDeclarations   SchemaDeclarations // schema element/attribute declarations for schema-element()/schema-attribute() tests
-	traceWriter          io.Writer          // destination for fn:trace output (nil discards output)
-	runtime              *evaluationRuntime
-	invocation           *invocationState
-	vars                 *variableScope
-	namespaces           map[string]string
-	defaultXMLNamespace  string
-	functions            map[string]Function
-	fnsNS                map[QualifiedName]Function
-	opCount              *int // shared via pointer across copies; safe because eval is single-goroutine
-	docOrder             *xdm.DocOrderCache
-	currentTime          *time.Time     // set once at construction for stable fn:current-*
-	implicitTimezone     *time.Location // for fn:adjust-*-to-timezone (1-arg form)
-	defaultDecimalFormat *DecimalFormat
-	decimalFormats       map[QualifiedName]DecimalFormat
-	docCache             map[string]xdm.Node
-	documentSnapshots    *documentSnapshotStore
-
+	validationIdentities   [2]any
+	node                   xdm.Node
+	contextItem            xdm.Item    // non-nil when context item is not a node (simple map over atomics)
+	uriResolver            URIResolver // custom URI resolver for fn:unparsed-text, fn:doc, etc.
+	resourceReads          xdm.ResourceReadPolicy
+	collectionResolver     CollectionResolver
+	variableResolver       VariableResolver   // lazy resolver for variables not in static scope
+	functionResolver       FunctionResolver   // lazy resolver for functions (not visible to function-lookup)
+	schemaDeclarations     SchemaDeclarations // schema element/attribute declarations for schema-element()/schema-attribute() tests
+	traceWriter            io.Writer          // destination for fn:trace output (nil discards output)
+	runtime                *evaluationRuntime
+	invocation             *invocationState
+	vars                   *variableScope
+	namespaces             map[string]string
+	functions              map[string]Function
+	fnsNS                  map[QualifiedName]Function
+	opCount                *int // shared via pointer across copies; safe because eval is single-goroutine
+	docOrder               *xdm.DocOrderCache
+	currentTime            *time.Time     // set once at construction for stable fn:current-*
+	implicitTimezone       *time.Location // for fn:adjust-*-to-timezone (1-arg form)
+	defaultDecimalFormat   *DecimalFormat
+	decimalFormats         map[QualifiedName]DecimalFormat
+	docCache               map[string]xdm.Node
+	documentSnapshots      *documentSnapshotStore
 	typeAnnotations        map[xdm.Node]string   // node → xs:... type (from xslt schema awareness)
 	nilledElements         map[xdm.Node]struct{} // elements confirmed nilled (xsi:nil="true") by XSD validation
 	schemaValues           map[xdm.Node]*xdm.ValidatedValue
-	validationIdentities   [2]any
-	schemaAware            bool
 	jsonDocumentValidator  func(context.Context, *xdm.Document) (*xdm.Document, error)
 	preservedIDAnnotations map[xdm.Node]string   // ID/IDREF annotations preserved after input-type-annotations="strip"
 	idNodes                map[xdm.Node]struct{} // PSVI is-id nodes (from xsd validation); supplements the type-annotation is-id check for list/union types
 	parseOptions           *xdm.ParseOptions     // injected parseOptions for fn:parse-xml, fn:parse-xml-fragment, fn:doc (nil = default XML limits)
-	defaultLanguage        string                // for fn:default-language and formatting fallbacks
-	defaultCollation       string                // for string functions without explicit collation
-	baseURI                string                // static base URI for resolving relative URIs
-	version                int                   // xmlsec language profile, selected by the compiled expression.
+	deferredFocusSize      func(context.Context) (int, error)
+	defaultXMLNamespace    string
+	defaultLanguage        string // for fn:default-language and formatting fallbacks
+	defaultCollation       string // for string functions without explicit collation
+	baseURI                string // static base URI for resolving relative URIs
+	version                int    // xmlsec language profile, selected by the compiled expression.
 	xmlSchemaVersion       int
 	position               int
 	size                   int
-	deferredFocusSize      func(context.Context) (int, error)
 	depth                  int
 	maxRecursionDepth      int // snapshot of DefaultMaxRecursionDepth at newEvalCtx
 	opLimit                int
 	maxNodes               int
 	maxResourceBytes       int64 // per-resource read cap for fn:unparsed-text / fn:doc / fn:json-doc (0 = unparsedtext default)
-	strictPrefixes         bool  // skip defaultPrefixNS fallback in prefix validation
-	qnameValueNoDefaultNS  bool  // XSD: an unprefixed QName/NOTATION VALUE atomizes to no namespace
-	allowXML11Chars        bool  // when true, codepoints-to-string allows XML 1.1 restricted characters (0x01-0x1F)
-	xpath10Compat          bool  // XPath 1.0 compatibility mode (XSLT backwards-compatible processing)
+	schemaAware            bool
+	strictPrefixes         bool // skip defaultPrefixNS fallback in prefix validation
+	qnameValueNoDefaultNS  bool // XSD: an unprefixed QName/NOTATION VALUE atomizes to no namespace
+	allowXML11Chars        bool // when true, codepoints-to-string allows XML 1.1 restricted characters (0x01-0x1F)
+	xpath10Compat          bool // XPath 1.0 compatibility mode (XSLT backwards-compatible processing)
 }
 
 // IntrinsicSchemaIdentity identifies metadata produced by the schema-aware

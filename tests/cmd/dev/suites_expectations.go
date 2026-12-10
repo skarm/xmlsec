@@ -79,25 +79,12 @@ func loadSuiteExpectations(root string, options suiteOptions, pin suitePin) (sui
 			return suiteExpectations{}, fmt.Errorf("invalid edition for suite expectation %s/%s", entry.File, entry.Name)
 		}
 
-		xsdVersion := entry.XSDVersion
-		if xsdVersion == "" {
-			xsdVersion = suiteVersion10
+		selected, err := selectedSuiteExpectation(options, entry)
+		if err != nil {
+			return suiteExpectations{}, err
 		}
 
-		if xsdVersion != suiteVersion10 && xsdVersion != suiteVersion11 {
-			return suiteExpectations{}, fmt.Errorf("invalid XSD edition for suite expectation %s/%s", entry.File, entry.Name)
-		}
-
-		selectedXSD := options.xsdVersion
-		if selectedXSD == "" {
-			selectedXSD = suiteVersion10
-		}
-
-		if entry.Suite != options.kind || entry.Version != options.version || xsdVersion != selectedXSD {
-			continue
-		}
-
-		if entry.SchemaAware != nil && *entry.SchemaAware != options.schemaAware {
+		if !selected {
 			continue
 		}
 
@@ -125,6 +112,25 @@ func loadSuiteExpectations(root string, options suiteOptions, pin suitePin) (sui
 	}
 
 	return result, nil
+}
+
+func selectedSuiteExpectation(options suiteOptions, entry suiteExpectation) (bool, error) {
+	xsdVersion := entry.XSDVersion
+	if xsdVersion == "" {
+		xsdVersion = suiteVersion10
+	}
+
+	if xsdVersion != suiteVersion10 && xsdVersion != suiteVersion11 {
+		return false, fmt.Errorf("invalid XSD edition for suite expectation %s/%s", entry.File, entry.Name)
+	}
+
+	selectedXSD := options.xsdVersion
+	if selectedXSD == "" {
+		selectedXSD = suiteVersion10
+	}
+
+	return entry.Suite == options.kind && entry.Version == options.version && xsdVersion == selectedXSD &&
+		(entry.SchemaAware == nil || *entry.SchemaAware == options.schemaAware), nil
 }
 
 func (e suiteExpectations) has(key suiteExpectationKey) bool {

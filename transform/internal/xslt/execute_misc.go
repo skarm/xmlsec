@@ -451,13 +451,9 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 		return err
 	}
 
-	dynExpr, compileErr := xpath.NewCompiler().Context(ctx).Language(xpathProfile31, nsBindings).Compile(xpathStr)
-	if compileErr != nil {
-		if failure := preserveControlFailure(ctx, compileErr); failure != nil {
-			return failure
-		}
-
-		return dynamicError(errCodeXTDE3160, "xsl:evaluate: cannot compile XPath expression %q: %v", xpathStr, compileErr)
+	dynExpr, err := compileDynamicXPath(ctx, xpathStr, nsBindings)
+	if err != nil {
+		return err
 	}
 
 	dynCtx := ec.xpathContext(ctx)
@@ -543,6 +539,19 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 	}
 
 	return ec.outputSequence(seq)
+}
+
+func compileDynamicXPath(ctx context.Context, source string, namespaces map[string]string) (*xpath.Expression, error) {
+	dynExpr, compileErr := xpath.NewCompiler().Context(ctx).Language(xpathProfile31, namespaces).Compile(source)
+	if compileErr != nil {
+		if failure := preserveControlFailure(ctx, compileErr); failure != nil {
+			return nil, failure
+		}
+
+		return nil, dynamicError(errCodeXTDE3160, "xsl:evaluate: cannot compile XPath expression %q: %v", source, compileErr)
+	}
+
+	return dynExpr, nil
 }
 
 func (ec *execContext) evaluateXPathSource(ctx context.Context, inst *evaluateInst) (string, error) {

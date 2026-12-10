@@ -249,6 +249,7 @@ func (s *Stylesheet) prepare(ctx context.Context, d *Document, options XSLTConte
 	if options.OnWarning != nil {
 		invocation = invocation.OnWarning(options.OnWarning)
 	}
+
 	if s.engine.resolver != nil {
 		invocation = invocation.URIResolver(resourceAdapter{engine: s.engine})
 	}

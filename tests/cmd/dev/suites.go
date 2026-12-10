@@ -122,6 +122,12 @@ type suitePin struct {
 }
 
 type suiteOptions struct {
+	expectations             suiteExpectations
+	currentTime              time.Time
+	applicabilityCorrections suiteApplicabilityCorrections
+	setMatch                 *regexp.Regexp
+	caseMatch                *regexp.Regexp
+	resourceSnapshots        map[string]suiteResourceSnapshot
 	kind                     string
 	directory                string
 	version                  string
@@ -131,19 +137,13 @@ type suiteOptions struct {
 	packageVersionResolution string
 	xsdVersion               string
 	xmlVersion               string
+	limit                    int
+	timeout                  time.Duration
 	schemaAware              bool
 	streamingSourceDocuments bool
 	xpath10Compatibility     bool
 	xsltAssertions           bool
-	setMatch                 *regexp.Regexp
-	caseMatch                *regexp.Regexp
-	limit                    int
-	timeout                  time.Duration
-	currentTime              time.Time
-	resourceSnapshots        map[string]suiteResourceSnapshot
 	correctedExpectations    bool
-	expectations             suiteExpectations
-	applicabilityCorrections suiteApplicabilityCorrections
 }
 
 type suiteOutcome struct {
@@ -156,13 +156,13 @@ type suiteOutcome struct {
 	ErrorCode              string                    `json:"error_code,omitempty"`
 	FailureCause           string                    `json:"failure_cause,omitempty"`
 	FailureSignature       string                    `json:"failure_signature,omitempty"`
-	TimedOut               bool                      `json:"timed_out,omitempty"`
 	ExecutionVersion       string                    `json:"execution_version,omitempty"`
+	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
+	TimedOut               bool                      `json:"timed_out,omitempty"`
 	CorrectedExpectation   bool                      `json:"corrected_expectation,omitempty"`
 	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
 	StreamedSourceDocument bool                      `json:"streamed_source_document,omitempty"`
-	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
 }
 
 func (options suiteOptions) languageName() string {
@@ -477,49 +477,8 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 		return options, errors.New("a suite directory, positive timeout and nonnegative limit are required; no positional arguments")
 	}
 
-	validVersion := options.version == suiteVersion20 || options.version == suiteVersion30 ||
-		options.version == suiteVersion31 && options.kind == suiteQT3 || options.version == suiteVersion10 && options.kind == suiteXSLT
-	if !validVersion {
-		return options, errors.New("select XPath 2.0/3.0/3.1 or XSLT 1.0/2.0/3.0")
-	}
-
-	if options.streamingSourceDocuments && (options.kind != suiteXSLT || options.version != suiteVersion30) {
-		return options, errors.New("-streaming-source-documents requires XSLT 3.0")
-	}
-
-	if options.limitsProfile != "default" && options.limitsProfile != suiteLanguage && options.limitsProfile != suiteStress {
-		return options, errors.New("limits must be default, language, or stress")
-	}
-
-	switch options.language {
-	case suiteDefaultLanguage, suiteGermanLanguage, suiteFrenchLanguage, suiteItalianLanguage, suiteCanadianFrench:
-	default:
-		return options, errors.New("language must be en, de, fr, it, or fr-CA")
-	}
-
-	if options.packageVersionResolution != suitePackageHighest && options.packageVersionResolution != suitePackageLowest {
-		return options, errors.New("package-version-resolution must be highest or lowest")
-	}
-
-	if options.kind != suiteXSLT && options.packageVersionResolution == suitePackageLowest {
-		return options, errors.New("lowest package-version-resolution applies only to XSLT")
-	}
-
-	if options.xsdVersion != suiteVersion10 && options.xsdVersion != suiteVersion11 {
-		return options, errors.New("xsd-version must be 1.0 or 1.1")
-	}
-
-	if options.xmlVersion != suiteVersion10 && options.xmlVersion != suiteVersion11 {
-		return options, errors.New("xml-version must be 1.0 or 1.1")
-	}
-
-	if options.kind != suiteQT3 && options.xpath10Compatibility {
-		return options, errors.New("xpath10-compatibility applies only to QT3; XSLT uses stylesheet-local version modes")
-	}
-
-	if options.correctedExpectations && (!validSuiteExpectationVersion(options.kind, options.version) ||
-		options.xpath10Compatibility) {
-		return options, errors.New("corrected expectations require QT3 3.1 or XSLT 3.0 with XPath 1.0 compatibility disabled")
+	if err := validateSuiteProfile(options); err != nil {
+		return options, err
 	}
 
 	var err error
@@ -554,6 +513,55 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	}
 
 	return options, err
+}
+
+func validateSuiteProfile(options suiteOptions) error {
+	validVersion := options.version == suiteVersion20 || options.version == suiteVersion30 ||
+		options.version == suiteVersion31 && options.kind == suiteQT3 || options.version == suiteVersion10 && options.kind == suiteXSLT
+	if !validVersion {
+		return errors.New("select XPath 2.0/3.0/3.1 or XSLT 1.0/2.0/3.0")
+	}
+
+	if options.streamingSourceDocuments && (options.kind != suiteXSLT || options.version != suiteVersion30) {
+		return errors.New("-streaming-source-documents requires XSLT 3.0")
+	}
+
+	if options.limitsProfile != "default" && options.limitsProfile != suiteLanguage && options.limitsProfile != suiteStress {
+		return errors.New("limits must be default, language, or stress")
+	}
+
+	switch options.language {
+	case suiteDefaultLanguage, suiteGermanLanguage, suiteFrenchLanguage, suiteItalianLanguage, suiteCanadianFrench:
+	default:
+		return errors.New("language must be en, de, fr, it, or fr-CA")
+	}
+
+	if options.packageVersionResolution != suitePackageHighest && options.packageVersionResolution != suitePackageLowest {
+		return errors.New("package-version-resolution must be highest or lowest")
+	}
+
+	if options.kind != suiteXSLT && options.packageVersionResolution == suitePackageLowest {
+		return errors.New("lowest package-version-resolution applies only to XSLT")
+	}
+
+	if options.xsdVersion != suiteVersion10 && options.xsdVersion != suiteVersion11 {
+		return errors.New("xsd-version must be 1.0 or 1.1")
+	}
+
+	if options.xmlVersion != suiteVersion10 && options.xmlVersion != suiteVersion11 {
+		return errors.New("xml-version must be 1.0 or 1.1")
+	}
+
+	if options.kind != suiteQT3 && options.xpath10Compatibility {
+		return errors.New("xpath10-compatibility applies only to QT3; XSLT uses stylesheet-local version modes")
+	}
+
+	if options.correctedExpectations && (!validSuiteExpectationVersion(options.kind, options.version) ||
+		options.xpath10Compatibility) {
+		return errors.New("corrected expectations require QT3 3.1 or XSLT 3.0 with XPath 1.0 compatibility disabled")
+	}
+
+	return nil
 }
 
 func suiteGit(ctx context.Context, directory string, args ...string) (string, error) {
@@ -909,24 +917,8 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			outcome := suiteOutcome{Set: item.set, File: item.file, Name: node.attr(lexicon.AttrName)}
 
 			key := suiteExpectationKey{file: outcome.File, name: outcome.Name}
-			if _, exists := options.applicabilityCorrections.cases[key]; exists {
-				if _, duplicate := seenApplicability[key]; duplicate {
-					return nil, fmt.Errorf("duplicate publisher case for suite applicability correction %s/%s", key.file, key.name)
-				}
-
-				if err := options.applicabilityCorrections.apply(&item); err != nil {
-					return nil, err
-				}
-
-				seenApplicability[key] = struct{}{}
-			}
-
-			if options.expectations.has(key) {
-				if _, exists := seenCorrections[key]; exists {
-					return nil, fmt.Errorf("duplicate publisher case for suite expectation %s/%s", key.file, key.name)
-				}
-
-				seenCorrections[key] = struct{}{}
+			if err := trackSuiteCorrections(options, &item, key, seenCorrections, seenApplicability); err != nil {
+				return nil, err
 			}
 
 			if !options.setMatch.MatchString(item.set) || !options.caseMatch.MatchString(outcome.Name) {
@@ -943,19 +935,51 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 		}
 	}
 
-	if missing := missingSuiteCorrections(options.expectations.cases, seenCorrections); len(missing) != 0 {
-		return nil, fmt.Errorf("suite expectations have no publisher case: %s", strings.Join(missing, ", "))
-	}
-
-	if missing := missingSuiteCorrections(options.expectations.strictSources, seenCorrections); len(missing) != 0 {
-		return nil, fmt.Errorf("suite source corrections have no publisher case: %s", strings.Join(missing, ", "))
-	}
-
-	if missing := missingSuiteCorrections(options.applicabilityCorrections.cases, seenApplicability); len(missing) != 0 {
-		return nil, fmt.Errorf("suite applicability corrections have no publisher case: %s", strings.Join(missing, ", "))
+	if err := validateSuiteCorrectionCoverage(options, seenCorrections, seenApplicability); err != nil {
+		return nil, err
 	}
 
 	return report, nil
+}
+
+func trackSuiteCorrections(options suiteOptions, item *suiteCase, key suiteExpectationKey, seenCorrections, seenApplicability map[suiteExpectationKey]struct{}) error {
+	if _, exists := options.applicabilityCorrections.cases[key]; exists {
+		if _, duplicate := seenApplicability[key]; duplicate {
+			return fmt.Errorf("duplicate publisher case for suite applicability correction %s/%s", key.file, key.name)
+		}
+
+		if err := options.applicabilityCorrections.apply(item); err != nil {
+			return err
+		}
+
+		seenApplicability[key] = struct{}{}
+	}
+
+	if options.expectations.has(key) {
+		if _, exists := seenCorrections[key]; exists {
+			return fmt.Errorf("duplicate publisher case for suite expectation %s/%s", key.file, key.name)
+		}
+
+		seenCorrections[key] = struct{}{}
+	}
+
+	return nil
+}
+
+func validateSuiteCorrectionCoverage(options suiteOptions, seenCorrections, seenApplicability map[suiteExpectationKey]struct{}) error {
+	if missing := missingSuiteCorrections(options.expectations.cases, seenCorrections); len(missing) != 0 {
+		return fmt.Errorf("suite expectations have no publisher case: %s", strings.Join(missing, ", "))
+	}
+
+	if missing := missingSuiteCorrections(options.expectations.strictSources, seenCorrections); len(missing) != 0 {
+		return fmt.Errorf("suite source corrections have no publisher case: %s", strings.Join(missing, ", "))
+	}
+
+	if missing := missingSuiteCorrections(options.applicabilityCorrections.cases, seenApplicability); len(missing) != 0 {
+		return fmt.Errorf("suite applicability corrections have no publisher case: %s", strings.Join(missing, ", "))
+	}
+
+	return nil
 }
 
 func missingSuiteCorrections[T any](corrections map[suiteExpectationKey]T, seen map[suiteExpectationKey]struct{}) []string {

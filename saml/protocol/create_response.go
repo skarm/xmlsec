@@ -152,14 +152,40 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		}
 	}
 
-	target, e := xmlutil.Direct(d.Root(), xmlutil.Name(AssertionNamespace, nameAssertion))
+	d, e = signResponseAssertion(ctx, d, k, key, s.Assertion.BaseID.Valid(), encryption)
 	if e != nil {
 		return nil, e
 	}
 
 	if s.Assertion.BaseID.Valid() {
+		k.InclusivePrefixes = namespaceSigningKey(d.Root(), key).InclusivePrefixes
+	}
+
+	d, e = xmlsig.Sign(ctx, d, d.Root(), k, true)
+	if e != nil {
+		return nil, e
+	}
+
+	if encryption == nil {
+		_, e = VerifyResponse(ctx, d, []crypto.PublicKey{verificationKey(key)}, ResponseOptions{Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, Limits: s.Limits, Policy: key.Policy, producedCertificate: s.Assertion.HolderOfKeyCertificate, unsolicited: s.unsolicited, AllowProxyRestriction: s.Assertion.ProxyRestriction != nil, BaseIDs: s.BaseIDs})
+		if e != nil {
+			return nil, e
+		}
+	}
+
+	return d, nil
+}
+
+func signResponseAssertion(ctx context.Context, d *document.Document, k xmlsig.SigningKey, key SigningKey, baseID bool, encryption *EncryptionOptions) (*document.Document, error) {
+	target, e := xmlutil.Direct(d.Root(), xmlutil.Name(AssertionNamespace, nameAssertion))
+	if e != nil {
+		return nil, e
+	}
+
+	if baseID {
 		k.InclusivePrefixes = namespaceSigningKey(target, key).InclusivePrefixes
 	}
+
 	d, e = xmlsig.Sign(ctx, d, target, k, true)
 	if e != nil {
 		return nil, e
@@ -172,21 +198,6 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		}
 
 		d, e = encryptSAML(ctx, d, target, xmlNameEncryptedAssertion, encryption)
-		if e != nil {
-			return nil, e
-		}
-	}
-
-	if s.Assertion.BaseID.Valid() {
-		k.InclusivePrefixes = namespaceSigningKey(d.Root(), key).InclusivePrefixes
-	}
-	d, e = xmlsig.Sign(ctx, d, d.Root(), k, true)
-	if e != nil {
-		return nil, e
-	}
-
-	if encryption == nil {
-		_, e = VerifyResponse(ctx, d, []crypto.PublicKey{verificationKey(key)}, ResponseOptions{Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, Limits: s.Limits, Policy: key.Policy, producedCertificate: s.Assertion.HolderOfKeyCertificate, unsolicited: s.unsolicited, AllowProxyRestriction: s.Assertion.ProxyRestriction != nil, BaseIDs: s.BaseIDs})
 		if e != nil {
 			return nil, e
 		}

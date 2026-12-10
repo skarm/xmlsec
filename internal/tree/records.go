@@ -226,21 +226,21 @@ func validRecordSteps(steps []RecordStep, emits, countsText bool) bool {
 }
 
 type recordState struct {
+	hooks           recordHooks
 	parser          *documentParser
-	steps           []RecordStep
-	maxRecords      int
 	emit            func(*Document) error
 	selected        *Node
+	parent          *Node
+	textFilter      func(Name, bool, bool) bool
+	baseURI         string
+	steps           []RecordStep
+	maxRecords      int
 	start           int64
 	count           int
-	parent          *Node
 	position        int
 	exactAttributes bool
-	baseURI         string
-	textFilter      func(Name, bool, bool) bool
 	hasText         bool
 	nonWhitespace   bool
-	hooks           recordHooks
 	selectedDepth   int
 	shallow         bool
 }
@@ -252,6 +252,7 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 			return err
 		}
 	}
+
 	if _, text := token.(*xml.CharData); !text {
 		if err := p.flushText(); err != nil {
 			return err

@@ -458,6 +458,7 @@ func (w *validationWorkflow) prepareGraph() error {
 	}
 
 	w.graph = g
+
 	w.prepared, err = orderStamps(w.ctx, g, w.prepared)
 	if err != nil {
 		return err

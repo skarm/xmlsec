@@ -345,6 +345,7 @@ func materializeIntegerRange(ctx context.Context, ec *evalContext, start, end *b
 	one := big.NewInt(1)
 	count := new(big.Int).Sub(end, start)
 	count.Add(count, one)
+
 	if !count.IsInt64() || count.Int64() > int64(ec.maxNodes) {
 		return nil, ErrNodeSetLimit
 	}

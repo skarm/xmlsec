@@ -223,7 +223,11 @@ func (c *streamCheck) function(f *xslFunction) {
 	}
 
 	label := fmt.Sprintf("streamable function %s#%d", f.Name.Name, len(f.Params))
+
 	binding := xpath.StreamClass{Posture: xpath.StreamStriding, Kinds: xpath.StreamAll}
+	if f.Streamability == "ascent" {
+		binding.Posture = xpath.StreamClimbing
+	}
 
 	first := streamDeclaredType(f.Params[0].As, f.Params[0].TypeNamespaces)
 	if first != nil {
@@ -259,7 +263,11 @@ func (c *streamCheck) function(f *xslFunction) {
 	case "deep-descent":
 		posture = xpath.StreamCrawling
 	case "ascent":
-		posture, sweep = xpath.StreamClimbing, xpath.StreamMotionless
+		sweep = xpath.StreamMotionless
+
+		if result.Posture == xpath.StreamClimbing {
+			posture = xpath.StreamClimbing
+		}
 	}
 
 	c.require(result, posture, sweep, label, "body does not satisfy its streamability category")
