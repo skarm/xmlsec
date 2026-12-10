@@ -5,6 +5,7 @@ import (
 
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 // InvocationResources is the live resource policy for one language invocation.
@@ -16,6 +17,7 @@ type InvocationResources struct {
 	Collections      xpath.CollectionResolver
 	ParseOptions     xdm.ParseOptions
 	MaxResourceBytes int64
+	Schema           *xsd.Schema
 }
 
 type invocationResourcesKey struct{}
@@ -59,7 +61,7 @@ func (cfg *transformFnConfig) invocationConfig(ctx context.Context) *transformFn
 	options := resources.ParseOptions
 	local.parseOptions = &options
 
-	compiler := NewCompiler().MaxResourceBytes(local.maxResourceBytes).ParseOptions(options)
+	compiler := NewCompiler().MaxResourceBytes(local.maxResourceBytes).ParseOptions(options).Schema(resources.Schema)
 	if local.stylesheetResolver != nil {
 		compiler = compiler.URIResolver(local.stylesheetResolver)
 	}

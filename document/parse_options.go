@@ -28,6 +28,13 @@ const (
 	// single-byte encodings and relative namespace names. External entities
 	// require an explicit EntityResolver.
 	DTDProfile
+	// XML11Profile enables explicit XML 1.1 declarations, character rules and
+	// namespace undeclarations. XML 1.0 documents still use XML 1.0 rules.
+	// This profile accepts UTF-8 and UTF-16 and performs no DTD or entity I/O.
+	XML11Profile
+	// XML11DTDProfile combines version-aware XML 1.1 parsing with bounded,
+	// nonvalidating DTD processing and an optional authorized entity resolver.
+	XML11DTDProfile
 )
 
 // ParseOptions selects the XML profile and its resource policy. The zero value
@@ -40,7 +47,7 @@ type ParseOptions struct {
 	Profile ParseProfile
 	// BaseURI identifies the document entity for relative external identifiers.
 	BaseURI string
-	// EntityResolver supplies external subsets and entities for DTDProfile.
+	// EntityResolver supplies external subsets and entities for the DTD profiles.
 	// External declarations needing retrieval fail when no resolver is configured.
 	EntityResolver EntityResolver
 }
@@ -85,10 +92,17 @@ func (o ParseOptions) options() (tree.ParseOptions, error) {
 		if o.EntityResolver != nil {
 			return tree.ParseOptions{}, ErrUnsupported
 		}
-	case DTDProfile:
+	case DTDProfile, XML11DTDProfile:
 		p.AllowDTD = true
+		p.AllowXML11 = o.Profile == XML11DTDProfile
 		p.AllowSingleByteEncodings = true
 		p.AllowRelativeNamespaces = true
+	case XML11Profile:
+		if o.EntityResolver != nil {
+			return tree.ParseOptions{}, ErrUnsupported
+		}
+
+		p.AllowXML11 = true
 	default:
 		return tree.ParseOptions{}, fmt.Errorf("%w: XML parse profile %d", ErrUnsupported, o.Profile)
 	}
@@ -98,6 +112,22 @@ func (o ParseOptions) options() (tree.ParseOptions, error) {
 	}
 
 	return p, nil
+}
+
+// ReadRecords selects the same DTD-free language as Parse and emits independent
+// subtrees. Set limits in records. The reader and the emitted snapshots belong
+// to the caller. Each snapshot retains the parsed XML version.
+func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, records RecordOptions, emit func(*Document) error) error {
+	p, err := o.options()
+	if err != nil {
+		return err
+	}
+
+	if p.AllowDTD {
+		return ErrUnsupported
+	}
+
+	return p.ReadRecords(ctx, src, records, emit)
 }
 
 func (o ParseOptions) withBase(d *Document, err error) (*Document, error) {

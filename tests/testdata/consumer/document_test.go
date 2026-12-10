@@ -22,7 +22,7 @@ import (
 // leaking through the document.Document alias. New public methods must be
 // deliberately added here after reviewing their ownership contract.
 func TestDocumentPublicMethods(t *testing.T) {
-	want := []string{"AllNodes", "DTD", "Node", "Root", "WriteXML", "XML"}
+	want := []string{"AllNodes", "DTD", "Node", "Root", "Version", "WriteXML", "XML"}
 	typ := reflect.TypeFor[*document.Document]()
 	got := make([]string, typ.NumMethod())
 	for i := range got {

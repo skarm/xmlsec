@@ -18,10 +18,10 @@ func Reparse(ctx context.Context, draft *Document, limits Limits) (*Document, er
 		return reparseContextual(ctx, draft, limits)
 	}
 
-	result, err := ParseProduced(ctx, func(dst io.Writer) error {
+	result, err := parseProduced(ctx, func(dst io.Writer) error {
 		_, err := draft.WriteXML(ctx, dst, limits.MaxBytes)
 		return err
-	}, limits)
+	}, ParseOptions{Limits: limits, AllowXML11: draft.xml11})
 	if err != nil {
 		return nil, err
 	}
@@ -35,11 +35,15 @@ func Reparse(ctx context.Context, draft *Document, limits Limits) (*Document, er
 // bytes. The producer is stopped when parsing fails; its final error is observed
 // before a document is returned. The resulting XML tree remains materialized.
 func ParseProduced(ctx context.Context, produce func(io.Writer) error, limits Limits) (*Document, error) {
+	return parseProduced(ctx, produce, ParseOptions{Limits: limits})
+}
+
+func parseProduced(ctx context.Context, produce func(io.Writer) error, options ParseOptions) (*Document, error) {
 	if ctx == nil || produce == nil {
 		return nil, ErrMalformed
 	}
 
-	if err := limits.Validate(); err != nil {
+	if err := options.Limits.Validate(); err != nil {
 		return nil, err
 	}
 
@@ -55,7 +59,7 @@ func ParseProduced(ctx context.Context, produce func(io.Writer) error, limits Li
 
 	source := snapshotReader{next: next}
 
-	return ParseReader(ctx, &source, limits)
+	return options.ParseReader(ctx, &source)
 }
 
 // ReplaceDraft replaces selected with a privately owned replacement header,
@@ -124,6 +128,7 @@ func ReplaceDraft(ctx context.Context, doc *Document, selected, replacement *Nod
 
 	out := FromNodes(children, doc.limits)
 	out.baseURI = doc.baseURI
+	out.xml11 = doc.xml11
 	out.contextual = doc.contextual
 	out.contextSource = doc.contextSource
 	out.contextAnchor = doc.contextAnchor

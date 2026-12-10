@@ -21,7 +21,10 @@ rejected. The supported profiles below define the scope of interoperability.
 - XML 1.0 Fifth Edition, UTF-8/UTF-16, immutable namespace-aware snapshots and
   explicit ID typing. The default security parser rejects DTDs and external
   entities; character references and the five predefined entities are accepted.
-  XML 1.1, UTF-32, schema defaults and XSD validation are unsupported.
+  XML 1.1 is opt-in through `document.XML11Profile` or `XML11DTDProfile`.
+  The selected profile supports restricted character references, XML 1.1
+  newline normalization and Namespaces 1.1 undeclarations. UTF-32 and
+  canonicalization of XML 1.1 input remain outside these profiles.
 - Exclusive C14N and Canonical XML 1.0/1.1, with/without comments, over documents,
   subtrees and node sets. Sparse selections can produce fragments.
 - XMLDSig enveloped/enveloping/detached signatures, Objects, multiple signatures
@@ -42,10 +45,12 @@ rejected. The supported profiles below define the scope of interoperability.
   retrieval/processing. KeyInfo has its own resources/base URI. Omitted DSA
   parameters need an explicit bounded application context. Descriptions and
   selectors never grant trust or automatic certificate lookup.
-- Selected XPath 1.0/2.0/3.0/3.1 and XSLT 1.0/2.0/3.0 features. Schema awareness
-  and W3C streamable execution are unsupported. Streaming annotations operate on
-  trees; independent-record processing is separate. Complete Basic XSLT remains
-  open; see [validation profiles](language-baseline.md).
+- Selected XPath 1.0/2.0/3.0/3.1 and XSLT 1.0/2.0/3.0 features. The `xsd`
+  package validates against explicit XML Schemas and returns type annotations and
+  defaulted snapshots. A configured schema enables typed XPath processing and
+  selected schema-aware XSLT operations. `CompileStreamableXSLT` supports a
+  forward child selection with one grounded subtree at a time. Full streaming
+  and Basic XSLT status are recorded in [validation profiles](language-baseline.md).
 - `document.ParseOptions{Profile: document.DTDProfile}` and language XML support bounded
   nonvalidating DTD processing. `document.DTDProfile` also enables supported
   single-byte encodings; language input requires `AllowSingleByteEncodings`

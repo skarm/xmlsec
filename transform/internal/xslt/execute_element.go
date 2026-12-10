@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xdm/lexical"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 // resolvedAttrName is the fully resolved expanded name of a computed
@@ -176,8 +178,8 @@ func (ec *execContext) executeComputedElementContent(ctx context.Context, elem *
 		}
 	}
 
-	if inst.Validation != "" {
-		return ec.validateConstructedElement(ctx, elem, inst.Validation)
+	if inst.TypeName == "" {
+		return ec.validateConstructedElement(ctx, elem, ec.effectiveValidation(inst.Validation))
 	}
 
 	return nil
@@ -199,23 +201,23 @@ func (ec *execContext) validateComputedElementType(ctx context.Context, elem *xd
 	return nil
 }
 
-// validateConstructedAttribute validates a computed attribute against the global
-// attribute declaration for its name and returns the resolved type-annotation
-// name so the caller can annotate the attribute node (needed for
-// schema-attribute(N) pattern matching and instance-of tests). typeName is ""
-// when no declaration governs the attribute (lax with no declaration).
-func (ec *execContext) validateConstructedAttribute(ctx context.Context, localName, nsURI, value, validation string) (string, error) {
-	return "", nil
-}
-
 // validateAndNormalizeElementContent validates the text content of elem against
 // the declared XSD type name (e.g., "xs:integer"). It raises XTTE1510 when the
 // content is invalid. The original text content is preserved in the DOM; the
 // type annotation (stored separately) controls typed-value extraction via
 // data()/atomization at runtime.
-func (ec *execContext) validateAndNormalizeElementContent(_ context.Context, elem *xdm.Element, typeName string) error {
+func (ec *execContext) validateAndNormalizeElementContent(ctx context.Context, elem *xdm.Element, typeName string) error {
 	// xs:anyType and xs:untyped accept any content — skip validation entirely.
-	if typeName == lexicon.XSAnyType || typeName == lexicon.XSUntyped {
+	if typeName == lexicon.XSUntyped {
+		ec.stripAnnotations(elem)
+		return nil
+	}
+
+	if ec.importedSchema() != nil {
+		return ec.validateSchemaElement(ctx, elem, "", typeName)
+	}
+
+	if typeName == lexicon.XSAnyType {
 		return nil
 	}
 
@@ -242,7 +244,7 @@ func (ec *execContext) validateAndNormalizeElementContent(_ context.Context, ele
 
 // validateConstructedElement validates a constructed element node against the
 // imported schemas and applies type annotations to the result tree.
-func (ec *execContext) validateConstructedElement(_ context.Context, elem *xdm.Element, validation string) error {
+func (ec *execContext) validateConstructedElement(ctx context.Context, elem *xdm.Element, validation string) error {
 	switch validation {
 	case validationStrip:
 		ec.stripAnnotations(elem)
@@ -251,32 +253,11 @@ func (ec *execContext) validateConstructedElement(_ context.Context, elem *xdm.E
 		// Per XSLT 3.0 §19.2: validation="preserve" assigns type
 		// annotation xs:anyType to the constructed element node,
 		// while preserving existing annotations on child nodes.
+		ec.stripSchemaNode(elem)
 		ec.annotateNode(elem, xdm.TypeAnyType)
 		return nil
 	case validationStrict, validationLax:
-		return ErrLanguageUnsupported
-	}
-
-	return nil
-}
-
-// validateConstructedElementWithIDCheck validates a constructed element and
-// also checks xs:ID uniqueness and xs:IDREF resolution constraints. This is
-// used by xsl:copy-of where the copied subtree must be validated as a whole,
-// including document-level ID constraints.
-func (ec *execContext) validateConstructedElementWithIDCheck(_ context.Context, elem *xdm.Element, validation string) error {
-	switch validation {
-	case validationStrip:
-		ec.stripAnnotations(elem)
-		return nil
-	case validationPreserve:
-		// Per XSLT 3.0 §19.2: validation="preserve" assigns type
-		// annotation xs:anyType to the constructed element node,
-		// while preserving existing annotations on child nodes.
-		ec.annotateNode(elem, xdm.TypeAnyType)
-		return nil
-	case validationStrict, validationLax:
-		return ErrLanguageUnsupported
+		return ec.validateSchemaElement(ctx, elem, validation, "")
 	}
 
 	return nil
@@ -284,20 +265,30 @@ func (ec *execContext) validateConstructedElementWithIDCheck(_ context.Context, 
 
 // stripAnnotations removes type annotations from a node and all its descendants.
 func (ec *execContext) stripAnnotations(node xdm.Node) {
-	if ec.typeAnnotations == nil {
+	if ec.typeAnnotations == nil && ec.schemaValues == nil && ec.nilledElements == nil {
 		return
 	}
 
-	delete(ec.typeAnnotations, node)
+	ec.stripSchemaNode(node)
 	// Also strip annotations from attributes on elements.
 	if elem, ok := node.(*xdm.Element); ok {
 		for _, attr := range elem.Attributes() {
-			delete(ec.typeAnnotations, attr)
+			ec.stripSchemaNode(attr)
 		}
 	}
 
 	for child := range xdm.Children(node) {
 		ec.stripAnnotations(child)
+	}
+}
+
+func (ec *execContext) stripSchemaNode(node xdm.Node) {
+	delete(ec.typeAnnotations, node)
+	delete(ec.schemaValues, node)
+
+	if elem, ok := node.(*xdm.Element); ok && ec.isNilled(elem) {
+		delete(ec.nilledElements, elem)
+		ec.nilledGen++
 	}
 }
 
@@ -396,14 +387,24 @@ func (ec *execContext) execAttribute(ctx context.Context, inst *attributeInst) e
 		return err
 	}
 
-	value, err = canonicalAttributeValue(value, inst.TypeName)
-	if err != nil {
-		return err
+	var annotation xsd.Annotation
+
+	validation := ec.effectiveValidation(inst.Validation)
+	if ec.importedSchema() != nil && inst.TypeName != "" || validation == validationStrict || validation == validationLax {
+		annotation, err = ec.schemaAttributeAnnotation(ctx, document.Name{Space: resolved.nsURI, Local: resolved.localName}, value, validation, inst.TypeName)
+		if err != nil {
+			return err
+		}
+	} else {
+		value, err = canonicalAttributeValue(value, inst.TypeName)
+		if err != nil {
+			return err
+		}
 	}
 
 	out := ec.currentOutput()
 	if out.sequenceMode {
-		return ec.captureSequenceAttribute(ctx, out, inst, resolved, value)
+		return ec.captureSequenceAttribute(ctx, out, inst, resolved, value, annotation)
 	}
 
 	elem, ok := out.current.(*xdm.Element)
@@ -415,16 +416,19 @@ func (ec *execContext) execAttribute(ctx context.Context, inst *attributeInst) e
 		return dynamicError(errCodeXTDE0410, "cannot add attribute to element after children have been added")
 	}
 
-	valTypeName, err := ec.computedAttributeValidationType(ctx, inst, resolved, value)
-	if err != nil {
-		return err
-	}
-
 	if err := ec.attachComputedAttribute(elem, resolved, value); err != nil {
 		return err
 	}
 
-	ec.annotateAttr(elem, firstNonEmptyType(inst.TypeName, valTypeName), resolved.localName, resolved.nsURI, value)
+	if annotation.Type.Local != "" {
+		attr := elem.GetAttributeNodeNS(resolved.localName, resolved.nsURI)
+		if err := ec.recordSchemaAnnotation(ctx, attr, annotation); err != nil {
+			return err
+		}
+	} else {
+		ec.annotateAttr(elem, inst.TypeName, resolved.localName, resolved.nsURI, value)
+	}
+
 	out.noteAttributeOutput(elem, resolved.nsURI, resolved.localName)
 
 	return nil
@@ -489,26 +493,13 @@ func (ec *execContext) computedAttributeContent(ctx context.Context, inst *attri
 	return val, err
 }
 
-func (ec *execContext) computedAttributeValidationType(ctx context.Context, inst *attributeInst, name resolvedAttrName, value string) (string, error) {
-	if inst.Validation != validationStrict && inst.Validation != validationLax {
-		return "", nil
-	}
-
-	return ec.validateConstructedAttribute(ctx, name.localName, name.nsURI, value, inst.Validation)
-}
-
 // captureSequenceAttribute constructs an unattached attribute with its resolved
 // schema annotation. An explicit type takes precedence over schema validation.
-func (ec *execContext) captureSequenceAttribute(ctx context.Context, out *outputFrame, inst *attributeInst, name resolvedAttrName, value string) error {
+func (ec *execContext) captureSequenceAttribute(ctx context.Context, out *outputFrame, inst *attributeInst, name resolvedAttrName, value string, annotation xsd.Annotation) error {
 	var attrNS *xdm.Namespace
 
 	if name.nsURI != "" {
 		attrNS, _ = out.doc.CreateNamespace(name.prefix, name.nsURI)
-	}
-
-	valTypeName, err := ec.computedAttributeValidationType(ctx, inst, name, value)
-	if err != nil {
-		return err
 	}
 
 	attr, err := newStandaloneAttribute(out.doc, name.localName, value, attrNS)
@@ -517,11 +508,15 @@ func (ec *execContext) captureSequenceAttribute(ctx context.Context, out *output
 	}
 
 	item := xdm.NodeItem{Node: attr}
-	if annType := firstNonEmptyType(inst.TypeName, valTypeName); annType != "" {
-		ec.annotateNode(attr, annType)
-		item.TypeAnnotation = annType
+	if annotation.Type.Local != "" {
+		if err := ec.recordSchemaAnnotation(ctx, attr, annotation); err != nil {
+			return err
+		}
+	} else {
+		ec.annotateNode(attr, inst.TypeName)
 	}
 
+	item.TypeAnnotation = ec.typeAnnotations[attr]
 	out.pendingItems = append(out.pendingItems, item)
 	out.noteOutput()
 
@@ -1114,16 +1109,6 @@ func renameElementNamespacePrefix(elem *xdm.Element, name string) error {
 	}
 
 	return elem.SetActiveNamespace(prefix, uri)
-}
-
-// firstNonEmptyType returns explicit if non-empty, else fallback. An explicit
-// type= on xsl:attribute takes precedence over a validation-resolved type.
-func firstNonEmptyType(explicit, fallback string) string {
-	if explicit != "" {
-		return explicit
-	}
-
-	return fallback
 }
 
 // uniqueNSPrefix returns a prefix for nsURI that doesn't conflict with

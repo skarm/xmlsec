@@ -9,6 +9,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/xmlchar"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -183,6 +184,26 @@ func (q *XPath) Evaluate(ctx context.Context, d *Document, options XPathContext)
 		node = d.native
 	}
 
+	if q.engine.schema != nil && q.version != XPath10 {
+		var metadata *xdm.DocumentValidation
+		if selected, ok := options.ContextItem.item.(xdm.NodeItem); ok {
+			metadata = selected.Node.OwnerDocument().Validation()
+		} else if d != nil {
+			metadata = d.native.Validation()
+		}
+
+		if metadata != nil {
+			if metadata.Identity != q.engine.schema {
+				return Sequence{}, wrapXPath(opEvaluateXPath, ErrInput, q.version)
+			}
+
+			evaluator = evaluator.TypeAnnotations(metadata.Annotations).
+				SchemaValues(metadata.Values).
+				NilledElements(metadata.Nilled).
+				IDNodes(metadata.IDNodes)
+		}
+	}
+
 	result, err := evaluator.Evaluate(ctx, q.expression, node)
 	if err != nil {
 		return Sequence{}, wrapXPath(opEvaluateXPath, errors.Join(err, ctx.Err()), q.version)
@@ -287,11 +308,16 @@ func (e *Engine) CompileXPath(ctx context.Context, source string, options XPathO
 		return nil, wrapXPath(opCompileXPath, err, options.Version)
 	}
 
-	if err := expression.Validate(namespaces); err != nil {
+	var schema xpath.SchemaDeclarations
+	if e.schema != nil && version != XPath10 {
+		schema = schematypes.Declarations{Schema: e.schema}
+	}
+
+	if err := expression.ValidateWithSchema(namespaces, schema); err != nil {
 		return nil, wrapXPath(opCompileXPath, err, options.Version)
 	}
 
-	if err := xpath.CheckStandaloneFunctions(expression, namespaces, e.functionNames); err != nil {
+	if err := xpath.CheckStandaloneSchemaFunctions(expression, namespaces, schema, e.functionNames); err != nil {
 		return nil, wrapXPath(opCompileXPath, err, options.Version)
 	}
 
@@ -304,6 +330,10 @@ func (e *Engine) CompileXPath(ctx context.Context, source string, options XPathO
 	}
 
 	evaluator := xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).Namespaces(namespaces).DefaultCollation(options.DefaultCollation).BaseURI(options.BaseURI).ParseOptions(e.languageParseOptions()).MaxResourceBytes(int64(e.limits.MaxInputBytes)).OpLimit(e.limits.MaxOperations)
+	if schema != nil {
+		evaluator = evaluator.SchemaDeclarations(schema)
+	}
+
 	if options.XPath10Compatibility {
 		evaluator = evaluator.XPath10Compat()
 	}

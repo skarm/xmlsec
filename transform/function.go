@@ -54,6 +54,7 @@ func (e *Engine) languageContext(ctx context.Context) context.Context {
 	resources := xslt.InvocationResources{
 		Collections: e.collectionResolver(), ParseOptions: e.languageParseOptions(),
 		MaxResourceBytes: int64(e.limits.MaxInputBytes),
+		Schema:           e.schema,
 	}
 	if e.resolver != nil {
 		resources.URIResolver = resourceAdapter{engine: e}

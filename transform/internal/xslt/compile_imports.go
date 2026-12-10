@@ -323,7 +323,7 @@ func (c *compiler) loadAndCacheInclude(ctx context.Context, uri, importKey strin
 			return nil, staticError(errCodeXTSE0010, "no element with id=%q in %q", fragment, uri)
 		}
 	} else {
-		if _, err := CheckProcessorLanguage(doc, 0, c.stylesheet.processorLanguage()); err != nil {
+		if _, err := CheckProcessorLanguageWithSchema(doc, 0, c.stylesheet.processorLanguage(), c.stylesheet.schemaAware); err != nil {
 			return nil, err
 		}
 
@@ -540,7 +540,7 @@ func (c *compiler) loadExternalStylesheet(ctx context.Context, baseURI, href str
 			return staticError(errCodeXTSE0010, "no element with id=%q in %q", fragment, uri)
 		}
 	} else {
-		if _, err := CheckProcessorLanguage(doc, 0, c.stylesheet.processorLanguage()); err != nil {
+		if _, err := CheckProcessorLanguageWithSchema(doc, 0, c.stylesheet.processorLanguage(), c.stylesheet.schemaAware); err != nil {
 			return err
 		}
 

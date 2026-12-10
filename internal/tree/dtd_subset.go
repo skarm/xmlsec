@@ -535,7 +535,7 @@ func (s *dtdScanner) entity() {
 		valid := !entity.external && entity.notation == ""
 
 		if valid && strings.HasPrefix(entity.value, "&#") {
-			value, n, err := dtdCharacterReference(entity.value)
+			value, n, err := dtdCharacterReference(entity.value, s.state.xml11)
 			valid = err == nil && n == len(entity.value) && value == wanted
 		} else {
 			valid = valid && name != entityAmp && name != "lt" && entity.value == wanted
@@ -906,7 +906,7 @@ func (d *dtdState) entityValue(text string, external bool) (string, error) {
 
 func (d *dtdState) entityValueReference(text string, external bool) (string, string, error) {
 	if strings.HasPrefix(text, "&#") {
-		value, n, err := dtdCharacterReference(text)
+		value, n, err := dtdCharacterReference(text, d.xml11)
 		return value, text[n:], err
 	}
 

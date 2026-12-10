@@ -37,17 +37,27 @@ func (ec *execContext) prepareInputNode(ctx context.Context, node xdm.Node) (xdm
 	}
 
 	root := xdm.DocumentRoot(node)
-	if len(ec.effectiveStripSpace()) == 0 || root.Type() != xdm.DocumentNode && root.Type() != xdm.ElementNode {
+	sheet := ec.effectiveStylesheet()
+	doc := root.OwnerDocument()
+
+	validation := doc.Validation()
+	if validation != nil && validation.Identity != sheet.schema {
+		validation = nil
+	}
+
+	strip := validation != nil && sheet.inputTypeAnnotations == validationStrip
+	if !strip && len(ec.effectiveStripSpace()) == 0 || root.Type() != xdm.DocumentNode && root.Type() != xdm.ElementNode {
+		ec.importInputValidation(root, validation, nil, strip)
 		return node, nil
 	}
 
-	key := inputTreeKey{root: root, pkg: ec.effectiveStylesheet()}
+	key := inputTreeKey{root: root, pkg: sheet}
 
 	prepared, found := ec.inputTrees[key]
 	if !found {
 		var err error
 
-		prepared, err = ec.copyAndStripTree(ctx, root)
+		prepared, err = ec.copyAndStripTree(ctx, root, validation, strip)
 		if err != nil {
 			return nil, err
 		}
@@ -58,6 +68,7 @@ func (ec *execContext) prepareInputNode(ctx context.Context, node xdm.Node) (xdm
 		}
 
 		ec.inputTrees[key] = prepared
+		ec.importInputValidation(root, validation, prepared.nodes, strip)
 		for original, copied := range prepared.nodes {
 			ec.inputOriginalNodes[copied] = original
 		}
@@ -70,7 +81,7 @@ func (ec *execContext) prepareInputNode(ctx context.Context, node xdm.Node) (xdm
 	return prepared.nodes[node], nil
 }
 
-func (ec *execContext) copyAndStripTree(ctx context.Context, src xdm.Node) (inputTreeCopy, error) {
+func (ec *execContext) copyAndStripTree(ctx context.Context, src xdm.Node, validation *xdm.DocumentValidation, strip bool) (inputTreeCopy, error) {
 	if err := xpath.ChargeTree(ctx, src); err != nil {
 		return inputTreeCopy{}, err
 	}
@@ -95,20 +106,26 @@ func (ec *execContext) copyAndStripTree(ctx context.Context, src xdm.Node) (inpu
 			return
 		}
 
+		preserve := !strip && validation != nil && ec.hasSimpleContent(validation.Annotations[a])
 		x, y := a.FirstChild(), b.FirstChild()
 		for x != nil && y != nil {
 			nx, ny := x.NextSibling(), y.NextSibling()
-			if !ec.shouldStripWhitespace(y) {
+			if preserve || !ec.shouldStripWhitespace(y) {
 				walk(x, y)
 			}
 
 			x, y = nx, ny
 		}
 
-		xdm.FilterChildren(b, func(n xdm.Node) bool { return !ec.shouldStripWhitespace(n) })
+		if !preserve {
+			xdm.FilterChildren(b, func(n xdm.Node) bool { return !ec.shouldStripWhitespace(n) })
+		}
 	}
 	walk(src, dst)
-	ec.remapAnnotationsToCopy(nodes)
+
+	if !strip && validation == nil {
+		ec.remapAnnotationsToCopy(nodes)
+	}
 
 	return inputTreeCopy{root: dst, nodes: nodes}, nil
 }

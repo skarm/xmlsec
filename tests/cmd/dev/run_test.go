@@ -1657,6 +1657,10 @@ func TestQT3ResidualCauses(t *testing.T) {
 			proof.OriginalDeadline = errors.Is(resourceCause, context.DeadlineExceeded)
 			defer func() { proofs = append(proofs, proof) }()
 			switch test.category {
+			case "fixed":
+				if original.executionError() != nil || original.AssertionError != nil {
+					t.Fatal("the unmodified publisher assertion must now pass", original.executionError(), original.AssertionError)
+				}
 			case "limit":
 				if !proof.OriginalLimit && !proof.OriginalDeadline {
 					t.Fatal("original cause is neither a typed implementation limit nor the configured deadline", original.executionError())
@@ -1778,20 +1782,8 @@ func qtResidualLimitControls(t *testing.T, options suiteOptions, item suiteCase,
 	switch proof.Name {
 	case "cbcl-codepoints-to-string-005":
 		expression, want = `string-length(codepoints-to-string(65536 to 65539))`, "4"
-	case "cbcl-count-001":
-		expression, want = `count(1 to 1000)`, "1000"
 	case "cbcl-matches-004":
 		expression, want = `matches('aaa','a{4}')`, "false"
-	case "cbcl-subsequence-010":
-		expression, want = `count(subsequence(1 to 1000,-5,4))`, "0"
-	case "cbcl-subsequence-011":
-		expression, want = `count(subsequence(1 to 1000,-5))`, "1000"
-	case "cbcl-subsequence-012":
-		expression, want = `count(subsequence(1 to 1000,748))`, "253"
-	case "cbcl-subsequence-013":
-		expression, want = `count(subsequence(1 to 1000,747))`, "254"
-	case "cbcl-subsequence-014":
-		expression, want = `subsequence(2147483647 to 2147483651,1,5)`, "2147483647 2147483648 2147483649 2147483650 2147483651"
 	case "environment-variable-012":
 		expression, want = strings.ReplaceAll(requiredSuiteChild(t, item.node, "test").Text, "1024 * 1024", "1000"), "true"
 	case "fold-left-020", "fold-right-013":
@@ -2662,13 +2654,13 @@ func qtResidualCases() []struct {
 		{"format-date-011", "fn/format-date.xml", "3.1", "calendar-month-week"},
 		{"ForExpr013", "prod/ForClause.xml", "2.0", "limit"},
 		{"cbcl-codepoints-to-string-005", "fn/codepoints-to-string.xml", "2.0", "limit"},
-		{"cbcl-count-001", "fn/count.xml", "2.0", "limit"},
+		{"cbcl-count-001", "fn/count.xml", "2.0", "fixed"},
 		{"cbcl-matches-004", "fn/matches.xml", "2.0", "limit"},
-		{"cbcl-subsequence-010", "fn/subsequence.xml", "2.0", "limit"},
-		{"cbcl-subsequence-011", "fn/subsequence.xml", "2.0", "limit"},
-		{"cbcl-subsequence-012", "fn/subsequence.xml", "2.0", "limit"},
-		{"cbcl-subsequence-013", "fn/subsequence.xml", "2.0", "limit"},
-		{"cbcl-subsequence-014", "fn/subsequence.xml", "2.0", "limit"},
+		{"cbcl-subsequence-010", "fn/subsequence.xml", "2.0", "fixed"},
+		{"cbcl-subsequence-011", "fn/subsequence.xml", "2.0", "fixed"},
+		{"cbcl-subsequence-012", "fn/subsequence.xml", "2.0", "fixed"},
+		{"cbcl-subsequence-013", "fn/subsequence.xml", "2.0", "fixed"},
+		{"cbcl-subsequence-014", "fn/subsequence.xml", "2.0", "fixed"},
 		{"environment-variable-012", "fn/environment-variable.xml", "3.1", "limit"},
 		{"fn-transform-27", "fn/transform.xml", "3.1", "limit"},
 		{"fn-transform-43", "fn/transform.xml", "3.1", "transform43"},
@@ -2994,6 +2986,14 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 			}
 			t.Run("original", func(t *testing.T) {
 				original := evaluateResidualCase(t, options, item)
+				if test.name == "call-template-1002" {
+					if original.executionError() != nil || original.AssertionError != nil {
+						t.Fatal("the unchanged named tail-recursion assertion must pass", original.executionError(), original.AssertionError)
+					}
+
+					return
+				}
+
 				if !errors.Is(original.executionError(), transform.ErrLimit) && !errors.Is(original.executionError(), context.DeadlineExceeded) {
 					t.Fatal("original must retain the typed resource cause", original.executionError())
 				}

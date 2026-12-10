@@ -345,6 +345,18 @@ func (ec *execContext) convertSequenceType(ctx context.Context, value xdm.Sequen
 		eval = eval.TypeAnnotations(ec.typeAnnotations)
 	}
 
+	if ec.schemaValues != nil {
+		eval = eval.SchemaValues(ec.schemaValues)
+	}
+
+	if declarations := ec.effectiveStylesheet().schemaDeclarations(); declarations != nil {
+		eval = eval.SchemaDeclarations(declarations)
+	}
+
+	if nilled := ec.nilledElementNodes(); nilled != nil {
+		eval = eval.NilledElements(nilled)
+	}
+
 	return eval.ConvertToSequenceType(ec.xpathContext(ctx), value, st, ec.stylesheet.processorLanguage())
 }
 
@@ -458,6 +470,7 @@ func (ec *execContext) functionInvocation(ctx context.Context) *execContext {
 	local.xpathDefaultNS, local.hasXPathDefaultNS = ec.xpathDefaultNS, ec.hasXPathDefaultNS
 	local.nsOverride = ec.nsOverride
 	local.typeAnnotations = maps.Clone(ec.typeAnnotations)
+	local.schemaValues = maps.Clone(ec.schemaValues)
 	local.preservedIDAnnotations = maps.Clone(ec.preservedIDAnnotations)
 	local.nilledElements = maps.Clone(ec.nilledElements)
 	local.validatedDocs = maps.Clone(ec.validatedDocs)

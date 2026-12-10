@@ -465,7 +465,7 @@ func dynamicDeclaration(scope *Stylesheet, def *xslFunction) *xslFunction {
 // newNestedCompiler inherits stylesheet and package resolvers, resource limits and XML
 // parsing policy for fn:transform compilation.
 func (ss *Stylesheet) newNestedCompiler() Compiler {
-	c := NewCompiler()
+	c := NewCompiler().Schema(ss.schema)
 	if ss.uriResolver != nil {
 		c = c.URIResolver(ss.uriResolver)
 	}
@@ -551,7 +551,9 @@ func (cfg *transformFnConfig) run(ctx context.Context, args []xdm.Sequence) (xdm
 	}
 
 	request := newTransformRequest(options, config.baseURI)
-	if err := validateTransformOptions(ctx, options, request.deliveryFormat); err != nil {
+
+	schemaAware := config.nestedCompiler.cfg != nil && config.nestedCompiler.cfg.schema != nil
+	if err := validateTransformOptions(ctx, options, request.deliveryFormat, schemaAware); err != nil {
 		return nil, err
 	}
 
@@ -861,15 +863,17 @@ func applyTransformPostProcess(ctx context.Context, fi xdm.FunctionItem, result 
 }
 
 // lookupTransformCapability reports recognized XSLT processor capabilities for
-// fn:transform requested-properties. Schema awareness and streaming are unavailable;
+// fn:transform requested-properties. Schema use requires a pinned schema;
 // source and result trees are materialized.
-func lookupTransformCapability(ctx context.Context, key string) (bool, bool) {
+func lookupTransformCapability(ctx context.Context, key string, schemaAware bool) (bool, bool) {
 	switch key {
 	case nameSupportsDynamicEvaluation:
 		return !dynamicEvaluationDisabled(ctx), true
 	case nameSupportsSerialization, textSupportsBackwardsCompatibility, nameSupportsNamespaceAxis, textSupportsHigherOrderFunctions:
 		return true, true
-	case nameSupportsStreaming, nameIsSchemaAware:
+	case nameIsSchemaAware:
+		return schemaAware, true
+	case nameSupportsStreaming:
 		return false, true
 	}
 
@@ -1000,7 +1004,7 @@ func prevalidateTransformParamMap(name string, value xdm.Sequence) error {
 // delivery-format, correctly-typed option values, and satisfiable requested
 // properties. The no-invocation check is applied post-compile in run(), because
 // it depends on the presence of an xsl:initial-template default template.
-func validateTransformOptions(ctx context.Context, m xdm.MapItem, deliveryFormat string) error {
+func validateTransformOptions(ctx context.Context, m xdm.MapItem, deliveryFormat string, schemaAware bool) error {
 	sources := 0
 
 	for _, k := range []string{transformOptionStylesheetLocation, transformOptionStylesheetNode, transformOptionStylesheetText, transformOptionPackageName} {
@@ -1049,7 +1053,7 @@ func validateTransformOptions(ctx context.Context, m xdm.MapItem, deliveryFormat
 		return err
 	}
 
-	return checkTransformCapabilities(ctx, transformMapSeq(m, transformOptionRequestedProperties))
+	return checkTransformCapabilities(ctx, transformMapSeq(m, transformOptionRequestedProperties), schemaAware)
 }
 
 func transformBooleanOption(ctx context.Context, options xdm.MapItem, key string) (bool, error) {
@@ -1157,7 +1161,7 @@ func validateTransformParamMap(name string, seq xdm.Sequence) error {
 // checkTransformCapabilities rejects unsatisfied recognized requested-properties with
 // FOXT0001. Non-map input raises XPTY0004; unknown properties and properties outside
 // the XSLT namespace are ignored.
-func checkTransformCapabilities(ctx context.Context, seq xdm.Sequence) error {
+func checkTransformCapabilities(ctx context.Context, seq xdm.Sequence, schemaAware bool) error {
 	if !transformOptionPresent(seq) {
 		return nil
 	}
@@ -1196,7 +1200,7 @@ func checkTransformCapabilities(ctx context.Context, seq xdm.Sequence) error {
 			continue
 		}
 
-		want, known := lookupTransformCapability(ctx, qv.Local)
+		want, known := lookupTransformCapability(ctx, qv.Local, schemaAware)
 
 		if !known {
 			continue

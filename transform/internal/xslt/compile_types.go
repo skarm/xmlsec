@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -18,7 +19,26 @@ func (c *compiler) compileImportSchema(ctx context.Context, elem *xdm.Element) e
 		errCodeXTSE1650 = "XTSE1650"
 	)
 
-	return staticError(errCodeXTSE1650, "schema imports require a schema-aware processor")
+	if !c.stylesheet.schemaAware {
+		return staticError(errCodeXTSE1650, "schema imports require a schema-aware processor")
+	}
+
+	if err := c.validateKnownElementAttributes(ctx, elem); err != nil {
+		return err
+	}
+
+	if err := c.validateEmptyElement(ctx, elem, "xsl:import-schema"); err != nil {
+		return staticErrorCause(errCodeXTSE0220, err, "xsl:import-schema only imports the application-selected schema")
+	}
+
+	namespace := strings.TrimSpace(getAttr(elem, nameNamespace))
+	if namespace != c.stylesheet.schema.TargetNamespace() {
+		return staticError(errCodeXTSE0220, "xsl:import-schema namespace %q is not the selected schema", namespace)
+	}
+
+	c.stylesheet.schemaImported = true
+
+	return nil
 }
 
 // schemaDeclsForValidation returns the in-scope schema declarations for
@@ -26,7 +46,17 @@ func (c *compiler) compileImportSchema(ctx context.Context, elem *xdm.Element) e
 // When non-nil it lets the xpath static check permit an unprefixed atomic/schema
 // type name (resolved against the default element/type namespace or as a
 // no-namespace schema type) instead of raising XPST0081.
-func (c *compiler) schemaDeclsForValidation() xpath.SchemaDeclarations { return nil }
+func (c *compiler) schemaDeclsForValidation() xpath.SchemaDeclarations {
+	return c.stylesheet.schemaDeclarations()
+}
+
+func (s *Stylesheet) schemaDeclarations() xpath.SchemaDeclarations {
+	if s == nil || !s.schemaImported {
+		return nil
+	}
+
+	return schematypes.Declarations{Schema: s.schema}
+}
 
 // validateAsSequenceType checks compile-time validity of an as= sequenceType
 // expression when schemas are imported. It detects schema-element(Q) and
@@ -73,11 +103,11 @@ func (c *compiler) validateAsSequenceTypeWithNS(_ context.Context, as string, co
 		return staticError(lexicon.ErrXPST0003, "%s: invalid 'as' type: %s", context, err)
 	}
 
-	if requiresSchemaNodeTest(st.ItemTest, ns, defaultNS, hasDefaultNS) {
+	if !c.stylesheet.schemaAware && requiresSchemaNodeTest(st.ItemTest, ns, defaultNS, hasDefaultNS) {
 		return staticError(errCodeXTSE1660, "%s: 'as' requires schema-annotated nodes", context)
 	}
 
-	if err := xpath.ValidateSequenceTypeForVersion(st, ns, defaultNS, nil, c.stylesheet.xpathVersion()); err != nil {
+	if err := xpath.ValidateSequenceTypeForVersion(st, ns, defaultNS, c.schemaDeclsForValidation(), c.stylesheet.xpathVersion()); err != nil {
 		return err
 	}
 

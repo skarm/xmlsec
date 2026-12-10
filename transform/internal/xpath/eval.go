@@ -66,6 +66,7 @@ type evalContext struct {
 
 	typeAnnotations        map[xdm.Node]string   // node → xs:... type (from xslt schema awareness)
 	nilledElements         map[xdm.Node]struct{} // elements confirmed nilled (xsi:nil="true") by XSD validation
+	schemaValues           map[xdm.Node]*xdm.ValidatedValue
 	preservedIDAnnotations map[xdm.Node]string   // ID/IDREF annotations preserved after input-type-annotations="strip"
 	idNodes                map[xdm.Node]struct{} // PSVI is-id nodes (from xsd validation); supplements the type-annotation is-id check for list/union types
 	parseOptions           *xdm.ParseOptions     // injected parseOptions for fn:parse-xml, fn:parse-xml-fragment, fn:doc (nil = default XML limits)

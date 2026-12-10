@@ -249,6 +249,14 @@ func atomizeStreamItem(item xdm.Item, contentKindCheck atomizeItemCheck, yield f
 	}
 
 	if node, ok := item.(xdm.NodeItem); ok {
+		if node.Validated != nil {
+			if !node.Validated.Available {
+				return false, missingSchemaTypedValue()
+			}
+
+			return yieldAtomizedValues(node.Validated.Items, yield)
+		}
+
 		if listItem := nodeListItemType(node); listItem != "" {
 			return atomizeStreamList(node, listItem, yield)
 		}

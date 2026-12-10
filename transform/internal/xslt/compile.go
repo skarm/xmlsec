@@ -16,6 +16,7 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 // A single leading underscore marks an XSLT 3.0 shadow attribute; doubled underscores and namespace declarations remain excluded by the existing lexical guard.
@@ -56,6 +57,7 @@ type xsltCompilerCfg struct {
 
 	// parseOptions selects XML parsing limits, byte encodings and DTD policy for modules.
 	parseOptions *xdm.ParseOptions
+	schema       *xsd.Schema
 }
 
 // NewCompiler creates a new Compiler with default settings.
@@ -157,6 +159,14 @@ func (c Compiler) ParseOptions(p xdm.ParseOptions) Compiler {
 	return out
 }
 
+// Schema selects the pinned schema that may be imported by the stylesheet.
+func (c Compiler) Schema(schema *xsd.Schema) Compiler {
+	out := c.clone()
+	out.cfg.schema = schema
+
+	return out
+}
+
 // ClearStaticParameters removes all static parameter bindings.
 func (c Compiler) ClearStaticParameters() Compiler {
 	out := c.clone()
@@ -210,6 +220,7 @@ func (c Compiler) toCompileConfig() *compileConfig {
 		maxResourceBytes: c.cfg.maxResourceBytes,
 
 		parseOptions: c.cfg.parseOptions,
+		schema:       c.cfg.schema,
 	}
 	if c.cfg.staticParams != nil {
 		cfg.staticParams = maps.Clone(c.cfg.staticParams.toMap())
@@ -220,11 +231,13 @@ func (c Compiler) toCompileConfig() *compileConfig {
 
 func compile(ctx context.Context, doc *xdm.Document, cfg *compileConfig) (*Stylesheet, error) {
 	processor := 0
+	schemaAware := false
 	if cfg != nil {
 		processor = cfg.processorVersion
+		schemaAware = cfg.schema != nil
 	}
 
-	version, err := CheckProcessorLanguage(doc, 0, processor)
+	version, err := CheckProcessorLanguageWithSchema(doc, 0, processor, schemaAware)
 	if err != nil {
 		return nil, err
 	}
@@ -780,7 +793,7 @@ func (c *compiler) staticFnTransform(ctx context.Context, args []xdm.Sequence) (
 	// newNestedCompiler) and the transformConfig (consulted by runtime reads)
 	// so Compiler.MaxResourceBytes governs static-variable transform() loads.
 	ec := &execContext{
-		stylesheet:          &Stylesheet{baseURI: c.baseURI, uriResolver: c.resolver, packageResolver: c.packageResolver, maxResourceBytes: c.maxResourceBytes, parseOptions: c.parseOptions},
+		stylesheet:          &Stylesheet{baseURI: c.baseURI, uriResolver: c.resolver, packageResolver: c.packageResolver, maxResourceBytes: c.maxResourceBytes, parseOptions: c.parseOptions, schema: c.stylesheet.schema},
 		resultDoc:           xdm.NewDefaultDocument(),
 		globalVars:          make(map[string]xdm.Sequence),
 		outputStack:         []*outputFrame{{doc: xdm.NewDefaultDocument(), current: xdm.NewDefaultDocument()}},
@@ -807,13 +820,13 @@ func (c *compiler) useWhenFunctions() map[string]xpath.Function {
 			return useWhenFunctionAvailable(ctx, args, processor)
 		}),
 		funcSystemProperty: newIntrospectionFunc(funcSystemProperty, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-			return introspectionSystemProperty(ctx, args, processor, disabled)
+			return introspectionSystemProperty(ctx, args, processor, disabled, c.stylesheet.schemaAware)
 		}),
 		fnNameTypeAvailable: newIntrospectionFunc(fnNameTypeAvailable, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-			return introspectionTypeAvailable(ctx, args, processor)
+			return introspectionTypeAvailable(ctx, args, processor, c.schemaDeclsForValidation())
 		}),
 		fnNameElementAvailable: newIntrospectionFunc(fnNameElementAvailable, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-			return introspectionElementAvailable(ctx, args, processor, disabled)
+			return introspectionElementAvailable(ctx, args, processor, disabled, c.stylesheet.schemaAware)
 		}),
 		funcAvailableSystemProperties: &xsltFunc{min: 0, max: 0, fn: fnAvailableSystemProperties, name: funcAvailableSystemProperties},
 	}
@@ -825,6 +838,10 @@ func (c *compiler) useWhenEvaluator(_ context.Context) xpath.Evaluator {
 	eval := xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).TraceWriter(io.Discard).Functions(fns, staticFunctionsNS(fns))
 	if c.parseOptions != nil {
 		eval = eval.ParseOptions(*c.parseOptions)
+	}
+
+	if declarations := c.schemaDeclsForValidation(); declarations != nil {
+		eval = eval.SchemaDeclarations(declarations)
 	}
 
 	if len(c.nsBindings) > 0 || c.xpathDefaultNS != "" {
@@ -955,7 +972,7 @@ func (c *compiler) compileXPath(expr string, ns map[string]string) (*xpath.Expre
 	}
 
 	if c.stylesheet.processorLanguage() >= processorXSLT20 || !c.backwardsCompatible() && !c.forwardsCompatible(c.effectiveVersion) {
-		if err := compiled.Validate(bound); err != nil {
+		if err := compiled.ValidateWithSchema(bound, c.schemaDeclsForValidation()); err != nil {
 			return nil, err
 		}
 
@@ -1021,6 +1038,11 @@ func (c *compiler) readPackageMetadata(root *xdm.Element, localName string) erro
 func (c *compiler) applyPreparedConfig(cfg *compileConfig) {
 	if cfg != nil {
 		c.stylesheet.processorVersion = cfg.processorVersion
+		if cfg.processorVersion >= processorXSLT20 {
+			c.stylesheet.schema = cfg.schema
+			c.stylesheet.schemaAware = cfg.schema != nil
+		}
+
 		c.baseURI = cfg.baseURI
 		c.moduleKey = uripath.EscapeResourceReference(cfg.baseURI)
 		c.resolver = cfg.resolver
@@ -1042,7 +1064,7 @@ func (c *compiler) configureRootContext(ctx context.Context, root *xdm.Element) 
 	// Read default-validation from stylesheet root (XSLT 3.0).
 	// Per §3.6, the default value is "strip".
 	if dv := getAttr(root, nameDefaultValidation); dv != "" {
-		c.stylesheet.defaultValidation = basicValidation(dv)
+		c.stylesheet.defaultValidation = c.validationMode(dv)
 	} else if c.stylesheet.defaultValidation == "" {
 		c.stylesheet.defaultValidation = validationStrip
 	}

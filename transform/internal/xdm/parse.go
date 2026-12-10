@@ -25,6 +25,8 @@ type ParseOptions struct {
 	// AllowRelativeNamespaces permits deprecated relative namespace names and preserves
 	// their literal spelling.
 	AllowRelativeNamespaces bool
+	// AllowXML11 permits version-aware parsing of XML 1.1 input.
+	AllowXML11 bool
 	// AllowDTD enables bounded nonvalidating DTD processing. False retains the DTD-free
 	// security profile.
 	AllowDTD bool
@@ -112,7 +114,7 @@ func (o ParseOptions) wrapDocument(ctx context.Context, doc *tree.Document) (*Do
 }
 
 func (o ParseOptions) parserOptions() tree.ParseOptions {
-	options := tree.ParseOptions{Limits: o.limits(), AllowSingleByteEncodings: o.AllowSingleByteEncodings, AllowRelativeNamespaces: o.AllowRelativeNamespaces, AllowDTD: o.AllowDTD, BaseURI: o.BaseURI}
+	options := tree.ParseOptions{Limits: o.limits(), AllowSingleByteEncodings: o.AllowSingleByteEncodings, AllowRelativeNamespaces: o.AllowRelativeNamespaces, AllowXML11: o.AllowXML11, AllowDTD: o.AllowDTD, BaseURI: o.BaseURI}
 	// XSLT's resolver also accepts portable absolute file paths. Entity bases
 	// are absolute URIs, independently of that resolver's path spelling.
 	if uripath.IsAbsolutePath(options.BaseURI) {

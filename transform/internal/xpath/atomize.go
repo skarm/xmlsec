@@ -112,6 +112,18 @@ func resolveQNameFromNode(s string, node xdm.Node, noDefaultNS bool) (xdm.QNameV
 }
 
 func atomizeItemNodeItem(v *xdm.NodeItem) (xdm.AtomicValue, error) {
+	if v.Validated != nil {
+		if !v.Validated.Available {
+			return xdm.AtomicValue{}, missingSchemaTypedValue()
+		}
+
+		if len(v.Validated.Items) != 1 {
+			return xdm.AtomicValue{}, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "expected a single atomic typed value"}
+		}
+
+		return v.Validated.Items[0], nil
+	}
+
 	s := xdm.StringValue(v.Node)
 	if returned0Value, matchedBranchBranch := atomizeItemNodeItemTypeAnnotation(v, s); matchedBranchBranch {
 		return returned0Value, nil
@@ -157,6 +169,10 @@ func atomizeItemNodeItem(v *xdm.NodeItem) (xdm.AtomicValue, error) {
 		TypeName: xdm.TypeUntypedAtomic,
 		Value:    s,
 	}, nil
+}
+
+func missingSchemaTypedValue() error {
+	return &xdm.Error{Code: errCodeFOTY0012, Message: "validated node has no typed value"}
 }
 
 func atomizeItemNodeItemTypeAnnotation(v *xdm.NodeItem, s string) (returned0Value xdm.AtomicValue, matchedBranchBranch bool) {

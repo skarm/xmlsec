@@ -54,6 +54,24 @@ root; declarations/DOCTYPE/BOM belong to each result. Secondary results are
 rejected. A later failure does not roll back prior output or callbacks.
 See the [record example](../examples/streaming/main.go).
 
+## Guaranteed-streamable forward selection
+
+`Engine.CompileStreamableXSLT` admits a selected XSLT 3.0 stylesheet form.
+Its default mode has `streamable="yes"`. A single template matching `/`
+selects an absolute path of expanded child names with `xsl:for-each`;
+`xsl:apply-templates select="copy-of(.)"` grounds each result before handing
+it to an ordinary rendering mode. The stylesheet uses text output and can
+write literal text before and after the loop. The renderer supports
+`xsl:text`, `xsl:value-of`, `xsl:if` and grounded `xsl:for-each` with
+selected pure XPath functions.
+
+`StreamableStylesheet.Write` checks the complete incoming XML and can deliver
+each rendered result before reading the rest. Input and output bytes, record
+count, record size and execution remain bounded by the selected options and
+engine limits. Storage includes one grounded subtree and its result, parser
+tokens and ancestor context. Partial output can precede a later input or
+output error. Unsupported stylesheet forms fail at compilation.
+
 ## Serialization
 
 `Result.WriterTo(ctx)` and `WriteSecondary` serialize a chosen result;

@@ -815,13 +815,24 @@ func matchSchemaElementTest(_ context.Context, ec *execContext, t xdm.SchemaElem
 	// the pattern's lexical namespace snapshot (and xpath-default-namespace)
 	// governs prefix resolution, identical to NameTest/element().
 	local, ns := resolvePatternKindTestName(ec, t.Name)
-	nameMatch := elem.LocalName() == local && elem.URI() == ns
 
-	if !nameMatch {
+	decls := ec.effectiveStylesheet().schemaDeclarations()
+	if decls == nil {
 		return false
 	}
 
-	return false
+	declared, present := decls.LookupSchemaElement(local, ns)
+	if !present {
+		return false
+	}
+
+	if (elem.LocalName() != local || elem.URI() != ns) && !decls.IsSubstitutionGroupMember(elem.LocalName(), elem.URI(), local, ns) {
+		return false
+	}
+
+	annotation := ec.typeAnnotations[node]
+
+	return annotation != "" && (annotation == declared || decls.IsSubtypeOf(annotation, declared))
 }
 
 // matchSchemaAttributeTest checks if a node matches a schema-attribute(name) test.
@@ -845,7 +856,15 @@ func matchSchemaAttributeTest(_ context.Context, ec *execContext, t xdm.SchemaAt
 		return false
 	}
 
-	return false
+	decls := ec.effectiveStylesheet().schemaDeclarations()
+	if decls == nil {
+		return false
+	}
+
+	declared, present := decls.LookupSchemaAttribute(local, ns)
+	annotation := ec.typeAnnotations[node]
+
+	return present && annotation != "" && (annotation == declared || decls.IsSubtypeOf(annotation, declared))
 }
 
 // resolvePatternKindTestName resolves a kind-test name string (used by

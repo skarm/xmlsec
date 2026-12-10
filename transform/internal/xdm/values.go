@@ -202,6 +202,8 @@ func CloneItem(item Item) Item {
 type NodeItem struct {
 	// Node is the underlying node whose identity is retained by this item.
 	Node Node
+	// Validated contains the exact typed value assigned by a schema validation.
+	Validated *ValidatedValue
 	// ActiveUnionMember retains the resolved atomic or list leaf for a union-typed node.
 	// Nil means no active member was supplied or resolved. Atomization uses this metadata
 	// without repeating member selection.

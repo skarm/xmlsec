@@ -368,7 +368,7 @@ func TestXPathImplementationLimitCodes(t *testing.T) {
 			publishedProofVector(t, "FOAR0001")
 			e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 8}})
 
-			q := query(t, e, `count(1 to 100)`, version)
+			q := query(t, e, `1 to 100`, version)
 			if got := text(t, evaluate(t, e, `count(1 to 4)`, version)); got != "4" {
 				t.Fatal("bounded range failed", got)
 			}
@@ -454,7 +454,7 @@ func TestXSLTImplementationLimitCodes(t *testing.T) {
 			`<xsl:template match="/" name="start"><xsl:apply-templates select="."/></xsl:template>`,
 			`<xsl:function name="l:f" xmlns:l="urn:loop"><xsl:sequence select="l:f()"/></xsl:function><xsl:template name="start"><xsl:sequence xmlns:l="urn:loop" select="l:f()"/></xsl:template>`,
 		} {
-			e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 16}})
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 16, MaxOperations: 512}})
 			source := sheet(map[transform.XSLTVersion]string{transform.XSLT20: version20, transform.XSLT30: version30}[version], body)
 			s, err := e.CompileXSLT(t.Context(), []byte(source), transform.XSLTOptions{Version: version})
 			if err != nil {

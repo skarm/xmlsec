@@ -3,9 +3,11 @@ package tree
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -58,6 +60,7 @@ type dtdState struct {
 	info         DocumentType
 	standalone   bool
 	inDTD        bool
+	xml11        bool
 }
 
 func newDTDState(ctx context.Context, options ParseOptions) *dtdState {
@@ -141,7 +144,7 @@ func (d *dtdState) load(entity dtdEntity) (string, string, error) {
 
 	remaining := d.options.Limits.MaxBytes - d.inputBytes
 
-	text, rawBytes, err := decodeDTDInput(d.ctx, r, d.options, remaining, true)
+	text, rawBytes, err := decodeDTDInput(d.ctx, r, d.options, remaining, true, d.xml11)
 	if err = errors.Join(err, r.Close()); err != nil {
 		return "", "", err
 	}
@@ -154,7 +157,7 @@ func (d *dtdState) load(entity dtdEntity) (string, string, error) {
 
 // decodeDTDInput decodes one physical entity once. Internal replacement text
 // never passes through this function, preserving CR created by character refs.
-func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions, maximum int, external bool) (string, int, error) {
+func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions, maximum int, external, documentXML11 bool) (string, int, error) {
 	input, err := newXMLInputMode(ctx, source, int64(maximum), maximum, false)
 	if err != nil {
 		return "", 0, err
@@ -162,18 +165,18 @@ func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions,
 
 	p := readerParser(input, options.Limits)
 	p.singleByteEncodings = options.AllowSingleByteEncodings
+	p.allowXML11 = options.AllowXML11
+	input.xml11 = documentXML11
 
 	var result strings.Builder
 
 	checked := false
-	lineEnd := dtdLineEnd{}
-
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", 0, err
 		}
 
-		r, err := p.input.rune()
+		r, err := p.input.literalRune()
 		if err != nil {
 			if err == io.EOF { //nolint:errorlint // Preserve resource failures joined with EOF.
 				break
@@ -182,17 +185,10 @@ func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions,
 			return "", 0, err
 		}
 
-		var keep bool
-
-		r, keep = lineEnd.decode(r)
-		if !keep {
-			continue
-		}
-
 		result.WriteRune(r)
 
 		if !checked {
-			checked, err = checkDTDInputPrefix(&p, &result, external)
+			checked, err = checkDTDInputPrefix(&p, &result, external, documentXML11)
 			if err != nil {
 				return "", 0, err
 			}
@@ -203,10 +199,10 @@ func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions,
 		return "", 0, fmt.Errorf("%w: missing encoding declaration", ErrMalformed)
 	}
 
-	return result.String(), int(input.source.ReadBytes), nil
+	return normalizeDTDLineEndings(result.String(), input.xml11), int(input.source.ReadBytes), nil
 }
 
-func checkDTDInputPrefix(p *documentParser, result *strings.Builder, external bool) (bool, error) {
+func checkDTDInputPrefix(p *documentParser, result *strings.Builder, external, documentXML11 bool) (bool, error) {
 	prefix := result.String()
 	// An XML declaration needs "<?xml" and a separating space. A shorter
 	// ordinary PI, such as "<?A?>", cannot be sliced as a declaration.
@@ -222,13 +218,15 @@ func checkDTDInputPrefix(p *documentParser, result *strings.Builder, external bo
 		return false, nil
 	}
 
-	if err := processDTDDeclaration(p, prefix, external); err != nil {
+	if err := processDTDDeclaration(p, prefix, external, documentXML11); err != nil {
 		return false, err
 	}
 
 	if external {
 		// A validated TextDecl is not part of replacement text.
 		result.Reset()
+
+		p.input.xml11 = documentXML11
 	}
 
 	p.seenDecl = true
@@ -236,12 +234,31 @@ func checkDTDInputPrefix(p *documentParser, result *strings.Builder, external bo
 	return true, nil
 }
 
-func normalizeDTDLineEndings(text string) string {
+func normalizeDTDLineEndings(text string, xml11 bool) string {
+	if xml11 && strings.ContainsAny(text, "\u0085\u2028") {
+		return strings.NewReplacer("\r\n", "\n", "\r\u0085", "\n", "\u0085", "\n", "\u2028", "\n", "\r", "\n").Replace(text)
+	}
+
 	if !strings.ContainsRune(text, '\r') {
 		return text
 	}
 
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+}
+
+func dtdDocumentXML11(text string, allowed bool) (bool, error) {
+	if !allowed || len(text) < 6 || !strings.HasPrefix(text, "<?xml") || !spaceByte(text[5]) {
+		return false, nil
+	}
+
+	end := strings.Index(text, "?>")
+	if end < 0 {
+		return false, fmt.Errorf("%w: unterminated XML declaration", ErrMalformed)
+	}
+
+	_, xml11, err := validateDocumentDeclaration([]byte(text[5:end]), true)
+
+	return xml11, err
 }
 
 // parseDTDText validates and expands the complete internal subset before the
@@ -261,23 +278,27 @@ func (o ParseOptions) parseDTDText(ctx context.Context, text string, rawBytes in
 		return nil, ErrLimit
 	}
 
-	if err := validateXMLCharacters([]byte(text)); err != nil {
+	text = strings.TrimPrefix(text, "\uFEFF")
+
+	xml11, err := dtdDocumentXML11(text, o.AllowXML11)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := validateXMLLiteralCharacters([]byte(text), xml11); err != nil {
 		return nil, err
 	}
 
 	state := newDTDState(ctx, o)
 	state.inputBytes = inputBytes
+	state.xml11 = xml11
 
-	var output dtdOutput
-
-	output.maximum = o.Limits.MaxBytes
-
-	output.maximumNodes = o.Limits.MaxNodes
-	if err := state.content(normalizeDTDLineEndings(strings.TrimPrefix(text, "\uFEFF")), o.BaseURI, &output, true); err != nil {
+	output := dtdOutput{maximum: o.Limits.MaxBytes, maximumNodes: o.Limits.MaxNodes, xml11: xml11}
+	if err := state.content(normalizeDTDLineEndings(text, xml11), o.BaseURI, &output, true); err != nil {
 		return nil, err
 	}
 
-	doc, err := parseXMLReader(ctx, strings.NewReader(output.String()), o.Limits, true, false, o.AllowRelativeNamespaces)
+	doc, err := o.parseReader(ctx, strings.NewReader(output.String()), true)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +335,7 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 
 	captured := dtdProbeReader{source: source}
 
-	probe, err := newDocumentReader(ctx, &captured, o.Limits, false, o.AllowSingleByteEncodings, o.AllowRelativeNamespaces)
+	probe, err := o.newDocumentReader(ctx, &captured, false)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +351,7 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 
 	replay := io.MultiReader(bytes.NewReader(captured.prefix.Bytes()), &captured)
 	if !errors.Is(probeErr, errDTDPresent) {
-		parser, err := newDocumentReader(ctx, replay, o.Limits, false, o.AllowSingleByteEncodings, o.AllowRelativeNamespaces)
+		parser, err := o.newDocumentReader(ctx, replay, false)
 		if err != nil {
 			return nil, err
 		}
@@ -340,7 +361,7 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 		return finishXMLParse(ctx, &parser)
 	}
 
-	text, rawBytes, err := decodeDTDInput(ctx, replay, o, o.Limits.MaxBytes, false)
+	text, rawBytes, err := decodeDTDInput(ctx, replay, o, o.Limits.MaxBytes, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +375,7 @@ type dtdOutput struct {
 	maximumNodes int
 	fixes        []dtdTextFix
 	bases        []string
+	xml11        bool
 }
 
 func (b *dtdOutput) nodeBudget() error {
@@ -417,6 +439,10 @@ func (b *dtdOutput) writeEscaped(text string, attribute bool) error {
 			if attribute {
 				replacement = "&#9;"
 			}
+		default:
+			if b.xml11 && xmlchar.IsXML11SerializeAsCharRef(r) {
+				replacement = "&#" + strconv.Itoa(int(r)) + ";"
+			}
 		}
 
 		if replacement == "" {
@@ -451,14 +477,14 @@ func dtdReference(text string) (name string, rest string, err error) {
 	return name, after, nil
 }
 
-func dtdCharacterReference(text string) (string, int, error) {
+func dtdCharacterReference(text string, xml11 bool) (string, int, error) {
 	end := strings.IndexByte(text, ';')
 	if end < 0 {
 		return "", 0, fmt.Errorf("%w: unterminated character reference", ErrMalformed)
 	}
 
 	lexical := []byte(text[:end+1])
-	if err := validateCharReference(lexical); err != nil {
+	if err := validateCharReferenceVersion(lexical, xml11); err != nil {
 		return "", 0, err
 	}
 
@@ -624,8 +650,8 @@ func (r *dtdProbeReader) Read(dst []byte) (int, error) {
 	return n, err
 }
 
-func processDTDDeclaration(p *documentParser, prefix string, external bool) error {
-	declaration, err := normalizeDTDVersion([]byte(prefix[5 : len(prefix)-2]))
+func processDTDDeclaration(p *documentParser, prefix string, external, documentXML11 bool) error {
+	declaration, err := normalizeDTDVersion([]byte(prefix[5:len(prefix)-2]), p.allowXML11)
 	if err != nil {
 		return err
 	}
@@ -636,11 +662,13 @@ func processDTDDeclaration(p *documentParser, prefix string, external bool) erro
 			return err
 		}
 
-		if attrs[0].Name.Local != lexicon.DeclVersion {
+		if attrs[0].Name != (xml.Name{Local: lexicon.DeclVersion}) {
 			declaration = append([]byte(` version="1.0" `), declaration...)
+		} else if attrs[0].Value == lexicon.XMLVersion11 && !documentXML11 {
+			return fmt.Errorf("%w: XML 1.1 entity in an XML 1.0 document", ErrMalformed)
 		}
 
-		if _, err := stripTextDeclaration("<?xml" + string(declaration) + "?>"); err != nil {
+		if _, _, err := parseTextDeclaration("<?xml"+string(declaration)+"?>", p.allowXML11); err != nil {
 			return err
 		}
 	}
@@ -653,8 +681,9 @@ func processDTDDeclaration(p *documentParser, prefix string, external bool) erro
 }
 
 // XML 1.0 Fifth Edition [26] accepts VersionNum 1.x. The expanded document
-// is processed as XML 1.0; this does not enable XML 1.1-only characters/syntax.
-func normalizeDTDVersion(declaration []byte) ([]byte, error) {
+// is processed as XML 1.0 in the compatibility profile. The XML 1.1-enabled
+// profile instead interprets the exact declared version.
+func normalizeDTDVersion(declaration []byte, allowXML11 bool) ([]byte, error) {
 	attrs, err := declarationAttributes(declaration)
 	if err != nil {
 		return nil, err
@@ -673,6 +702,10 @@ func normalizeDTDVersion(declaration []byte) ([]byte, error) {
 		if c < '0' || c > '9' {
 			return nil, fmt.Errorf("%w: XML VersionNum", ErrMalformed)
 		}
+	}
+
+	if allowXML11 {
+		return declaration, nil
 	}
 
 	return bytes.Replace(declaration, []byte(version), []byte(lexicon.XMLVersion10), 1), nil
@@ -751,20 +784,4 @@ func (m *dtdMetadata) visit(node *Node) error {
 	}
 
 	return nil
-}
-
-type dtdLineEnd struct{ cr bool }
-
-func (s *dtdLineEnd) decode(r rune) (rune, bool) {
-	if s.cr && r == '\n' {
-		s.cr = false
-		return r, false
-	}
-
-	s.cr = r == '\r'
-	if s.cr {
-		r = '\n'
-	}
-
-	return r, true
 }

@@ -34,6 +34,81 @@
       }
     },
     {
+      "id": "XML11",
+      "title": "Extensible Markup Language 1.1",
+      "edition": "Second Edition",
+      "source": "https://www.w3.org/TR/xml11/",
+      "errata": {
+        "sources": [
+          "https://www.w3.org/TR/xml11/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "items": [],
+        "notes": "Published edition and its errata link checked for the selected clauses."
+      }
+    },
+    {
+      "id": "NSXML11",
+      "title": "Namespaces in XML 1.1",
+      "edition": "Second Edition",
+      "source": "https://www.w3.org/TR/xml-names11/",
+      "errata": {
+        "sources": [
+          "https://www.w3.org/TR/xml-names11/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "items": [],
+        "notes": "Published edition and its errata link checked for the selected clauses."
+      }
+    },
+    {
+      "id": "XSD10-STRUCTURES",
+      "title": "XML Schema Part 1: Structures",
+      "edition": "Second Edition",
+      "source": "https://www.w3.org/TR/xmlschema-1/",
+      "errata": {
+        "sources": [
+          "https://www.w3.org/TR/xmlschema-1/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "items": [],
+        "notes": "Published edition and its errata link checked for the selected clauses."
+      }
+    },
+    {
+      "id": "XSD11-STRUCTURES",
+      "title": "XML Schema Definition Language 1.1 Part 1: Structures",
+      "edition": "2012 Recommendation",
+      "source": "https://www.w3.org/TR/xmlschema11-1/",
+      "errata": {
+        "sources": [
+          "https://www.w3.org/TR/xmlschema11-1/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "items": [],
+        "notes": "Published edition and its errata link checked for the selected clauses."
+      }
+    },
+    {
+      "id": "XDM31",
+      "title": "XQuery and XPath Data Model 3.1",
+      "edition": "2017 Recommendation",
+      "source": "https://www.w3.org/TR/xpath-datamodel-31/",
+      "errata": {
+        "sources": [
+          "https://www.w3.org/TR/xpath-datamodel-31/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "items": [],
+        "notes": "Published edition and its errata link checked for the selected clauses."
+      }
+    },
+    {
       "id": "NS10",
       "title": "Namespaces in XML",
       "edition": "1.0 Third Edition, Recommendation 2009-12-08",
@@ -3123,6 +3198,221 @@
           "unmapped_clauses": [],
           "reason": "Reviewed grammar, named constraints and normative processor prose for the non-validating role; separate validating, document-author and application obligations retain role-based applicability. Historical XML appendix-B and namespace orphan productions are explanatory and do not replace the current name grammar. Known implementation and evidence gaps remain in the linked records.",
           "closure": ""
+        }
+      ]
+    },
+    {
+      "id": "schema-aware-xslt",
+      "title": "Selected schema-aware XSLT processing",
+      "role": "schema-aware XSLT host",
+      "modes": [
+        "execute"
+      ],
+      "documents": [
+        "XDM31"
+      ],
+      "scope_ids": [
+        "SCHEMA-AWARE-XSLT"
+      ],
+      "package_docs": [
+        "transform/doc.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "A stylesheet may select the declared namespace of the explicitly precompiled schema. The selected host preserves validated input types and supports strict, lax or named-type validation on supported constructors. Inline schemas and complete schema-aware profile coverage remain open.",
+      "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
+      "matrix": [
+        {
+          "document": "XDM31",
+          "modes": [
+            "execute"
+          ],
+          "requirements": [
+            "N-SCHEMA-AWARE-XSLT-XDM31"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
+        }
+      ]
+    },
+    {
+      "id": "xml11-input",
+      "title": "Opt-in XML 1.1 and Namespaces 1.1 input",
+      "role": "XML 1.1 document processor",
+      "modes": [
+        "parse"
+      ],
+      "documents": [
+        "XML11",
+        "NSXML11"
+      ],
+      "scope_ids": [
+        "XML11-INPUT"
+      ],
+      "package_docs": [
+        "document/doc.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "Explicit XML 1.1 profile for lexical characters, line endings and namespace scope with optional bounded nonvalidating DTD handling. The XMLDSig parser and canonicalization retain their XML 1.0 contracts.",
+      "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
+      "matrix": [
+        {
+          "document": "XML11",
+          "modes": [
+            "parse"
+          ],
+          "requirements": [
+            "N-XML11-INPUT-XML11"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
+        },
+        {
+          "document": "NSXML11",
+          "modes": [
+            "parse"
+          ],
+          "requirements": [
+            "N-XML11-INPUT-NSXML11"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
+        }
+      ]
+    },
+    {
+      "id": "xml-schema-validation",
+      "title": "Explicit XML Schema validation",
+      "role": "XML Schema validator",
+      "modes": [
+        "validate"
+      ],
+      "documents": [
+        "XSD10-STRUCTURES",
+        "XSD11-STRUCTURES"
+      ],
+      "scope_ids": [
+        "XML-SCHEMA-VALIDATION"
+      ],
+      "package_docs": [
+        "xsd/schema.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "Selected XSD 1.0 and 1.1 validation through the pinned pure-Go schema backend. Explicit schema selection and resolver policy apply. Complete W3C schema-suite coverage remains open.",
+      "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
+      "matrix": [
+        {
+          "document": "XSD10-STRUCTURES",
+          "modes": [
+            "validate"
+          ],
+          "requirements": [
+            "N-XML-SCHEMA-VALIDATION-XSD10-STRUCTURES"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
+        },
+        {
+          "document": "XSD11-STRUCTURES",
+          "modes": [
+            "validate"
+          ],
+          "requirements": [
+            "N-XML-SCHEMA-VALIDATION-XSD11-STRUCTURES"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
+        }
+      ]
+    },
+    {
+      "id": "schema-aware-xpath",
+      "title": "XPath over explicitly validated schema types",
+      "role": "schema-aware XPath host",
+      "modes": [
+        "evaluate"
+      ],
+      "documents": [
+        "XDM31"
+      ],
+      "scope_ids": [
+        "SCHEMA-AWARE-XPATH"
+      ],
+      "package_docs": [
+        "transform/doc.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "Typed atomization, known kind tests, casting, nilled nodes and schema defaults use a view validated with the configured explicit schema. Complete schema-aware query conformance remains open.",
+      "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
+      "matrix": [
+        {
+          "document": "XDM31",
+          "modes": [
+            "evaluate"
+          ],
+          "requirements": [
+            "N-SCHEMA-AWARE-XPATH-XDM31"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
+        }
+      ]
+    },
+    {
+      "id": "xslt-forward-streaming",
+      "title": "Guaranteed-streamable forward XSLT selection",
+      "role": "selected XSLT 3.0 streaming processor",
+      "modes": [
+        "stream"
+      ],
+      "documents": [
+        "XSLT30"
+      ],
+      "scope_ids": [
+        "XSLT-FORWARD-STREAMING"
+      ],
+      "package_docs": [
+        "transform/doc.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "One absolute child-name path grounds each selected subtree once before bounded rendering to text. The streaming entry point rejects other shapes. Independent output agreement does not imply full W3C streaming support.",
+      "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
+      "matrix": [
+        {
+          "document": "XSLT30",
+          "modes": [
+            "stream"
+          ],
+          "requirements": [
+            "N-XSLT-FORWARD-STREAMING-XSLT30"
+          ],
+          "unmapped_clauses": [
+            "Requirements outside the selected clauses"
+          ],
+          "reason": "This profile maps the named clauses for the selected host operation.",
+          "closure": "Wider clause-level conformance requires further implementation and evidence."
         }
       ]
     },
@@ -9708,6 +9998,91 @@
       "title": "XML 1.0 / Namespaces"
     },
     {
+      "id": "SCHEMA-AWARE-XSLT",
+      "title": "Selected schema-aware XSLT processing",
+      "source": "https://www.w3.org/TR/xpath-datamodel-31/",
+      "status": "implemented-restricted",
+      "implementation": [
+        "transform/xslt.go",
+        "transform/internal/xslt/schema.go",
+        "transform/internal/xslt/compile_types.go",
+        "transform/internal/schematypes/declarations.go"
+      ],
+      "tests": [
+        "transform/xslt_schema_test.go"
+      ],
+      "notes": "A stylesheet may select the declared namespace of the explicitly precompiled schema. The selected host preserves validated input types and supports strict, lax or named-type validation on supported constructors. Inline schemas and complete schema-aware profile coverage remain open."
+    },
+    {
+      "id": "XML11-INPUT",
+      "title": "Opt-in XML 1.1 and Namespaces 1.1 input",
+      "source": "https://www.w3.org/TR/xml11/",
+      "status": "implemented-restricted",
+      "implementation": [
+        "document/parse_options.go",
+        "internal/tree/stream_xml.go",
+        "internal/tree/parse.go",
+        "internal/tree/dtd.go",
+        "internal/tree/write.go"
+      ],
+      "tests": [
+        "document/xml11_test.go",
+        "document/xml11_dtd_test.go",
+        "transform/xml11_test.go",
+        "tests/interop/xml11_test.go"
+      ],
+      "notes": "Explicit XML 1.1 profile for lexical characters, line endings and namespace scope with optional bounded nonvalidating DTD handling. The XMLDSig parser and canonicalization retain their XML 1.0 contracts."
+    },
+    {
+      "id": "XML-SCHEMA-VALIDATION",
+      "title": "Explicit XML Schema validation",
+      "source": "https://www.w3.org/TR/xmlschema-1/",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xsd/schema.go",
+        "xsd/validate.go",
+        "xsd/declarations.go"
+      ],
+      "tests": [
+        "xsd/schema_test.go",
+        "xsd/default_qname_test.go",
+        "xsd/interop_test.go"
+      ],
+      "notes": "Selected XSD 1.0 and 1.1 validation through the pinned pure-Go schema backend. Explicit schema selection and resolver policy apply. Complete W3C schema-suite coverage remains open."
+    },
+    {
+      "id": "SCHEMA-AWARE-XPATH",
+      "title": "XPath over explicitly validated schema types",
+      "source": "https://www.w3.org/TR/xpath-datamodel-31/",
+      "status": "implemented-restricted",
+      "implementation": [
+        "transform/schema.go",
+        "transform/xpath.go",
+        "transform/internal/schematypes/declarations.go",
+        "transform/internal/xpath/sequence.go"
+      ],
+      "tests": [
+        "transform/schema_test.go"
+      ],
+      "notes": "Typed atomization, known kind tests, casting, nilled nodes and schema defaults use a view validated with the configured explicit schema. Complete schema-aware query conformance remains open."
+    },
+    {
+      "id": "XSLT-FORWARD-STREAMING",
+      "title": "Guaranteed-streamable forward XSLT selection",
+      "source": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/",
+      "status": "implemented-restricted",
+      "implementation": [
+        "transform/streamable.go",
+        "transform/streamable_plan.go",
+        "internal/tree/records.go"
+      ],
+      "tests": [
+        "transform/streamable_test.go",
+        "transform/streamable_interop_test.go"
+      ],
+      "notes": "One absolute child-name path grounds each selected subtree once before bounded rendering to text. The streaming entry point rejects other shapes. Independent output agreement does not imply full W3C streaming support."
+    },
+    {
       "id": "XML-LIMITS",
       "notes": "Bytes/depth/content nodes/per-element attrs plus in-scope bindings and expanded NodeSet bounds",
       "source": null,
@@ -15302,6 +15677,856 @@
       },
       "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
+    },
+    {
+      "id": "N-SCHEMA-AWARE-XSLT-XDM31",
+      "statement": "Selected schema-aware XSLT processing for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "XDM31",
+        "clause": "3.3.1; 5.15; 6.7",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/xpath-datamodel-31/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "schema-aware-xslt",
+        "role": "schema-aware XSLT host",
+        "mode": "execute",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "transform.Engine.CompileXSLT",
+          "transform.Engine.ValidateXML",
+          "transform.Stylesheet.Execute"
+        ],
+        "code": [
+          "transform/xslt.go",
+          "transform/internal/xslt/schema.go",
+          "transform/internal/xslt/compile_types.go",
+          "transform/internal/schematypes/declarations.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareInputAndConstructedValues"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwarePolicyAndValidationFailures"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareDetachedValidationAndCopies"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareQNameAugmentation"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareNestedTransform"
+          }
+        ],
+        "negative": [
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareInputAndConstructedValues"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwarePolicyAndValidationFailures"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareDetachedValidationAndCopies"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareQNameAugmentation"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaAwareNestedTransform"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Full external host agreement remains open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "A stylesheet may select the declared namespace of the explicitly precompiled schema. The selected host preserves validated input types and supports strict, lax or named-type validation on supported constructors. Inline schemas and complete schema-aware profile coverage remain open.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms."
+    },
+    {
+      "id": "N-XML11-INPUT-XML11",
+      "statement": "Opt-in XML 1.1 and Namespaces 1.1 input for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "XML11",
+        "clause": "2.2; 2.8; 2.11; 4.1-4.4",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/xml11/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xml11-input",
+        "role": "XML 1.1 document processor",
+        "mode": "parse",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "document.ParseOptions.ParseReader",
+          "document.ParseOptions.ReadRecords"
+        ],
+        "code": [
+          "document/parse_options.go",
+          "internal/tree/stream_xml.go",
+          "internal/tree/parse.go",
+          "internal/tree/dtd.go",
+          "internal/tree/write.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingAndRoundTrip"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingBoundsAndProfiles"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11RecordSerializationAndCanonicalizationBoundary"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11SerializationRejectsLossyMarkup"
+          },
+          {
+            "file": "transform/xml11_test.go",
+            "name": "TestEngineOptInXML11"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDProfileEntitiesAndAttributeDefaults"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          }
+        ],
+        "negative": [
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingAndRoundTrip"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingBoundsAndProfiles"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11RecordSerializationAndCanonicalizationBoundary"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11SerializationRejectsLossyMarkup"
+          },
+          {
+            "file": "transform/xml11_test.go",
+            "name": "TestEngineOptInXML11"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDProfileEntitiesAndAttributeDefaults"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/xml11_test.go",
+            "name": "TestXML11JAXP"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/testdata/XML11Oracle.java"
+        ],
+        "reason": "Selected behavior compared with an independent implementation."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "Explicit XML 1.1 profile for lexical characters, line endings and namespace scope with optional bounded nonvalidating DTD handling. The XMLDSig parser and canonicalization retain their XML 1.0 contracts.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms."
+    },
+    {
+      "id": "N-XML11-INPUT-NSXML11",
+      "statement": "Opt-in XML 1.1 and Namespaces 1.1 input for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "NSXML11",
+        "clause": "3-6",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/xml-names11/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xml11-input",
+        "role": "XML 1.1 document processor",
+        "mode": "parse",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "document.ParseOptions.ParseReader",
+          "document.ParseOptions.ReadRecords"
+        ],
+        "code": [
+          "document/parse_options.go",
+          "internal/tree/stream_xml.go",
+          "internal/tree/parse.go",
+          "internal/tree/dtd.go",
+          "internal/tree/write.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingAndRoundTrip"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingBoundsAndProfiles"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11RecordSerializationAndCanonicalizationBoundary"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11SerializationRejectsLossyMarkup"
+          },
+          {
+            "file": "transform/xml11_test.go",
+            "name": "TestEngineOptInXML11"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDProfileEntitiesAndAttributeDefaults"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          }
+        ],
+        "negative": [
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingAndRoundTrip"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11ParsingBoundsAndProfiles"
+          },
+          {
+            "file": "document/xml11_test.go",
+            "name": "TestXML11RecordSerializationAndCanonicalizationBoundary"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11SerializationRejectsLossyMarkup"
+          },
+          {
+            "file": "transform/xml11_test.go",
+            "name": "TestEngineOptInXML11"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDProfileEntitiesAndAttributeDefaults"
+          },
+          {
+            "file": "document/xml11_dtd_test.go",
+            "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/xml11_test.go",
+            "name": "TestXML11JAXP"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/testdata/XML11Oracle.java"
+        ],
+        "reason": "Selected behavior compared with an independent implementation."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "Explicit XML 1.1 profile for lexical characters, line endings and namespace scope with optional bounded nonvalidating DTD handling. The XMLDSig parser and canonicalization retain their XML 1.0 contracts.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms."
+    },
+    {
+      "id": "N-XML-SCHEMA-VALIDATION-XSD10-STRUCTURES",
+      "statement": "Explicit XML Schema validation for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "XSD10-STRUCTURES",
+        "clause": "3; 4",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/xmlschema-1/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xml-schema-validation",
+        "role": "XML Schema validator",
+        "mode": "validate",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xsd.Compile",
+          "xsd.Schema.Validate",
+          "xsd.Result.AugmentedDocument"
+        ],
+        "code": [
+          "xsd/schema.go",
+          "xsd/validate.go",
+          "xsd/declarations.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateTypedSnapshot"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitSchemaResourcePolicy"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateExplicitNamedTypeAndVersion"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSchemaLocationHintsVisibleWithoutResolution"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateElementOmitsOnlyDocumentIntegrity"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitTypeValidationDoesNotReadGlobalDefault"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSkipWildcardDoesNotAnnotateGlobalAttribute"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesExistingListAndSimpleContent"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesDescendantScope"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultRejectsUnrepresentableLexicalFacet"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesUnprefixedXSIType"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateTypedSnapshot"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitSchemaResourcePolicy"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateExplicitNamedTypeAndVersion"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSchemaLocationHintsVisibleWithoutResolution"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateElementOmitsOnlyDocumentIntegrity"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitTypeValidationDoesNotReadGlobalDefault"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSkipWildcardDoesNotAnnotateGlobalAttribute"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesExistingListAndSimpleContent"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesDescendantScope"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultRejectsUnrepresentableLexicalFacet"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesUnprefixedXSIType"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "xsd/interop_test.go",
+            "name": "TestIdentityConstraintsAgainstLibxml"
+          }
+        ],
+        "fixtures": [
+          "xsd/interop_test.go"
+        ],
+        "reason": "Selected behavior compared with an independent implementation."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "Selected XSD 1.0 and 1.1 validation through the pinned pure-Go schema backend. Explicit schema selection and resolver policy apply. Complete W3C schema-suite coverage remains open.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms."
+    },
+    {
+      "id": "N-XML-SCHEMA-VALIDATION-XSD11-STRUCTURES",
+      "statement": "Explicit XML Schema validation for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "XSD11-STRUCTURES",
+        "clause": "3; 4",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/xmlschema11-1/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xml-schema-validation",
+        "role": "XML Schema validator",
+        "mode": "validate",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xsd.Compile",
+          "xsd.Schema.Validate",
+          "xsd.Result.AugmentedDocument"
+        ],
+        "code": [
+          "xsd/schema.go",
+          "xsd/validate.go",
+          "xsd/declarations.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateTypedSnapshot"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitSchemaResourcePolicy"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateExplicitNamedTypeAndVersion"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSchemaLocationHintsVisibleWithoutResolution"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateElementOmitsOnlyDocumentIntegrity"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitTypeValidationDoesNotReadGlobalDefault"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSkipWildcardDoesNotAnnotateGlobalAttribute"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesExistingListAndSimpleContent"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesDescendantScope"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultRejectsUnrepresentableLexicalFacet"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesUnprefixedXSIType"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateTypedSnapshot"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitSchemaResourcePolicy"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateExplicitNamedTypeAndVersion"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSchemaLocationHintsVisibleWithoutResolution"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestValidateElementOmitsOnlyDocumentIntegrity"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestExplicitTypeValidationDoesNotReadGlobalDefault"
+          },
+          {
+            "file": "xsd/schema_test.go",
+            "name": "TestSkipWildcardDoesNotAnnotateGlobalAttribute"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesExistingListAndSimpleContent"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesDescendantScope"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultRejectsUnrepresentableLexicalFacet"
+          },
+          {
+            "file": "xsd/default_qname_test.go",
+            "name": "TestQNameDefaultPreservesUnprefixedXSIType"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "xsd/interop_test.go",
+            "name": "TestIdentityConstraintsAgainstLibxml"
+          }
+        ],
+        "fixtures": [
+          "xsd/interop_test.go"
+        ],
+        "reason": "Selected behavior compared with an independent implementation."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "Selected XSD 1.0 and 1.1 validation through the pinned pure-Go schema backend. Explicit schema selection and resolver policy apply. Complete W3C schema-suite coverage remains open.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms."
+    },
+    {
+      "id": "N-SCHEMA-AWARE-XPATH-XDM31",
+      "statement": "XPath over explicitly validated schema types for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "XDM31",
+        "clause": "3.3.1; 5.15; 6.7",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/xpath-datamodel-31/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "schema-aware-xpath",
+        "role": "schema-aware XPath host",
+        "mode": "evaluate",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "transform.Engine.ValidateXML",
+          "transform.XPath.Evaluate"
+        ],
+        "code": [
+          "transform/schema.go",
+          "transform/xpath.go",
+          "transform/internal/schematypes/declarations.go",
+          "transform/internal/xpath/sequence.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestSchemaAwareXPath"
+          },
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestSchemaValidationRejectsInvalidInstance"
+          },
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestSchemaValidationBoundsTypedList"
+          }
+        ],
+        "negative": [
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestSchemaAwareXPath"
+          },
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestSchemaValidationRejectsInvalidInstance"
+          },
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestSchemaValidationBoundsTypedList"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Full external host agreement remains open."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "Typed atomization, known kind tests, casting, nilled nodes and schema defaults use a view validated with the configured explicit schema. Complete schema-aware query conformance remains open.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms."
+    },
+    {
+      "id": "N-XSLT-FORWARD-STREAMING-XSLT30",
+      "statement": "Guaranteed-streamable forward XSLT selection for the selected operation, including the applicable syntax, processing and error behavior.",
+      "norm": {
+        "document": "XSLT30",
+        "clause": "19.1; 19; 27.5",
+        "level": "normative",
+        "source": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xslt-forward-streaming",
+        "role": "selected XSLT 3.0 streaming processor",
+        "mode": "stream",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected host profile."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "transform.Engine.CompileStreamableXSLT",
+          "transform.StreamableStylesheet.Write"
+        ],
+        "code": [
+          "transform/streamable.go",
+          "transform/streamable_plan.go",
+          "internal/tree/records.go"
+        ]
+      },
+      "tests": {
+        "status": "covered",
+        "reason": "Exact positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableChildSelection"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableSelectionPreflight"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableWritesBeforeReadingRest"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableDeclarationsMayFollowTemplates"
+          }
+        ],
+        "negative": [
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableChildSelection"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableSelectionPreflight"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableWritesBeforeReadingRest"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableDeclarationsMayFollowTemplates"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "transform/streamable_interop_test.go",
+            "name": "TestCompareSaxonStreamableForwardSelection"
+          }
+        ],
+        "fixtures": [
+          "transform/streamable_test.go",
+          "transform/streamable_interop_test.go"
+        ],
+        "reason": "Selected behavior compared with an independent implementation."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Selected by the explicit entry point or configuration."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected policy applies."
+        }
+      },
+      "gap": "One absolute child-name path grounds each selected subtree once before bounded rendering to text. The streaming entry point rejects other shapes. Independent output agreement does not imply full W3C streaming support.",
+      "closure": "Extend normative and independent coverage for remaining mechanisms.",
+      "evidence": [
+        {
+          "obligation": "Read one exact forward child-name path and ground each selected node once before rendering.",
+          "positive": [
+            {
+              "check": {
+                "file": "transform/streamable_interop_test.go",
+                "name": "TestCompareSaxonStreamableForwardSelection",
+                "case": "forward-selection"
+              },
+              "oracle": "saxon-12.10",
+              "source": "https://www.saxonica.com/documentation12/"
+            }
+          ],
+          "negative": [
+            {
+              "check": {
+                "file": "transform/streamable_test.go",
+                "name": "TestGuaranteedStreamableSelectionPreflight",
+                "case": "second-consumption"
+              },
+              "oracle": "published-vector",
+              "source": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/",
+              "expected": "unsupported feature",
+              "basis": "XSLT 3.0 streamability rules distinguish consuming operands and constrain repeated traversal in a streaming focus."
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "N-XADES-SEALING-ERS-GENERATE",
@@ -869774,8 +870999,8 @@
       "suite": "qt3",
       "file": "fn/count.xml",
       "name": "cbcl-count-001",
-      "disposition": "resource-limit",
-      "reason": "The original ten-million-item range exceeds the configured intermediate-sequence limit, preserving typed ErrLimit. The same count/range operation on 1000 items returns 1000 in native and independent execution.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes by counting integer range bounds without retaining the intermediate sequence. Independent Saxon returns the same count.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -869783,53 +871008,7 @@
           "case": "cbcl-count-001"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "qt3/3.1/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -869896,8 +871075,8 @@
       "suite": "qt3",
       "file": "fn/subsequence.xml",
       "name": "cbcl-subsequence-010",
-      "disposition": "resource-limit",
-      "reason": "The original three-billion-item range exceeds the configured intermediate-sequence budget before subsequence/count, preserving typed ErrLimit. A case-specific bounded subsequence control checks the corresponding negative-start, large-index or retained-integer-value boundary in native and independent execution; the pinned failure remains visible.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes with arithmetic range slicing and bounded retained values. Large endpoints retain exact integer semantics.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -869905,24 +871084,14 @@
           "case": "cbcl-subsequence-010"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "fn/subsequence.xml",
       "name": "cbcl-subsequence-011",
-      "disposition": "resource-limit",
-      "reason": "The original three-billion-item range exceeds the configured intermediate-sequence budget before subsequence/count, preserving typed ErrLimit. A case-specific bounded subsequence control checks the corresponding negative-start, large-index or retained-integer-value boundary in native and independent execution; the pinned failure remains visible.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes with arithmetic range slicing and bounded retained values. Large endpoints retain exact integer semantics.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -869930,24 +871099,14 @@
           "case": "cbcl-subsequence-011"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "fn/subsequence.xml",
       "name": "cbcl-subsequence-012",
-      "disposition": "resource-limit",
-      "reason": "The original three-billion-item range exceeds the configured intermediate-sequence budget before subsequence/count, preserving typed ErrLimit. A case-specific bounded subsequence control checks the corresponding negative-start, large-index or retained-integer-value boundary in native and independent execution; the pinned failure remains visible.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes with arithmetic range slicing and bounded retained values. Large endpoints retain exact integer semantics.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -869955,24 +871114,14 @@
           "case": "cbcl-subsequence-012"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "fn/subsequence.xml",
       "name": "cbcl-subsequence-013",
-      "disposition": "resource-limit",
-      "reason": "The original three-billion-item range exceeds the configured intermediate-sequence budget before subsequence/count, preserving typed ErrLimit. A case-specific bounded subsequence control checks the corresponding negative-start, large-index or retained-integer-value boundary in native and independent execution; the pinned failure remains visible.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes with arithmetic range slicing and bounded retained values. Large endpoints retain exact integer semantics.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -869980,24 +871129,14 @@
           "case": "cbcl-subsequence-013"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
       "file": "fn/subsequence.xml",
       "name": "cbcl-subsequence-014",
-      "disposition": "resource-limit",
-      "reason": "The original three-billion-item range exceeds the configured intermediate-sequence budget before subsequence/count, preserving typed ErrLimit. A case-specific bounded subsequence control checks the corresponding negative-start, large-index or retained-integer-value boundary in native and independent execution; the pinned failure remains visible.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes with arithmetic range slicing and bounded retained values. Large endpoints retain exact integer semantics.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -870005,17 +871144,7 @@
           "case": "cbcl-subsequence-014"
         }
       ],
-      "failures": [
-        {
-          "profile": "qt3/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "qt3",
@@ -871427,8 +872556,8 @@
       "suite": "xslt30",
       "file": "tests/insn/call-template/_call-template-test-set.xml",
       "name": "call-template-1002",
-      "disposition": "resource-limit",
-      "reason": "The unchanged 1000-call original exceeds the bounded public recursion cap and retains a typed resource failure. The explicit 100-call private source variant produces the complete literal counter vector; ready Saxon independently produces both the full original publisher vector and the bounded control. The hard production depth cap is unchanged.",
+      "disposition": "fixed",
+      "reason": "The unchanged publisher assertion passes with bounded direct self-tail template invocation. Non-tail recursion, result size and work retain their limits. Independent Saxon returns the same published vector.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871436,53 +872565,7 @@
           "case": "call-template-1002"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

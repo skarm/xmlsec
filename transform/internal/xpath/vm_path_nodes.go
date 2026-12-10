@@ -259,6 +259,10 @@ func (v *vm) evalOperand(ctx context.Context, ec *evalContext, expr Expr) (vmOpe
 // fn:boolean, fn:not and fn:head compute their result from that list. Every
 // other function gets the node items evalFunctionCall would pass it.
 func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCall) (xdm.Sequence, error) {
+	if result, ok, err := v.callRangeConsumer(ctx, ec, e); ok {
+		return result, err
+	}
+
 	if len(e.Args) != 1 {
 		return evalFunctionCall(v.evalExpr, ctx, ec, e)
 	}
@@ -600,6 +604,16 @@ func existsBuiltin(ctx context.Context, ec *evalContext, e FunctionCall) (string
 // isExistsFunctionName reports whether the function name prefix:name is
 // fn:exists, fn:empty, fn:boolean or fn:not, in any of its spellings.
 func isExistsFunctionName(ec *evalContext, prefix, name string) bool {
+	switch localFunctionName(ec, prefix, name) {
+	case fnNameExists, fnNameEmpty, fnNameBoolean, fnNameNot:
+		return true
+	}
+
+	return false
+}
+
+// localFunctionName returns the local name for a call in the fn namespace.
+func localFunctionName(ec *evalContext, prefix, name string) string {
 	uri := NSFn
 
 	local := name
@@ -607,7 +621,7 @@ func isExistsFunctionName(ec *evalContext, prefix, name string) bool {
 	case prefix == "" && strings.HasPrefix(name, lexicon.EQNamePrefix):
 		idx := strings.Index(name, "}")
 		if idx < 0 {
-			return false
+			return ""
 		}
 
 		uri = name[2:idx]
@@ -615,22 +629,17 @@ func isExistsFunctionName(ec *evalContext, prefix, name string) bool {
 	case prefix != "":
 		resolved, err := resolvePrefix(ec, prefix)
 		if err != nil {
-			return false
+			return ""
 		}
 
 		uri = resolved
 	}
 
 	if uri != NSFn {
-		return false
+		return ""
 	}
 
-	switch local {
-	case fnNameExists, fnNameEmpty, fnNameBoolean, fnNameNot:
-		return true
-	}
-
-	return false
+	return local
 }
 
 // vmOperand is an evaluated operand: the node list of a node-list producer,

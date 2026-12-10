@@ -13,8 +13,9 @@ and a one-second per-case deadline:
 - xslt30-test with XSLT 2.0 and 3.0.
 
 Run complete catalogs without filters or a case-count limit. Unsupported
-mandatory behavior remains a failure; schema awareness and W3C streamability
-are separate unsupported roles.
+mandatory behavior remains a failure. The separate schema-aware and
+forward-streaming profiles have their own focused tests and capability
+records.
 
 ## Required controls
 

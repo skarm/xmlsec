@@ -6,6 +6,7 @@ package xslt
 import (
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 // Encoded XSLT processor selections are ten times their major version; this scale is not a decimal radix or an XML Schema lexical enum.
@@ -82,8 +83,7 @@ const (
 // Each invocation owns mutable execution state. Source documents are borrowed
 // read-only; whitespace stripping uses a private copy. Host-supplied resolvers,
 // handlers and writers can still be shared, so their concurrency safety remains the
-// caller's responsibility. The public transform profiles do not support schema-aware
-// processing.
+// caller's responsibility. Schema access is limited to the configured immutable schema.
 type Stylesheet struct {
 	packageResolver PackageResolver // resolver used at compile time (for fn:transform package-name)
 	uriResolver     URIResolver     // resolver used at compile time (for fn:transform nested compiles)
@@ -160,7 +160,9 @@ type Stylesheet struct {
 	maxResourceBytes int64 // per-resource read cap from compiler; 0 = MaxResourceBytes default, <0 = unbounded
 	// dynamicEvaluationDisabled records whether the host disallows xsl:evaluate.
 	dynamicEvaluationDisabled bool
-	schemaAware               bool // true when xsl:import-schema was encountered
+	schema                    *xsd.Schema
+	schemaAware               bool // a pinned schema is available in this processor profile
+	schemaImported            bool
 	isPackage                 bool // true when compiled from xsl:package root
 	declaredModes             bool // xsl:package/@declared-modes (default true)
 }

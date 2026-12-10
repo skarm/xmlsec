@@ -257,6 +257,7 @@ type Document struct {
 	nodeBases        map[*Node]string
 	dtdTypes         map[dtdAttributeKey]DTDAttributeType
 	views            sync.Map
+	xml11            bool
 	contentSequence  bool
 	contextual       bool
 	contextSource    *Document
@@ -287,7 +288,7 @@ func Clone(ctx context.Context, d *Document) (*Document, error) {
 		return nil, err
 	}
 
-	out := &Document{limits: d.limits, inputBytes: d.inputBytes, baseURI: d.baseURI, unparsedEntities: d.unparsedEntities, dtdInfo: d.dtdInfo, children: make([]*Node, len(d.children)), contentSequence: d.contentSequence}
+	out := &Document{limits: d.limits, inputBytes: d.inputBytes, baseURI: d.baseURI, unparsedEntities: d.unparsedEntities, dtdInfo: d.dtdInfo, children: make([]*Node, len(d.children)), contentSequence: d.contentSequence, xml11: d.xml11}
 
 	var cp func(*Node, *Node) (*Node, error)
 
@@ -355,6 +356,20 @@ func Clone(ctx context.Context, d *Document) (*Document, error) {
 	}
 
 	return out, nil
+}
+
+// Version reports the XML version used to construct the snapshot. It returns
+// an empty string on a nil receiver. A snapshot without a declaration is XML 1.0.
+func (d *Document) Version() string {
+	if d == nil {
+		return ""
+	}
+
+	if d.xml11 {
+		return lexicon.XMLVersion11
+	}
+
+	return lexicon.XMLVersion10
 }
 
 // Root returns the immutable root handle, or an invalid handle for a nil document.
@@ -497,7 +512,7 @@ func ResolvePrefix(n *Node, prefix string) (string, bool) {
 	for ; n != nil; n = n.Parent {
 		for _, ns := range n.NS {
 			if ns.Prefix == prefix {
-				return ns.URI, true
+				return ns.URI, ns.URI != "" || prefix == ""
 			}
 		}
 	}

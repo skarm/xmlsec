@@ -60,7 +60,7 @@ func (d *dtdState) attributeValue(text string) (string, error) {
 
 func (d *dtdState) attributeReference(text string) (string, string, error) {
 	if strings.HasPrefix(text, "&#") {
-		value, n, err := dtdCharacterReference(text)
+		value, n, err := dtdCharacterReference(text, d.xml11)
 		return value, text[n:], err
 	}
 
@@ -390,12 +390,12 @@ func (p *dtdContentParser) processingInstruction() error {
 	}
 
 	if body[:nameEnd] == lexicon.PrefixXML {
-		declaration, err := normalizeDTDVersion([]byte(body[nameEnd:]))
+		declaration, err := normalizeDTDVersion([]byte(body[nameEnd:]), p.state.options.AllowXML11)
 		if err != nil {
 			return err
 		}
 
-		if _, err := validateDeclaration(declaration); err != nil {
+		if _, _, err := validateDocumentDeclaration(declaration, p.state.options.AllowXML11); err != nil {
 			return err
 		}
 
@@ -504,7 +504,7 @@ func (p *dtdContentParser) reference() error {
 	}
 
 	if strings.HasPrefix(p.text, "&#") {
-		value, n, err := dtdCharacterReference(p.text)
+		value, n, err := dtdCharacterReference(p.text, p.state.xml11)
 		if err != nil {
 			return err
 		}

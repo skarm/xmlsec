@@ -31,6 +31,11 @@ for complete option contracts.
 XMLDSig programs reject DTDs and external entities. UTF-8/UTF-16 are accepted;
 `AllowSingleByteEncodings` additionally permits supported ASCII-compatible IANA
 encodings. Raw and decoded bytes remain bounded.
+`Config.AllowXML11` permits XML 1.1 in the engine's language inputs.
+For immutable XML snapshots, `document.XML11Profile` selects XML 1.1
+with DTDs disabled, and `document.XML11DTDProfile` additionally permits
+bounded nonvalidating DTD processing. The XMLDSig transform parser uses
+XML 1.0.
 
 The engine's XML input preserves relative namespace names without resolving them
 against a base URI. The default `document.Parse` / `ParseReader` and C14N reject
@@ -40,7 +45,7 @@ Language XML input (`doc`, `parse-xml`, stylesheets and document resources) uses
 bounded nonvalidating DTD processing: entities, default attributes and declared
 attribute normalization are supported. External DTD/entities require an explicit
 resolver and invocation policy; there is no implicit file/network access.
-Fragments reject DOCTYPE. This does not enable DTD/XSD validation or schema awareness.
+Fragments reject DOCTYPE. Schema validation is a separate explicit operation.
 
 Character-input functions receive already decoded text. Encoding declarations
 are checked for syntax without reinterpreting the characters as encoded bytes.
@@ -76,8 +81,12 @@ globals; `InitialParameters` / `TunnelParameters` supply initial calls.
 `DynamicContext` sets stable current time, implicit timezone, language and trace
 output. The timezone must be whole minutes within ±14 hours.
 
-`XMLSchemaVersion` selects datatype/regex rules, defaulting to 1.1; it does not
-validate schemas or annotate nodes. `EnableXSLTAssertions` enables direct
+`XMLSchemaVersion` selects built-in datatype and regex rules, defaulting to
+1.1. To validate a document and use XSD types, compile the schema with
+`xsd.Compile`, configure `Config.Schema`, and pass the supplied snapshot
+to `Engine.ValidateXML`. The resulting XDM view exposes known node annotations,
+typed values and defaulted nodes. An ordinary `Import` keeps an untyped view.
+`EnableXSLTAssertions` enables direct
 `xsl:assert` checking, default off. Nested `fn:transform` independently uses
 `enable-assertions`. `DisableXSLTDynamicEvaluation` disables `xsl:evaluate` for
 direct/nested compilation and packages; it defaults to false.
@@ -216,8 +225,9 @@ nested transformations. Use `errors.Is` for `ErrInput`, `ErrUnsupported`,
 `ErrLimit` and context errors. `*transform.Error` provides `Operation`, local
 `Code`, expanded `CodeName()` and messages emitted before failure.
 
-Schema awareness and W3C streamable execution are unsupported. Streaming
-annotations still use materialized trees. Regex work/storage is bounded but
+Ordinary XSLT uses materialized trees. The separate
+`CompileStreamableXSLT` entry point admits the documented forward-selection
+profile. Regex work/storage is bounded but
 back-references and nested repetitions have no linear-time guarantee.
 Unicode tables and their [license](../licenses/Unicode-3.0.txt) use Unicode 17.0.
 

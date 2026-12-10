@@ -38,7 +38,7 @@ var (
 )
 
 type (
-	// Document is an immutable, namespace-aware XML 1.0 snapshot. It owns its data and
+	// Document is an immutable, namespace-aware XML snapshot. It owns its data and
 	// supports concurrent reads.
 	Document = tree.Document
 	// Element is an immutable element handle tied to one Document. Its zero value is invalid.

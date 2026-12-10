@@ -1,0 +1,320 @@
+package xsd_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/resource"
+	"github.com/skarm/xmlsec/xsd"
+)
+
+func xml(t *testing.T, data string) *document.Document {
+	t.Helper()
+
+	d, err := document.Parse(t.Context(), []byte(data), document.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return d
+}
+
+func schema(t *testing.T, data string, opt xsd.CompileOptions) *xsd.Schema {
+	t.Helper()
+
+	s, err := xsd.Compile(t.Context(), xml(t, data), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return s
+}
+
+const typedSchema = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:invoice" targetNamespace="urn:invoice" elementFormDefault="qualified">
+  <xs:simpleType name="Amount"><xs:restriction base="xs:decimal"><xs:minExclusive value="0"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="Codes"><xs:list itemType="xs:integer"/></xs:simpleType>
+  <xs:element name="invoice">
+    <xs:complexType><xs:sequence>
+      <xs:element name="amount" type="t:Amount"/>
+      <xs:element name="codes" type="t:Codes"/>
+      <xs:element name="reference"><xs:simpleType><xs:union memberTypes="xs:integer xs:QName"/></xs:simpleType></xs:element>
+      <xs:element name="description" type="xs:string" default="No description"/>
+      <xs:element name="note" type="xs:token" nillable="true"/>
+    </xs:sequence><xs:attribute name="approved" type="xs:boolean" default="0"/></xs:complexType>
+  </xs:element>
+</xs:schema>`
+
+const validInvoice = `<invoice xmlns="urn:invoice" xmlns:p="urn:reference" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <amount> 2.50 </amount><codes> 1  2 </codes><reference>p:order</reference>
+  <description/><note xsi:nil="true"/>
+</invoice>`
+
+func TestValidateTypedSnapshot(t *testing.T) {
+	t.Parallel()
+
+	s := schema(t, typedSchema, xsd.CompileOptions{})
+	d := xml(t, validInvoice)
+	result, err := s.Validate(t.Context(), d)
+	if err != nil || result.Document() != d {
+		t.Fatalf("valid invoice = %v, %v", result, err)
+	}
+
+	typ, ok := s.LookupType(document.Name{Space: "urn:invoice", Local: "Amount"})
+	if !ok || typ.Base != (document.Name{Space: xsd.Namespace, Local: "decimal"}) {
+		t.Fatalf("Amount declaration = %+v, %t", typ, ok)
+	}
+
+	root := d.Root()
+	assertRoot, ok := result.Annotation(root.Node())
+	if !ok || assertRoot.HasTypedValue {
+		t.Fatalf("element-only root annotation = %+v, %t", assertRoot, ok)
+	}
+
+	children := root.Children()
+	for i, want := range []struct {
+		primitive string
+		lexical   string
+	}{
+		{"decimal", "2.50"},
+		{"integer", "1"},
+		{"QName", "p:order"},
+		{"string", "No description"},
+	} {
+		a, ok := result.Annotation(children[i].Node())
+		if !ok || !a.HasTypedValue || len(a.Values) == 0 || a.Values[0].Primitive.Local != want.primitive || a.Values[0].Lexical != want.lexical {
+			t.Fatalf("annotation for %s = %+v, want %+v", children[i].Name().Local, a, want)
+		}
+
+		if want.primitive == "QName" && a.Values[0].QName != (document.Name{Space: "urn:reference", Local: "order"}) {
+			t.Fatalf("QName annotation = %+v", a.Values[0])
+		}
+	}
+
+	list, _ := result.Annotation(children[1].Node())
+	if len(list.Values) != 2 || list.Values[1].Lexical != "2" {
+		t.Fatalf("list = %+v", list)
+	}
+
+	list.Values[1].Lexical = "replaced"
+	still, _ := result.Annotation(children[1].Node())
+	if still.Values[1].Lexical != "2" {
+		t.Fatal("returned annotation changed the immutable result")
+	}
+
+	nilValue, ok := result.Annotation(children[4].Node())
+	if !ok || !nilValue.Nilled || !nilValue.HasTypedValue || len(nilValue.Values) != 0 {
+		t.Fatalf("nilled value = %+v, %t", nilValue, ok)
+	}
+
+	flag, ok := result.Attribute(root, document.Name{Local: "approved"})
+	if !ok || !flag.Defaulted || len(flag.Values) != 1 || flag.Values[0].Lexical != "0" || len(root.Attributes()) != 0 {
+		t.Fatalf("default attribute or immutable input = %+v, %t, %v", flag, ok, root.Attributes())
+	}
+
+	augmented := result.AugmentedDocument()
+	created, ok := augmented.Root().Attribute(document.Name{Local: "approved"})
+	stamped, typed := result.Annotation(augmented.Root().AttributeNodes()[0])
+
+	if augmented == d || !ok || created != "0" || !typed || !stamped.Defaulted || augmented.Root().Children()[3].Text() != "No description" {
+		t.Fatalf("materialized defaults = %v, %q, %+v", augmented == d, created, stamped)
+	}
+
+	if other := xml(t, validInvoice); other == d {
+		t.Fatal("fixture unexpectedly returned the same snapshot")
+	} else if _, ok := result.Annotation(other.Root().Node()); ok {
+		t.Fatal("annotation accepted a node from a different XML snapshot")
+	}
+
+	for _, bad := range []string{
+		strings.Replace(validInvoice, "2.50", "-1", 1),
+		strings.ReplaceAll(validInvoice, "codes>", "unrecognized>"),
+		strings.Replace(validInvoice, "p:order", "unbound:order", 1),
+		strings.Replace(validInvoice, `xsi:nil="true"/>`, `xsi:nil="true">value</note>`, 1),
+	} {
+		if result, err := s.Validate(t.Context(), xml(t, bad)); result != nil || !errors.Is(err, xsd.ErrValidation) {
+			t.Fatalf("accepted invalid invoice %s: %v, %v", bad, result, err)
+		}
+	}
+}
+
+func TestExplicitSchemaResourcePolicy(t *testing.T) {
+	t.Parallel()
+
+	const root = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:test" xmlns:t="urn:test"><xs:include schemaLocation="types.xsd"/><xs:element name="root" type="t:Kind"/></xs:schema>`
+	const types = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:test"><xs:simpleType name="Kind"><xs:restriction base="xs:token"><xs:enumeration value="allowed"/></xs:restriction></xs:simpleType></xs:schema>`
+	opts := xsd.CompileOptions{BaseURI: "https://schemas.test/main.xsd"}
+	if s, err := xsd.Compile(t.Context(), xml(t, root), opts); s != nil || !errors.Is(err, xsd.ErrSchema) {
+		t.Fatalf("unauthorized composition = %v, %v", s, err)
+	}
+
+	calls := 0
+	opts.Resolver = resource.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+		calls++
+		if uri != "https://schemas.test/types.xsd" {
+			t.Fatalf("unexpected schema lookup %q", uri)
+		}
+
+		return io.NopCloser(strings.NewReader(types)), nil
+	})
+
+	s := schema(t, root, opts)
+	const instance = `<root xmlns="urn:test" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:other https://schemas.test/unsolicited.xsd"> allowed </root>`
+	if got, err := s.Validate(t.Context(), xml(t, instance)); err != nil || got == nil || calls != 1 {
+		t.Fatalf("explicit resolution and ignored hints = %v, %v, calls %d", got, err, calls)
+	}
+
+	opts.MaxSchemaDocuments = 1
+	if s, err := xsd.Compile(t.Context(), xml(t, root), opts); s != nil || !errors.Is(err, xsd.ErrLimit) {
+		t.Fatalf("schema count limit = %v, %v", s, err)
+	}
+}
+
+func TestValidateExplicitNamedTypeAndVersion(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:complexType name="Balance"><xs:attribute name="positive" type="xs:integer" use="required"/><xs:assert test="@positive gt 0"/></xs:complexType>
+</xs:schema>`
+	if s, err := xsd.Compile(t.Context(), xml(t, src), xsd.CompileOptions{}); s != nil || !errors.Is(err, xsd.ErrSchema) {
+		t.Fatalf("XSD 1.0 accepted assertion = %v, %v", s, err)
+	}
+
+	s := schema(t, src, xsd.CompileOptions{Version: xsd.Version11})
+	typeName := document.Name{Local: "Balance"}
+	d := xml(t, `<constructed positive="3"/>`)
+	result, err := s.ValidateType(t.Context(), d, typeName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a, ok := result.Annotation(d.Root().AttributeNodes()[0])
+	if !ok || len(a.Values) != 1 || a.Values[0].Primitive.Local != "integer" {
+		t.Fatalf("named type attribute = %+v, %t", a, ok)
+	}
+
+	if r, err := s.ValidateType(t.Context(), xml(t, `<constructed positive="-3"/>`), typeName); r != nil || !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("assertion negative = %v, %v", r, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if r, err := s.ValidateType(ctx, d, typeName); r != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("context cancellation = %v, %v", r, err)
+	}
+}
+
+func TestAmbiguousAnonymousConditionalTypeDoesNotFabricateAnnotation(t *testing.T) {
+	t.Parallel()
+
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+ <xs:element name="root" type="xs:string">
+   <xs:alternative test="true()"><xs:simpleType><xs:restriction base="xs:string"><xs:whiteSpace value="collapse"/></xs:restriction></xs:simpleType></xs:alternative>
+ </xs:element>
+</xs:schema>`
+	s := schema(t, declaration, xsd.CompileOptions{Version: xsd.Version11})
+	d := xml(t, `<root> a  b </root>`)
+	result, err := s.Validate(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if a, exists := result.Annotation(d.Root().Node()); exists {
+		t.Fatalf("ambiguous anonymous type acquired guessed metadata: %+v", a)
+	}
+}
+
+func TestExplicitTypeValidationDoesNotReadGlobalDefault(t *testing.T) {
+	t.Parallel()
+
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="value" type="xs:string" default="DEFAULT"/>
+</xs:schema>`
+	s := schema(t, declaration, xsd.CompileOptions{})
+	d := xml(t, `<value/>`)
+	r, err := s.ValidateType(t.Context(), d, document.Name{Space: xsd.Namespace, Local: "string"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a, exists := r.Annotation(r.AugmentedDocument().Root().Node())
+	if !exists || a.Defaulted || len(a.Values) != 1 || a.Values[0].Lexical != "" || r.AugmentedDocument().Root().Text() != "" {
+		t.Fatalf("explicit type validation inherited a declaration: %+v", a)
+	}
+}
+
+func TestSkipWildcardDoesNotAnnotateGlobalAttribute(t *testing.T) {
+	t.Parallel()
+
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:typed">
+  <xs:attribute name="value" type="xs:integer"/>
+  <xs:element name="root"><xs:complexType><xs:anyAttribute processContents="skip"/></xs:complexType></xs:element>
+</xs:schema>`
+	s := schema(t, declaration, xsd.CompileOptions{})
+	d := xml(t, `<t:root xmlns:t="urn:typed" t:value="unassessed"/>`)
+	r, err := s.Validate(t.Context(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if a, exists := r.Annotation(d.Root().AttributeNodes()[0]); exists {
+		t.Fatalf("wildcard granted a type to an unassessed attribute: %+v", a)
+	}
+}
+
+func TestSchemaLocationHintsVisibleWithoutResolution(t *testing.T) {
+	t.Parallel()
+
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <xs:element name="root"><xs:complexType>
+  <xs:assert test="exists(@xsi:schemaLocation) and exists(@xsi:noNamespaceSchemaLocation)"/>
+ </xs:complexType></xs:element>
+</xs:schema>`
+	s := schema(t, source, xsd.CompileOptions{
+		Version: xsd.Version11, BaseURI: "https://schemas.test/main.xsd",
+		Resolver: resource.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+			t.Fatalf("instance hints reopened the schema resolver: %q", uri)
+			return nil, resource.ErrPolicy
+		}),
+	})
+	d := xml(t, `<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		xsi:schemaLocation="urn:other https://schemas.test/ambient.xsd"
+		xsi:noNamespaceSchemaLocation="different.xsd"/>`)
+	if r, err := s.Validate(t.Context(), d); err != nil || r == nil {
+		t.Fatalf("assertion cannot see schema-location attributes = %v, %v", r, err)
+	}
+
+	if r, err := s.Validate(t.Context(), xml(t, `<root/>`)); r != nil || !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("assertion missing schema-location attributes = %v, %v", r, err)
+	}
+}
+
+func TestValidateElementOmitsOnlyDocumentIntegrity(t *testing.T) {
+	t.Parallel()
+
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+ <xs:element name="element"><xs:complexType>
+  <xs:sequence><xs:element name="child" type="xs:IDREF"/></xs:sequence>
+  <xs:attribute name="ref" type="xs:IDREF" use="required"/>
+ </xs:complexType></xs:element>
+</xs:schema>`
+	s := schema(t, source, xsd.CompileOptions{Version: xsd.Version11})
+	d := xml(t, `<element ref="missing"><child>alsoMissing</child></element>`)
+	if r, err := s.Validate(t.Context(), d); r != nil || !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("document with unresolved IDREF = %v, %v", r, err)
+	}
+
+	r, err := s.ValidateElement(t.Context(), d)
+	if err != nil || len(attributeAnnotation(t, r, d.Root(), "ref").Values) != 1 {
+		t.Fatalf("detached element with unresolved document IDREF = %v, %v", r, err)
+	}
+
+	malformed := xml(t, `<element ref="missing"><child>bad name</child></element>`)
+	if r, err := s.ValidateElement(t.Context(), malformed); r != nil || !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("detached element accepted malformed IDREF = %v, %v", r, err)
+	}
+}

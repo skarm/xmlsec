@@ -98,6 +98,7 @@ type evaluatorCfg struct {
 	// typeAnnotations supplies optional node type metadata from an internal host.
 	typeAnnotations        map[xdm.Node]string
 	nilledElements         map[xdm.Node]struct{} // elements whose xsi:nil="true" was confirmed by XSD validation
+	schemaValues           map[xdm.Node]*xdm.ValidatedValue
 	preservedIDAnnotations map[xdm.Node]string   // ID/IDREF annotations preserved after input-type-annotations="strip"
 	idNodes                map[xdm.Node]struct{} // PSVI is-id nodes (from xsd validation); supplements the type-annotation is-id check for list/union types
 	// docOrder optionally shares synchronized document-order indexes across evaluations.
@@ -407,6 +408,14 @@ func (e Evaluator) NilledElements(nodes map[xdm.Node]struct{}) Evaluator {
 	} else {
 		out.cfg.nilledElements = maps.Clone(nodes)
 	}
+
+	return out
+}
+
+// SchemaValues supplies typed values produced by validation of this exact view.
+func (e Evaluator) SchemaValues(values map[xdm.Node]*xdm.ValidatedValue) Evaluator {
+	out := e.clone()
+	out.cfg.schemaValues = values
 
 	return out
 }
@@ -783,6 +792,7 @@ func (e Evaluator) newEvalCtx(node xdm.Node) *evalContext {
 	// schema / typing
 	ec.typeAnnotations = cfg.typeAnnotations
 	ec.nilledElements = cfg.nilledElements
+	ec.schemaValues = cfg.schemaValues
 	ec.schemaDeclarations = cfg.schemaDeclarations
 	ec.preservedIDAnnotations = cfg.preservedIDAnnotations
 	ec.idNodes = cfg.idNodes

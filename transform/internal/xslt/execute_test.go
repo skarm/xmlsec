@@ -184,7 +184,7 @@ func TestRemapAnnotationsToCopyKeepsNilledSnapshotsIndependent(t *testing.T) {
 	if !maps.Equal(after, map[xdm.Node]struct{}{dst: {}}) {
 		t.Error("remapping did not move nilled status to the copy")
 	}
-	ec.stylesheet.inputTypeAnnotations = validationStrip
+	ec.stripAnnotations(dst)
 	if got := ec.nilledElementNodes(); got != nil {
 		t.Errorf("stripped input returned %d nilled nodes, want none", len(got))
 	}

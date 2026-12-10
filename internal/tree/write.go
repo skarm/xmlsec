@@ -17,8 +17,8 @@ const (
 )
 
 // XML serializes the snapshot without pretty-printing or changing prefixes.
-// This is normal serialization, not canonicalization. The XML declaration is
-// omitted; the document is always UTF-8. Returned bytes do not alias the tree.
+// This is normal UTF-8 serialization, not canonicalization. XML 1.1 output
+// includes its required declaration. Returned bytes do not alias the tree.
 // It collects the complete output without a separate output-byte budget.
 // Use WriteXML with an explicit budget to write incrementally.
 func (d *Document) XML(ctx context.Context) ([]byte, error) {
@@ -28,12 +28,7 @@ func (d *Document) XML(ctx context.Context) ([]byte, error) {
 
 	var b bytes.Buffer
 
-	nodes, err := serializationChildren(d)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, err := WriteXMLFragment(ctx, &b, nodes, int(^uint(0)>>1)); err != nil {
+	if _, err := d.WriteXML(ctx, &b, int(^uint(0)>>1)); err != nil {
 		return nil, err
 	}
 

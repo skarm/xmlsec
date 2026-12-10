@@ -15,6 +15,7 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/pattern"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 // Zero engine limit fields select these per-invocation defaults; maximumDepth is a validation ceiling. Resource loads, aggregate bytes and intermediate work have independent budgets.
@@ -105,6 +106,12 @@ type Config struct {
 	// expression range grammar. Zero selects XMLSchema11. This does not enable
 	// XML Schema validation or schema-aware XPath/XSLT.
 	XMLSchemaVersion XMLSchemaVersion
+	// Schema selects an explicitly compiled schema for schema-aware XPath and
+	// XSLT. Use ValidateXML to supply a typed XML document to those operations.
+	Schema *xsd.Schema
+	// AllowXML11 enables XML 1.1 declarations in language inputs. The
+	// XMLDSig transform parser continues to use XML 1.0.
+	AllowXML11 bool
 	// EnableXSLTAssertions enables xsl:assert for direct XSLT invocations.
 	// Nested fn:transform calls use their own enable-assertions option, default false.
 	EnableXSLTAssertions bool
@@ -167,6 +174,10 @@ type Engine struct {
 	v1 *v1Processor
 	// xmlSchemaVersion selects builtin datatype and regular-expression rules.
 	xmlSchemaVersion XMLSchemaVersion
+	// schema supplies explicitly selected type declarations.
+	schema *xsd.Schema
+	// allowXML11 admits the XML 1.1 language input profile.
+	allowXML11 bool
 	// xsltAssertions enables xsl:assert for direct invocations.
 	xsltAssertions bool
 	// xsltDynamicEvaluationDisabled statically disables xsl:evaluate, including
@@ -275,6 +286,8 @@ func NewEngine(config Config) (*Engine, error) {
 	}
 
 	e := &Engine{limits: limits, resolver: config.Resolver, environment: maps.Clone(config.Environment), allowSingleByteEncodings: config.AllowSingleByteEncodings, xmlSchemaVersion: config.XMLSchemaVersion, xsltAssertions: config.EnableXSLTAssertions, xsltDynamicEvaluationDisabled: config.DisableXSLTDynamicEvaluation}
+
+	e.schema, e.allowXML11 = config.Schema, config.AllowXML11
 	if !nilcheck.IsNil(config.CollectionResolver) {
 		e.collections = config.CollectionResolver
 	}
@@ -382,10 +395,17 @@ func (e *Engine) parseOptions() xdm.ParseOptions {
 	return xdm.ParseOptions{Limits: e.limits.xmlLimits(), AllowSingleByteEncodings: e.allowSingleByteEncodings, AllowRelativeNamespaces: true}
 }
 
+func (e *Engine) inputParseOptions() xdm.ParseOptions {
+	options := e.parseOptions()
+	options.AllowXML11 = e.allowXML11
+
+	return options
+}
+
 // Language parsing supports DTD semantics; security snapshots and approved
 // XMLDSig transforms keep parseOptions' DTD-free input policy.
 func (e *Engine) languageParseOptions() xdm.ParseOptions {
-	options := e.parseOptions()
+	options := e.inputParseOptions()
 	options.AllowDTD = true
 	options.DTDOpen = resourceAdapter{engine: e}.Resolve
 

@@ -129,6 +129,8 @@ type xmlInput struct {
 	outside     bool
 	ascii       bool
 	dtdProbe    bool
+	xml11       bool
+	afterCR     bool
 }
 
 func newXMLInput(ctx context.Context, src io.Reader, maximum int64, tokenLimit int) (*xmlInput, error) {
@@ -187,12 +189,33 @@ func (r *xmlInput) rune() (rune, error) {
 		return r.pending, nil
 	}
 
+	value, err := r.literalRune()
+	if err != nil || !r.xml11 {
+		return value, err
+	}
+
+	if r.afterCR && (value == '\n' || value == '\u0085') {
+		value, err = r.literalRune()
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	r.afterCR = value == '\r'
+	if r.afterCR || value == '\u0085' || value == '\u2028' {
+		value = '\n'
+	}
+
+	return value, nil
+}
+
+func (r *xmlInput) literalRune() (rune, error) {
 	value, err := r.encodedRune()
 	if err != nil {
 		return 0, err
 	}
 
-	if !xmlchar.IsChar(value) {
+	if !xmlchar.IsLiteralChar(value, r.xml11) {
 		return 0, fmt.Errorf("%w: invalid XML character", ErrMalformed)
 	}
 
@@ -386,7 +409,7 @@ func (r *xmlInput) nextUnit() ([]byte, error) {
 	// whitespace and CDATA. Units cannot split a CR/LF pair.
 	r.lineBreaks += sourceLineBreaks(unit)
 
-	return normalizeOwnedLexical(unit)
+	return normalizeOwnedLexicalVersion(unit, r.xml11)
 }
 
 func (r *xmlInput) unitComplete(unit []byte, markup bool, quote rune, inReference bool) (bool, error) {

@@ -13,6 +13,7 @@ type ParseOptions struct {
 	Limits                   Limits
 	AllowSingleByteEncodings bool
 	AllowDTD                 bool
+	AllowXML11               bool
 	BaseURI                  string
 	DTDResolver              DTDEntityResolver
 	// Namespaces 1.0 permits deprecated relative namespace names. Keep their
@@ -25,7 +26,7 @@ func (o ParseOptions) ParseReader(ctx context.Context, src io.Reader) (*Document
 		return o.parseDTDReader(ctx, src)
 	}
 
-	return parseXMLReader(ctx, src, o.Limits, false, o.AllowSingleByteEncodings, o.AllowRelativeNamespaces)
+	return o.parseReader(ctx, src, false)
 }
 
 func (o ParseOptions) ParseText(ctx context.Context, text string) (*Document, error) {
@@ -34,7 +35,7 @@ func (o ParseOptions) ParseText(ctx context.Context, text string) (*Document, er
 	}
 
 	if o.AllowDTD {
-		parser, err := newDocumentReader(ctx, strings.NewReader(text), o.Limits, true, false, o.AllowRelativeNamespaces)
+		parser, err := o.newDocumentReader(ctx, strings.NewReader(text), true)
 		if err != nil {
 			return nil, err
 		}
@@ -44,15 +45,31 @@ func (o ParseOptions) ParseText(ctx context.Context, text string) (*Document, er
 		return finishXMLParse(ctx, &parser)
 	}
 
-	return parseXMLReader(ctx, strings.NewReader(text), o.Limits, true, false, o.AllowRelativeNamespaces)
+	return o.parseReader(ctx, strings.NewReader(text), true)
+}
+
+func (o ParseOptions) parseReader(ctx context.Context, src io.Reader, characterInput bool) (*Document, error) {
+	parser, err := o.newDocumentReader(ctx, src, characterInput)
+	if err != nil {
+		return nil, err
+	}
+
+	return finishXMLParse(ctx, &parser)
+}
+
+func (o ParseOptions) newDocumentReader(ctx context.Context, src io.Reader, characterInput bool) (documentParser, error) {
+	parser, err := newDocumentReader(ctx, src, o.Limits, characterInput, o.AllowSingleByteEncodings, o.AllowRelativeNamespaces)
+	parser.allowXML11 = o.AllowXML11
+
+	return parser, err
 }
 
 func (o ParseOptions) ParseFragment(ctx context.Context, text string) (*Document, error) {
-	return parseFragmentText(ctx, text, o.Limits, o.AllowRelativeNamespaces)
+	return parseFragmentText(ctx, text, o.Limits, o.AllowRelativeNamespaces, o.AllowXML11)
 }
 
 func (o ParseOptions) CheckXMLProlog(ctx context.Context, src io.Reader) error {
-	parser, err := newDocumentReader(ctx, src, o.Limits, false, o.AllowSingleByteEncodings, o.AllowRelativeNamespaces)
+	parser, err := o.newDocumentReader(ctx, src, false)
 	if err != nil {
 		return err
 	}

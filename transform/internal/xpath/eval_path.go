@@ -280,6 +280,12 @@ func nodeItemFor(ctx context.Context, ec *evalContext, n xdm.Node) xdm.NodeItem 
 	}
 
 	ni.TypeAnnotation = ec.typeAnnotations[n]
+
+	ni.Validated = ec.schemaValues[n]
+	if ni.Validated != nil {
+		return ni
+	}
+
 	ni.AtomizedType = atomizedTypeForAnnotation(ni.TypeAnnotation, ec.schemaDeclarations)
 
 	ni.QNameNoDefaultNS = ec.qnameValueNoDefaultNS

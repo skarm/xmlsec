@@ -1,0 +1,506 @@
+package xslt
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/internal/xmlchar"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
+	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
+)
+
+func (ec *execContext) importInputValidation(root xdm.Node, validation *xdm.DocumentValidation, copied map[xdm.Node]xdm.Node, strip bool) {
+	if validation == nil {
+		return
+	}
+
+	if strip {
+		for node := range validation.IDNodes {
+			ec.preserveNodeIDAnnotation(remapValidationNode(copied, node), xdm.TypeID)
+		}
+
+		for node := range validation.IDRefNodes {
+			ec.preserveNodeIDAnnotation(remapValidationNode(copied, node), xdm.TypeIDREF)
+		}
+
+		return
+	}
+
+	documentNode, _ := remapValidationNode(copied, root).(*xdm.Document)
+	if documentNode != nil {
+		if ec.validatedDocs == nil {
+			ec.validatedDocs = make(map[*xdm.Document]struct{})
+		}
+
+		if _, installed := ec.validatedDocs[documentNode]; installed {
+			return
+		}
+
+		ec.validatedDocs[documentNode] = struct{}{}
+	}
+
+	for node, annotation := range validation.Annotations {
+		ec.annotateNode(remapValidationNode(copied, node), annotation)
+	}
+
+	for node, value := range validation.Values {
+		ec.recordSchemaValue(remapValidationNode(copied, node), value)
+	}
+
+	for node := range validation.Nilled {
+		if element, ok := remapValidationNode(copied, node).(*xdm.Element); ok {
+			ec.markNilled(element)
+		}
+	}
+
+	for node := range validation.IDNodes {
+		ec.preserveNodeIDAnnotation(remapValidationNode(copied, node), xdm.TypeID)
+	}
+
+	for node := range validation.IDRefNodes {
+		ec.preserveNodeIDAnnotation(remapValidationNode(copied, node), xdm.TypeIDREF)
+	}
+}
+
+func (ec *execContext) recordSchemaValue(node xdm.Node, value *xdm.ValidatedValue) {
+	if ec.schemaValues == nil {
+		ec.schemaValues = make(map[xdm.Node]*xdm.ValidatedValue)
+	}
+
+	ec.schemaValues[node] = value
+}
+
+func (ec *execContext) transferSchemaNode(src, dst xdm.Node) {
+	if annotation, ok := ec.typeAnnotations[src]; ok {
+		ec.annotateNode(dst, annotation)
+	}
+
+	if value, ok := ec.schemaValues[src]; ok {
+		ec.recordSchemaValue(dst, value)
+	}
+}
+
+func (ec *execContext) importedSchema() *xsd.Schema {
+	s := ec.effectiveStylesheet()
+	if s == nil || !s.schemaImported {
+		return nil
+	}
+
+	return s.schema
+}
+
+func (ec *execContext) hasSimpleContent(annotation string) bool {
+	schema := ec.effectiveStylesheet().schema
+	if schema == nil || annotation == "" {
+		return false
+	}
+
+	info, known := schema.LookupType(schematypes.ExpandedName(annotation))
+
+	return known && info.Content == xsd.ContentSimple
+}
+
+func (ec *execContext) validateSchemaDocument(ctx context.Context, doc *xdm.Document, validation, typeName string) error {
+	if typeName == "" && validation != validationStrict && validation != validationLax {
+		if validation == validationStrip {
+			ec.stripAnnotations(doc)
+		}
+
+		return nil
+	}
+
+	if err := validateDocumentStructure(doc); err != nil {
+		return err
+	}
+
+	if err := ec.validateSchemaElement(ctx, doc.DocumentElement(), validation, typeName); err != nil {
+		return err
+	}
+
+	return ec.checkSchemaDocumentIDs(ctx, doc.DocumentElement())
+}
+
+func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.Element, validation, typeName string) error {
+	schema := ec.importedSchema()
+	if schema == nil {
+		if validation == validationLax && ec.effectiveStylesheet().schemaAware {
+			return ec.laxUnknownElement(ctx, element)
+		}
+
+		return dynamicError(errCodeXTTE1512, "no imported schema for element %s", element.Name())
+	}
+
+	elementName := document.Name{Space: element.URI(), Local: element.LocalName()}
+	if typeName == "" {
+		if _, known := schema.LookupElement(elementName); !known {
+			if validation == validationLax {
+				return ec.laxUnknownElement(ctx, element)
+			}
+
+			return dynamicError(errCodeXTTE1512, "no global element declaration for %s", element.Name())
+		}
+	}
+
+	if err := xpath.ChargeTree(ctx, element); err != nil {
+		return err
+	}
+
+	ref, ok := element.Reference().Element()
+	if !ok {
+		return document.ErrMalformed
+	}
+
+	_, n := tree.Unwrap(ref)
+	draft := tree.FromNodes([]*tree.Node{tree.ExtractSubtree(n)}, document.DefaultLimits())
+
+	snapshot, err := tree.Clone(ctx, draft)
+	if err != nil {
+		return err
+	}
+
+	var result *xsd.Result
+
+	errorCode := errCodeXTTE1510
+
+	if typeName == "" {
+		if validation == validationLax {
+			errorCode = errCodeXTTE1515
+		}
+
+		result, err = schema.ValidateElement(ctx, snapshot)
+	} else {
+		errorCode = errCodeXTTE1540
+		result, err = schema.ValidateType(ctx, snapshot, schematypes.ExpandedName(typeName))
+	}
+
+	if err != nil {
+		return schemaValidationError(errorCode, err)
+	}
+
+	ec.stripAnnotations(element)
+
+	return ec.applySchemaResult(ctx, result, snapshot.Root(), result.AugmentedDocument().Root(), element)
+}
+
+// Named type and lax validation can bypass the schema validator's document
+// root datatype check. Check the XDM ID and IDREF properties of the result.
+func (ec *execContext) checkSchemaDocumentIDs(ctx context.Context, root *xdm.Element) error {
+	ids, refs := make(map[string]bool), make(map[string]bool)
+
+	err := ec.gatherSchemaDocumentIDs(ctx, root, ids, refs)
+	if err != nil {
+		return err
+	}
+
+	for ref := range refs {
+		if !ids[ref] {
+			return dynamicError(errCodeXTTE1555, "unresolved IDREF %q in document", ref)
+		}
+	}
+
+	return nil
+}
+
+func (ec *execContext) gatherSchemaDocumentIDs(ctx context.Context, root *xdm.Element, ids, refs map[string]bool) error {
+	if err := xpath.Charge(ctx, 1); err != nil {
+		return err
+	}
+
+	if err := ec.checkSchemaID(root, ids, refs); err != nil {
+		return err
+	}
+
+	for _, attribute := range root.Attributes() {
+		if err := ec.checkSchemaID(attribute, ids, refs); err != nil {
+			return err
+		}
+	}
+
+	for child := range xdm.ChildElements(root) {
+		if err := ec.gatherSchemaDocumentIDs(ctx, child, ids, refs); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (ec *execContext) checkSchemaID(node xdm.Node, ids, refs map[string]bool) error {
+	annotation := ec.idFamilyAnnotation(node)
+	if attr, ok := node.(*xdm.Attribute); ok && attr.URI() == lexicon.NamespaceXML && attr.LocalName() == "id" {
+		annotation = xdm.TypeID
+	}
+
+	if isIDType(annotation) {
+		id := xmlchar.CollapseSpace(xdm.CharacterData(node))
+		if !xmlchar.IsValidNCName(id) || ids[id] {
+			return dynamicError(errCodeXTTE1555, "invalid or duplicate document ID %q", id)
+		}
+
+		ids[id] = true
+	} else if isIDRefType(annotation) || isIDRefsType(annotation) {
+		for value := range strings.FieldsFuncSeq(xdm.CharacterData(node), xmlchar.IsSpace) {
+			refs[value] = true
+		}
+	}
+
+	return nil
+}
+
+func schemaValidationError(code string, err error) error {
+	if errors.Is(err, xsd.ErrLimit) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	return dynamicErrorCause(code, err, "schema validation: %v", err)
+}
+
+func (ec *execContext) laxUnknownElement(ctx context.Context, element *xdm.Element) error {
+	if err := xpath.Charge(ctx, 1); err != nil {
+		return err
+	}
+
+	ec.stripSchemaNode(element)
+	ec.annotateNode(element, xdm.TypeAnyType)
+
+	for _, attr := range element.Attributes() {
+		if err := ec.validateSchemaAttribute(ctx, attr, validationLax, ""); err != nil {
+			return err
+		}
+	}
+
+	for child := range xdm.ChildElements(element) {
+		if err := ec.validateSchemaElement(ctx, child, validationLax, ""); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (ec *execContext) applySchemaResult(ctx context.Context, result *xsd.Result, original, augmented document.Element, target *xdm.Element) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	ann, known := result.Annotation(augmented.Node())
+	if known {
+		if err := ec.recordSchemaAnnotation(ctx, target, ann); err != nil {
+			return err
+		}
+	} else {
+		ec.annotateNode(target, xdm.TypeAnyType)
+	}
+
+	if err := ec.applySchemaAttributes(ctx, result, augmented, target); err != nil {
+		return err
+	}
+
+	if err := applySchemaText(original, augmented, target, ann); err != nil {
+		return err
+	}
+
+	sourceChildren, augmentedChildren := original.Children(), augmented.Children()
+	index := 0
+
+	for child := range xdm.ChildElements(target) {
+		if index >= len(augmentedChildren) || index >= len(sourceChildren) {
+			return document.ErrMalformed
+		}
+
+		if err := ec.applySchemaResult(ctx, result, sourceChildren[index], augmentedChildren[index], child); err != nil {
+			return err
+		}
+
+		index++
+	}
+
+	return nil
+}
+
+// Validation can spell an existing QName differently when a schema default
+// requires changing the default namespace. Update just the lexical text nodes
+// affected by that change, retaining comments, element identity and metadata.
+func applySchemaText(original, augmented document.Element, target *xdm.Element, annotation xsd.Annotation) error {
+	before := original.Node().Children()
+
+	after := augmented.Node().Children()
+	if annotation.Defaulted && len(after) > len(before) {
+		return target.AppendText(annotation.Normalized)
+	}
+
+	targetChild := target.FirstChild()
+	for i := 0; i < min(len(before), len(after)) && targetChild != nil; i++ {
+		next := targetChild.NextSibling()
+		if before[i].Kind() == document.TextNode && after[i].Kind() == document.TextNode && before[i].Value() != after[i].Value() {
+			text, ok := targetChild.(xdm.MutableNode)
+			if !ok {
+				return document.ErrMalformed
+			}
+
+			if err := text.Replace(target.OwnerDocument().CreateText(after[i].Value())); err != nil {
+				return err
+			}
+		}
+
+		targetChild = next
+	}
+
+	return nil
+}
+
+func (ec *execContext) applySchemaAttributes(ctx context.Context, result *xsd.Result, augmented document.Element, target *xdm.Element) error {
+	_, raw := tree.Unwrap(augmented)
+	if raw.Prefix != target.Prefix() {
+		if err := target.SetActiveNamespace(raw.Prefix, raw.Name.Space); err != nil {
+			return err
+		}
+	}
+
+	ns := inScopeNamespaces(target)
+	for _, binding := range raw.NS {
+		if ns[binding.Prefix] != binding.URI {
+			if err := target.DeclareNamespace(binding.Prefix, binding.URI); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, a := range augmented.Attributes() {
+		attr := target.GetAttributeNodeNS(a.Name.Local, a.Name.Space)
+		if attr == nil || attr.Prefix() != a.Prefix || attr.Value() != a.Value {
+			var ns *xdm.Namespace
+			if a.Name.Space != "" {
+				ns = xdm.NewNamespace(a.Prefix, a.Name.Space)
+			}
+
+			if err := target.SetAttributeNS(a.Name.Local, a.Value, ns); err != nil {
+				return err
+			}
+
+			attr = target.GetAttributeNodeNS(a.Name.Local, a.Name.Space)
+		}
+
+		if ann, ok := result.Attribute(augmented, a.Name); ok {
+			if err := ec.recordSchemaAnnotation(ctx, attr, ann); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (ec *execContext) recordSchemaAnnotation(ctx context.Context, node xdm.Node, annotation xsd.Annotation) error {
+	value := &xdm.ValidatedValue{Available: annotation.HasTypedValue || annotation.Nilled}
+	if annotation.HasNormalizedValue {
+		value.Normalized = new(annotation.Normalized)
+	}
+
+	for _, source := range annotation.Values {
+		item, err := schematypes.Atomic(ctx, source)
+		if err != nil {
+			return err
+		}
+
+		value.Items = append(value.Items, item)
+		switch item.BaseType {
+		case xdm.TypeID:
+			ec.preserveNodeIDAnnotation(node, xdm.TypeID)
+		case xdm.TypeIDREF, xdm.TypeIDREFS:
+			ec.preserveNodeIDAnnotation(node, xdm.TypeIDREF)
+		}
+	}
+
+	if annotation.Nilled {
+		if element, ok := node.(*xdm.Element); ok {
+			ec.markNilled(element)
+		}
+	}
+
+	ec.annotateNode(node, schematypes.AnnotationName(annotation.Type))
+	ec.recordSchemaValue(node, value)
+
+	return nil
+}
+
+func (ec *execContext) validateSchemaAttribute(ctx context.Context, attribute *xdm.Attribute, validation, typeName string) error {
+	if attribute == nil {
+		return document.ErrMalformed
+	}
+
+	value, name := attribute.Value(), document.Name{Space: attribute.URI(), Local: attribute.LocalName()}
+
+	annotation, err := ec.schemaAttributeAnnotation(ctx, name, value, validation, typeName)
+	if err != nil {
+		return err
+	}
+
+	ec.stripSchemaNode(attribute)
+
+	if annotation.Type.Local == "" {
+		return nil
+	}
+
+	return ec.recordSchemaAnnotation(ctx, attribute, annotation)
+}
+
+func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name document.Name, value, validation, typeName string) (xsd.Annotation, error) {
+	schema := ec.importedSchema()
+	if schema == nil {
+		if validation == validationLax && ec.effectiveStylesheet().schemaAware {
+			return xsd.Annotation{}, nil
+		}
+
+		return xsd.Annotation{}, dynamicError(errCodeXTTE1512, "no imported schema for attribute %s", name.Local)
+	}
+
+	ns := ec.effectiveXPathNamespaces()
+
+	code := errCodeXTTE1540
+
+	var annotation xsd.Annotation
+
+	var err error
+
+	switch {
+	case typeName != "":
+		annotation, err = schema.ValidateAttributeType(ctx, schematypes.ExpandedName(typeName), value, ns)
+	case name == (document.Name{Space: lexicon.NamespaceXML, Local: "id"}):
+		annotation, err = schema.ValidateAttributeType(ctx, document.Name{Space: lexicon.NamespaceXSD, Local: "ID"}, value, ns)
+	default:
+		code = errCodeXTTE1510
+		if validation == validationLax {
+			code = errCodeXTTE1515
+		}
+
+		if _, known := schema.LookupAttribute(name); !known {
+			if validation == validationLax {
+				return xsd.Annotation{}, nil
+			}
+
+			return xsd.Annotation{}, dynamicError(errCodeXTTE1512, "no global attribute declaration for %s", name.Local)
+		}
+
+		annotation, err = schema.ValidateAttribute(ctx, name, value, ns)
+	}
+
+	if err != nil {
+		return xsd.Annotation{}, schemaValidationError(code, err)
+	}
+
+	for _, member := range annotation.Values {
+		switch member.Primitive.Local {
+		case "QName", "NOTATION":
+			return xsd.Annotation{}, dynamicError("XTTE1545", "new attributes cannot have namespace-sensitive typed values")
+		}
+	}
+
+	return annotation, nil
+}

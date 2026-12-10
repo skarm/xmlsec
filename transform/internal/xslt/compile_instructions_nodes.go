@@ -174,7 +174,7 @@ func (c *compiler) compileElement(ctx context.Context, elem *xdm.Element) (*elem
 			return nil, err
 		}
 
-		inst.TypeName = resolveXSDTypeName(typeAttr, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeAttr, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if validation != "" {
@@ -182,7 +182,7 @@ func (c *compiler) compileElement(ctx context.Context, elem *xdm.Element) (*elem
 			return nil, err
 		}
 
-		inst.Validation = basicValidation(validation)
+		inst.Validation = c.validationMode(validation)
 	}
 
 	if nsAttr, hasNS := elem.GetAttribute(nameNamespace); hasNS {
@@ -236,7 +236,7 @@ func (c *compiler) compileAttribute(ctx context.Context, elem *xdm.Element) (*at
 			return nil, err
 		}
 
-		inst.TypeName = resolveXSDTypeName(typeAttr, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeAttr, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if valAttr := getAttr(elem, nameValidation); valAttr != "" {
@@ -248,7 +248,7 @@ func (c *compiler) compileAttribute(ctx context.Context, elem *xdm.Element) (*at
 			return nil, staticError(errCodeXTSE0220, "validation attribute requires schema-aware processing")
 		}
 
-		inst.Validation = basicValidation(valAttr)
+		inst.Validation = c.validationMode(valAttr)
 	}
 
 	if nsAttr, hasNS := elem.GetAttribute(nameNamespace); hasNS {
@@ -415,11 +415,11 @@ func (c *compiler) compileCopy(ctx context.Context, elem *xdm.Element) (*copyIns
 			return nil, err
 		}
 
-		inst.Validation = basicValidation(v)
+		inst.Validation = c.validationMode(v)
 	}
 
 	if typeAttr := getAttr(elem, lexicon.AttrType); typeAttr != "" {
-		inst.TypeName = resolveXSDTypeName(typeAttr, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeAttr, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if selectAttr, present := elem.GetAttribute(xslAttrSelect); present {
@@ -494,11 +494,11 @@ func (c *compiler) compileCopyOf(_ context.Context, elem *xdm.Element) (*copyOfI
 			return nil, err
 		}
 
-		inst.Validation = basicValidation(v)
+		inst.Validation = c.validationMode(v)
 	}
 
 	if typeAttr := getAttr(elem, lexicon.AttrType); typeAttr != "" {
-		inst.TypeName = resolveXSDTypeName(typeAttr, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeAttr, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if ca := getAttr(elem, nameCopyAccumulators); ca != "" {
@@ -681,11 +681,11 @@ func (c *compiler) compileDocument(ctx context.Context, elem *xdm.Element) (*doc
 			return nil, err
 		}
 
-		inst.Validation = basicValidation(v)
+		inst.Validation = c.validationMode(v)
 	}
 
 	if typeAttr := getAttr(elem, lexicon.AttrType); typeAttr != "" {
-		inst.TypeName = resolveXSDTypeName(typeAttr, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeAttr, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	body, err := c.compileChildren(ctx, elem)
@@ -730,7 +730,7 @@ func (c *compiler) compileSequence(ctx context.Context, elem *xdm.Element) (inst
 
 	inst := &sequenceInst{Body: body}
 	if dvAttr := getAttr(elem, nameDefaultValidation); dvAttr != "" {
-		inst.DefaultValidation = basicValidation(dvAttr)
+		inst.DefaultValidation = c.validationMode(dvAttr)
 	}
 
 	return inst, nil
@@ -1107,7 +1107,7 @@ func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.El
 			return staticError(errCodeXTSE0220, "xsl:validation requires schema-aware processing")
 		}
 
-		lre.Validation = basicValidation(valAttr)
+		lre.Validation = c.validationMode(valAttr)
 	}
 
 	if typeAttr, ok := elem.GetAttributeNS(lexicon.AttrType, lexicon.NamespaceXSLT); ok {
@@ -1120,7 +1120,7 @@ func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.El
 
 	// Handle xsl:default-validation on LRE (XSLT 3.0 §3.6)
 	if dvAttr, ok := elem.GetAttributeNS(nameDefaultValidation, lexicon.NamespaceXSLT); ok {
-		lre.DefaultValidation = basicValidation(dvAttr)
+		lre.DefaultValidation = c.validationMode(dvAttr)
 	}
 
 	// Compute effective static base URI: if any ancestor stylesheet element

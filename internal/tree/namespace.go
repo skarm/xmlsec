@@ -113,7 +113,7 @@ func (s *namespaceContext) pop(mark int) {
 
 func (s *namespaceContext) resolve(prefix string) (string, bool) {
 	uri, ok := s.bindings[prefix]
-	return uri, ok || prefix == ""
+	return uri, ok && uri != "" || prefix == ""
 }
 
 func (s *namespaceContext) size() int {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 // URIResolver resolves URIs to readable content. Used for xsl:import
@@ -75,13 +76,12 @@ type PrimaryItemsHandler interface {
 	HandlePrimaryItems(seq xdm.Sequence) error
 }
 
-// AnnotationHandler receives optional internal type metadata supplied by a host. It
-// does not enable schema-aware processing in the public transform API. An error aborts
+// AnnotationHandler receives optional type metadata from a schema-aware stylesheet.
+// An error aborts
 // the transform. Callbacks run on the executing goroutine; handlers shared between
 // concurrent invocations must support concurrent calls.
 type AnnotationHandler interface {
-	// HandleAnnotations receives internal annotation metadata when a schema-aware host
-	// supplies it. This callback does not enable schema awareness in the public API.
+	// HandleAnnotations receives annotation metadata when schema processing supplies it.
 	HandleAnnotations(annotations map[xdm.Node]string, declarations xpath.SchemaDeclarations) error
 }
 
@@ -98,6 +98,7 @@ type compileConfig struct {
 	maxResourceBytes int64 // per-resource read cap; 0 = MaxResourceBytes default, <0 = unbounded
 
 	parseOptions *xdm.ParseOptions
+	schema       *xsd.Schema
 }
 
 // --- Transform configuration (internal) ---

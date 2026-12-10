@@ -7,7 +7,11 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
 ## XML, canonicalization and signatures
 
 - [XML 1.0](https://www.w3.org/TR/xml/) and [Namespaces](https://www.w3.org/TR/xml-names/)
+- [XML 1.1](https://www.w3.org/TR/xml11/) and [Namespaces 1.1](https://www.w3.org/TR/xml-names11/):
+  opt-in parsing and ordinary serialization
 - [XML Schema datatypes](https://www.w3.org/TR/xmlschema-2/): lexical rules for supported time values
+- [XML Schema 1.0 structures](https://www.w3.org/TR/xmlschema-1/) and
+  [XSD 1.1 structures](https://www.w3.org/TR/xmlschema11-1/): explicit schema validation
 - [Canonical XML 1.0](https://www.w3.org/TR/2001/REC-xml-c14n-20010315),
   [1.1](https://www.w3.org/TR/xml-c14n11/) and [1.1 errata](https://www.w3.org/2008/05/xml-c14n11-errata)
 - [Exclusive C14N](https://www.w3.org/TR/xml-exc-c14n/) and [errata](https://www.w3.org/2002/07/xml-exc-c14n-errata)
@@ -98,4 +102,4 @@ Whole-SOAP proof uses [XMLDSig Second Edition §§4.3.3.3, 6.6.4](https://www.w3
 channel bindings use [RFC 5929 §4.1](https://www.rfc-editor.org/rfc/rfc5929.html#section-4.1)
 and [RFC 9266](https://www.rfc-editor.org/rfc/rfc9266.html).
 
-The library does not perform XSD validation or download schemas.
+Schema imports and includes require explicit resolver authorization.

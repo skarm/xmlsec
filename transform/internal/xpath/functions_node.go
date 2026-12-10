@@ -402,6 +402,10 @@ func (ec *evalContext) nodeStringValue(n xdm.Node) string {
 		return ""
 	}
 
+	if value := ec.schemaValues[n]; value != nil && value.Normalized != nil {
+		return *value.Normalized
+	}
+
 	provider := ec.contentKindProvider()
 	if provider == nil || ec.typeAnnotations == nil {
 		return xdm.StringValue(n)
@@ -1262,6 +1266,14 @@ func (l *idRefLookup) collectAttributes(element *xdm.Element) {
 
 // nodeHasIDRefAnnotation checks regular and preserved IDREF/IDREFS annotations.
 func nodeHasIDRefAnnotation(ec *evalContext, node xdm.Node) bool {
+	if value := ec.schemaValues[node]; value != nil {
+		for _, atom := range value.Items {
+			if atom.BaseType == xdm.TypeIDREF || atom.TypeName == xdm.TypeIDREF {
+				return true
+			}
+		}
+	}
+
 	for _, annMap := range []map[xdm.Node]string{ec.typeAnnotations, ec.preservedIDAnnotations} {
 		if ann, ok := annMap[node]; ok && isIDRefAnnotation(ann, ec) {
 			return true

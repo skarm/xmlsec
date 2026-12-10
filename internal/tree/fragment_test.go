@@ -82,6 +82,28 @@ func TestParseFragmentExposesDocumentNodeWithoutAnElement(t *testing.T) {
 	}
 }
 
+func TestParseXML11FragmentUsesTextDeclaration(t *testing.T) {
+	t.Parallel()
+
+	const declaration = `<?xml version="1.1" encoding="UTF-8"?>`
+	content := "\u0085&#1;<r xmlns:p='urn:p'><s xmlns:p=''/></r>"
+	options := tree.ParseOptions{Limits: tree.DefaultLimits(), AllowXML11: true}
+
+	got, err := options.ParseFragment(t.Context(), declaration+content)
+	if err != nil || got.Version() != "1.1" || got.Node().Value() != "\n\x01" {
+		t.Fatalf("XML 1.1 fragment = %v, %v", got, err)
+	}
+
+	emptyBinding, bound := got.Root().Children()[0].Namespace("p")
+	if emptyBinding != "" || bound {
+		t.Fatalf("XML 1.1 namespace undeclaration = %q, %v", emptyBinding, bound)
+	}
+
+	if result, err := options.ParseFragment(t.Context(), content); result != nil || !errors.Is(err, tree.ErrMalformed) {
+		t.Fatalf("unlabeled fragment must use XML 1.0: %v, %v", result, err)
+	}
+}
+
 func TestParseFragmentTextRejectsInvalidDeclarations(t *testing.T) {
 	t.Parallel()
 

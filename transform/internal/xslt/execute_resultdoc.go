@@ -174,24 +174,12 @@ func (ec *execContext) execDocument(ctx context.Context, inst *documentInst) err
 		return err
 	}
 
-	// Apply type validation (xsl:document type="...").
-	if inst.TypeName != "" {
-		// XTTE1550: document must have exactly one element child.
-		if err := validateDocumentStructure(tmpDoc); err != nil {
-			return err
-		}
+	validation := ec.effectiveValidation(inst.Validation)
+	if err := ec.validateSchemaDocument(ctx, tmpDoc, validation, inst.TypeName); err != nil {
+		return err
 	}
 
-	// Apply validation if requested (xsl:document validation="strict"|"lax").
-	if v := inst.Validation; v == validationStrict || v == validationLax {
-		if v == validationStrict {
-			if err := validateDocumentStructure(tmpDoc); err != nil {
-				return err
-			}
-		}
-	}
-
-	preserveAnnotations := inst.Validation == validationPreserve || inst.Validation == validationStrict || inst.Validation == validationLax || inst.TypeName != ""
+	preserveAnnotations := validation == validationPreserve || validation == validationStrict || validation == validationLax || inst.TypeName != ""
 
 	return ec.emitConstructedDocument(tmpDoc, preserveAnnotations)
 }
@@ -650,14 +638,14 @@ func (ec *execContext) execPrimaryResultDocument(ctx context.Context, inst *resu
 	}
 
 	effectiveMethod := ec.resolveResultDocMethod(ctx, inst)
-	validation := inst.Validation
+	validation := ec.effectiveValidation(inst.Validation)
 	buildTreeNo := primaryOverrides != nil && primaryOverrides.BuildTree != nil && !*primaryOverrides.BuildTree
 
 	switch {
-	case inst.TypeName != "" && validation == "":
-		err = ec.execPrimaryValidatedDocument(ctx, inst, effectiveMethod, itemSep, false)
+	case inst.TypeName != "":
+		err = ec.execPrimaryValidatedDocument(ctx, inst, effectiveMethod, itemSep, validation)
 	case validation == validationStrict || validation == validationLax:
-		err = ec.execPrimaryValidatedDocument(ctx, inst, effectiveMethod, itemSep, validation == validationStrict)
+		err = ec.execPrimaryValidatedDocument(ctx, inst, effectiveMethod, itemSep, validation)
 	case buildTreeNo && isItemSerializationMethod(effectiveMethod):
 		err = ec.execPrimaryItemDocument(ctx, inst, effectiveMethod, itemSep, primaryOverrides)
 	default:
@@ -685,7 +673,7 @@ func (ec *execContext) executeResultDocFrame(ctx context.Context, body []instruc
 	return err
 }
 
-func (ec *execContext) execPrimaryValidatedDocument(ctx context.Context, inst *resultDocumentInst, method string, itemSep *string, strict bool) error {
+func (ec *execContext) execPrimaryValidatedDocument(ctx context.Context, inst *resultDocumentInst, method string, itemSep *string, validation string) error {
 	doc := xdm.NewDefaultDocument()
 
 	frame := &outputFrame{doc: doc, current: doc, itemSeparator: itemSep}
@@ -693,10 +681,8 @@ func (ec *execContext) execPrimaryValidatedDocument(ctx context.Context, inst *r
 		return err
 	}
 
-	if strict {
-		if err := validateDocumentStructure(doc); err != nil {
-			return err
-		}
+	if err := ec.validateSchemaDocument(ctx, doc, validation, inst.TypeName); err != nil {
+		return err
 	}
 
 	return moveChildren(doc, ec.outputStack[0].doc)
@@ -889,23 +875,8 @@ func (ec *execContext) execSecondaryResultDocument(ctx context.Context, inst *re
 		stagedItems = frame.pendingItems
 	}
 
-	// Apply type validation for secondary result documents (type="...").
-
-	// Validate the result document if requested.
-	if v := inst.Validation; v == validationStrict || v == validationLax {
-		// XTTE1550: when validating a document node, the children must comprise
-		// exactly one element node, no text nodes, and zero or more comment and
-		// processing instruction nodes, in any order.
-		if v == validationStrict {
-			if err := validateDocumentStructure(tmpDoc); err != nil {
-				return err
-			}
-		}
-	} else if inst.Validation == validationStrip {
-		root := findDocumentElement(tmpDoc)
-		if root != nil {
-			ec.stripAnnotations(root)
-		}
+	if err := ec.validateSchemaDocument(ctx, tmpDoc, ec.effectiveValidation(inst.Validation), inst.TypeName); err != nil {
+		return err
 	}
 
 	// SERE0022: a SECONDARY (href) JSON result document must reject duplicate

@@ -102,6 +102,13 @@ func CheckStaticNamespaces(namespaces map[string]string) error {
 // the standalone API. XSLT supplies its own user functions and validates them
 // through its compiler, so it does not use this check.
 func CheckStandaloneFunctions(expr *Expression, namespaces map[string]string, extensions ...map[string]Function) error {
+	return CheckStandaloneSchemaFunctions(expr, namespaces, nil, extensions...)
+}
+
+// CheckStandaloneSchemaFunctions checks static calls and schema kind tests.
+func CheckStandaloneSchemaFunctions(expr *Expression, namespaces map[string]string, schema SchemaDeclarations, extensions ...map[string]Function) error {
+	context := &evalContext{namespaces: namespaces}
+
 	return profileVisitor(func(node any) error {
 		var prefix, name string
 
@@ -112,8 +119,24 @@ func CheckStandaloneFunctions(expr *Expression, namespaces map[string]string, ex
 			prefix, name, arity = n.Prefix, n.Name, len(n.Args)
 		case NamedFunctionRef:
 			prefix, name, arity = n.Prefix, n.Name, n.Arity
-		case xdm.SchemaElementTest, xdm.SchemaAttributeTest:
-			return &xdm.Error{Code: lexicon.ErrXPST0008, Message: "no schema declarations in the standalone static context"}
+		case xdm.SchemaElementTest:
+			local, ns := resolveSchemaTestName(n.Name, context, false)
+			if schema != nil {
+				if _, ok := schema.LookupSchemaElement(local, ns); ok {
+					return nil
+				}
+			}
+
+			return &xdm.Error{Code: lexicon.ErrXPST0008, Message: "undeclared schema element: " + n.Name}
+		case xdm.SchemaAttributeTest:
+			local, ns := resolveSchemaTestName(n.Name, context, true)
+			if schema != nil {
+				if _, ok := schema.LookupSchemaAttribute(local, ns); ok {
+					return nil
+				}
+			}
+
+			return &xdm.Error{Code: lexicon.ErrXPST0008, Message: "undeclared schema attribute: " + n.Name}
 		}
 
 		return checkStandaloneCall(expr.version, prefix, name, arity, namespaces, extensions)

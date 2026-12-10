@@ -14,7 +14,7 @@ import (
 )
 
 func (ec *execContext) fnElementAvailable(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	return introspectionElementAvailable(ctx, args, ec.stylesheet.processorLanguage(), ec.stylesheet.dynamicEvaluationDisabled)
+	return introspectionElementAvailable(ctx, args, ec.stylesheet.processorLanguage(), ec.stylesheet.dynamicEvaluationDisabled, ec.stylesheet.schemaAware)
 }
 
 // function-available(name, arity?) returns true if the named function is available.
@@ -69,7 +69,7 @@ func (ec *execContext) functionAvailable(ctx context.Context, name xdm.QNameValu
 
 // type-available(name) returns true if the named type is available.
 func (ec *execContext) fnTypeAvailable(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	return introspectionTypeAvailable(ctx, args, ec.stylesheet.processorLanguage())
+	return introspectionTypeAvailable(ctx, args, ec.stylesheet.processorLanguage(), ec.effectiveStylesheet().schemaDeclarations())
 }
 
 // current-group() returns the items in the current group during for-each-group.
@@ -432,10 +432,14 @@ func (ec *execContext) builtinFunctionAvailable(uri, local string, arity int) bo
 	return xpath.BuiltinFunctionAvailable(ec.stylesheet.xpathVersion(), uri, local, arity)
 }
 
-func introspectionElementAvailable(ctx context.Context, args []xdm.Sequence, processor int, disabled bool) (xdm.Sequence, error) {
+func introspectionElementAvailable(ctx context.Context, args []xdm.Sequence, processor int, disabled, schemaAware bool) (xdm.Sequence, error) {
 	name, err := introspectionArgumentName(ctx, args, xpath.FnDefaultXMLNamespace(ctx), errCodeXTDE1440, processor)
 	if err != nil {
 		return nil, err
+	}
+
+	if name.URI == lexicon.NamespaceXSLT && name.Local == lexicon.XSLTElementImportSchema {
+		return xdm.SingleBoolean(schemaAware && processor >= processorXSLT30), nil
 	}
 
 	return xdm.SingleBoolean(elementAvailable(name, processor, disabled)), nil
@@ -510,10 +514,15 @@ func functionAvailableArity(args []xdm.Sequence) (int, bool) {
 	return int(arity), true
 }
 
-func introspectionTypeAvailable(ctx context.Context, args []xdm.Sequence, processor int) (xdm.Sequence, error) {
+func introspectionTypeAvailable(ctx context.Context, args []xdm.Sequence, processor int, declarations xpath.SchemaDeclarations) (xdm.Sequence, error) {
 	name, err := introspectionArgumentName(ctx, args, xpath.FnDefaultXMLNamespace(ctx), errCodeXTDE1428, processor)
 	if err != nil {
 		return nil, err
+	}
+
+	if declarations != nil && name.URI != lexicon.NamespaceXSD {
+		_, found := declarations.LookupSchemaType(name.Local, name.URI)
+		return xdm.SingleBoolean(found), nil
 	}
 
 	return xdm.SingleBoolean(typeAvailable(name, processor)), nil

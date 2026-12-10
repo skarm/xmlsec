@@ -47,6 +47,18 @@ relative namespace names, which C14N rejects. Language input uses a separate
 [DTD profile](transforms.md#xml-input-profiles). See [streaming](streaming.md)
 for retained trees, independent records and partial output.
 
+For XML 1.1, select `document.XML11Profile` or `document.XML11DTDProfile`.
+`Document.Version()` reports the edition used to parse the snapshot. Ordinary
+serialization preserves that edition. Canonicalization uses XML 1.0 input.
+
+Compile an application-selected schema with `xsd.Compile` and call
+`Schema.Validate` for validation metadata. `Result.Document()` retains the
+original XML, and `Result.AugmentedDocument()` provides the snapshot with
+materialized defaults. To use validated XPath or XSLT, configure
+`transform.Config.Schema`, then build the typed input with
+`Engine.ValidateXML`. A stylesheet can import the configured namespace with
+`xsl:import-schema`. Schema composition uses explicitly authorized resources.
+
 ## Signatures and coverage
 
 `xmldsig.SignEnveloped` / `Verify` implement the restricted root-enveloped profile.

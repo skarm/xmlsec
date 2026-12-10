@@ -13,6 +13,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/xmlchar"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -140,11 +141,27 @@ func (c *compiler) validateXSLTAttrs(ctx context.Context, elem *xdm.Element, all
 // the stylesheet has imported at least one schema, unless typeName resolves to
 // a built-in XSD type (xs: / xsd: namespace). Returns XTSE0215 otherwise.
 func (c *compiler) checkTypeAttrSchemaAware(_ context.Context, elemName, typeName string) error {
-	if isBuiltinXSDTypeName(typeName, c.nsBindings) {
-		return nil
+	if !c.stylesheet.schemaAware {
+		if isBuiltinXSDTypeName(typeName, c.nsBindings) {
+			return nil
+		}
+
+		return staticError(errCodeXTSE0215, "%s/@type requires a schema import (xsl:import-schema)", elemName)
 	}
 
-	return staticError(errCodeXTSE0215, "%s/@type requires a schema import (xsl:import-schema)", elemName)
+	resolved := resolveXSDTypeNameNS(typeName, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
+	name := schematypes.ExpandedName(resolved)
+
+	info, found := c.stylesheet.schema.LookupType(name)
+	if !found || name.Space != lexicon.NamespaceXSD && !c.stylesheet.schemaImported {
+		return staticError("XTSE1520", "%s/@type %q is not an in-scope schema type", elemName, typeName)
+	}
+
+	if elemName == "xsl:attribute" && info.Complex {
+		return staticError("XTSE1530", "xsl:attribute/@type %q must be a simple type", typeName)
+	}
+
+	return nil
 }
 
 func (c *compiler) compileInstruction(ctx context.Context, elem *xdm.Element) (instruction, error) {
@@ -811,11 +828,11 @@ func (c *compiler) compileResultDocument(ctx context.Context, elem *xdm.Element)
 			return nil, err
 		}
 
-		inst.Validation = basicValidation(v)
+		inst.Validation = c.validationMode(v)
 	}
 
 	if typeAttr := getAttr(elem, lexicon.AttrType); typeAttr != "" {
-		inst.TypeName = resolveXSDTypeName(typeAttr, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeAttr, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if ucm := getAttr(elem, lexicon.SerializationUseCharacterMaps); ucm != "" {

@@ -17,13 +17,15 @@ import (
 
 // XPath sequence positions are one-based; backing Sequence.Get indices remain
 // zero-based. These comparisons clamp the requested insertion/removal position.
-const sequenceFirstPosition = 1
+const (
+	sequenceFirstPosition = 1
+	fnNameSubsequence     = "subsequence"
+)
 
 func lookupFunctionsSequence(name string) (*builtinFunc, bool) {
 	// These fn: local names and the static-only extension flag retain dispatch policy.
 	const (
 		fnNameInsertBefore          = "insert-before"
-		fnNameSubsequence           = "subsequence"
 		fnNameUnordered             = "unordered"
 		fnNameZeroOrOne             = "zero-or-one"
 		fnNameOneOrMore             = "one-or-more"
@@ -220,30 +222,36 @@ func appendIndexedSequence(ctx context.Context, ec *evalContext, result xdm.Item
 }
 
 func fnSubsequence(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	compat := getFnContext(ctx).xpath10CompatMode()
+	window, err := subsequencePositions(args, getFnContext(ctx).xpath10CompatMode())
+	if err != nil || window.empty {
+		return nil, err
+	}
 
+	return collectSubsequence(ctx, args[0], window.start, window.end, window.bounded)
+}
+
+type sequenceWindow struct {
+	start, end     float64
+	bounded, empty bool
+}
+
+func subsequencePositions(args []xdm.Sequence, compat bool) (sequenceWindow, error) {
 	start, err := roundSubsequenceArgument(args[1], compat, "starting position")
 	if err != nil {
-		return nil, err
+		return sequenceWindow{}, err
 	}
 
 	length, bounded, err := subsequenceLength(args, compat)
 	if err != nil {
-		return nil, err
+		return sequenceWindow{}, err
 	}
 
 	// Validate both arguments before applying the NaN rules.
-	if math.IsNaN(start) || (bounded && math.IsNaN(length)) {
-		return nil, nil
-	}
-
 	end := start + length
 	// -INF + INF = NaN yields the empty sequence.
-	if bounded && math.IsNaN(end) {
-		return nil, nil
-	}
+	empty := math.IsNaN(start) || bounded && math.IsNaN(end)
 
-	return collectSubsequence(ctx, args[0], start, end, bounded)
+	return sequenceWindow{start: start, end: end, bounded: bounded, empty: empty}, nil
 }
 
 func roundSubsequenceArgument(arg xdm.Sequence, compat bool, role string) (float64, error) {

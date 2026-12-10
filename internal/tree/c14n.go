@@ -99,6 +99,10 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 		return err
 	}
 
+	if d.xml11 {
+		return fmt.Errorf("%w: XML 1.1 canonicalization input", ErrUnsupported)
+	}
+
 	if set != nil && (!set.Valid() || set.doc != d || start != nil || opt.Exclude != nil) {
 		return fmt.Errorf("%w: invalid node-set canonicalization input", ErrMalformed)
 	}

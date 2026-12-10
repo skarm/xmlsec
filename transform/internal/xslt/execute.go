@@ -92,6 +92,8 @@ type scopedEvalKey struct {
 	fns         uintptr
 	fnsNS       uintptr
 	typeAnn     uintptr
+	schemaValue uintptr
+	schemaScope *Stylesheet
 	nilled      uintptr
 	preservedID uintptr
 	collation   string
@@ -176,7 +178,8 @@ type execContext struct {
 	transformConfig              *transformConfig
 	currentTime                  time.Time // stable fn:current-* value for whole transformation
 	dynamicProperties            xpath.DynamicProperties
-	typeAnnotations              map[xdm.Node]string        // node → xs:... type annotation (schema-aware)
+	typeAnnotations              map[xdm.Node]string // node → xs:... type annotation (schema-aware)
+	schemaValues                 map[xdm.Node]*xdm.ValidatedValue
 	preservedIDAnnotations       map[xdm.Node]string        // ID/IDREF annotations preserved after input-type-annotations="strip"
 	nilledElements               map[*xdm.Element]struct{}  // elements with xsi:nil="true" confirmed by XSD validation
 	validatedDocs                map[*xdm.Document]struct{} // documents that have been schema-validated
@@ -599,13 +602,10 @@ func (ec *execContext) isNilled(elem *xdm.Element) bool {
 // set for forwarding into the xpath evaluator (xpath.Evaluator.NilledElements),
 // or nil when there is nothing to forward. This is what makes fn:data (a nilled
 // element has typed value ()) and an element(name, type) instance-of test
-// nilled-aware inside xpath-evaluated expressions, consistent with xslt's own
-// nilled tracking. Under input-type-annotations="strip" the source type
-// annotations are removed, so the PSVI nilled property is likewise unavailable
-// and this returns nil — matching fnNilled's strip handling and the
-// type-annotation forwarding, which forwards an emptied annotation map.
+// nilled-aware inside xpath-evaluated expressions. Stripped input nodes are
+// excluded when source metadata is installed.
 func (ec *execContext) nilledElementNodes() map[xdm.Node]struct{} {
-	if len(ec.nilledElements) == 0 || ec.stylesheet.inputTypeAnnotations == validationStrip {
+	if len(ec.nilledElements) == 0 {
 		return nil
 	}
 	// The conversion is cached until nilledElements changes. A change builds
@@ -628,7 +628,7 @@ func (ec *execContext) nilledElementNodes() map[xdm.Node]struct{} {
 // deepTransferAnnotations recursively copies type annotations from a source
 // subtree to a destination subtree. The trees must have the same structure.
 func (ec *execContext) deepTransferAnnotations(src, dst xdm.Node) {
-	if ec.typeAnnotations == nil {
+	if ec.typeAnnotations == nil && ec.schemaValues == nil {
 		return
 	}
 	// The nilled property is preserved by validation="preserve" alongside the
@@ -641,9 +641,7 @@ func (ec *execContext) deepTransferAnnotations(src, dst xdm.Node) {
 		}
 	}
 
-	if ann, ok := ec.typeAnnotations[src]; ok {
-		ec.annotateNode(dst, ann)
-	}
+	ec.transferSchemaNode(src, dst)
 
 	if source, ok := src.(*xdm.Element); ok {
 		if target, ok := dst.(*xdm.Element); ok {
@@ -663,14 +661,13 @@ func (ec *execContext) deepTransferAnnotations(src, dst xdm.Node) {
 
 func (ec *execContext) transferCopiedAttributeAnnotations(source, target *xdm.Element) {
 	for _, attr := range source.Attributes() {
-		annotation, ok := ec.typeAnnotations[attr]
-		if !ok {
+		if ec.typeAnnotations[attr] == "" && ec.schemaValues[attr] == nil {
 			continue
 		}
 
 		for _, copied := range target.Attributes() {
 			if attr.LocalName() == copied.LocalName() && attr.URI() == copied.URI() {
-				ec.annotateNode(copied, annotation)
+				ec.transferSchemaNode(attr, copied)
 				break
 			}
 		}
@@ -1859,6 +1856,8 @@ func (ec *execContext) scopedXPathEvaluator(ctx context.Context, compat bool) xp
 		fns:         mapIdentity(fns),
 		fnsNS:       mapIdentity(fnsNS),
 		typeAnn:     mapIdentity(ec.typeAnnotations),
+		schemaValue: mapIdentity(ec.schemaValues),
+		schemaScope: ec.effectiveStylesheet(),
 		nilled:      mapIdentity(nilled),
 		preservedID: mapIdentity(ec.preservedIDAnnotations),
 		collation:   ec.defaultCollation,
@@ -1881,6 +1880,14 @@ func (ec *execContext) scopedXPathEvaluator(ctx context.Context, compat bool) xp
 		eval := base.Variables(vars).Functions(fns, fnsNS)
 		if ec.typeAnnotations != nil {
 			eval = eval.TypeAnnotations(ec.typeAnnotations)
+		}
+
+		if ec.schemaValues != nil {
+			eval = eval.SchemaValues(ec.schemaValues)
+		}
+
+		if declarations := ec.effectiveStylesheet().schemaDeclarations(); declarations != nil {
+			eval = eval.SchemaDeclarations(declarations)
 		}
 
 		if nilled != nil {
@@ -2230,7 +2237,7 @@ func (ec *execContext) executeInstruction(ctx context.Context, inst instruction)
 	}
 
 	switch inst.(type) {
-	case *applyTemplatesInst, *callTemplateInst, *nextMatchInst, *applyImportsInst:
+	case *applyTemplatesInst, *callTemplateInst, *tailNamedTemplateCall, *nextMatchInst, *applyImportsInst:
 		return ec.executeTemplateInstruction(ctx, inst)
 	case *valueOfInst, *textInst, *literalTextInst, *elementInst, *attributeInst, *commentInst, *piInst, *copyInst, *copyOfInst, *literalResultElement, *resultDocumentInst, *xslSequenceInst, *wherePopulatedInst, *onEmptyInst, *onNonEmptyInst, *namespaceInst, *mapInst, *mapEntryInst, *documentInst:
 		return ec.executeOutputInstruction(ctx, inst)
@@ -2257,6 +2264,8 @@ func (ec *execContext) executeTemplateInstruction(ctx context.Context, inst inst
 		return ec.execApplyTemplates(ctx, v)
 	case *callTemplateInst:
 		return ec.execCallTemplate(ctx, v)
+	case *tailNamedTemplateCall:
+		return ec.prepareTailNamedTemplateCall(ctx, v)
 	case *nextMatchInst:
 		return ec.execNextMatch(ctx, v)
 	case *applyImportsInst:

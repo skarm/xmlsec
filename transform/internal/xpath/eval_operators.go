@@ -271,29 +271,40 @@ func simpleMapNodes(evalFn exprEvaluator, ctx context.Context, ec *evalContext, 
 }
 
 func evalRangeExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e RangeExpr) (xdm.Sequence, error) {
+	first, last, err := evalIntegerRangeBounds(evalFn, ctx, ec, e)
+	if err != nil || first == nil {
+		return nil, err
+	}
+
+	return materializeIntegerRange(ctx, ec, first, last)
+}
+
+// evalIntegerRangeBounds evaluates and coerces both operands once. Keeping the bounds
+// separate lets an indexed consumer inspect a range without retaining its items.
+func evalIntegerRangeBounds(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e RangeExpr) (*big.Int, *big.Int, error) {
 	startSeq, err := evalFn(ctx, ec, e.Start)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	endSeq, err := evalFn(ctx, ec, e.End)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Atomize through the stream so a schema-typed list/union node expands; the
 	// at-most-one cardinality is checked on the atomized result.
 	sAtoms, err := atomizeSingletonOperand(startSeq)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	eAtoms, err := atomizeSingletonOperand(endSeq)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if len(sAtoms) == 0 || len(eAtoms) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// XPath 1.0 compatibility mode: a range bound keeps only its first atom rather
 	// than raising a cardinality error.
@@ -303,7 +314,7 @@ func evalRangeExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e
 	}
 
 	if len(sAtoms) > singleRangeOperand || len(eAtoms) > singleRangeOperand {
-		return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "to operator operands must each be xs:integer? (at most one item)"}
+		return nil, nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "to operator operands must each be xs:integer? (at most one item)"}
 	}
 
 	sa := sAtoms[0]
@@ -312,61 +323,46 @@ func evalRangeExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e
 	// This allows untypedAtomic → integer, but rejects double/float/decimal → integer.
 	saInt, err := coerceToInteger(ctx, sa)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	eaInt, err := coerceToInteger(ctx, ea)
 	if err != nil {
-		return nil, err
-	}
-	// Fast path: both bounds fit in int64
-	sv, sok := saInt.Int64Val()
-
-	ev, eok := eaInt.Int64Val()
-	if sok && eok {
-		if sv > ev {
-			return nil, nil
-		}
-		// Compute the span with big.Int: ev-sv+1 can overflow int64 even when
-		// both bounds fit (e.g. minInt64 .. maxInt64), which would wrap the
-		// count and bypass the limit check or build a negative-length range.
-		span := new(big.Int).Sub(big.NewInt(ev), big.NewInt(sv))
-		span.Add(span, big.NewInt(1))
-
-		if !span.IsInt64() || span.Int64() > int64(ec.maxNodes) {
-			return nil, ErrNodeSetLimit
-		}
-
-		return xdm.NewRangeSequence(sv, ev), nil
+		return nil, nil, err
 	}
 
 	start := saInt.BigInt()
 
 	end := eaInt.BigInt()
 	if start.Cmp(end) > 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
-	count := new(big.Int).Sub(end, start)
-	count.Add(count, big.NewInt(1))
+	return start, end, nil
+}
 
+func materializeIntegerRange(ctx context.Context, ec *evalContext, start, end *big.Int) (xdm.Sequence, error) {
+	one := big.NewInt(1)
+	count := new(big.Int).Sub(end, start)
+	count.Add(count, one)
 	if !count.IsInt64() || count.Int64() > int64(ec.maxNodes) {
 		return nil, ErrNodeSetLimit
 	}
-	// Fallback for big integer ranges (rare)
-	n := count.Int64()
-	result := make(xdm.ItemSlice, 0, n)
+
+	if start.IsInt64() && end.IsInt64() {
+		return xdm.NewRangeSequence(start.Int64(), end.Int64()), nil
+	}
+
+	result := make(xdm.ItemSlice, 0, count.Int64())
 
 	cur := new(big.Int).Set(start)
 	for cur.Cmp(end) <= 0 {
-		// The int64 range is a lazy descriptor; this fallback actually allocates
-		// every magnitude, even when its caller consumes only count().
 		if err := ChargeNumber(ctx, xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: cur}); err != nil {
 			return nil, err
 		}
 
 		result = append(result, xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: new(big.Int).Set(cur)})
-		cur.Add(cur, big.NewInt(1))
+		cur.Add(cur, one)
 	}
 
 	return result, nil

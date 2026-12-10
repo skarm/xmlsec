@@ -29,7 +29,9 @@
 // resources, including doc() and parse-xml(), use separate bounded nonvalidating
 // DTD processing. External DTDs and entities require the configured resolver
 // and invocation resource policy. This mode supports entity expansion, default
-// attributes and declared attribute normalization without DTD or XSD validation.
+// attributes and declared attribute normalization. [Config.AllowXML11] selects
+// XML 1.1 for language inputs. Use [Engine.ValidateXML] with an explicitly
+// configured schema for validated types and schema defaults.
 // Engine XML input preserves relative namespace names, unlike the default
 // document parser and C14N. Import and Export do not rewrite those names.
 //
@@ -70,8 +72,10 @@
 // specific standard error applies; errors.Is(err, ErrLimit) still identifies them.
 // [Error.CodeName] retains the namespace of application-defined error codes.
 // Application functions, packages and collections use explicit adapters.
-// Schema awareness and W3C streamable XSLT execution are unsupported; independent
-// record streaming is available through [Stylesheet.WriteRecords].
+// The schema-aware profiles use explicitly configured schemas. For selected
+// guaranteed-streamable XSLT 3.0 stylesheets, use [Engine.CompileStreamableXSLT]
+// and [StreamableStylesheet.Write]. [Stylesheet.WriteRecords] supplies a separate
+// application-selected independent-record interface.
 // The supported profiles do not establish full W3C conformance.
 // Unicode normalization uses Unicode 17 tables without inserting Stream-Safe
 // joiners. Exact normalization retains an unfinished combining sequence until

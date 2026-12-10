@@ -10,7 +10,6 @@ import (
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // Document is an immutable XML snapshot shared by XPath and XSLT.
@@ -69,14 +68,13 @@ func (n Node) StringValue() string {
 		return ""
 	}
 
-	value, err := xpath.AtomizeItem(xdm.NodeItem{Node: n.native})
-	if err != nil {
-		return ""
+	if validation := n.native.OwnerDocument().Validation(); validation != nil {
+		if value := validation.Values[n.native]; value != nil && value.Normalized != nil {
+			return *value.Normalized
+		}
 	}
 
-	text, _ := lexical(value)
-
-	return text
+	return xdm.StringValue(n.native)
 }
 
 // Kind reports the node kind using XPath's standard names.
@@ -138,7 +136,7 @@ func (e *Engine) ParseReader(ctx context.Context, src io.Reader) (*Document, err
 		return nil, wrap(opParse, ErrInput)
 	}
 
-	d, err := e.parseOptions().ParseReader(ctx, src)
+	d, err := e.inputParseOptions().ParseReader(ctx, src)
 	if err != nil {
 		return nil, wrap(opParse, err)
 	}
@@ -241,7 +239,7 @@ func (e *Engine) parse(ctx context.Context, xml []byte, baseURI string) (*Docume
 		return nil, wrap(opParse, ErrLimit)
 	}
 
-	options := e.parseOptions()
+	options := e.inputParseOptions()
 	options.BaseURI = baseURI
 
 	d, err := options.Parse(ctx, xml)

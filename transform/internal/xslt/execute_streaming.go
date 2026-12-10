@@ -66,11 +66,13 @@ type mergeKeyValue struct {
 // Source instructions can read the same URI with different accumulator grants.
 // Keep different grants separate without changing ordinary document identity.
 type accumulatorResourceKey struct {
-	uri      string
-	scope    *Stylesheet
-	names    string
-	merge    bool
-	ordinary bool
+	uri        string
+	scope      *Stylesheet
+	names      string
+	merge      bool
+	ordinary   bool
+	validation string
+	typeName   string
 }
 
 func (ec *execContext) accumulatorResourceKey(uri string, names []string, merge, streamable bool) accumulatorResourceKey {
@@ -84,6 +86,15 @@ func (ec *execContext) accumulatorResourceKey(uri string, names []string, merge,
 		uri: uri, scope: scope, names: strings.Join(names, "\x00"),
 		merge: merge, ordinary: ordinary,
 	}
+}
+
+func (k accumulatorResourceKey) withValidation(validation, typeName string) accumulatorResourceKey {
+	if validation == validationStrict || validation == validationLax || typeName != "" {
+		k.ordinary = false
+		k.validation, k.typeName = validation, typeName
+	}
+
+	return k
 }
 
 func (ec *execContext) cachedAccumulatorResource(ctx context.Context, key accumulatorResourceKey) (*xdm.Document, error) {
@@ -142,6 +153,10 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	resolvedURI := resolveAgainstBaseURI(uripath.EscapeResourceReference(docURI), escapeResourceBase(effectiveBase))
 
 	cacheKey := ec.accumulatorResourceKey(resolvedURI, inst.UseAccumulators, false, false)
+	if ce := ec.effectiveStylesheet(); ce.schemaAware {
+		cacheKey = cacheKey.withValidation(ec.effectiveValidation(inst.Validation), inst.TypeName)
+	}
+
 	if err := ec.CheckRead(ctx, resolvedURI); err != nil {
 		return err
 	}
@@ -166,6 +181,12 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 			return documentParsingError(uri, err)
 		}
 
+		if ec.effectiveStylesheet().schemaAware {
+			if err := ec.validateSchemaDocument(ctx, doc, ec.effectiveValidation(inst.Validation), inst.TypeName); err != nil {
+				return err
+			}
+		}
+
 		// Apply xsl:strip-space to the loaded document so that whitespace-only
 		// text nodes are removed before XPath evaluation sees them.
 		if len(ec.effectiveStripSpace()) > 0 {
@@ -173,18 +194,6 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 		}
 
 		ec.storeAccumulatorResource(cacheKey, doc, inst.UseAccumulators)
-	}
-
-	// Apply input-type-annotations="strip": remove all type annotations so
-	// elements are xs:untyped and attributes xs:untypedAtomic.
-	if ec.stylesheet.inputTypeAnnotations == validationStrip && ec.typeAnnotations != nil {
-		// Dropping annotations changes which nodes a typed count pattern matches.
-		ec.numberMemos = nil
-		ec.preserveIDAnnotations()
-
-		for k := range ec.typeAnnotations {
-			delete(ec.typeAnnotations, k)
-		}
 	}
 
 	startNode := xdm.Node(doc)
@@ -866,10 +875,6 @@ func (ec *execContext) gatherMergeDocument(ctx context.Context, src *mergeSource
 		return mergeSourceItems{}, err
 	}
 
-	if err := ec.applyMergeSourceValidation(ctx, src, doc); err != nil {
-		return mergeSourceItems{}, err
-	}
-
 	if err := ec.ensureAccumulatorStates(ctx, doc); err != nil {
 		return mergeSourceItems{}, err
 	}
@@ -1272,16 +1277,6 @@ func (ec *execContext) checkAccumulatorType(ctx context.Context, def *accumulato
 	return checkSequenceType(ctx, seq, parseSequenceType(def.As), lexicon.ErrXPTY0004, "accumulator "+def.Name, ec)
 }
 
-// applyMergeSourceValidation applies xsl:merge-source/@validation and @type to
-// a loaded merge document. A named @type or strict/lax validation validates the
-// document against the imported schemas, annotating its nodes with their schema
-// types and recording nilled elements, so downstream schema-aware expressions
-// (e.g. "current-merge-group() instance of schema-element(X)*") see the PSVI
-// type information. Mirrors xsl:source-document validation.
-func (ec *execContext) applyMergeSourceValidation(ctx context.Context, src *mergeSource, doc *xdm.Document) error {
-	return nil
-}
-
 // loadMergeDocument loads an XML document from a URI, resolving it relative
 // to the given effective base URI (which accounts for xml:base).
 func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *mergeSource) (*xdm.Document, error) {
@@ -1294,6 +1289,10 @@ func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *m
 	resolvedURI := resolveAgainstBaseURI(uripath.EscapeResourceReference(uri), escapeResourceBase(effectiveBase))
 
 	mergeCacheKey := ec.accumulatorResourceKey(resolvedURI, src.UseAccumulators, true, src.StreamableAttr)
+	if ec.effectiveStylesheet().schemaAware {
+		mergeCacheKey = mergeCacheKey.withValidation(ec.effectiveValidation(src.Validation), src.TypeName)
+	}
+
 	if doc, err := ec.cachedAccumulatorResource(ctx, mergeCacheKey); doc != nil || err != nil {
 		return doc, err
 	}
@@ -1310,6 +1309,12 @@ func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *m
 	doc, err := parseXMLResource(ctx, ec.inputParseOptions(), reader, resolvedURI, ec.resourceLimit())
 	if err != nil {
 		return nil, dynamicErrorCause(lexicon.ErrFODC0002, err, "xsl:merge cannot parse %q: %v", uri, err)
+	}
+
+	if ec.effectiveStylesheet().schemaAware {
+		if err := ec.validateSchemaDocument(ctx, doc, ec.effectiveValidation(src.Validation), src.TypeName); err != nil {
+			return nil, err
+		}
 	}
 
 	// Apply xsl:strip-space.

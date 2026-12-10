@@ -2324,7 +2324,7 @@ func TestSubsequenceWorkBudget(t *testing.T) {
 			}
 		}
 
-		q, err = e.CompileXPath(t.Context(), `count(subsequence(1 to 1000,1))`, transform.XPathOptions{Version: version})
+		q, err = e.CompileXPath(t.Context(), `subsequence(1 to 1000,1)`, transform.XPathOptions{Version: version})
 		if err == nil {
 			_, err = q.Evaluate(t.Context(), nil, transform.XPathContext{})
 		}
@@ -4605,7 +4605,7 @@ func TestXPathComprehensiveIntermediateBudgets(t *testing.T) {
 		{name: "duration constructor intermediate bytes", source: `count(xs:dayTimeDuration('PT0.` + strings.Repeat("123456789", 100) + `S'))`, limit: transform.Limits{MaxOutputBytes: 512}},
 		{name: "duration constructor full result control", source: `xs:dayTimeDuration('PT0.` + strings.Repeat("123456789", 100) + `S')`, limit: transform.Limits{MaxOutputBytes: 512}},
 		{name: "duration constructor cumulative bytes", source: `count(for $i in 1 to 100 return xs:dayTimeDuration('PT0.123456789S'))`, limit: transform.Limits{MaxOutputBytes: 512}},
-		{name: "big integer range construction bytes", source: `count(100000000000000000000 to 100000000000000000099)`, limit: transform.Limits{MaxOutputBytes: 512}},
+		{name: "big integer range construction bytes", source: `100000000000000000000 to 100000000000000000099`, limit: transform.Limits{MaxOutputBytes: 512}},
 		{name: "map put intermediate cap", source: `map:size(fold-left(1 to 10,map{0:0},function($m,$i){map:put($m,$i,())}))`, limit: transform.Limits{MaxNodes: 10}},
 		{name: "tokenize intermediate cap", source: `count(tokenize($s))`, limit: transform.Limits{MaxNodes: 10}, vars: transform.Bindings{{Local: "s"}: transform.Values(transform.String("a a a a a a a a a a a a a a a a a a a a"))}},
 		{name: "regex tokenize intermediate cap", source: `count(tokenize($s,' '))`, limit: transform.Limits{MaxNodes: 10}, vars: transform.Bindings{{Local: "s"}: transform.Values(transform.String("a a a a a a a a a a a a a a a a a a a a"))}},

@@ -32,6 +32,14 @@
 // expanded tree and omits the original DTD. DTD validity and XSD validation are
 // not performed. Security consumers must deliberately choose their input mode.
 //
+// [XML11Profile] accepts explicit XML 1.1 declarations, Namespaces 1.1
+// undeclarations, restricted characters via references, and the XML 1.1
+// line-end rules. Documents without a version declaration use XML 1.0 rules.
+// [XML11DTDProfile] additionally enables bounded nonvalidating DTD processing.
+// The document edition determines how included physical entities are read.
+// Both profiles preserve Unicode sequences and do not check the optional XML
+// 1.1 full-normalization condition. Canonicalization applies to XML 1.0 snapshots.
+//
 // # Node selections and output
 //
 // [NewNodeSet] selects individual nodes from one snapshot. Selecting an element
@@ -39,9 +47,9 @@
 // Element.Subtree or Document.AllNodes to construct complete selections. An
 // empty initialized set is valid; the zero [NodeSet] is not.
 //
-// Document.XML and Document.WriteXML produce ordinary UTF-8 serialization,
-// without an XML declaration. They preserve document content but do not produce
-// canonical bytes; use github.com/skarm/xmlsec/c14n for signature digest input.
+// Document.XML and Document.WriteXML produce ordinary UTF-8 serialization.
+// XML 1.1 includes its version declaration. The writers preserve document content
+// but do not produce canonical bytes; use github.com/skarm/xmlsec/c14n for signature digest input.
 // Both accept cancellation. XML collects the complete output; WriteXML writes
 // incrementally with an explicit output byte limit. Parse limits do not impose
 // a separate serialized-output budget on XML. WriteXML leaves its destination

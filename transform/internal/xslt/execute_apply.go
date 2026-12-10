@@ -469,15 +469,19 @@ func (ec *execContext) execCallTemplate(ctx context.Context, inst *callTemplateI
 		ec.overridingTemplate = savedOverridingTemplate
 	}()
 
-	ec.pushVarScope()
-	defer ec.popVarScope()
-
 	// Apply default-collation from the called template
 	savedDefaultCollation := ec.defaultCollation
 	if tmpl.DefaultCollation != "" {
 		ec.defaultCollation = tmpl.DefaultCollation
 	}
 	defer func() { ec.defaultCollation = savedDefaultCollation }()
+
+	return ec.executeNamedTemplateCalls(ctx, tmpl, paramOverrides)
+}
+
+func (ec *execContext) executeCalledTemplateBody(ctx context.Context, tmpl *template, body []instruction, paramOverrides map[string]xdm.Sequence) error {
+	ec.pushVarScope()
+	defer ec.popVarScope()
 
 	if err := ec.bindCalledTemplateParams(ctx, tmpl.Params, paramOverrides); err != nil {
 		return err
@@ -487,7 +491,7 @@ func (ec *execContext) execCallTemplate(ctx context.Context, inst *callTemplateI
 		return ec.executeTemplateBodyWithAs(ctx, tmpl)
 	}
 
-	return ec.executeSequenceConstructor(ctx, tmpl.Body)
+	return ec.executeSequenceConstructor(ctx, body)
 }
 
 func (ec *execContext) bindCalledTemplateParams(ctx context.Context, params []*param, overrides map[string]xdm.Sequence) error {

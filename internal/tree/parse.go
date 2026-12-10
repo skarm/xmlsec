@@ -37,6 +37,7 @@ type documentParser struct {
 	seenDecl            bool
 	characterInput      bool
 	singleByteEncodings bool
+	allowXML11          bool
 	compatibleVersions  bool
 	stopAtRoot          bool
 	relativeNamespaces  bool
@@ -175,7 +176,7 @@ func (p *documentParser) startElement(element xml.StartElement) error {
 
 	var err error
 
-	n.NS, err = parseNamespaceAttributes(element.Attr, p.relativeNamespaces)
+	n.NS, err = parseNamespaceAttributes(element.Attr, p.relativeNamespaces || p.input.xml11, p.input.xml11)
 	if err != nil {
 		return err
 	}
@@ -266,7 +267,7 @@ func (p *documentParser) processingInstruction(instruction xml.ProcInst, offset 
 
 func (p *documentParser) declaration(s []byte) error {
 	if p.compatibleVersions {
-		normalized, err := normalizeDTDVersion(s)
+		normalized, err := normalizeDTDVersion(s, p.allowXML11)
 		if err != nil {
 			return err
 		}
@@ -274,10 +275,12 @@ func (p *documentParser) declaration(s []byte) error {
 		s = normalized
 	}
 
-	label, err := validateDeclaration(s)
+	label, xml11, err := validateDocumentDeclaration(s, p.allowXML11)
 	if err != nil {
 		return err
 	}
+
+	p.input.xml11, p.doc.xml11 = xml11, xml11
 
 	if label == "" {
 		if p.encoding.name != nameUTF8 && !p.encoding.bom {
@@ -298,7 +301,7 @@ func (p *documentParser) declaration(s []byte) error {
 	return p.input.singleByteEncoding(label)
 }
 
-func parseNamespaceAttributes(attrs []xml.Attr, relativeNamespaces bool) ([]Namespace, error) {
+func parseNamespaceAttributes(attrs []xml.Attr, relativeNamespaces, xml11 bool) ([]Namespace, error) {
 	lexical := make(map[xml.Name]struct{}, len(attrs))
 
 	var namespaces []Namespace
@@ -322,7 +325,7 @@ func parseNamespaceAttributes(attrs []xml.Attr, relativeNamespaces bool) ([]Name
 			prefix = ""
 		}
 
-		if err := validateNamespace(prefix, attribute.Value, relativeNamespaces); err != nil {
+		if err := validateNamespace(prefix, attribute.Value, relativeNamespaces, xml11); err != nil {
 			return nil, err
 		}
 
@@ -380,12 +383,12 @@ func parseExpandedAttributes(attrs []xml.Attr, scope *namespaceContext) ([]Attri
 
 func validQName(n xml.Name) bool { return NCName(n.Local) && (n.Space == "" || NCName(n.Space)) }
 
-func validateNamespace(p, v string, relativeNamespaces bool) error {
+func validateNamespace(p, v string, relativeNamespaces, xml11 bool) error {
 	if p == lexicon.PrefixXMLNS || v == XMLNSNamespace || p == lexicon.PrefixXML && v != XMLNamespace || p != lexicon.PrefixXML && v == XMLNamespace {
 		return fmt.Errorf("%w: reserved namespace binding", ErrMalformed)
 	}
 
-	if p != "" && v == "" {
+	if !xml11 && p != "" && v == "" {
 		return fmt.Errorf("%w: prefix undeclaration", ErrMalformed)
 	}
 
@@ -410,7 +413,11 @@ func normalizeLexical(data []byte) ([]byte, error) {
 // normalizeOwnedLexical reuses a private lexical buffer. The decoder copies
 // token data before this buffer is reused for the next unit.
 func normalizeOwnedLexical(data []byte) ([]byte, error) {
-	if err := validateXMLCharacters(data); err != nil {
+	return normalizeOwnedLexicalVersion(data, false)
+}
+
+func normalizeOwnedLexicalVersion(data []byte, xml11 bool) ([]byte, error) {
+	if err := validateXMLLiteralCharacters(data, xml11); err != nil {
 		return nil, err
 	}
 
@@ -422,7 +429,7 @@ func normalizeOwnedLexical(data []byte) ([]byte, error) {
 			}
 
 			if out[i] == '&' {
-				if err := validateCharReference(out[i:]); err != nil {
+				if err := validateCharReferenceVersion(out[i:], xml11); err != nil {
 					return nil, err
 				}
 			}
@@ -432,7 +439,7 @@ func normalizeOwnedLexical(data []byte) ([]byte, error) {
 			continue
 		}
 
-		next, err := normalizeMarkup(out, i)
+		next, err := normalizeMarkup(out, i, xml11)
 		if err != nil {
 			return nil, err
 		}
@@ -443,7 +450,7 @@ func normalizeOwnedLexical(data []byte) ([]byte, error) {
 	return out, nil
 }
 
-func validateXMLCharacters(data []byte) error {
+func validateXMLLiteralCharacters(data []byte, xml11 bool) error {
 	if !utf8.Valid(data) {
 		return fmt.Errorf("%w: invalid UTF-8 data", ErrUnsupported)
 	}
@@ -454,7 +461,7 @@ func validateXMLCharacters(data []byte) error {
 			r, size = utf8.DecodeRune(data[offset:])
 		}
 
-		if !xmlchar.IsChar(r) {
+		if !xmlchar.IsLiteralChar(r, xml11) {
 			return fmt.Errorf("%w: invalid XML character", ErrMalformed)
 		}
 
@@ -489,7 +496,7 @@ func normalizeLineEndings(data []byte) []byte {
 	return out[:write]
 }
 
-func normalizeMarkup(out []byte, offset int) (int, error) {
+func normalizeMarkup(out []byte, offset int, xml11 bool) (int, error) {
 	tail := out[offset:]
 
 	var end []byte
@@ -528,7 +535,7 @@ func normalizeMarkup(out []byte, offset int) (int, error) {
 		index++
 	}
 
-	return normalizeStartTag(out, index)
+	return normalizeStartTag(out, index, xml11)
 }
 
 func normalizeEndTag(out []byte, index int) (int, error) {
@@ -544,7 +551,7 @@ func normalizeEndTag(out []byte, index int) (int, error) {
 	return index + 1, nil
 }
 
-func normalizeStartTag(out []byte, index int) (int, error) {
+func normalizeStartTag(out []byte, index int, xml11 bool) (int, error) {
 	for {
 		start := index
 		index = lexicalSpaceEnd(out, index)
@@ -569,7 +576,7 @@ func normalizeStartTag(out []byte, index int) (int, error) {
 			return 0, fmt.Errorf("%w: attributes require whitespace", ErrMalformed)
 		}
 
-		next, err := normalizeAttribute(out, index)
+		next, err := normalizeAttribute(out, index, xml11)
 		if err != nil {
 			return 0, err
 		}
@@ -578,7 +585,7 @@ func normalizeStartTag(out []byte, index int) (int, error) {
 	}
 }
 
-func normalizeAttribute(out []byte, index int) (int, error) {
+func normalizeAttribute(out []byte, index int, xml11 bool) (int, error) {
 	begin := index
 	for index < len(out) && !spaceByte(out[index]) && out[index] != '=' && out[index] != '>' && out[index] != '/' {
 		index++
@@ -598,13 +605,13 @@ func normalizeAttribute(out []byte, index int) (int, error) {
 		return 0, fmt.Errorf("%w: quoted attribute required", ErrMalformed)
 	}
 
-	return normalizeAttributeValue(out, index+1, out[index])
+	return normalizeAttributeValue(out, index+1, out[index], xml11)
 }
 
-func normalizeAttributeValue(out []byte, index int, quote byte) (int, error) {
+func normalizeAttributeValue(out []byte, index int, quote byte, xml11 bool) (int, error) {
 	for index < len(out) && out[index] != quote {
 		if out[index] == '&' {
-			if err := validateCharReference(out[index:]); err != nil {
+			if err := validateCharReferenceVersion(out[index:], xml11); err != nil {
 				return 0, err
 			}
 		}
@@ -633,14 +640,19 @@ func lexicalSpaceEnd(out []byte, index int) int {
 
 func spaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
 
-func validateDeclaration(s []byte) (string, error) {
+func validateDocumentDeclaration(s []byte, allowXML11 bool) (string, bool, error) {
 	attrs, err := declarationAttributes(s)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
-	if attrs[0].Name != (xml.Name{Local: lexicon.DeclVersion}) || attrs[0].Value != lexicon.XMLVersion10 {
-		return "", fmt.Errorf("%w: XML 1.0 is required", ErrUnsupported)
+	if attrs[0].Name != (xml.Name{Local: lexicon.DeclVersion}) {
+		return "", false, fmt.Errorf("%w: XML version declaration", ErrUnsupported)
+	}
+
+	xml11 := attrs[0].Value == lexicon.XMLVersion11
+	if attrs[0].Value != lexicon.XMLVersion10 && (!xml11 || !allowXML11) {
+		return "", false, fmt.Errorf("%w: XML version %q", ErrUnsupported, attrs[0].Value)
 	}
 
 	label := ""
@@ -649,7 +661,7 @@ func validateDeclaration(s []byte) (string, error) {
 	if at < len(attrs) && attrs[at].Name == (xml.Name{Local: lexicon.DeclEncoding}) {
 		label = attrs[at].Value
 		if !validEncodingName(label) {
-			return "", fmt.Errorf("%w: encoding name", ErrMalformed)
+			return "", false, fmt.Errorf("%w: encoding name", ErrMalformed)
 		}
 
 		at++
@@ -657,21 +669,21 @@ func validateDeclaration(s []byte) (string, error) {
 
 	if at < len(attrs) && attrs[at].Name == (xml.Name{Local: lexicon.DeclStandalone}) {
 		if v := attrs[at].Value; v != lexicon.ValueYes && v != lexicon.ValueNo {
-			return "", fmt.Errorf("%w: standalone value", ErrMalformed)
+			return "", false, fmt.Errorf("%w: standalone value", ErrMalformed)
 		}
 
 		at++
 	}
 
 	if at != len(attrs) {
-		return "", fmt.Errorf("%w: declaration attributes", ErrMalformed)
+		return "", false, fmt.Errorf("%w: declaration attributes", ErrMalformed)
 	}
 
-	return label, nil
+	return label, xml11, nil
 }
 
 func declarationAttributes(s []byte) ([]xml.Attr, error) {
-	if bytes.ContainsAny(s, "&<>") {
+	if bytes.ContainsAny(s, "&<>\u0085\u2028") {
 		return nil, fmt.Errorf("%w: declaration content", ErrMalformed)
 	}
 	// Parse declaration pseudo-attributes with the same lexical checks.
@@ -711,7 +723,7 @@ func validEncodingName(label string) bool {
 }
 
 // validateCharReference rejects non-XML scalars before entity expansion.
-func validateCharReference(s []byte) error {
+func validateCharReferenceVersion(s []byte, xml11 bool) error {
 	if len(s) < 2 || s[1] != '#' {
 		return nil
 	}
@@ -740,9 +752,17 @@ func validateCharReference(s []byte) error {
 	}
 
 	r, err := strconv.ParseUint(string(digits), base, 32)
-	if err != nil || r > utf8.MaxRune || !xmlchar.IsChar(rune(r)) {
+	if err != nil || r > utf8.MaxRune || !validReferenceChar(rune(r), xml11) {
 		return fmt.Errorf("%w: illegal character reference", ErrMalformed)
 	}
 
 	return nil
+}
+
+func validReferenceChar(r rune, xml11 bool) bool {
+	if xml11 {
+		return xmlchar.IsXML11Char(r)
+	}
+
+	return xmlchar.IsChar(r)
 }

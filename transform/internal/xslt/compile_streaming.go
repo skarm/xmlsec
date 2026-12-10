@@ -53,10 +53,10 @@ func (c *compiler) compileSourceDocument(ctx context.Context, elem *xdm.Element)
 		Href:       hrefAVT,
 		Streamable: xsdBoolTrue(getAttr(elem, nameStreamable)),
 		BaseURI:    stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
-		Validation: basicValidation(getAttr(elem, nameValidation)),
+		Validation: c.validationMode(getAttr(elem, nameValidation)),
 	}
 	if typeName := getAttr(elem, lexicon.AttrType); typeName != "" {
-		inst.TypeName = resolveQName(typeName, c.nsBindings)
+		inst.TypeName = resolveXSDTypeNameNS(typeName, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if useAccumulators := getAttr(elem, nameUseAccumulators); useAccumulators != "" {
@@ -719,13 +719,13 @@ func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*
 	src := &mergeSource{
 		Name:       getAttr(elem, xslAttrName),
 		BaseURI:    stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
-		Validation: basicValidation(getAttr(elem, nameValidation)),
+		Validation: c.validationMode(getAttr(elem, nameValidation)),
 	}
 	// The type attribute names a schema type against which each source
 	// document is validated; the resulting PSVI type annotations flow onto
 	// the selected merge items (mirroring xsl:source-document).
 	if typeName := getAttr(elem, lexicon.AttrType); typeName != "" {
-		src.TypeName = resolveQName(typeName, c.nsBindings)
+		src.TypeName = resolveXSDTypeNameNS(typeName, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
 	if err := c.compileMergeSourceSelection(elem, src); err != nil {

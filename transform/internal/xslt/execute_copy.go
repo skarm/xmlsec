@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/transform/internal/schematypes"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -53,7 +54,7 @@ func (ec *execContext) execCopy(ctx context.Context, inst *copyInst) error {
 		return dynamicError(errCodeXTTE0945, "xsl:copy: no context item")
 	}
 
-	if err := ec.validateCopyContext(inst, contextNode); err != nil {
+	if err := ec.validateCopyContext(inst, contextNode, copyNS); err != nil {
 		return err
 	}
 
@@ -97,6 +98,10 @@ func (ec *execContext) execCopySelected(ctx context.Context, inst *copyInst, con
 }
 
 func (ec *execContext) execCopySelectedNode(ctx context.Context, inst *copyInst, node xdm.Node, opts copyNodeOpts) error {
+	if err := ec.validateCopyContext(inst, node, opts.copyNamespaces); err != nil {
+		return err
+	}
+
 	savedFocus := ec.captureExecutionFocus()
 	savedTemplate := ec.currentTemplate
 	ec.contextNode, ec.currentNode = node, node
@@ -118,27 +123,9 @@ func (ec *execContext) execCopySelectedNode(ctx context.Context, inst *copyInst,
 	return ec.applyCopyValidation(ctx, inst, out, lastBefore, pendingBefore, node)
 }
 
-func (ec *execContext) validateCopyContext(inst *copyInst, node xdm.Node) error {
-	if inst.TypeName == "" && inst.Validation != validationStrict && inst.Validation != validationLax {
-		return nil
-	}
-
-	nt := node.Type()
-	if nt == xdm.ElementNode || nt == xdm.DocumentNode {
-		return nil
-	}
-
-	if inst.Validation == validationStrict || inst.Validation == validationLax {
-		return dynamicError(errCodeXTTE1535,
-			"xsl:copy validation=%q: context node is %s, not an element or document node",
-			inst.Validation, nt)
-	}
-
-	// Simple types can annotate attributes; complex types cannot.
-	if inst.TypeName != "" && ec.isComplexType(inst.TypeName) {
-		return dynamicError(errCodeXTTE1535,
-			"xsl:copy type=%q: context node is %s, not an element or document node",
-			inst.TypeName, nt)
+func (ec *execContext) validateCopyContext(inst *copyInst, node xdm.Node, copyNS bool) error {
+	if inst.TypeName == "" && ec.effectiveValidation(inst.Validation) == validationPreserve {
+		return ec.checkCopyOfNamespaceContent(node, copyNS)
 	}
 
 	return nil
@@ -147,15 +134,15 @@ func (ec *execContext) validateCopyContext(inst *copyInst, node xdm.Node) error 
 // applyCopyValidation validates the copied element or standalone attribute in
 // either the DOM output or pending sequence items.
 func (ec *execContext) applyCopyValidation(ctx context.Context, inst *copyInst, out *outputFrame, lastBefore xdm.Node, pendingBefore int, sourceNode xdm.Node) error {
-	if inst.TypeName != "" {
-		if sourceNode != nil && sourceNode.Type() == xdm.AttributeNode {
-			return ec.validateCopyAttributeType(ctx, sourceNode, inst.TypeName)
-		}
+	validation := ec.effectiveValidation(inst.Validation)
+	if attribute, ok := sourceNode.(*xdm.Attribute); ok {
+		return ec.applyCopiedAttributeValidation(ctx, attribute, out, pendingBefore, validation, inst.TypeName)
+	}
 
+	if inst.TypeName != "" {
 		return ec.validateAndAnnotateCopiedElement(ctx, out, lastBefore, pendingBefore, inst.TypeName, "")
 	}
 
-	validation := ec.effectiveValidation(inst.Validation)
 	if validation == "" {
 		return nil
 	}
@@ -169,6 +156,12 @@ func (ec *execContext) applyCopyValidation(ctx context.Context, inst *copyInst, 
 		return err
 	}
 
+	if sourceNode.Type() == xdm.DocumentNode && (validation == validationStrict || validation == validationLax) {
+		if err := ec.checkSchemaDocumentIDs(ctx, copiedElem); err != nil {
+			return err
+		}
+	}
+
 	if out.sequenceMode && len(out.pendingItems) > pendingBefore {
 		ec.propagateValidationAnnotationsToPending(out, pendingBefore)
 	}
@@ -176,22 +169,39 @@ func (ec *execContext) applyCopyValidation(ctx context.Context, inst *copyInst, 
 	return nil
 }
 
-func (ec *execContext) validateCopyAttributeType(ctx context.Context, sourceNode xdm.Node, typeName string) error {
-	if ec.isComplexTypeName(typeName) {
-		return dynamicError(errCodeXTTE1535,
-			"xsl:copy type=%q refers to a complex type, but copied item is an attribute node", typeName)
+func (ec *execContext) applyCopiedAttributeValidation(ctx context.Context, source *xdm.Attribute, out *outputFrame, pendingBefore int, validation, typeName string) error {
+	var attribute *xdm.Attribute
+
+	if (out.sequenceMode || out.captureItems) && len(out.pendingItems) > pendingBefore {
+		item, _ := out.pendingItems[len(out.pendingItems)-1].(xdm.NodeItem)
+		attribute, _ = item.Node.(*xdm.Attribute)
+	} else if owner, ok := out.current.(*xdm.Element); ok {
+		attribute = owner.GetAttributeNodeNS(source.LocalName(), source.URI())
 	}
 
-	attr, ok := sourceNode.(*xdm.Attribute)
-	if !ok {
+	if attribute == nil {
 		return nil
 	}
 
-	content := xdm.CharacterData(attr)
-	if err := ec.validateAttributeValueForType(ctx, content, normalizeTypeName(typeName, ec)); err != nil {
-		return dynamicError(errCodeXTTE1510,
-			"xsl:copy: attribute value %q does not match type %s: %v", content, typeName, err)
+	switch {
+	case typeName != "" || validation == validationStrict || validation == validationLax:
+		if typeName != "" && ec.isComplexTypeName(typeName) {
+			return dynamicError(errCodeXTTE1535, "cannot copy an attribute using complex type %q", typeName)
+		}
+
+		if err := ec.validateSchemaAttribute(ctx, attribute, validation, typeName); err != nil {
+			return err
+		}
+
+	case validation == validationStrip:
+		ec.stripSchemaNode(attribute)
+		ec.preserveNodeIDAnnotation(attribute, ec.preservedIDAnnotations[source])
+	case validation == validationPreserve:
+		ec.transferSchemaNode(source, attribute)
+		ec.preserveNodeIDAnnotation(attribute, ec.preservedIDAnnotations[source])
 	}
+
+	ec.propagateValidationAnnotationsToPending(out, pendingBefore)
 
 	return nil
 }
@@ -226,12 +236,6 @@ func (ec *execContext) effectiveValidation(instValidation string) string {
 	}
 
 	return ec.defaultValidation
-}
-
-// isComplexType returns true if typeName refers to a complex type in the
-// imported schemas. Returns false for built-in types and unknown types.
-func (ec *execContext) isComplexType(typeName string) bool {
-	return false
 }
 
 func (ec *execContext) execCopyNode(ctx context.Context, node xdm.Node, opts copyNodeOpts) error {
@@ -521,13 +525,11 @@ func (ec *execContext) checkCopyOfNamespaceContent(node xdm.Node, copyNS bool) e
 }
 
 func (ec *execContext) applyCopyOfValidation(ctx context.Context, inst *copyOfInst, source xdm.Node, out *outputFrame, lastBefore xdm.Node, pendingBefore int, validation string) error {
-	if inst.TypeName != "" {
-		if source.Type() == xdm.AttributeNode {
-			if err := ec.validateCopyOfAttributeType(ctx, source, inst.TypeName); err != nil {
-				return err
-			}
-		}
+	if attribute, ok := source.(*xdm.Attribute); ok {
+		return ec.applyCopiedAttributeValidation(ctx, attribute, out, pendingBefore, validation, inst.TypeName)
+	}
 
+	if inst.TypeName != "" {
 		return ec.validateAndAnnotateCopiedElement(ctx, out, lastBefore, pendingBefore, inst.TypeName, "copy-of: ")
 	}
 
@@ -536,25 +538,6 @@ func (ec *execContext) applyCopyOfValidation(ctx context.Context, inst *copyOfIn
 		ec.preserveCopyOfAnnotations(source, out, lastBefore, pendingBefore)
 	case validationStrict, validationLax, validationStrip:
 		return ec.validateCopyOfElement(ctx, source, out, lastBefore, pendingBefore, validation)
-	}
-
-	return nil
-}
-
-func (ec *execContext) validateCopyOfAttributeType(ctx context.Context, source xdm.Node, typeName string) error {
-	if ec.isComplexTypeName(typeName) {
-		return dynamicError(errCodeXTTE1535,
-			"copy-of type=%q refers to a complex type, but copied item is an attribute node", typeName)
-	}
-
-	attr, ok := source.(*xdm.Attribute)
-	if !ok {
-		return nil
-	}
-
-	if err := ec.validateAttributeValueForType(ctx, attr.Value(), normalizeTypeName(typeName, ec)); err != nil {
-		return dynamicError(errCodeXTTE1510,
-			"copy-of: attribute value %q is not valid for type %s: %v", attr.Value(), typeName, err)
 	}
 
 	return nil
@@ -587,14 +570,14 @@ func (ec *execContext) validateCopyOfElement(ctx context.Context, source xdm.Nod
 		return nil
 	}
 
-	if err := ec.validateConstructedElementWithIDCheck(ctx, copiedElem, validation); err != nil {
+	if err := ec.validateConstructedElement(ctx, copiedElem, validation); err != nil {
 		return err
 	}
 
 	// XTTE1555 checks complete documents only: fragments may reference IDs
 	// outside the copied subtree.
 	if source.Type() == xdm.DocumentNode && (validation == validationStrict || validation == validationLax) {
-		if err := ec.checkIDConstraintsForCopiedDoc(out, pendingBefore, copiedElem); err != nil {
+		if err := ec.checkSchemaDocumentIDs(ctx, copiedElem); err != nil {
 			return err
 		}
 	}
@@ -638,44 +621,14 @@ func (ec *execContext) transferCopyOfAccumulators(ctx context.Context, source xd
 	return nil
 }
 
-// checkIDConstraintsForCopiedDoc checks xs:ID uniqueness and xs:IDREF
-// resolution for a copied document node. It finds the owning document of
-// copiedElem (either a pending document in sequence mode or the result
-// document) and validates ID constraints using the current type annotations.
-func (ec *execContext) checkIDConstraintsForCopiedDoc(out *outputFrame, pendingBefore int, copiedElem *xdm.Element) error {
-	return nil
-}
-
 // propagateValidationAnnotationsToPending updates the TypeAnnotation on pending
 // NodeItems based on the execContext's typeAnnotations map. This ensures that
 // variable references carry schema type annotations acquired during validation.
 func (ec *execContext) propagateValidationAnnotationsToPending(out *outputFrame, pendingBefore int) {
-	if ec.typeAnnotations == nil {
-		return
-	}
-
 	for i := pendingBefore; i < len(out.pendingItems); i++ {
-		ni, ok := out.pendingItems[i].(xdm.NodeItem)
-		if !ok {
-			continue
-		}
-		// For element nodes, check the typeAnnotations map directly.
-		if ann, found := ec.typeAnnotations[ni.Node]; found && ni.TypeAnnotation == "" {
-			ni.TypeAnnotation = ann
-			out.pendingItems[i] = ni
-
-			continue
-		}
-		// For document nodes, check the document element's annotation.
-		if doc, ok := ni.Node.(*xdm.Document); ok {
-			if docElem := doc.DocumentElement(); docElem != nil {
-				if ann, found := ec.typeAnnotations[docElem]; found {
-					// The document itself doesn't get a type annotation,
-					// but we record it so that path navigation from the
-					// document node can find it via nodeItemFor.
-					_ = ann
-				}
-			}
+		if item, ok := out.pendingItems[i].(xdm.NodeItem); ok {
+			item.TypeAnnotation = ec.typeAnnotations[item.Node]
+			out.pendingItems[i] = item
 		}
 	}
 }
@@ -988,20 +941,14 @@ func (ec *execContext) checkNodeNSSensitive(node xdm.Node) bool {
 // isComplexTypeName returns true if the given type name refers to a complex
 // type definition in the imported schemas.
 func (ec *execContext) isComplexTypeName(typeName string) bool {
-	return false
-}
-
-// validateAttributeValueForType validates an attribute string value against
-// a type name. For built-in XSD types it uses xpath.CastFromString; for
-// user-defined types (list, union, restriction) it falls back to the schema
-// registry's ValidateCast. Returns nil when the value is valid.
-func (ec *execContext) validateAttributeValueForType(_ context.Context, value, typeName string) error {
-	_, castErr := xpath.CastFromString(value, typeName)
-	if castErr == nil {
-		return nil
+	schema := ec.importedSchema()
+	if schema == nil {
+		return false
 	}
 
-	return castErr
+	info, known := schema.LookupType(schematypes.ExpandedName(typeName))
+
+	return known && info.Complex
 }
 
 // propagateAnnotationToPending sets the TypeAnnotation on the most recent

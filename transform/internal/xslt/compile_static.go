@@ -140,7 +140,7 @@ func (c *compiler) preprocessConditionalElement(ctx context.Context, elem *xdm.E
 
 func (c *compiler) validatePreparedLanguage(root *xdm.Element) error {
 	if _, deferred := c.deferredLanguageChecks[root]; c.stylesheet.processorLanguage() >= processorXSLT20 && deferred {
-		if err := checkModernLanguage(root, elementXSLTVersion(root), c.stylesheet.processorLanguage()); err != nil {
+		if err := checkModernLanguage(root, elementXSLTVersion(root), c.stylesheet.processorLanguage(), c.stylesheet.schemaAware); err != nil {
 			return err
 		}
 	}

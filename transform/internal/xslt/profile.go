@@ -33,6 +33,12 @@ func CheckLanguage(d *xdm.Document, want int) (int, error) {
 // CheckProcessorLanguage keeps the processor selection separate from the
 // principal declaration and each element's effective compatibility version.
 func CheckProcessorLanguage(d *xdm.Document, want, processor int) (int, error) {
+	return CheckProcessorLanguageWithSchema(d, want, processor, false)
+}
+
+// CheckProcessorLanguageWithSchema permits schema-aware vocabulary only when
+// the application has selected a compiled schema.
+func CheckProcessorLanguageWithSchema(d *xdm.Document, want, processor int, schemaAware bool) (int, error) {
 	if d == nil || d.DocumentElement() == nil {
 		return 0, ErrLanguageUnsupported
 	}
@@ -78,7 +84,7 @@ func CheckProcessorLanguage(d *xdm.Document, want, processor int) (int, error) {
 		return processor, checkLanguage10(root)
 	}
 
-	return processor, checkModernLanguage(root, declaration, processor)
+	return processor, checkModernLanguage(root, declaration, processor, schemaAware)
 }
 
 func compareLanguageVersion(version string, boundary int) (int, bool) {
@@ -119,7 +125,7 @@ func languageVersionAttribute(elem *xdm.Element) string {
 	return elementXSLTVersion(elem)
 }
 
-func checkModernLanguage(elem *xdm.Element, effective string, selected int) error {
+func checkModernLanguage(elem *xdm.Element, effective string, selected int, schemaAware bool) error {
 	if isUserDefinedDataElement(elem) {
 		return nil
 	}
@@ -148,7 +154,7 @@ func checkModernLanguage(elem *xdm.Element, effective string, selected int) erro
 
 	forwards := comparison > 0
 	if elem.URI() == lexicon.NamespaceXSLT && unavailableInstruction(elem.LocalName(), selected) && forwards {
-		return checkFutureInstructionFallbacks(elem, effective, selected)
+		return checkFutureInstructionFallbacks(elem, effective, selected, schemaAware)
 	}
 
 	if err := checkExtensionNamespaceAttribute(elem, selected); err != nil {
@@ -161,13 +167,13 @@ func checkModernLanguage(elem *xdm.Element, effective string, selected int) erro
 		}
 	}
 
-	if err := checkModernElementLanguage(elem, selected); err != nil {
+	if err := checkModernElementLanguage(elem, selected, schemaAware); err != nil {
 		return err
 	}
 
 	for child := elem.FirstChild(); child != nil; child = child.NextSibling() {
 		if element, ok := child.(*xdm.Element); ok {
-			if err := checkModernLanguage(element, effective, selected); err != nil {
+			if err := checkModernLanguage(element, effective, selected, schemaAware); err != nil {
 				return err
 			}
 		}
@@ -176,10 +182,10 @@ func checkModernLanguage(elem *xdm.Element, effective string, selected int) erro
 	return nil
 }
 
-func checkFutureInstructionFallbacks(elem *xdm.Element, effective string, selected int) error {
+func checkFutureInstructionFallbacks(elem *xdm.Element, effective string, selected int, schemaAware bool) error {
 	for child := range xdm.ChildElements(elem) {
 		if child.URI() == lexicon.NamespaceXSLT && child.LocalName() == nameFallback {
-			if err := checkModernLanguage(child, effective, selected); err != nil {
+			if err := checkModernLanguage(child, effective, selected, schemaAware); err != nil {
 				return err
 			}
 		}
@@ -255,9 +261,9 @@ func unavailableInstruction(name string, selected int) bool {
 	return !known || selected < processorXSLT30 && (def.since30 || minimum == lexicon.XSLTVersion30) || selected < processorXSLT20 && minimum == lexicon.XSLTVersion20
 }
 
-func checkModernElementLanguage(elem *xdm.Element, effective int) error {
+func checkModernElementLanguage(elem *xdm.Element, effective int, schemaAware bool) error {
 	if elem.URI() != lexicon.NamespaceXSLT {
-		return checkLiteralElementLanguage(elem, effective)
+		return checkLiteralElementLanguage(elem, effective, schemaAware)
 	}
 
 	name := elem.LocalName()
@@ -284,7 +290,7 @@ func checkModernElementLanguage(elem *xdm.Element, effective int) error {
 			continue
 		}
 
-		if err := checkModernAttributeLanguage(attribute.LocalName(), xdm.CharacterData(attribute), name, def, effective); err != nil {
+		if err := checkModernAttributeLanguage(attribute.LocalName(), xdm.CharacterData(attribute), name, def, effective, schemaAware); err != nil {
 			return err
 		}
 	}
@@ -371,7 +377,7 @@ func isStaticBindingParent(name string) bool {
 	return name == lexicon.XSLTElementStylesheet || name == lexicon.XSLTElementTransform || name == lexicon.XSLTElementPackage || name == lexicon.XSLTElementOverride
 }
 
-func checkLiteralElementLanguage(elem *xdm.Element, effective int) error {
+func checkLiteralElementLanguage(elem *xdm.Element, effective int, schemaAware bool) error {
 	for _, attribute := range elem.Attributes() {
 		if unknownAttribute20(elem, attribute) {
 			continue
@@ -381,7 +387,7 @@ func checkLiteralElementLanguage(elem *xdm.Element, effective int) error {
 			continue
 		}
 
-		if requiresSchemaAttribute(attribute.LocalName(), xdm.CharacterData(attribute), effective) {
+		if !schemaAware && requiresSchemaAttribute(attribute.LocalName(), xdm.CharacterData(attribute), effective) {
 			return staticError(errCodeXTSE1660, "xsl:%s requires a schema-aware processor", attribute.LocalName())
 		}
 
@@ -444,8 +450,8 @@ func unknownAttribute20(elem *xdm.Element, attr *xdm.Attribute) bool {
 	return metadata.since30 || metadata.processor30 || !declared && !xsltStandardAttrs(name)
 }
 
-func checkModernAttributeLanguage(attribute, value, element string, def elementDef, effective int) error {
-	if requiresSchemaAttribute(attribute, value, effective) {
+func checkModernAttributeLanguage(attribute, value, element string, def elementDef, effective int, schemaAware bool) error {
+	if !schemaAware && requiresSchemaAttribute(attribute, value, effective) {
 		return staticError(errCodeXTSE1660, "%s on xsl:%s requires a schema-aware processor", attribute, element)
 	}
 
@@ -545,6 +551,14 @@ func requiresSchemaAttribute(attribute, value string, processor int) bool {
 
 // basicValidation applies the non-schema-aware rules in XSLT 3.0 §27.1.
 // Preserve and lax have the same effect as strip without schema annotations.
+func (c *compiler) validationMode(value string) string {
+	if c.stylesheet.schemaAware {
+		return value
+	}
+
+	return basicValidation(value)
+}
+
 func basicValidation(value string) string {
 	switch value {
 	case validationPreserve, validationLax:

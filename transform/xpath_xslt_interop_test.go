@@ -2798,6 +2798,22 @@ func TestCompareSaxonDynamicXPathContexts(t *testing.T) {
 	}
 }
 
+func TestCompareSaxonIntegerRangeConsumers(t *testing.T) {
+	classpath, binary := saxonRuntime(t)
+	e := engine(t, transform.Config{})
+	for _, test := range []struct {
+		name, expression, want string
+	}{
+		{"count ten million", `fn:count(1 to 10000000)`, "10000000"},
+		{"nested subsequences", `count(subsequence(subsequence(1 to 10000000, 1000000), 2, 5))`, "5"},
+		{"five items at signed int boundary", `string-join(for $x in subsequence(1 to 2147483647, 2147483643, 5) return string($x), ' ')`, "2147483643 2147483644 2147483645 2147483646 2147483647"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compareSaxonExpression(t, t.Context(), e, binary, classpath, test.expression, test.want)
+		})
+	}
+}
+
 func TestCompareSaxonDynamicEvaluationPolicy(t *testing.T) {
 	classpath, binary := saxonRuntime(t)
 	for _, disabled := range []bool{false, true} {

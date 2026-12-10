@@ -239,6 +239,10 @@ func (ec *execContext) shouldStripWhitespace(node xdm.Node) bool {
 		return false
 	}
 
+	if ec.hasSimpleContent(ec.typeAnnotations[elem]) {
+		return false
+	}
+
 	return !ec.xmlSpacePreserve(elem)
 }
 

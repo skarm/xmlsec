@@ -227,6 +227,8 @@ type Document struct {
 	properties DocProperties
 	// ids indexes declared ID values to their owning elements.
 	ids map[string]*Element
+	// validation belongs to this explicitly validated view.
+	validation *DocumentValidation
 	// Doctype retains optional output declaration metadata separately from the node tree.
 	Doctype *Doctype
 }
@@ -252,6 +254,7 @@ func WrapDocument(ctx context.Context, d *tree.Document) (*Document, error) {
 
 	out := NewDefaultDocument()
 	out.native = d
+	out.version = d.Version()
 
 	out.raw.Children = tree.Children(d)
 	for i, r := range out.raw.Children {

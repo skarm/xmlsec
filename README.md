@@ -146,11 +146,13 @@ The default document parser rejects DTDs and external entities. Select
 `document.DTDProfile` for bounded, nonvalidating DTD processing. XPath/XSLT
 language input also supports bounded DTD processing. Both require an explicit
 resolver for external entities. See [XML input profiles](docs/transforms.md#xml-input-profiles).
-XSD validation is unsupported. The XPath/XSLT engine implements selected XPath 1.0/2.0/3.0/3.1
+XML 1.1 uses an opt-in parser profile. The `xsd` package validates documents
+against explicitly selected schemas. The XPath/XSLT engine implements selected XPath 1.0/2.0/3.0/3.1
 and XSLT 1.0/2.0/3.0 features. Complete Basic XSLT conformance remains open;
 [validation profiles](docs/language-baseline.md) define the required suite checks.
-Schema awareness and W3C streamable execution are unsupported. SAML support covers
-solicited WebSSO, including encrypted assertions, identifiers and attributes,
+The engine supports selected schema-aware operations and a bounded
+[forward streaming profile](docs/streaming.md#guaranteed-streamable-forward-selection).
+SAML support covers solicited and IdP-initiated WebSSO, including encrypted assertions, identifiers and attributes,
 SLO, Artifact/SOAP, bearer and X.509 holder-of-key ECP/PAOS, and NameID management.
 See [SAML integration](docs/saml.md) for supported editions and state contracts,
 and [authority integration](docs/saml-authority.md) for queries, assertion retrieval

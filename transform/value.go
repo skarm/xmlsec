@@ -161,6 +161,14 @@ func (v Value) Type() Name {
 
 // Text returns the canonical lexical form of an atomic item or a node's string value.
 func (v Value) Text() (string, error) {
+	if item, ok := v.item.(xdm.NodeItem); ok {
+		if item.Validated != nil && item.Validated.Normalized != nil {
+			return *item.Validated.Normalized, nil
+		}
+
+		return (Node{native: item.Node}).StringValue(), nil
+	}
+
 	a, err := xpath.AtomizeItem(v.item)
 	if err != nil {
 		return "", wrap("atomize", err)

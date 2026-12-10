@@ -69,6 +69,10 @@ func WriteXMLFragment(ctx context.Context, dst io.Writer, nodes []*Node, maxByte
 
 // WriteXMLFragmentOptions serializes private or immutable nodes without mutation.
 func WriteXMLFragmentOptions(ctx context.Context, dst io.Writer, nodes []*Node, maxBytes int, options XMLWriteOptions) (int64, error) {
+	return writeXMLNodes(ctx, dst, nodes, maxBytes, options, "")
+}
+
+func writeXMLNodes(ctx context.Context, dst io.Writer, nodes []*Node, maxBytes int, options XMLWriteOptions, declaration string) (int64, error) {
 	if ctx == nil || nilcheck.IsNil(dst) || maxBytes <= 0 {
 		return 0, fmt.Errorf("%w: XML output configuration", ErrMalformed)
 	}
@@ -83,6 +87,9 @@ func WriteXMLFragmentOptions(ctx context.Context, dst io.Writer, nodes []*Node, 
 	}
 
 	w := &xmlStream{ctx: ctx, output: streamio.Writer{Context: ctx, Target: dst, Limit: int64(maxBytes), LimitError: fmt.Errorf("%w: XML output bytes", ErrLimit)}, options: options, ns: namespaceContext{bindings: bindings}}
+	if declaration != "" {
+		w.text(declaration)
+	}
 
 	doe := false
 	for _, n := range nodes {
@@ -109,6 +116,14 @@ func (d *Document) WriteXML(ctx context.Context, dst io.Writer, maxBytes int) (i
 	nodes, err := serializationChildren(d)
 	if err != nil {
 		return 0, err
+	}
+
+	if d.xml11 {
+		const declaration = `<?xml version="1.1" encoding="UTF-8"?>`
+
+		return writeXMLNodes(ctx, dst, nodes, maxBytes, XMLWriteOptions{
+			Version: lexicon.XMLVersion11, PrefixUndeclarations: true,
+		}, declaration)
 	}
 
 	return WriteXMLFragment(ctx, dst, nodes, maxBytes)
@@ -210,9 +225,17 @@ func (w *xmlStream) markupCharacters(value string) bool {
 		return false
 	}
 
+	xml11 := w.options.Version == lexicon.XMLVersion11
 	for _, r := range value {
-		if !xmlchar.IsLiteralChar(r, w.options.Version == lexicon.XMLVersion11) {
+		if !xmlchar.IsLiteralChar(r, xml11) {
 			w.err = ErrMalformed
+			return false
+		}
+
+		if xml11 && (r == '\r' || r == '\u0085' || r == '\u2028') {
+			// References cannot represent these characters in comments or
+			// processing instructions, and XML 1.1 normalizes literals.
+			w.err = fmt.Errorf("%w: XML 1.1 markup contains %U", ErrUnencodable, r)
 			return false
 		}
 

@@ -79,6 +79,7 @@ func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options Re
 	p := readerParser(input, limits)
 	p.relativeNamespaces = o.AllowRelativeNamespaces
 	p.singleByteEncodings = o.AllowSingleByteEncodings
+	p.allowXML11 = o.AllowXML11
 	records := recordState{parser: &p, options: options, emit: emit}
 
 	for {
@@ -166,7 +167,7 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 			}
 
 			node.Parent = nil
-			doc := &Document{root: node, children: []*Node{node}, limits: p.doc.limits, inputBytes: int(size)}
+			doc := &Document{root: node, children: []*Node{node}, limits: p.doc.limits, inputBytes: int(size), xml11: p.doc.xml11}
 
 			r.count++
 			if err := r.emit(doc); err != nil {

@@ -27,16 +27,16 @@ func ParseFragment(ctx context.Context, data []byte, limits Limits) (*Document, 
 // ParseFragmentText accepts an already decoded external parsed entity. Its
 // optional TextDecl selects no byte decoder, but must satisfy XML 1.0 [77].
 func ParseFragmentText(ctx context.Context, text string, limits Limits) (*Document, error) {
-	return parseFragmentText(ctx, text, limits, false)
+	return parseFragmentText(ctx, text, limits, false, false)
 }
 
 // ParseFragmentReader constructs a fragment without copying a complete source
 // into a synthetic XML wrapper. The source remains caller-owned.
 func ParseFragmentReader(ctx context.Context, src io.Reader, limits Limits) (*Document, error) {
-	return parseFragmentReader(ctx, src, limits, false)
+	return parseFragmentReader(ctx, src, limits, false, false)
 }
 
-func parseFragmentText(ctx context.Context, text string, limits Limits, relativeNamespaces bool) (*Document, error) {
+func parseFragmentText(ctx context.Context, text string, limits Limits, relativeNamespaces, allowXML11 bool) (*Document, error) {
 	if ctx == nil {
 		return nil, ErrMalformed
 	}
@@ -53,12 +53,12 @@ func parseFragmentText(ctx context.Context, text string, limits Limits, relative
 		return nil, fmt.Errorf("%w: XML fragment", ErrLimit)
 	}
 
-	content, err := stripTextDeclaration(text)
+	content, xml11, err := parseTextDeclaration(text, allowXML11)
 	if err != nil {
 		return nil, err
 	}
 
-	doc, err := parseFragmentReader(ctx, strings.NewReader(content), limits, relativeNamespaces)
+	doc, err := parseFragmentReader(ctx, strings.NewReader(content), limits, relativeNamespaces, xml11)
 	if err != nil {
 		return nil, err
 	}
@@ -68,37 +68,41 @@ func parseFragmentText(ctx context.Context, text string, limits Limits, relative
 	return doc, nil
 }
 
-func stripTextDeclaration(text string) (string, error) {
+func parseTextDeclaration(text string, allowXML11 bool) (string, bool, error) {
 	if !strings.HasPrefix(text, "<?xml") || len(text) < 6 || !spaceByte(text[5]) {
-		return text, nil
+		return text, false, nil
 	}
 
 	end := strings.Index(text, "?>")
 	if end < 0 {
-		return "", fmt.Errorf("%w: unterminated text declaration", ErrMalformed)
+		return "", false, fmt.Errorf("%w: unterminated text declaration", ErrMalformed)
 	}
 
 	attrs, err := declarationAttributes([]byte(text[5:end]))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
+	xml11 := false
 	if attrs[0].Name == (xml.Name{Local: lexicon.DeclVersion}) {
-		if attrs[0].Value != lexicon.XMLVersion10 {
-			return "", fmt.Errorf("%w: XML 1.0 is required", ErrUnsupported)
+		version := attrs[0].Value
+
+		xml11 = version == lexicon.XMLVersion11
+		if version != lexicon.XMLVersion10 && (!allowXML11 || !xml11) {
+			return "", false, fmt.Errorf("%w: XML text declaration version %q", ErrUnsupported, version)
 		}
 
 		attrs = attrs[1:]
 	}
 
 	if len(attrs) != 1 || attrs[0].Name != (xml.Name{Local: lexicon.DeclEncoding}) || !validEncodingName(attrs[0].Value) {
-		return "", fmt.Errorf("%w: text declaration attributes", ErrMalformed)
+		return "", false, fmt.Errorf("%w: text declaration attributes", ErrMalformed)
 	}
 
-	return text[end+2:], nil
+	return text[end+2:], xml11, nil
 }
 
-func parseFragmentReader(ctx context.Context, src io.Reader, limits Limits, relativeNamespaces bool) (*Document, error) {
+func parseFragmentReader(ctx context.Context, src io.Reader, limits Limits, relativeNamespaces, xml11 bool) (*Document, error) {
 	if ctx == nil || nilcheck.IsNil(src) {
 		return nil, ErrMalformed
 	}
@@ -131,6 +135,7 @@ func parseFragmentReader(ctx context.Context, src io.Reader, limits Limits, rela
 
 	parser := readerParser(input, wrapped)
 	parser.relativeNamespaces = relativeNamespaces
+	parser.input.xml11 = xml11
 
 	d, err := parser.parse(ctx)
 	if err != nil {
@@ -148,6 +153,7 @@ func parseFragmentReader(ctx context.Context, src io.Reader, limits Limits, rela
 
 	out := FromNodes(children, limits)
 	out.inputBytes = int(source.ReadBytes)
+	out.xml11 = xml11
 
 	return out, nil
 }

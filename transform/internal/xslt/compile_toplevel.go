@@ -381,6 +381,10 @@ func (c *compiler) collectTopLevelImports(ctx context.Context, root *xdm.Element
 
 		if elem.URI() == lexicon.NamespaceXSLT {
 			switch elem.LocalName() {
+			case lexicon.XSLTElementImportSchema:
+				if err := c.compileImportSchema(ctx, elem); err != nil {
+					return err
+				}
 			case lexicon.XSLTElementImport, lexicon.XSLTElementInclude:
 				if err := c.collectTopLevelModule(ctx, elem); err != nil {
 					return err
@@ -636,7 +640,7 @@ func (c *compiler) compileTopLevelDeclaration(ctx context.Context, elem *xdm.Ele
 	case lexicon.XSLTElementMode:
 		return c.compileMode(ctx, elem)
 	case lexicon.XSLTElementImportSchema:
-		return c.compileImportSchema(ctx, elem)
+		return nil // handled before expression and pattern compilation
 	case lexicon.XSLTElementAccumulator:
 		return c.compileAccumulator(ctx, elem)
 	case lexicon.XSLTElementAttributeSet:

@@ -29,6 +29,7 @@ func ScopeDocument(source *Document, element Element) (*Document, error) {
 		dtdInfo:          source.dtdInfo,
 		nodeBases:        source.nodeBases,
 		dtdTypes:         source.dtdTypes,
+		xml11:            source.xml11,
 		contextual:       true,
 		contextSource:    origin,
 		contextAnchor:    element.node,
@@ -118,6 +119,7 @@ func reparseContextual(ctx context.Context, draft *Document, limits Limits) (*Do
 	children[index] = branch
 	full := FromNodes(children, limits)
 	full.baseURI = draft.baseURI
+	full.xml11 = draft.xml11
 
 	d, err := Reparse(ctx, full, limits)
 	if err != nil {

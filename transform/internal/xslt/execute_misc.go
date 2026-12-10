@@ -500,7 +500,8 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 		return err
 	}
 
-	if err := ec.checkEvaluateSchemaAwareness(ctx, inst); err != nil {
+	schemaAware, err := ec.evaluateSchemaAwareness(ctx, inst)
+	if err != nil {
 		return err
 	}
 
@@ -521,6 +522,10 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 	}
 
 	eval := ec.dynamicXPathEvaluator(vars, nsBindings)
+	if declarations := ec.effectiveStylesheet().schemaDeclarations(); schemaAware && declarations != nil {
+		eval = eval.SchemaDeclarations(declarations)
+	}
+
 	if err := eval.ValidateExpression(ctx, dynExpr); err != nil {
 		if failure := preserveControlFailure(ctx, err); failure != nil {
 			return failure
@@ -705,24 +710,26 @@ func (ec *execContext) evaluateNamespaces(ctx context.Context, inst *evaluateIns
 	return nsBindings, nil
 }
 
-func (ec *execContext) checkEvaluateSchemaAwareness(ctx context.Context, inst *evaluateInst) error {
-	if inst.SchemaAwareAVT != nil {
-		saStr, saErr := inst.SchemaAwareAVT.evaluate(ctx, ec.contextNode)
-		if saErr != nil {
-			return saErr
-		}
-
-		sa, ok := parseXSDBool(saStr)
-		if !ok {
-			return staticError(errCodeXTSE0020, "xsl:evaluate: invalid value %q for schema-aware attribute", saStr)
-		}
-
-		if sa {
-			return ErrLanguageUnsupported
-		}
+func (ec *execContext) evaluateSchemaAwareness(ctx context.Context, inst *evaluateInst) (bool, error) {
+	if inst.SchemaAwareAVT == nil {
+		return false, nil
 	}
 
-	return nil
+	value, err := inst.SchemaAwareAVT.evaluate(ctx, ec.contextNode)
+	if err != nil {
+		return false, err
+	}
+
+	enabled, ok := parseXSDBool(value)
+	if !ok {
+		return false, staticError(errCodeXTSE0020, "xsl:evaluate: invalid value %q for schema-aware attribute", value)
+	}
+
+	if enabled && !ec.effectiveStylesheet().schemaAware {
+		return false, ErrLanguageUnsupported
+	}
+
+	return enabled, nil
 }
 
 func (ec *execContext) evaluateVariables(ctx context.Context, inst *evaluateInst) (map[string]xdm.Sequence, error) {
@@ -833,6 +840,10 @@ func (ec *execContext) dynamicXPathEvaluator(vars map[string]xdm.Sequence, nsBin
 
 	if ec.typeAnnotations != nil {
 		eval = eval.TypeAnnotations(ec.typeAnnotations)
+	}
+
+	if ec.schemaValues != nil {
+		eval = eval.SchemaValues(ec.schemaValues)
 	}
 
 	if nilled := ec.nilledElementNodes(); nilled != nil {
