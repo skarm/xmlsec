@@ -208,6 +208,10 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 		}
 	}
 
+	if err := configureSuiteStreamingInvocation(environment, &invocation); err != nil {
+		return nil, err
+	}
+
 	if uri := environment.streamedPrincipalURI(); uri != "" {
 		return executeStreamedSuitePrincipal(ctx, compiled, environment, test, uri, invocation)
 	}
@@ -399,6 +403,10 @@ func compileSuiteStylesheet(ctx context.Context, options suiteOptions, environme
 	raw, compileOptions, err := suiteStylesheetSource(options, environment)
 	if err != nil {
 		return nil, err
+	}
+
+	if environment.streamingDiagnostic != nil {
+		return compileStreamingDiagnostic(ctx, environment, raw, compileOptions)
 	}
 
 	return environment.engine.CompileXSLT(ctx, raw, compileOptions)

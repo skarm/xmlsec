@@ -169,6 +169,96 @@ func TestSuiteExecutesStreamedPrincipalAndSecondarySource(t *testing.T) {
 	}
 }
 
+func TestSuiteStreamingDiagnosticSelection(t *testing.T) {
+	t.Parallel()
+
+	const fixture = `<test-set name="mode">
+		<test-case name="principal"><environment><source role="." file="input.xml" streaming="true"/></environment></test-case>
+		<test-case name="negative"><dependency type="feature" value="streaming" satisfied="false"/></test-case>
+		<test-case name="other"><dependency type="feature" value="streaming"/><dependency type="xsd-version" value="1.1"/></test-case>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(fixture), filepath.Join(t.TempDir(), "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := suiteOptions{kind: suiteXSLT, version: suiteVersion30, streamingDiagnostics: true}
+	for _, node := range set.children("test-case") {
+		item := suiteCase{setNode: set, node: node}
+		outcome := suiteOutcome{Name: node.attr("name")}
+		run := prepareSuiteCase(options, item, &outcome)
+
+		switch outcome.Name {
+		case "principal":
+			if !run || outcome.Streaming == nil || len(outcome.Streaming.Dependencies) != 1 || outcome.Streaming.Dependencies[0].Scope != suiteSourceTag {
+				t.Errorf("principal-only dependency: run=%t, outcome=%+v", run, outcome)
+			}
+		case "negative":
+			if run || outcome.Status != suiteSkipped || outcome.Streaming != nil {
+				t.Errorf("negative dependency: run=%t, outcome=%+v", run, outcome)
+			}
+		case "other":
+			if run || outcome.Status != suiteNotApplicable || len(outcome.ApplicabilityIssues) != 1 || outcome.ApplicabilityIssues[0].Kind != "xsd-version" {
+				t.Errorf("independent dependency: run=%t, outcome=%+v", run, outcome)
+			}
+		}
+	}
+}
+
+func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, "input.xml", `<r><i>body</i></r>`)
+	writeFixture(t, root, "style.xsl", `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="/"><out><xsl:for-each select="/r/i"><xsl:value-of select="."/></xsl:for-each></out></xsl:template>
+		<xsl:template name="start"><out>body</out></xsl:template>
+	</xsl:stylesheet>`)
+	const fixture = `<test-set name="mode">
+		<test-case name="principal">
+			<environment><source role="." file="input.xml" streaming="true"/></environment>
+			<test><stylesheet file="style.xsl"/></test>
+			<result><assert-xml>&lt;out>body&lt;/out></assert-xml></result>
+		</test-case>
+		<test-case name="unverified">
+			<dependency type="feature" value="streaming"/>
+			<test><stylesheet file="style.xsl"/><initial-template name="start"/></test>
+			<result><assert-xml>&lt;out>body&lt;/out></assert-xml></result>
+		</test-case>
+		<test-case name="fallback">
+			<dependency type="feature" value="streaming-fallback"/>
+			<test><stylesheet file="style.xsl"/><initial-template name="start"/></test>
+			<result><assert-xml>&lt;out>body&lt;/out></assert-xml></result>
+		</test-case>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(fixture), filepath.Join(root, "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: 5 * time.Second, streamingDiagnostics: true}
+	for i, want := range []struct{ status, invocation, execution string }{
+		{suitePassed, suitePrincipal, "completed"},
+		{suiteStreamingUnavailable, "guarded", "completed"},
+		{suitePassed, "fallback", "completed"},
+	} {
+		node := set.children("test-case")[i]
+		item := suiteCase{base: root, setNode: set, node: node}
+		got := executeSuiteCase(t.Context(), options, item, suiteOutcome{Name: node.attr("name")})
+		diagnostic := got.Streaming
+		if got.Status != want.status || diagnostic == nil || diagnostic.Compilation != "passed" ||
+			diagnostic.Invocation != want.invocation || diagnostic.Execution != want.execution ||
+			got.StreamedPrincipal != (i == 0) || got.StreamedSourceDocument {
+			t.Errorf("%s: outcome=%+v diagnostic=%+v", got.Name, got, diagnostic)
+		}
+	}
+}
+
 func TestSuiteApplicabilityCorrectionRequiresBothExactDependencies(t *testing.T) {
 	t.Parallel()
 

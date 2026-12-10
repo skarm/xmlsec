@@ -26,7 +26,14 @@ type Result struct {
 	// secondary maps result URIs to immutable secondary sequences.
 	secondary map[string]Sequence
 	// messages retains xsl:message diagnostics in execution order.
-	messages []Message
+	messages               []Message
+	streamedSourceDocument bool
+}
+
+// StreamedSourceDocument reports whether a bounded source-document read completed
+// under RequireStreamedSourceDocuments or DisallowStreamedResourceFallback.
+func (r *Result) StreamedSourceDocument() bool {
+	return r != nil && r.streamedSourceDocument
 }
 
 // Primary returns the primary XDM sequence, preserving order and atomic types.
@@ -261,7 +268,11 @@ func (s *Stylesheet) execute(ctx context.Context, d *Document, options XSLTConte
 	}()
 
 	var streaming *xslt.SourceStreamRequirement
-	if options.RequireStreamedSourceDocuments {
+
+	switch {
+	case options.DisallowStreamedResourceFallback:
+		ctx, streaming = xslt.GuardStreamedResources(ctx)
+	case options.RequireStreamedSourceDocuments:
 		ctx, streaming = xslt.RequireSourceStreaming(ctx)
 	}
 
@@ -314,6 +325,10 @@ func (s *Stylesheet) execute(ctx context.Context, d *Document, options XSLTConte
 	}
 
 	if streaming != nil {
+		result.streamedSourceDocument = streaming.Completed()
+	}
+
+	if options.RequireStreamedSourceDocuments {
 		if err := streaming.Check(ctx.Err()); err != nil {
 			return nil, xsltError(opExecuteXSLT, err)
 		}

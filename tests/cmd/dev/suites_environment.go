@@ -66,6 +66,13 @@ func suiteApplicability(options suiteOptions, item suiteCase) (string, string) {
 }
 
 func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, string, []suiteApplicabilityIssue) {
+	issues := suiteApplicabilityIssues(options, item)
+	status, reason := suiteApplicabilityStatus(issues)
+
+	return status, reason, issues
+}
+
+func suiteApplicabilityIssues(options suiteOptions, item suiteCase) []suiteApplicabilityIssue {
 	var (
 		issues                []suiteApplicabilityIssue
 		compatibilityDeclared bool
@@ -75,7 +82,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 	for _, source := range []struct {
 		node  *suiteNode
 		scope string
-	}{{item.setNode, "test-set"}, {item.node, "test-case"}} {
+	}{{item.setNode, suiteTestSetTag}, {item.node, "test-case"}} {
 		for _, dependency := range suiteNodeDependencies(source.node) {
 			if dependency == item.ignoredSetDependency && source.node == item.setNode {
 				continue
@@ -98,8 +105,10 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 		})
 	}
 
-	issues = append(issues, suiteEnvironmentIssues(options, item)...)
+	return append(issues, suiteEnvironmentIssues(options, item)...)
+}
 
+func suiteApplicabilityStatus(issues []suiteApplicabilityIssue) (string, string) {
 	// Malformed metadata is a harness failure even when a separate condition
 	// makes the test inapplicable. Otherwise preserve the first known exclusion.
 	var firstExclusion string
@@ -109,7 +118,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 	for _, issue := range issues {
 		switch issue.Status {
 		case suiteFailed:
-			return issue.Status, issue.Reason, issues
+			return issue.Status, issue.Reason
 		case suiteNotApplicable:
 			if firstExclusion == "" {
 				firstExclusion = issue.Reason
@@ -120,14 +129,14 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 	}
 
 	if firstExclusion != "" {
-		return suiteNotApplicable, firstExclusion, issues
+		return suiteNotApplicable, firstExclusion
 	}
 
 	if len(unresolved) != 0 {
-		return suiteFailed, "unresolved dependencies: " + strings.Join(unresolved, ", ") + "; unknown conditions are not silently skipped", issues
+		return suiteFailed, "unresolved dependencies: " + strings.Join(unresolved, ", ") + "; unknown conditions are not silently skipped"
 	}
 
-	return "", "", issues
+	return "", ""
 }
 
 func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope string, probeSourceDocuments bool) suiteApplicabilityIssue {
@@ -285,14 +294,6 @@ func suiteSourceValidationIssue(source *suiteNode, schemaAware bool) suiteApplic
 	}
 
 	return issue
-}
-
-func suiteSourceRequirements(source *suiteNode, allowXML11 bool) (string, string) {
-	if issues := suiteSourceIssues(source, allowXML11, false); len(issues) != 0 {
-		return issues[0].Status, issues[0].Reason
-	}
-
-	return "", ""
 }
 
 func streamedPrincipalRequested(source *suiteNode) bool {
@@ -599,28 +600,32 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 }
 
 type preparedSuiteEnvironment struct {
-	currentTime              time.Time
-	contextItem              transform.Value
-	engine                   *transform.Engine
-	document                 *transform.Document
-	namespaces               map[string]string
-	variables                transform.Bindings
-	staticParameters         transform.Bindings
-	decimalFormats           map[transform.Name]map[string]string
-	resources                *suiteResourceResolver
-	documents                map[string]*transform.Document
-	output                   *suiteNode
-	stylesheet               suiteEnvironmentRef
-	xmlVersion               string
-	baseURI                  string
-	collation                string
-	baseOutputURI            string
-	executionVersion         string
-	language                 string
-	schemaAware              bool
-	requireStreamedDocuments bool
-	hasSchema                bool
-	contextSpecified         bool
+	currentTime                time.Time
+	contextItem                transform.Value
+	engine                     *transform.Engine
+	document                   *transform.Document
+	namespaces                 map[string]string
+	variables                  transform.Bindings
+	staticParameters           transform.Bindings
+	decimalFormats             map[transform.Name]map[string]string
+	resources                  *suiteResourceResolver
+	documents                  map[string]*transform.Document
+	output                     *suiteNode
+	stylesheet                 suiteEnvironmentRef
+	xmlVersion                 string
+	baseURI                    string
+	collation                  string
+	baseOutputURI              string
+	executionVersion           string
+	language                   string
+	schemaAware                bool
+	requireStreamedDocuments   bool
+	streamingDiagnostic        *suiteStreamingDiagnostic
+	probeStreamedPrincipal     bool
+	allowStreamingFallback     bool
+	principalStreamUnsupported bool
+	hasSchema                  bool
+	contextSpecified           bool
 }
 
 func (e *preparedSuiteEnvironment) dynamicContext() transform.DynamicContext {
@@ -1122,7 +1127,7 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 	}
 
 	environment := &preparedSuiteEnvironment{xmlVersion: suiteXMLVersionName(options), schemaAware: options.schemaAware, hasSchema: schema != nil, currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
-	environment.requireStreamedDocuments = suiteProbesSourceDocuments(options, item) && suiteRequiresStreamedDocuments(item)
+	configureSuiteStreamingEnvironment(options, item, environment)
 	suiteNamespaceDeclarations(item.setNode, environment.namespaces)
 	suiteNamespaceDeclarations(item.node, environment.namespaces)
 
@@ -1246,7 +1251,7 @@ func applySuiteEnvironment(ctx context.Context, root, base string, resources *su
 }
 
 func loadSuiteModule(root, base string, environment *preparedSuiteEnvironment, node *suiteNode) error {
-	if role := node.attr(suiteRoleAttribute); role != "" && role != "principal" && role != suiteSecondary {
+	if role := node.attr(suiteRoleAttribute); role != "" && role != suitePrincipal && role != suiteSecondary {
 		return suiteHarness("unknown module role %q", role)
 	}
 
@@ -1518,16 +1523,22 @@ func suiteParameterStringLiteral(expression string) (string, bool) {
 }
 
 func loadSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) error {
-	streamPrincipal := environment.requireStreamedDocuments && streamedPrincipalRequested(node)
-	if issues := suiteSourceIssues(node, environment.xmlVersion == suiteVersion11, streamPrincipal); len(issues) != 0 {
-		return suiteHarness("%s", issues[0].Reason)
+	streamPrincipal := environment.probeStreamedPrincipal && streamedPrincipalRequested(node)
+	if err := checkSuiteSourceIssues(node, environment.xmlVersion == suiteVersion11, streamPrincipal, environment.allowStreamingFallback); err != nil {
+		return err
 	}
 
-	if node.attr(suiteRoleAttribute) == "." && (resources.streamedPrincipalURI != "" || streamPrincipal && environment.document != nil) {
+	if node.attr(suiteRoleAttribute) == "." && (resources.streamedPrincipalURI != "" || environment.principalStreamUnsupported || streamPrincipal && environment.document != nil) {
 		return suiteHarness("a streamed principal input cannot be combined with another principal source")
 	}
 
 	if streamPrincipal {
+		if !supportedStreamedPrincipal(node) {
+			environment.principalStreamUnsupported = true
+
+			return nil
+		}
+
 		uri, err := registerSuiteResource(root, base, resources, environment.baseURI, node)
 		if err != nil {
 			return err
@@ -1658,9 +1669,19 @@ func loadSuiteSelectedSource(ctx context.Context, environment *preparedSuiteEnvi
 	return nil
 }
 
+func checkSuiteSourceIssues(node *suiteNode, allowXML11, principal, fallback bool) error {
+	for _, issue := range suiteSourceIssues(node, allowXML11, principal) {
+		if issue.Kind != suiteStreamingFeature || issue.Status != suiteNotApplicable || !principal && !fallback {
+			return suiteHarness("%s", issue.Reason)
+		}
+	}
+
+	return nil
+}
+
 func readSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) (*transform.Document, string, error) {
-	if status, reason := suiteSourceRequirements(node, environment.xmlVersion == suiteVersion11); status != "" {
-		return nil, "", suiteHarness("%s", reason)
+	if err := checkSuiteSourceIssues(node, environment.xmlVersion == suiteVersion11, false, environment.allowStreamingFallback); err != nil {
+		return nil, "", err
 	}
 
 	validation := node.attr("validation")

@@ -90,6 +90,7 @@ const (
 	suitePassed             = "passed"
 	suiteFailed             = "failed"
 	suiteSkipped            = "skipped"
+	suiteTestSetTag         = "test-set"
 	suiteNotApplicable      = "not-applicable"
 	suiteMaxFileBytes       = 16 << 20
 	suiteLanguage           = "language"
@@ -141,6 +142,8 @@ type suiteOptions struct {
 	timeout                  time.Duration
 	schemaAware              bool
 	streamingSourceDocuments bool
+	streamingDiagnostics     bool
+	streamingFallback        bool
 	xpath10Compatibility     bool
 	xsltAssertions           bool
 	correctedExpectations    bool
@@ -163,6 +166,7 @@ type suiteOutcome struct {
 	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
 	StreamedSourceDocument bool                      `json:"streamed_source_document,omitempty"`
+	Streaming              *suiteStreamingDiagnostic `json:"streaming_diagnostic,omitempty"`
 	StreamedPrincipal      bool                      `json:"streamed_principal_source,omitempty"`
 }
 
@@ -332,11 +336,17 @@ func runSuites(ctx context.Context, root string, args []string, out, stderr io.W
 		return err
 	}
 
+	if options.streamingDiagnostics {
+		if _, err := fmt.Fprintf(stderr, "streaming diagnostics: unavailable=%d\n", report.Totals[suiteStreamingUnavailable]); err != nil {
+			return err
+		}
+	}
+
 	if report.Totals[suiteFailed] > 0 {
 		return fmt.Errorf("%d applicable cases failed; see implementation/assertion/harness reasons in the report", report.Totals[suiteFailed])
 	}
 
-	if report.Totals[suitePassed] == 0 {
+	if report.Totals[suitePassed] == 0 && report.Totals[suiteStreamingUnavailable] == 0 {
 		return errors.New("no selected applicable case passed")
 	}
 
@@ -448,6 +458,7 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "XML Schema edition for datatypes, regexes, and optional schema-aware processing: 1.0 or 1.1")
 	flags.StringVar(&options.xmlVersion, suiteXMLVersionAttribute, suiteVersion10, "language input profile: 1.0 or 1.1")
 	flags.BoolVar(&options.schemaAware, "schema-aware", false, "enable validation and typed processing with catalog-declared schemas")
+	flags.BoolVar(&options.streamingDiagnostics, "streaming-diagnostics", false, "diagnose cases excluded by the XSLT 3.0 streaming profile")
 	flags.BoolVar(&options.streamingSourceDocuments, "streaming-source-documents", false, "probe actual bounded execution for XSLT 3.0 source-document cases")
 	flags.BoolVar(&options.xsltAssertions, "assertions", false, "enable XSLT assertion checking in direct and nested transforms")
 	flags.BoolVar(&options.xpath10Compatibility, "xpath10-compatibility", false, "enable the XPath 1.0 compatibility property for modern QT3 expressions")
@@ -476,6 +487,10 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 
 	if flags.NArg() != 0 || options.directory == "" || options.limit < 0 || options.timeout <= 0 {
 		return options, errors.New("a suite directory, positive timeout and nonnegative limit are required; no positional arguments")
+	}
+
+	if options.streamingDiagnostics && (options.kind != suiteXSLT || options.version != suiteVersion30 || options.streamingSourceDocuments) {
+		return options, errors.New("-streaming-diagnostics requires XSLT 3.0 and cannot be combined with -streaming-source-documents")
 	}
 
 	if err := validateSuiteProfile(options); err != nil {
@@ -889,6 +904,8 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 		report.Settings["corrected_expectations_sha256"] = options.expectations.digest
 	}
 
+	configureSuiteDiagnosticReport(options, report)
+
 	selected := 0
 
 	seenCorrections := make(map[suiteExpectationKey]struct{}, len(options.expectations.cases))
@@ -901,7 +918,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			return nil, err
 		}
 
-		if set.XMLName.Space != pin.Namespace || set.XMLName.Local != "test-set" {
+		if set.XMLName.Space != pin.Namespace || set.XMLName.Local != suiteTestSetTag {
 			return nil, errors.New("unexpected test-set namespace or root")
 		}
 
@@ -922,14 +939,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 				return nil, err
 			}
 
-			if !options.setMatch.MatchString(item.set) || !options.caseMatch.MatchString(outcome.Name) {
-				outcome.Status, outcome.Reason = suiteSkipped, "not selected by the explicit set/case filter"
-			} else if options.limit > 0 && selected >= options.limit {
-				outcome.Status, outcome.Reason = suiteSkipped, "explicit selected-case limit reached"
-			} else {
-				selected++
-				outcome = executeSuiteCase(ctx, options, item, outcome)
-			}
+			outcome = executeSelectedSuiteCase(ctx, options, item, outcome, &selected)
 
 			report.Cases = append(report.Cases, outcome)
 			report.Totals[outcome.Status]++
@@ -941,6 +951,22 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 	}
 
 	return report, nil
+}
+
+func executeSelectedSuiteCase(ctx context.Context, options suiteOptions, item suiteCase, outcome suiteOutcome, selected *int) suiteOutcome {
+	switch {
+	case !options.setMatch.MatchString(item.set) || !options.caseMatch.MatchString(outcome.Name):
+		outcome.Status, outcome.Reason = suiteSkipped, "not selected by the explicit set/case filter"
+	case options.limit > 0 && *selected >= options.limit:
+		outcome.Status, outcome.Reason = suiteSkipped, "explicit selected-case limit reached"
+	default:
+		outcome = executeSuiteCase(ctx, options, item, outcome)
+		if outcome.Status != suiteSkipped {
+			(*selected)++
+		}
+	}
+
+	return outcome
 }
 
 func trackSuiteCorrections(options suiteOptions, item *suiteCase, key suiteExpectationKey, seenCorrections, seenApplicability map[suiteExpectationKey]struct{}) error {
@@ -1025,18 +1051,11 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		}
 	}()
 
-	status, reason, issues := suiteApplicabilityDetails(options, item)
-	result.CorrectedApplicability = item.ignoredSetDependency != nil
-	result.ApplicabilityIssues = issues
-
-	if status != "" {
-		result.Status, result.Reason = status, reason
-		if status == suiteFailed {
-			result.Kind = "dependency"
-		}
-
+	if !prepareSuiteCase(options, item, &result) {
 		return result
 	}
+
+	options.streamingFallback = result.Streaming != nil && result.Streaming.permitsFallback()
 
 	ctx, cancel := context.WithTimeout(parent, options.timeout)
 	defer cancel()
@@ -1053,6 +1072,7 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		return result
 	}
 
+	environment.streamingDiagnostic = result.Streaming
 	result.CorrectedSource = options.schemaAware && options.expectations.strictSources[suiteExpectationKey{file: outcome.File, name: outcome.Name}] != ""
 
 	evaluation := evaluateSuiteCase(ctx, options, item, environment)
@@ -1066,18 +1086,16 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		return result
 	}
 
-	if errors.Is(executionErr, transform.ErrSourceStreamingUnavailable) && suiteBudgetFailure(ctx, executionErr) == nil {
-		result.Status = suiteNotApplicable
-		result.Reason = "case requires streaming beyond the bounded source-document execution profile"
-		result.ApplicabilityIssues = append(result.ApplicabilityIssues, suiteApplicabilityIssue{
-			Scope: "execution", Kind: "source-document-streaming", Status: result.Status, Reason: result.Reason,
-		})
+	assertionErr = finishSuiteCase(ctx, options, item, evaluation, &result)
 
-		return result
-	}
+	return result
+}
+
+func finishSuiteCase(ctx context.Context, options suiteOptions, item suiteCase, evaluation *suiteEvaluation, result *suiteOutcome) error {
+	var assertionErr error
 
 	assertion := item.node.child(suiteResultVariable)
-	correction := options.expectations.cases[suiteExpectationKey{file: outcome.File, name: outcome.Name}]
+	correction := options.expectations.cases[suiteExpectationKey{file: result.File, name: result.Name}]
 
 	if correction != nil && assertion != nil {
 		bound, err := bindCorrectedExpectation(correction, assertion)
@@ -1090,14 +1108,17 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 	}
 
 	if assertionErr == nil {
+		if recordSuiteStreamUnavailable(ctx, evaluation.err, assertion, result) {
+			return nil
+		}
+
 		assertionErr = checkSuiteAssertion(ctx, evaluation, assertion)
 	}
 
 	if failure := suiteDeadlineFailure(ctx, assertionErr); failure != nil {
-		assertionErr = failure
 		result.Status, result.Kind, result.Reason = suiteFailed, suiteResourceLimit, failure.Error()
 
-		return result
+		return failure
 	}
 
 	if err := assertionErr; err != nil {
@@ -1112,9 +1133,10 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		}
 	} else {
 		result.Status = suitePassed
+		markUnverifiedSuiteStreaming(result)
 	}
 
-	return result
+	return assertionErr
 }
 
 func normalizeSuiteFailureReason(reason, directory string) string {
@@ -1137,8 +1159,12 @@ func normalizeSuiteFailureReason(reason, directory string) string {
 func recordSuiteExecution(result *suiteOutcome, evaluation *suiteEvaluation) {
 	environment := evaluation.environment
 	result.ExecutionVersion = environment.executionVersion
-	result.StreamedSourceDocument = environment.requireStreamedDocuments && evaluation.result != nil
+	result.StreamedSourceDocument = evaluation.result.StreamedSourceDocument()
 	result.StreamedPrincipal = environment.streamedPrincipalURI() != "" && evaluation.result != nil
+
+	if result.Streaming != nil {
+		result.Streaming.recordExecution(evaluation)
+	}
 }
 
 // Failure identity is independent of diagnostic spelling and timeout timing.

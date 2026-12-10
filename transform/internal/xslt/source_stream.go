@@ -47,7 +47,10 @@ type sourceStreamRequirementKey struct{}
 
 // SourceStreamRequirement records the actual source execution within this
 // invocation, including nested stylesheet function calls.
-type SourceStreamRequirement struct{ completed bool }
+type SourceStreamRequirement struct {
+	completed  bool
+	guardMerge bool
+}
 
 // RequireSourceStreaming attaches a streaming requirement to an invocation.
 func RequireSourceStreaming(ctx context.Context) (context.Context, *SourceStreamRequirement) {
@@ -55,6 +58,17 @@ func RequireSourceStreaming(ctx context.Context) (context.Context, *SourceStream
 
 	return context.WithValue(ctx, sourceStreamRequirementKey{}, requirement), requirement
 }
+
+// GuardStreamedResources also rejects materialization by a streamable merge source.
+func GuardStreamedResources(ctx context.Context) (context.Context, *SourceStreamRequirement) {
+	ctx, requirement := RequireSourceStreaming(ctx)
+	requirement.guardMerge = true
+
+	return ctx, requirement
+}
+
+// Completed reports whether at least one bounded source read completed.
+func (r *SourceStreamRequirement) Completed() bool { return r.completed }
 
 // Check reports when an invocation did not reach a supported source.
 func (r *SourceStreamRequirement) Check(err error) error {

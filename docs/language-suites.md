@@ -83,6 +83,24 @@ In this probe a principal source declared with `streaming="true"` is opened
 directly as a stream when it is a complete, unvalidated XML file. The
 `streamed_principal_source` field records successful execution through that
 entry point. A separate `xsl:source-document` can reopen the same URI.
+
+Run the remaining streaming cohort with `-streaming-diagnostics` on XSLT
+3.0. It selects the cases excluded by a positive streaming or fallback
+dependency or a streamed principal source, using the bounded source-document
+probe as its baseline. Other catalog constraints still apply. The schema-aware
+XSD 1.0 profile selects 2,857 cases at the current pin. Use `-sets` and `-match`
+to narrow the run.
+
+Each selected case records the triggering catalog dependencies, the checked
+compilation outcome and error code, the invocation path, and the execution
+outcome and error code under `streaming_diagnostic`. The stream flags confirm
+completed reads. The `fallback` path permits grounded execution for cases
+that explicitly request fallback. The `streaming-unavailable` status identifies
+an unavailable execution path or a matching result or dynamic error without
+proof of streamed input. Static mismatches still count as failures. Diagnostic
+failures produce a nonzero exit status after the report is written. The report
+continues to declare `w3c_streaming=false`.
+
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
 

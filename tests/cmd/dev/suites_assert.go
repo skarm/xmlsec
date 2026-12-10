@@ -106,7 +106,7 @@ func matchSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, asser
 		}
 
 		return false, nil
-	case "error":
+	case suiteErrorElement:
 		err := suiteErrorAssertion(evaluation.err, assertion.attr("code"), evaluation.environment.namespaces)
 
 		return err == nil, err

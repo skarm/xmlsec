@@ -67,6 +67,10 @@ type XSLTContext struct {
 	// to use the bounded reader and disables tree fallback for sources marked
 	// streamable. This checks source execution independently of streamable modes.
 	RequireStreamedSourceDocuments bool
+	// DisallowStreamedResourceFallback requires bounded reading for each reached
+	// streamable xsl:source-document or URI-based xsl:merge-source. An
+	// invocation may reach none.
+	DisallowStreamedResourceFallback bool
 	// ResultMode defaults to ResultRaw. It affects Execute and all entry points;
 	// serialized Transform output still follows the stylesheet's output settings.
 	ResultMode ResultMode

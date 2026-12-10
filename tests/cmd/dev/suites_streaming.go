@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/skarm/xmlsec/transform"
+)
+
+const (
+	suiteStreamingUnavailable = "streaming-unavailable"
+	suitePrincipal            = "principal"
+	suiteErrorElement         = "error"
+	suiteStreamingFallback    = "streaming-fallback"
+)
+
+type suiteStreamingDiagnostic struct {
+	Dependencies         []suiteApplicabilityIssue `json:"dependencies"`
+	Compilation          string                    `json:"compilation"`
+	CompilationErrorCode string                    `json:"compilation_error_code,omitempty"`
+	Invocation           string                    `json:"invocation,omitempty"`
+	ExecutionErrorCode   string                    `json:"execution_error_code,omitempty"`
+	Execution            string                    `json:"execution"`
+}
+
+func prepareSuiteCase(options suiteOptions, item suiteCase, outcome *suiteOutcome) bool {
+	outcome.CorrectedApplicability = item.ignoredSetDependency != nil
+
+	// Use the bounded source-document probe as the baseline. Its cases have a
+	// separate runner and are outside the remaining streaming cohort.
+	profile := options
+	profile.streamingSourceDocuments = profile.streamingSourceDocuments || profile.streamingDiagnostics
+
+	issues := suiteApplicabilityIssues(profile, item)
+	if options.streamingDiagnostics {
+		issues = selectSuiteStreamingDiagnostic(issues, outcome)
+		if outcome.Streaming == nil {
+			outcome.Status, outcome.Reason = suiteSkipped, "outside the streaming diagnostics cohort"
+
+			return false
+		}
+
+		issues = append(issues, incompatibleStreamingDependencies(item, outcome.Streaming.permitsFallback())...)
+	}
+
+	outcome.ApplicabilityIssues = issues
+
+	status, reason := suiteApplicabilityStatus(issues)
+	if status == "" {
+		return true
+	}
+
+	outcome.Status, outcome.Reason = status, reason
+	if status == suiteFailed {
+		outcome.Kind = "dependency"
+	}
+
+	return false
+}
+
+func selectSuiteStreamingDiagnostic(issues []suiteApplicabilityIssue, outcome *suiteOutcome) []suiteApplicabilityIssue {
+	var dependencies, other []suiteApplicabilityIssue
+
+	for _, issue := range issues {
+		if isSuiteStreamingExclusion(issue) {
+			dependencies = append(dependencies, issue)
+		} else {
+			other = append(other, issue)
+		}
+	}
+
+	if len(dependencies) != 0 {
+		outcome.Streaming = &suiteStreamingDiagnostic{Dependencies: dependencies, Compilation: "not-run", Execution: "not-run"}
+	}
+
+	return other
+}
+
+func isSuiteStreamingExclusion(issue suiteApplicabilityIssue) bool {
+	if issue.Status != suiteNotApplicable {
+		return false
+	}
+
+	return issue.Kind == suiteDependencyFeature &&
+		(requiresSuiteStreaming(issue.Kind, issue.Value, issue.Satisfied) ||
+			issue.Value == suiteStreamingFallback && issue.Satisfied != suiteFalse && issue.Satisfied != "0") ||
+		issue.Scope == suiteSourceTag && issue.Kind == suiteStreamingFeature
+}
+
+func (d *suiteStreamingDiagnostic) permitsFallback() bool {
+	for _, dep := range d.Dependencies {
+		if dep.Kind == suiteDependencyFeature && dep.Value == suiteStreamingFallback {
+			return true
+		}
+	}
+
+	return false
+}
+
+func compileStreamingDiagnostic(ctx context.Context, environment *preparedSuiteEnvironment, raw []byte, options transform.XSLTOptions) (*transform.Stylesheet, error) {
+	diagnostic := environment.streamingDiagnostic
+	options.CheckStreamability = true
+
+	sheet, err := environment.engine.CompileXSLT(ctx, raw, options)
+	if err == nil {
+		diagnostic.Compilation = "passed"
+
+		return sheet, nil
+	}
+
+	diagnostic.Compilation = "failed"
+	if detail, ok := errors.AsType[*transform.Error](err); ok {
+		diagnostic.CompilationErrorCode = detail.Code
+	}
+
+	if !environment.allowStreamingFallback || diagnostic.CompilationErrorCode != "XTSE3430" {
+		return nil, err
+	}
+
+	options.CheckStreamability = false
+
+	return environment.engine.CompileXSLT(ctx, raw, options)
+}
+
+func (d *suiteStreamingDiagnostic) startExecution(environment *preparedSuiteEnvironment) error {
+	switch {
+	case environment.allowStreamingFallback:
+		d.Invocation = "fallback"
+	case environment.principalStreamUnsupported:
+		d.Invocation = suitePrincipal
+
+		return transform.ErrSourceStreamingUnavailable
+	case environment.streamedPrincipalURI() != "":
+		d.Invocation = suitePrincipal
+	default:
+		d.Invocation = "guarded"
+	}
+
+	return nil
+}
+
+func markUnverifiedSuiteStreaming(outcome *suiteOutcome) {
+	diagnostic := outcome.Streaming
+	if diagnostic == nil || diagnostic.Invocation == "" || outcome.StreamedSourceDocument || outcome.StreamedPrincipal || diagnostic.Invocation == "fallback" {
+		return
+	}
+
+	outcome.Status, outcome.Reason = suiteStreamingUnavailable, "execution matched the catalog without evidence of streamed input"
+}
+
+func (d *suiteStreamingDiagnostic) recordExecution(evaluation *suiteEvaluation) {
+	if d.Invocation == "" {
+		return
+	}
+
+	if evaluation.err == nil {
+		d.Execution = "completed"
+
+		return
+	}
+
+	d.Execution = "errored"
+	if detail, ok := errors.AsType[*transform.Error](evaluation.err); ok {
+		d.ExecutionErrorCode = detail.Code
+	}
+}
+
+func configureSuiteDiagnosticReport(options suiteOptions, report *suiteReport) {
+	if options.streamingDiagnostics {
+		report.Settings["streaming_diagnostics"] = true
+		report.Totals[suiteStreamingUnavailable] = 0
+	}
+}
+
+func configureSuiteStreamingEnvironment(options suiteOptions, item suiteCase, environment *preparedSuiteEnvironment) {
+	environment.requireStreamedDocuments = suiteProbesSourceDocuments(options, item) && suiteRequiresStreamedDocuments(item)
+	environment.probeStreamedPrincipal = environment.requireStreamedDocuments || options.streamingDiagnostics && !options.streamingFallback
+	environment.allowStreamingFallback = options.streamingFallback
+}
+
+func configureSuiteStreamingInvocation(environment *preparedSuiteEnvironment, invocation *transform.XSLTContext) error {
+	diagnostic := environment.streamingDiagnostic
+	if diagnostic == nil {
+		return nil
+	}
+
+	invocation.DisallowStreamedResourceFallback = !environment.allowStreamingFallback
+
+	return diagnostic.startExecution(environment)
+}
+
+func recordSuiteStreamUnavailable(ctx context.Context, err error, assertion *suiteNode, outcome *suiteOutcome) bool {
+	if !errors.Is(err, transform.ErrSourceStreamingUnavailable) || suiteBudgetFailure(ctx, err) != nil {
+		return false
+	}
+
+	if diagnostic := outcome.Streaming; diagnostic != nil {
+		diagnostic.Execution = "unavailable"
+		outcome.Status, outcome.Reason = suiteStreamingUnavailable, "requested streaming execution is unavailable"
+
+		if diagnostic.Compilation == "passed" && suiteRequiresStaticError(assertion) {
+			outcome.Status, outcome.Kind, outcome.Reason = suiteFailed, "assertion", "compilation succeeded but the catalog requires a static error"
+		}
+
+		return true
+	}
+
+	outcome.Status, outcome.Reason = suiteNotApplicable, "case requires streaming beyond the bounded source-document execution profile"
+	outcome.ApplicabilityIssues = append(outcome.ApplicabilityIssues, suiteApplicabilityIssue{
+		Scope: "execution", Kind: "source-document-streaming", Status: outcome.Status, Reason: outcome.Reason,
+	})
+
+	return true
+}
+
+func suiteRequiresStaticError(assertion *suiteNode) bool {
+	if assertion == nil {
+		return false
+	}
+
+	switch assertion.XMLName.Local {
+	case suiteErrorElement:
+		codes := strings.Fields(assertion.attr("code"))
+		for _, code := range codes {
+			if !strings.HasPrefix(code, "XTSE") && !strings.HasPrefix(code, "XPST") {
+				return false
+			}
+		}
+
+		return len(codes) != 0
+	case "any-of":
+		if len(assertion.Children) == 0 {
+			return false
+		}
+
+		for _, child := range assertion.Children {
+			if !suiteRequiresStaticError(child) {
+				return false
+			}
+		}
+
+		return true
+	case suiteResultVariable, "all-of":
+		for _, child := range assertion.Children {
+			if suiteRequiresStaticError(child) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func incompatibleStreamingDependencies(item suiteCase, fallback bool) []suiteApplicabilityIssue {
+	var issues []suiteApplicabilityIssue
+
+	for _, source := range []struct {
+		node  *suiteNode
+		scope string
+	}{{item.setNode, suiteTestSetTag}, {item.node, "test-case"}} {
+		for _, dependency := range suiteNodeDependencies(source.node) {
+			if dependency == item.ignoredSetDependency && source.node == item.setNode {
+				continue
+			}
+
+			matcher := suiteDependencyMatcherFor(dependency)
+			if matcher.Kind == suiteDependencyFeature && (matcher.Satisfied == suiteFalse || matcher.Satisfied == "0") &&
+				(matcher.Value == suiteStreamingFeature || fallback && matcher.Value == suiteStreamingFallback) {
+				issues = append(issues, suiteApplicabilityIssue{
+					Scope: source.scope, Kind: matcher.Kind, Value: matcher.Value, Satisfied: matcher.Satisfied,
+					Status: suiteNotApplicable, Reason: "catalog requires the streaming feature or fallback to be disabled",
+				})
+			}
+		}
+	}
+
+	return issues
+}

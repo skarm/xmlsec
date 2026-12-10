@@ -891,6 +891,10 @@ func (ec *execContext) gatherMergeDocuments(ctx context.Context, src *mergeSourc
 }
 
 func (ec *execContext) gatherMergeDocument(ctx context.Context, src *mergeSource, uriItem xdm.Item) (mergeSourceItems, error) {
+	if requirement := sourceStreamingRequirement(ctx); src.StreamableAttr && requirement != nil && requirement.guardMerge {
+		return mergeSourceItems{}, ErrSourceStreamingUnavailable
+	}
+
 	atomic, ok := uriItem.(xdm.AtomicValue)
 	if !ok {
 		return mergeSourceItems{}, dynamicError(lexicon.ErrXPTY0004, "merge source URI must be a string")
