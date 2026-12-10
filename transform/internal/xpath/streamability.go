@@ -128,13 +128,11 @@ func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Ex
 		return nil, nil, false
 	}
 
-	program, prefixes, err := compileVMProgram(predicates[0])
+	filter, err := e.CompileFragment(predicates[0])
 	if err != nil {
 		return nil, nil, false
 	}
 
-	filter := *e
-	filter.ast, filter.program, filter.prefixPlan = predicates[0], program, prefixes
 	focus := StreamClass{Posture: StreamStriding, Kinds: StreamElement}
 
 	scope := StreamContext{Focus: focus, Current: focus}
@@ -147,7 +145,20 @@ func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Ex
 		return nil, nil, false
 	}
 
-	return steps, &filter, true
+	return steps, filter, true
+}
+
+// CompileFragment compiles part of this expression with the same static context.
+func (e *Expression) CompileFragment(fragment Expr) (*Expression, error) {
+	program, prefixes, err := compileVMProgram(fragment)
+	if err != nil {
+		return nil, err
+	}
+
+	result := *e
+	result.ast, result.program, result.prefixPlan = fragment, program, prefixes
+
+	return &result, nil
 }
 
 // StreamAttributeEquality is a general comparison between one untyped input
@@ -327,6 +338,34 @@ func (e *Expression) StreamingTextParentPath(expression Expr) ([]tree.RecordStep
 	path.Steps = path.Steps[:len(path.Steps)-1]
 
 	return e.StreamingCountPath(path)
+}
+
+// StreamingFilteredTextProjection separates a parent record path from its
+// terminal filtered text step. The latter runs against one complete parent.
+func (e *Expression) StreamingFilteredTextProjection(expression Expr) ([]tree.RecordStep, *Expression, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, nil, false
+	}
+
+	last := len(path.Steps) - 1
+
+	textStep := path.Steps[last]
+	if len(textStep.Predicates) == 0 {
+		return nil, nil, false
+	}
+
+	path.Steps = slices.Clone(path.Steps)
+	path.Steps[last].Predicates = nil
+
+	parents, ok := e.StreamingTextParentPath(path)
+	if !ok {
+		return nil, nil, false
+	}
+
+	projection, err := e.CompileFragment(LocationPath{Steps: []Step{textStep}})
+
+	return parents, projection, err == nil
 }
 
 // StreamingCountPath also permits a leading descendant search. Counting

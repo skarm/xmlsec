@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -32,6 +33,19 @@ type documentSelection struct {
 	started   bool
 	completed bool
 	whole     bool
+}
+
+type streamedPrincipalError struct{ cause error }
+
+func (e *streamedPrincipalError) Error() string { return e.cause.Error() }
+
+func (e *streamedPrincipalError) Unwrap() error { return e.cause }
+
+// StreamedPrincipalFailure reports an error raised after a bounded principal read.
+func StreamedPrincipalFailure(err error) bool {
+	_, streamed := errors.AsType[*streamedPrincipalError](err)
+
+	return streamed
 }
 
 // ExecuteStream uses a caller-owned XML reader as the initial match selection.
@@ -70,6 +84,10 @@ func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, source
 		return nil, ErrSourceStreamingUnavailable
 	}
 
+	if err != nil && plan.completed {
+		return nil, &streamedPrincipalError{cause: err}
+	}
+
 	return result, err
 }
 
@@ -91,9 +109,18 @@ func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
 		def = ss.modeDefs[modeDefault]
 	}
 
-	if def == nil || !def.Streamable || def.Typed != "" && def.Typed != "no" ||
-		def.UseAccumulators != nil && *def.UseAccumulators != "" {
+	if def == nil || !def.Streamable || def.Typed != "" && def.Typed != "no" {
 		return nil
+	}
+
+	if def.UseAccumulators != nil && *def.UseAccumulators != "" {
+		for accumulator := range streamedAccumulatorGrant(strings.Fields(*def.UseAccumulators), ss) {
+			if !rootStreamAccumulator(accumulator) {
+				return nil
+			}
+		}
+
+		return &documentSelection{whole: true}
 	}
 
 	rule := ss.principalDocumentRule(mode)
@@ -126,8 +153,8 @@ func (ss *Stylesheet) principalDocumentRule(mode string) *template {
 				}
 
 				rule = candidate
-			} else if !rootStreamPattern(candidate.Match, true) {
-				// Other rules must be known to match only elements.
+			} else if !rootStreamPattern(candidate.Match, true) && !streamNamedAttributePattern(candidate.Match) {
+				// Other rules must be known not to match the document.
 				return nil
 			}
 		}
@@ -410,10 +437,9 @@ func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *
 		return err
 	}
 
-	err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), func() error {
+	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), nil, func() error {
 		return ec.dispatchStreamedDocument(ctx, apply, root)
 	})
-	plan.completed = err == nil
 
 	return err
 }
@@ -443,10 +469,17 @@ func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *d
 	}
 
 	streamMode := ec.streamDispatchMode(mode)
-	err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, func() error {
+
+	var accum *rootStreamAccumulators
+
+	if def := ec.lookupModeDef(streamMode); def != nil && def.UseAccumulators != nil && *def.UseAccumulators != "" {
+		state := newRootStreamAccumulators(ec.effectiveStylesheet(), strings.Fields(*def.UseAccumulators))
+		accum = &state
+	}
+
+	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, accum, func() error {
 		return ec.applyTemplates(ctx, node, mode, params)
 	})
-	plan.completed = err == nil
 
 	return err
 }

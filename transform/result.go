@@ -36,6 +36,12 @@ func (r *Result) StreamedSourceDocument() bool {
 	return r != nil && r.streamedSourceDocument
 }
 
+// StreamedPrincipal reports whether ExecuteStream consumed the principal
+// document element with a bounded reader before the failure.
+func (e *Error) StreamedPrincipal() bool {
+	return e != nil && xslt.StreamedPrincipalFailure(e.cause)
+}
+
 // Primary returns the primary XDM sequence, preserving order and atomic types.
 func (r *Result) Primary() Sequence {
 	if r == nil {

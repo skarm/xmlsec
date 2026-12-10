@@ -259,6 +259,7 @@ func (s *streamedRootMode) applyRecord(doc *xdm.Document, item xdm.Node) error {
 	}
 
 	s.ec.position, s.ec.size = 1, 1
+	defer s.ec.leaveStreamedGroupingContext()()
 
 	return s.ec.applyTemplates(s.ctx, item, modeCurrent, nil)
 }
@@ -305,6 +306,54 @@ func rootStreamPattern(p *pattern, elementsOnly bool) bool {
 	return true
 }
 
+// streamNamedAttributePattern identifies attribute rules that need at most
+// the owning element, which is available with a complete record.
+func streamNamedAttributePattern(p *pattern) bool {
+	if p == nil || p.compat || len(p.Alternatives) == 0 {
+		return false
+	}
+
+	for _, alt := range p.Alternatives {
+		var path xpath.LocationPath
+
+		switch exp := alt.expr.(type) {
+		case xpath.LocationPath:
+			path = exp
+		case *xpath.LocationPath:
+			path = *exp
+		default:
+			return false
+		}
+
+		if !streamNamedAttributePath(path) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func streamNamedAttributePath(path xpath.LocationPath) bool {
+	n := len(path.Steps)
+	if path.Absolute || n == 0 || n > 2 {
+		return false
+	}
+
+	attribute := path.Steps[n-1]
+	if _, named := attribute.NodeTest.(xdm.NameTest); !named || attribute.Axis != xpath.AxisAttribute || len(attribute.Predicates) != 0 {
+		return false
+	}
+
+	if n == 1 {
+		return true
+	}
+
+	owner := path.Steps[0]
+	_, named := owner.NodeTest.(xdm.NameTest)
+
+	return named && owner.Axis == xpath.AxisChild && len(owner.Predicates) == 0
+}
+
 func rootStreamPatternPath(p *pattern, path xpath.LocationPath, elementsOnly bool) bool {
 	for i, step := range path.Steps {
 		if step.Axis != xpath.AxisChild {
@@ -313,7 +362,13 @@ func rootStreamPatternPath(p *pattern, path xpath.LocationPath, elementsOnly boo
 
 		if _, name := step.NodeTest.(xdm.NameTest); !name {
 			test, kind := step.NodeTest.(xdm.TypeTest)
-			if elementsOnly || !kind || i != len(path.Steps)-1 || test.Kind != xdm.NodeKindText {
+			if elementsOnly || !kind || i != len(path.Steps)-1 {
+				return false
+			}
+
+			switch test.Kind {
+			case xdm.NodeKindNode, xdm.NodeKindText, xdm.NodeKindComment, xdm.NodeKindProcessingInstruction:
+			default:
 				return false
 			}
 		}
@@ -458,7 +513,7 @@ func rootStreamFunction(ref xpath.FunctionNameRef) bool {
 	switch ref.URI {
 	case xpath.NSFn:
 		switch ref.Name {
-		case "current", "not", lexicon.ValueTrue, lexicon.ValueFalse, "boolean", fnNameString, fnNameData, "key", nameAccumulatorBefore:
+		case fnNameCurrent, "not", lexicon.ValueTrue, lexicon.ValueFalse, "boolean", fnNameString, fnNameData, "key", "matches", nameAccumulatorBefore:
 			return true
 		}
 	case lexicon.NamespaceMap:

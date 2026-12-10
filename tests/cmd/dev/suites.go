@@ -1160,7 +1160,7 @@ func recordSuiteExecution(result *suiteOutcome, evaluation *suiteEvaluation) {
 	environment := evaluation.environment
 	result.ExecutionVersion = environment.executionVersion
 	result.StreamedSourceDocument = evaluation.result.StreamedSourceDocument()
-	result.StreamedPrincipal = environment.streamedPrincipal && evaluation.result != nil
+	result.StreamedPrincipal = environment.streamedPrincipal
 
 	if result.Streaming != nil {
 		result.Streaming.recordExecution(evaluation)

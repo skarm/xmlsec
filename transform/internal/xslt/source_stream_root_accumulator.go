@@ -34,7 +34,7 @@ func (s rootStreamAccumulatorSnapshot) install(ec *execContext, node xdm.Node) {
 }
 
 func newRootStreamAccumulators(sheet *Stylesheet, names []string) rootStreamAccumulators {
-	allowed := accumulatorGrant(names, sheet)
+	allowed := streamedAccumulatorGrant(names, sheet)
 
 	state := rootStreamAccumulators{allowed: allowed}
 	if len(allowed) != 0 {
@@ -49,6 +49,17 @@ func newRootStreamAccumulators(sheet *Stylesheet, names []string) rootStreamAccu
 	}
 
 	return state
+}
+
+func streamedAccumulatorGrant(names []string, sheet *Stylesheet) map[*accumulatorDef]struct{} {
+	allowed := accumulatorGrant(names, sheet)
+	for declaration := range allowed {
+		if !declaration.Streamable {
+			delete(allowed, declaration)
+		}
+	}
+
+	return allowed
 }
 
 func (s *rootStreamAccumulators) beginDocument(ctx context.Context, ec *execContext, doc *xdm.Document) error {
@@ -100,6 +111,18 @@ func (s *rootStreamAccumulators) endEnvelope(ctx context.Context, ec *execContex
 
 func (s *rootStreamAccumulators) documentEnd(ctx context.Context, ec *execContext, doc *xdm.Document) error {
 	return s.envelopePhase(ctx, ec, doc, accumulatorPhaseEnd)
+}
+
+func (s *rootStreamAccumulators) endStreamShell(ctx context.Context, ec *execContext, node xdm.Node) error {
+	if err := s.envelopePhase(ctx, ec, node, accumulatorPhaseEnd); err != nil {
+		return err
+	}
+
+	if len(s.names) != 0 {
+		ec.storeAccumulatorSnapshot(ec.accumulatorAfterByNode, ec.accumulatorAfterErrorByNode, node, s.values, s.errors)
+	}
+
+	return nil
 }
 
 func (s *rootStreamAccumulators) envelopePhase(ctx context.Context, ec *execContext, node xdm.Node, phase string) error {

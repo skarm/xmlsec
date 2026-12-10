@@ -60,16 +60,11 @@ func (ec *execContext) execLiteralResultElement(ctx context.Context, inst *liter
 		return err
 	}
 
-	// For item-output-method (json/adaptive) at the principal output level,
-	// also capture as a pending item for serialization. Use isItemOutputMethod()
-	// which checks the current result-document method (handles both principal
-	// and secondary output). temporaryOutputDepth ensures we don't capture
-	// inside variable evaluation where captureItems is also set.
-	// For adaptive output at the principal level, also capture the element
-	// as a pending item so serializeAdaptiveItems can enumerate it.
-	// Don't do this for json output (elements stay in DOM for json-node-output-method).
-	// Don't double-capture when sequenceMode is true (addNode already captured).
-	captureAsItem := ec.currentResultDocMethod == lexicon.MethodAdaptive && ec.temporaryOutputDepth == 0 && !out.sequenceMode
+	// Adaptive output enumerates top-level elements as items. Nested
+	// elements already belong to their parent, and addNode has already
+	// captured elements when the frame uses sequence mode.
+	captureAsItem := out.current == out.doc && ec.currentResultDocMethod == lexicon.MethodAdaptive &&
+		ec.temporaryOutputDepth == 0 && !out.sequenceMode
 
 	// Execute body in element context with a new variable scope.
 	// Temporarily disable sequenceMode so that children are added to this

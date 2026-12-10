@@ -139,10 +139,13 @@ type execContext struct {
 	defaultValidation            string                  // runtime copy of stylesheet.defaultValidation (save/restore per scope)
 	defaultCollation             string                  // current default-collation URI (empty = codepoint)
 	tunnelParams                 map[string]xdm.Sequence // tunnel parameters passed through apply-templates
-	streamingGroup               bool
+	streamGroupScope             streamGroupScope
+	declaredStreamable           bool
 	streamRecordDispatch         map[string]bool
+	streamRecordEnclosed         bool
 	forkRecordDispatch           bool
 	forkOutput                   *streamForkOutput
+	streamIterationReplay        *streamIterationReplay
 	currentGroup                 xdm.Sequence // current-group() value during for-each-group
 	currentGroupKey              xdm.Sequence // current-grouping-key() value during for-each-group
 	inGroupContext               bool         // true when inside for-each-group body
@@ -2269,12 +2272,20 @@ func (ec *execContext) executeInstruction(ctx context.Context, inst instruction)
 
 	if ec.forkOutput != nil {
 		if value, ok := ec.forkOutput.instructions[inst]; ok {
+			if len(value.applies) != 0 {
+				return ec.replayStreamIteration(ctx, value)
+			}
+
 			if err := ec.writeXSLSequence(value.sequence); err != nil {
 				return err
 			}
 
 			return value.err
 		}
+	}
+
+	if apply, ok := inst.(*applyTemplatesInst); ok && ec.isDeferredIterationApply(apply) {
+		return ec.deferStreamIterationApply(ctx, apply)
 	}
 
 	switch inst.(type) {

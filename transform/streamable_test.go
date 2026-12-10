@@ -501,6 +501,10 @@ func TestXSLTPrincipalStreamChecksAdmissionAndCompleteInput(t *testing.T) {
 			} else if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "FODC0002" {
 				t.Fatalf("malformed input = %v, want FODC0002", err)
 			}
+
+			if detail, ok := errors.AsType[*transform.Error](err); ok && detail.StreamedPrincipal() {
+				t.Fatal("incomplete principal input reported as consumed")
+			}
 		})
 	}
 }
@@ -944,6 +948,97 @@ func TestXSLTStreamedBufferedGroupingOrdersGroups(t *testing.T) {
 	}
 }
 
+func TestXSLTPrincipalStreamReportsReadBeforeGroupFailure(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="r">
+			<xsl:fork>
+				<xsl:for-each-group select="i" group-by="@key">
+					<xsl:map>
+						<xsl:map-entry key="1" select="current-grouping-key()"/>
+						<xsl:map-entry key="1" select="count(current-group())"/>
+					</xsl:map>
+				</xsl:for-each-group>
+			</xsl:fork>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const input = `<r><i key="a"/><i key="a"/></r>`
+
+	sheet, err := engine(t, transform.Config{}).CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTDE3365" || !detail.StreamedPrincipal() {
+		t.Fatalf("group failure = %v, want XTDE3365 after reading the principal element", err)
+	}
+}
+
+func TestXSLTStreamedGroupingWithOtherTreesAndTemplateArguments(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:variable name="before" as="element()"><i id="before"/></xsl:variable>
+		<xsl:variable name="after" as="element()"><i id="after"/></xsl:variable>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="source.xml">
+				<xsl:fork>
+					<xsl:for-each-group select="($before, /r/i, $after)" group-by="1">
+						<xsl:value-of select="current-group()/@id" separator=","/>
+						<xsl:call-template name="callee">
+							<xsl:with-param name="key" select="current-grouping-key()"/>
+						</xsl:call-template>
+						<xsl:value-of select="current-grouping-key()"/>
+					</xsl:for-each-group>
+				</xsl:fork>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template name="callee">
+			<xsl:context-item use="absent"/>
+			<xsl:param name="key"/>
+			<xsl:try>
+				<xsl:value-of select="current-grouping-key()"/>
+				<xsl:catch errors="*:XTDE1071">
+					<xsl:value-of select="concat(';absent:', $key, ';')"/>
+				</xsl:catch>
+			</xsl:try>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const input = `<r><i id="one"/><i id="two"/></r>`
+	const want = "one,two,before,after;absent:1;1"
+
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	})})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/style.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(output.Primary) != want {
+		t.Errorf("streamed mixed group = %q, want %q", output.Primary, want)
+	}
+}
+
 func TestXSLTStreamedAncestorGroupingRetainsDynamicError(t *testing.T) {
 	t.Parallel()
 
@@ -1004,6 +1099,127 @@ func TestXSLTStreamedCopyGroupingRejectsSortOptionsThatReadInput(t *testing.T) {
 	})
 	if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
 		t.Fatalf("sort order requiring source navigation = %v, want ErrSourceStreamingUnavailable", err)
+	}
+}
+
+func TestXSLTForkUsesDeclaredStreamableGroupingScope(t *testing.T) {
+	t.Parallel()
+
+	const source = `<root><row id="one"/></root>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:mode streamable="yes"/>
+		<xsl:output method="text"/>
+		<xsl:template match="root">
+			<xsl:fork>
+				<xsl:for-each-group select="row" group-by="@id">
+					<xsl:call-template name="label"/>
+				</xsl:for-each-group>
+			</xsl:fork>
+		</xsl:template>
+		<xsl:template name="start">
+			<xsl:analyze-string select="'abc'" regex="(abc)"><xsl:matching-substring>
+				<xsl:source-document streamable="yes" href="source.xml">
+					<xsl:fork>
+						<xsl:for-each-group select="/root/row" group-by="@id">
+							<xsl:call-template name="label"/>
+						</xsl:for-each-group>
+					</xsl:fork>
+				</xsl:source-document>
+			</xsl:matching-substring></xsl:analyze-string>
+		</xsl:template>
+		<xsl:template name="label">
+			<xsl:context-item use="absent"/>
+			<xsl:value-of select="regex-group(1)"/>
+			<xsl:try select="current-grouping-key()"><xsl:catch errors="*:XTDE1071">absent</xsl:catch></xsl:try>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(source)), nil
+	})})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/style.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := e.Parse(t.Context(), []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ordinary, err := sheet.Execute(t.Context(), doc, transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	streamed, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secondary, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, check := range []struct {
+		result *transform.Result
+		want   string
+	}{{ordinary, "absent"}, {streamed, "absent"}, {secondary, "abcabsent"}} {
+		output, err := check.result.Serialize(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if string(output.Primary) != check.want {
+			t.Errorf("fork group scope output = %q, want %q", output.Primary, check.want)
+		}
+	}
+}
+
+func TestXSLTStreamedForkCopiesAccumulatorSnapshots(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:mode streamable="yes" use-accumulators="c"/>
+		<xsl:accumulator name="c" initial-value="0" as="xs:integer" streamable="yes">
+			<xsl:accumulator-rule match="skip" select="$value + 1"/>
+			<xsl:accumulator-rule match="row" phase="end" select="$value + 1"/>
+		</xsl:accumulator>
+		<xsl:template match="/*">
+			<out><xsl:fork>
+				<xsl:for-each-group select="copy-of(row)" group-by="accumulator-before('c')">
+					<n before="{current-grouping-key()}" after="{accumulator-after('c')}"/>
+				</xsl:for-each-group>
+			</xsl:fork></out>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}})
+	input := "<root><row/>" + strings.Repeat("<skip/>", 100) + "<row/></root>"
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := `<out><n before="0" after="1"/><n before="101" after="102"/></out>`; string(output.Primary) != want {
+		t.Errorf("fork accumulator output = %s, want %s", output.Primary, want)
 	}
 }
 
@@ -1162,5 +1378,123 @@ func TestXSLTStreamedForkPreservesTryAfterPartialOutput(t *testing.T) {
 	_, err = sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
 	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTDE3530" {
 		t.Fatalf("fork error after partial output = %v, want XTDE3530", err)
+	}
+}
+
+func TestXSLTStreamedForkReplaysIterationTemplateResultsInBranchOrder(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:err="http://www.w3.org/2005/xqt-errors" exclude-result-prefixes="#all">
+		<xsl:output method="adaptive"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="root">
+			<out>
+				<xsl:fork>
+					<xsl:sequence>
+						<xsl:result-document href="row-2" method="text"><xsl:value-of select="count(row)"/></xsl:result-document>
+						<first/>
+					</xsl:sequence>
+					<xsl:sequence>
+						<xsl:iterate select="row">
+							<xsl:variable name="copy" select="copy-of()"/>
+							<before/>
+							<xsl:apply-templates select="map{'item':$copy}"/>
+							<after/>
+						</xsl:iterate>
+					</xsl:sequence>
+				</xsl:fork>
+			</out>
+		</xsl:template>
+		<xsl:template match=".[. instance of map(*)]">
+			<xsl:try>
+				<xsl:result-document href="row-{?item/@id}" method="text"><xsl:value-of select="?item/@id"/></xsl:result-document>
+				<xsl:catch errors="err:XTDE1490"><duplicate/></xsl:catch>
+			</xsl:try>
+			<item id="{?item/@id}"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const input = `<root><row id="1"/><row id="2"/></root>`
+	const base = "https://results.invalid/"
+	e := engine(t, transform.Config{})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := e.Parse(t.Context(), []byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := transform.XSLTContext{BaseOutputURI: base}
+	ordinary, err := sheet.Execute(t.Context(), doc, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	streamed, err := sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, result := range []*transform.Result{ordinary, streamed} {
+		if got := result.Primary().Len(); got != 1 {
+			t.Fatalf("adaptive output has %d items, want one", got)
+		}
+
+		output, err := result.Serialize(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		const want = `<out><first/><before/><item id="1"/><after/><before/><duplicate/><item id="2"/><after/></out>`
+		if !strings.HasSuffix(string(output.Primary), want) {
+			t.Errorf("primary output = %s, want %s", output.Primary, want)
+		}
+
+		if len(output.Secondary) != 2 || string(output.Secondary[base+"row-1"]) != "1" || string(output.Secondary[base+"row-2"]) != "2" {
+			t.Errorf("secondary outputs = %q", output.Secondary)
+		}
+	}
+}
+
+func TestXSLTStreamedForkFiltersProjectedTextPerParent(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="root">
+			<xsl:fork>
+				<xsl:for-each-group select="row/text()[contains(., 'keep')][1]" group-by="string(.)">
+					<xsl:value-of select="concat(current-grouping-key(), '=', count(current-group()), ';')"/>
+				</xsl:for-each-group>
+			</xsl:fork>
+		</xsl:template>
+	</xsl:stylesheet>`
+	input := "<root>" + strings.Repeat("<row>drop<mark/>ignore</row>", 128) +
+		"<row>drop<mark/>keep a<mark/>keep second</row>" +
+		"<row>keep b<mark/>keep second</row><row>keep a</row></root>"
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serialized, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const want = "keep a=2;keep b=1;"
+	if got := string(serialized.Primary); got != want {
+		t.Fatalf("fork grouping got %q, want %q", got, want)
 	}
 }

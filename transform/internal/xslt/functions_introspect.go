@@ -352,6 +352,13 @@ func (ec *execContext) recordCopiedAccumulatorTree(lineage accumulatorCopy) {
 		ec.addAccumulatorGrant(result, allowed)
 	}
 
+	if stream := ec.documentStream; stream != nil && stream.accumulatorRecord == original {
+		// The transferred snapshots don't need the temporary source tree.
+		ec.recordAccumulatorTree(ec.accumulatorTreeKey(result), nil)
+
+		return
+	}
+
 	if ec.accumulatorCopies == nil {
 		ec.accumulatorCopies = make(map[xdm.Node]accumulatorCopy)
 	}

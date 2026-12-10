@@ -97,7 +97,7 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		return ec.applyBuiltinRules(ctx, node, mode, params)
 	}
 
-	if ec.documentStream.owns(node) && !streamEnvelopeTemplate(tmpl) {
+	if ec.documentStream.owns(node) && !streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -565,6 +565,8 @@ func (ec *execContext) withAbsentTemplateFocus() func() {
 }
 
 func (ec *execContext) executeAtomicTemplate(ctx context.Context, tmpl *template, item xdm.Item, mode string, paramOverrides ...map[string]xdm.Sequence) error {
+	defer ec.withDeclaredStreamability(ec.modeDeclaredStreamable(mode))()
+
 	defer ec.pushPackage(tmpl.OwnerPackage)()
 
 	savedContext := ec.contextNode
@@ -623,6 +625,8 @@ func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node
 }
 
 func (ec *execContext) executeNodeTemplateBody(ctx context.Context, tmpl *template, node xdm.Node, mode string, body []instruction, params map[string]xdm.Sequence) error {
+	defer ec.withDeclaredStreamability(ec.modeDeclaredStreamable(mode))()
+
 	if tmpl.Visibility == visAbstract {
 		return dynamicError(errCodeXTDE3052, "abstract template %q was invoked without an implementation", tmpl.Name)
 	}

@@ -278,6 +278,13 @@ func (ec *execContext) execXSLSequence(ctx context.Context, inst *xslSequenceIns
 		return ec.writeXSLSequence(seq)
 	}
 
+	if stream := ec.documentStream; stream != nil && ec.contextNode == stream.envelope && stream.envelope != nil {
+		if plan := planStreamFunctionGroup(ec.effectiveStylesheet(), inst.Select); plan != nil {
+			stream.functionGroup = plan
+			defer func() { stream.functionGroup = nil }()
+		}
+	}
+
 	result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
 	if err != nil {
 		return err

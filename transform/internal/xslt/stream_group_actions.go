@@ -71,19 +71,28 @@ func boundedGroupElement(inst *elementInst, use streamModeUse) bool {
 	return boundedStreamModeBody(inst.Body, use)
 }
 
-func (ec *execContext) withStreamingGroup(active bool) func() {
-	saved := ec.streamingGroup
-	ec.streamingGroup = active
+type streamGroupScope uint8
 
-	return func() { ec.streamingGroup = saved }
+const (
+	streamGroupInactive streamGroupScope = iota
+	streamGroupRecords
+	streamGroupEnclosed
+	streamGroupCopies
+)
+
+func (ec *execContext) withStreamingGroup(scope streamGroupScope) func() {
+	saved := ec.streamGroupScope
+	ec.streamGroupScope = scope
+
+	return func() { ec.streamGroupScope = saved }
 }
 
 func boundedGroupApply(inst *applyTemplatesInst, use streamModeUse) bool {
-	if len(inst.Sort) != 0 || !boundedStreamModeXPath(inst.Select, use) {
-		return false
-	}
+	return len(inst.Sort) == 0 && boundedStreamModeXPath(inst.Select, use) && boundedGroupArguments(inst.Params, use)
+}
 
-	for _, param := range inst.Params {
+func boundedGroupArguments(params []*withParam, use streamModeUse) bool {
+	for _, param := range params {
 		if param.Select == nil || len(param.Body) != 0 || !boundedStreamModeXPath(param.Select, use) {
 			return false
 		}
@@ -100,6 +109,53 @@ func boundedGroupApply(inst *applyTemplatesInst, use streamModeUse) bool {
 	return true
 }
 
+func boundedStreamTry(inst *tryCatchInst, use streamModeUse) bool {
+	if !boundedStreamModeXPath(inst.Select, use) || !boundedStreamModeBody(inst.Try, use) {
+		return false
+	}
+
+	for _, clause := range inst.Catches {
+		if !boundedStreamModeXPath(clause.Select, use) || !boundedStreamModeBody(clause.Body, use) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (ec *execContext) leaveStreamedGroupingContext() func() {
+	if !ec.declaredStreamable && ec.streamGroupScope == streamGroupInactive {
+		return func() {}
+	}
+
+	group, key := ec.currentGroup, ec.currentGroupKey
+	inGroup, hasKey := ec.inGroupContext, ec.groupHasKey
+	ec.currentGroup, ec.currentGroupKey = nil, nil
+	ec.inGroupContext, ec.groupHasKey = false, false
+
+	restoreStreaming := ec.withStreamingGroup(streamGroupInactive)
+
+	return func() {
+		restoreStreaming()
+
+		ec.currentGroup, ec.currentGroupKey = group, key
+		ec.inGroupContext, ec.groupHasKey = inGroup, hasKey
+	}
+}
+
+func (ec *execContext) withDeclaredStreamability(streamable bool) func() {
+	saved := ec.declaredStreamable
+	ec.declaredStreamable = streamable
+
+	return func() { ec.declaredStreamable = saved }
+}
+
+func (ec *execContext) modeDeclaredStreamable(mode string) bool {
+	def := ec.lookupModeDef(mode)
+
+	return def != nil && def.Streamable
+}
+
 func groupSelectionMakesCopies(expr *xpath.Expression) bool {
 	if expr == nil {
 		return false
@@ -109,13 +165,18 @@ func groupSelectionMakesCopies(expr *xpath.Expression) bool {
 }
 
 func (ec *execContext) withStreamGroupDispatch(inst *applyTemplatesInst) func() {
-	if !ec.streamingGroup || ec.streamRecordDispatch != nil || len(inst.Params) == 0 && groupSelectionMakesCopies(inst.Select) {
+	if ec.streamGroupScope == streamGroupInactive || ec.streamGroupScope == streamGroupCopies ||
+		ec.streamRecordDispatch != nil || len(inst.Params) == 0 && groupSelectionMakesCopies(inst.Select) {
 		return func() {}
 	}
 
 	ec.streamRecordDispatch = make(map[string]bool)
+	ec.streamRecordEnclosed = ec.streamGroupScope == streamGroupEnclosed
 
-	return func() { ec.streamRecordDispatch = nil }
+	return func() {
+		ec.streamRecordDispatch = nil
+		ec.streamRecordEnclosed = false
+	}
 }
 
 func (ec *execContext) streamRecordModeUsesLocalPatterns(mode string) bool {
@@ -135,7 +196,9 @@ func (ec *execContext) streamRecordModeUsesLocalPatterns(mode string) bool {
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
 		for _, rule := range group {
-			if !streamModeOnlyDocument(rule.Match) && !streamGroupBoundary(rule.Match) && !simpleStreamModeMatch(rule.Match) {
+			if !streamModeOnlyDocument(rule.Match) && !streamMapOnlyPattern(rule.Match) && !streamGroupBoundary(rule.Match) &&
+				!simpleStreamModeMatch(rule.Match) && !streamNamedAttributePattern(rule.Match) &&
+				!(ec.streamRecordEnclosed && rootStreamPattern(rule.Match, false)) {
 				return false
 			}
 		}
@@ -149,7 +212,7 @@ func (ec *execContext) streamRecordModeUsesLocalPatterns(mode string) bool {
 func (ec *execContext) streamRecordCanRunRule(rule *template, mode string) bool {
 	use := streamModeUse{
 		mode: mode, defaultMode: ec.activeModePackage().defaultMode, localDispatch: true,
-		position: true, knownSize: !ec.forkRecordDispatch, withVariables: true, localFork: ec.forkRecordDispatch,
+		position: true, knownSize: !ec.forkRecordDispatch, withVariables: true, localFork: ec.forkRecordDispatch, absentGroup: true,
 	}
 
 	return rule.ContextItemAs == "" && streamModeRuleParameters(rule.Params, use) && boundedStreamModeBody(rule.Body, use)

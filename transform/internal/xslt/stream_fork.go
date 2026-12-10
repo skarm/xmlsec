@@ -12,6 +12,7 @@ import (
 
 type streamForkValue struct {
 	sequence xdm.Sequence
+	applies  []streamIterationApply
 	err      error
 }
 
@@ -181,6 +182,9 @@ func (ec *execContext) openStreamFork(ctx context.Context, plan *streamForkPlan)
 
 		if iterate, ok := input.inst.(*iterateInst); ok {
 			branch.iteration, branch.err = ec.newStreamIteration(ctx, iterate)
+			if branch.err == nil && len(input.iterationMapApply) != 0 {
+				branch.iteration.replay = &streamIterationReplay{permitted: input.iterationMapApply, output: out}
+			}
 		}
 
 		if apply, ok := input.inst.(*applyTemplatesInst); ok {
@@ -333,6 +337,7 @@ func (ec *execContext) consumeForkItem(ctx context.Context, branch *streamForkBr
 		defer ec.pushDeclarationBaseURI(inst.StaticBaseURI)()
 		defer ec.pushForkRecordDispatch()()
 		defer ec.pushTunnelArguments(branch.arguments.tunnel)()
+		defer ec.leaveStreamedGroupingContext()()
 
 		ec.size = 1
 		ec.setIterateContext(xdm.NodeItem{Node: node}, branch.count)
@@ -435,6 +440,10 @@ func (ec *execContext) finishStreamFork(ctx context.Context, plan *streamForkPla
 			}
 
 			value.sequence = branch.output.pendingItems
+			if branch.iteration != nil && branch.iteration.replay != nil {
+				value.applies = branch.iteration.replay.applies
+			}
+
 			values.instructions[branch.plan.inst] = value
 
 			continue
@@ -504,6 +513,10 @@ func (s *documentStreamDispatch) sendForkChild(ctx context.Context, branches []s
 
 	defer s.ec.forkRecordOrder()()
 
+	return s.visitRecord(node, func() error { return s.deliverForkChild(ctx, branches, event, node) })
+}
+
+func (s *documentStreamDispatch) deliverForkChild(ctx context.Context, branches []streamForkBranch, event documentStreamEvent, node xdm.Node) error {
 	for i := range branches {
 		branch := &branches[i]
 		if branch.err != nil || !branch.selectsForkChild(event) {

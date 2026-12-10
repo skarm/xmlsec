@@ -37,6 +37,8 @@ func (ec *execContext) readStreamGroups(ctx context.Context, plan *documentSelec
 		return count, err
 	}
 
+	plan.completed = true
+
 	return count, state.finish()
 }
 
@@ -56,7 +58,11 @@ type streamGrouping struct {
 	buffered        bool
 	limit           int
 	projectionOwner xdm.Node
+	scope           streamGroupScope
 	nodes           int
+	groundedOperand bool
+	firstStreamItem int
+	endStreamItems  int
 }
 
 func (ec *execContext) newStreamGrouping(ctx context.Context, plan *documentSelectionPlan) (*streamGrouping, error) {
@@ -67,11 +73,39 @@ func (ec *execContext) newStreamGrouping(ctx context.Context, plan *documentSele
 		return nil, err
 	}
 
-	return &streamGrouping{
+	group := &streamGrouping{
 		ec: ec, ctx: ctx, inst: inst, collation: collation,
 		input: plan.groupInput, buffered: plan.groupInput.copies || inst.GroupBy != nil || len(inst.Sort) != 0,
-		limit: xpath.NodeLimit(ctx, xdm.DefaultMaxNodeSetLength),
-	}, nil
+		limit: xpath.NodeLimit(ctx, xdm.DefaultMaxNodeSetLength), scope: streamGroupRecords,
+	}
+
+	if plan.groupInput.copies {
+		group.scope = streamGroupCopies
+	}
+
+	return group, group.addPopulationOperand(plan.groupInput.prefix)
+}
+
+func (s *streamGrouping) addPopulationOperand(expr *xpath.Expression) error {
+	if expr == nil {
+		return nil
+	}
+
+	value, err := s.ec.evalXPath(s.ctx, expr, s.ec.contextNode)
+	if err != nil {
+		return err
+	}
+
+	s.groundedOperand = true
+	defer func() { s.groundedOperand = false }()
+
+	for item := range xdm.SequenceItems(value.Sequence()) {
+		if err := s.addItem(item); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (s *streamGrouping) add(node xdm.Node) error {
@@ -82,15 +116,7 @@ func (s *streamGrouping) add(node xdm.Node) error {
 	}
 
 	if s.input.textNodes {
-		for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-			if child.Type() == xdm.TextNode || child.Type() == xdm.CDATASectionNode {
-				if err := s.project(xdm.NodeItem{Node: child}); err != nil {
-					return err
-				}
-			}
-		}
-
-		return nil
+		return s.addTextChildren(node)
 	}
 
 	if s.input.attribute == nil {
@@ -109,6 +135,33 @@ func (s *streamGrouping) add(node xdm.Node) error {
 
 		if err := s.project(xdm.NodeItem{Node: attribute}); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+func (s *streamGrouping) addTextChildren(parent xdm.Node) error {
+	if selection := s.input.textProjection; selection != nil {
+		result, err := s.ec.evalXPath(s.ctx, selection, parent)
+		if err != nil {
+			return err
+		}
+
+		for item := range xdm.SequenceItems(result.Sequence()) {
+			if err := s.project(item); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+
+	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
+		if child.Type() == xdm.TextNode || child.Type() == xdm.CDATASectionNode {
+			if err := s.project(xdm.NodeItem{Node: child}); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -199,6 +252,15 @@ func (s *streamGrouping) retain(item xdm.Item) error {
 	}
 
 	s.nodes += nodes
+
+	if !s.groundedOperand {
+		if s.endStreamItems == 0 {
+			s.firstStreamItem = len(s.items)
+		}
+
+		s.endStreamItems = len(s.items) + 1
+	}
+
 	s.items = append(s.items, item)
 
 	return nil
@@ -264,12 +326,16 @@ func (s *streamGrouping) boundary(item xdm.Item) (start, end bool, key xdm.Seque
 }
 
 func (s *streamGrouping) finish() error {
+	if err := s.addPopulationOperand(s.input.suffix); err != nil {
+		return err
+	}
+
 	if !s.buffered {
 		return s.flush()
 	}
 
 	defer s.withPopulationOrder(s.items)()
-	defer s.ec.withStreamingGroup(!s.input.copies)()
+	defer s.ec.withStreamingGroup(s.scope)()
 
 	return s.ec.executeGroupPopulation(s.ctx, s.inst, s.items, s.collation)
 }
@@ -278,13 +344,24 @@ func (s *streamGrouping) withPopulationOrder(items xdm.ItemSlice) func() {
 	order := s.ec.docOrderCache
 	s.ec.docOrderCache = xpath.NewDocOrderCache()
 
+	// All streamed records are from one source document. Register them
+	// together, in input order, before unrelated trees from other operands.
+	if s.endStreamItems > 0 {
+		s.reservePopulationDocuments(items[s.firstStreamItem:s.endStreamItems])
+	}
+
+	s.reservePopulationDocuments(items[:s.firstStreamItem])
+	s.reservePopulationDocuments(items[s.endStreamItems:])
+
+	return func() { s.ec.docOrderCache = order }
+}
+
+func (s *streamGrouping) reservePopulationDocuments(items xdm.ItemSlice) {
 	for _, item := range items {
 		if node, ok := item.(xdm.NodeItem); ok {
 			s.ec.docOrderCache.ReserveDocument(node.Node)
 		}
 	}
-
-	return func() { s.ec.docOrderCache = order }
 }
 
 func (s *streamGrouping) flush() error {
@@ -293,13 +370,16 @@ func (s *streamGrouping) flush() error {
 	}
 
 	group := fegGroup{items: s.items, key: s.key}
+
+	defer s.withPopulationOrder(group.items)()
+
 	s.items, s.key = nil, nil
 	s.nodes = 0
 	s.projectionOwner = nil
 	s.groupPosition++
+	s.firstStreamItem, s.endStreamItems = 0, 0
 
-	defer s.withPopulationOrder(group.items)()
-	defer s.ec.withStreamingGroup(true)()
+	defer s.ec.withStreamingGroup(s.scope)()
 
 	defer s.ec.withoutTemplateRule()()
 
@@ -312,6 +392,14 @@ func (s *documentStreamDispatch) group(ctx context.Context, inst *forEachGroupIn
 		return ErrSourceStreamingUnavailable
 	}
 
+	return s.consumeGroup(ctx, plan)
+}
+
+func (s *documentStreamDispatch) consumeGroup(ctx context.Context, plan *documentSelectionPlan) error {
+	if s.accum != nil && !plan.groupInput.copies {
+		return ErrSourceStreamingUnavailable
+	}
+
 	if err := consumeDocumentEvents(&s.envelopeConsumed); err != nil {
 		return err
 	}
@@ -319,6 +407,10 @@ func (s *documentStreamDispatch) group(ctx context.Context, inst *forEachGroupIn
 	group, err := s.ec.newStreamGrouping(ctx, plan)
 	if err != nil {
 		return err
+	}
+
+	if group.scope == streamGroupRecords {
+		group.scope = streamGroupEnclosed
 	}
 
 	position := 0
@@ -334,6 +426,10 @@ func (s *documentStreamDispatch) group(ctx context.Context, inst *forEachGroupIn
 		}
 
 		if !streamGroupSelectsEvent(plan.path, event, &position) {
+			if err := s.skipRecord(event, true); err != nil {
+				return err
+			}
+
 			continue
 		}
 
@@ -369,8 +465,12 @@ func (s *documentStreamDispatch) addGroupEvent(ctx context.Context, group *strea
 	s.ec.docOrderCache = xpath.NewDocOrderCache()
 	defer func() { s.ec.docOrderCache = order }()
 
+	return s.visitRecord(item, func() error { return addSelectedGroupItem(ctx, group, item, filter) })
+}
+
+func addSelectedGroupItem(ctx context.Context, group *streamGrouping, item xdm.Node, filter *xpath.Expression) error {
 	if filter != nil {
-		keep, err := s.ec.evalXPathEBV(ctx, filter, item)
+		keep, err := group.ec.evalXPathEBV(ctx, filter, item)
 		if err != nil || !keep {
 			return err
 		}
@@ -393,6 +493,8 @@ func (ec *execContext) readGroupsWithParent(ctx context.Context, plan *documentS
 		}
 
 		if !ok {
+			plan.completed = true
+
 			return count, group.finish()
 		}
 
@@ -472,6 +574,8 @@ func (ec *execContext) readGroupsWithAncestors(ctx context.Context, plan *docume
 
 		return count, documentParsingError(plan.label, err)
 	}
+
+	plan.completed = true
 
 	return count, group.finish()
 }

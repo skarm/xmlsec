@@ -60,6 +60,8 @@ type streamGroupInput struct {
 	attribute          *tree.RecordStep
 	descendants        *tree.RecordStep
 	ancestorPopulation *tree.RecordStep
+	prefix, suffix     *xpath.Expression
+	textProjection     *xpath.Expression
 	first              int
 	last               int
 	atomize            bool
@@ -76,6 +78,10 @@ func (p *documentSelectionPlan) planGroupInput(expr *xpath.Expression) bool {
 
 	selection := expr.AST()
 	input := streamGroupInput{}
+
+	if sequence, ok := selection.(xpath.SequenceExpr); ok {
+		return p.planMixedGroupInput(expr, sequence.Items)
+	}
 
 	if call, ok := selection.(xpath.FunctionCall); ok && p.planOutermostGroup(expr, call) {
 		return true
@@ -117,6 +123,10 @@ func (p *documentSelectionPlan) planGroupInput(expr *xpath.Expression) bool {
 		return true
 	}
 
+	if p.planFilteredGroupText(expr, selection, input) {
+		return true
+	}
+
 	if path, ok := expr.StreamingChildPath(selection); ok {
 		p.path, p.groupInput = path, input
 
@@ -125,6 +135,77 @@ func (p *documentSelectionPlan) planGroupInput(expr *xpath.Expression) bool {
 
 	return input == (streamGroupInput{}) &&
 		(p.planGroupPositionPredicate(expr, selection) || p.planShallowGroupRange(expr, selection))
+}
+
+// A population can contain one streamed path surrounded by independent
+// operands. Those operands must be evaluated on the original focus.
+func (p *documentSelectionPlan) planMixedGroupInput(expr *xpath.Expression, operands []xpath.Expr) bool {
+	var path []tree.RecordStep
+
+	streamed := -1
+
+	for i, operand := range operands {
+		if selected, ok := expr.StreamingChildPath(operand); ok {
+			if streamed >= 0 {
+				return false
+			}
+
+			path, streamed = selected, i
+		}
+	}
+
+	if streamed < 0 {
+		return false
+	}
+
+	prefix, before := streamGroupIndependentOperands(expr, operands[:streamed])
+
+	suffix, after := streamGroupIndependentOperands(expr, operands[streamed+1:])
+	if !before || !after {
+		return false
+	}
+
+	p.path, p.groupInput.prefix, p.groupInput.suffix = path, prefix, suffix
+
+	return true
+}
+
+func streamGroupIndependentOperands(expr *xpath.Expression, items []xpath.Expr) (*xpath.Expression, bool) {
+	if len(items) == 0 {
+		return nil, true
+	}
+
+	part, err := expr.CompileFragment(xpath.SequenceExpr{Items: items})
+	if err != nil {
+		return nil, false
+	}
+
+	focus := xpath.StreamClass{Posture: xpath.StreamStriding, Kinds: xpath.StreamDocument}
+	class := part.ClassifyStream(xpath.StreamContext{Focus: focus, Current: focus})
+
+	return part, streamGroundedMotionless(class) && !class.Unknown
+}
+
+// A filtered text step is evaluated on each complete parent record, so
+// positional filtering is relative to that parent's selected text nodes.
+func (p *documentSelectionPlan) planFilteredGroupText(expr *xpath.Expression, selection xpath.Expr, input streamGroupInput) bool {
+	path, projection, ok := expr.StreamingFilteredTextProjection(selection)
+	if !ok || path[0].Descendants ||
+		!boundedStreamModeXPath(projection, streamModeUse{position: true, knownSize: true, withVariables: true}) {
+		return false
+	}
+
+	for _, ref := range projection.StaticReferences(nil).FunctionNames {
+		if ref.URI == xpath.NSFn && ref.Name == fnNameCurrent {
+			return false
+		}
+	}
+
+	input.textNodes = true
+	input.textProjection = projection
+	p.path, p.groupInput = path, input
+
+	return true
 }
 
 func (p *documentSelectionPlan) planOutermostGroup(expr *xpath.Expression, call xpath.FunctionCall) bool {
@@ -467,6 +548,14 @@ func streamGroupBoundaryStep(p *pattern, step xpath.Step) bool {
 }
 
 func streamGroupSequenceAtomic(expr *xpath.Expression) bool {
+	return streamGroupSequencePosture(expr, xpath.StreamAtomic|xpath.StreamNumeric)
+}
+
+func streamGroupSequenceGrounded(expr *xpath.Expression) bool {
+	return streamGroupSequencePosture(expr, xpath.StreamAtomic|xpath.StreamNumeric|xpath.StreamFunction)
+}
+
+func streamGroupSequencePosture(expr *xpath.Expression, kinds xpath.StreamKinds) bool {
 	if expr == nil {
 		return false
 	}
@@ -476,7 +565,7 @@ func streamGroupSequenceAtomic(expr *xpath.Expression) bool {
 	group.Sweep = xpath.StreamConsuming
 	class := expr.ClassifyStream(xpath.StreamContext{Focus: focus, Current: focus, Group: group.StreamFocus()})
 
-	return !class.Unknown && class.Posture == xpath.StreamGrounded && class.Kinds != 0 && class.Kinds&^xpath.StreamAtomic == 0
+	return !class.Unknown && class.Posture == xpath.StreamGrounded && class.Kinds != 0 && class.Kinds&^kinds == 0
 }
 
 func planEnvelopeGroup(inst *forEachGroupInst, inFork bool) *documentSelectionPlan {

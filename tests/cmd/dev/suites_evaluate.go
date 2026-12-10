@@ -289,7 +289,11 @@ func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Styl
 	}
 
 	result, err := compiled.ExecuteStream(ctx, reader, uri, invocation)
+
 	environment.streamedPrincipal = err == nil && result != nil
+	if failure, ok := errors.AsType[*transform.Error](err); ok {
+		environment.streamedPrincipal = failure.StreamedPrincipal()
+	}
 
 	return result, errors.Join(err, reader.Close())
 }

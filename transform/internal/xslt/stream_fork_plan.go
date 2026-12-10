@@ -20,13 +20,14 @@ type streamForkPlan struct {
 }
 
 type streamForkInput struct {
-	inst       instruction
-	expression *xpath.Expression
-	path       []tree.RecordStep
-	filter     *xpath.Expression
-	aggregate  string
-	outermost  bool
-	round      []xdm.Sequence
+	iterationMapApply map[*applyTemplatesInst]struct{}
+	inst              instruction
+	expression        *xpath.Expression
+	path              []tree.RecordStep
+	filter            *xpath.Expression
+	aggregate         string
+	outermost         bool
+	round             []xdm.Sequence
 }
 
 func planStreamFork(inst *forkInst, relative bool) *streamForkPlan {
@@ -97,11 +98,13 @@ func (p *streamForkPlan) planForkConsumer(inst instruction, relative bool) bool 
 			p.planForkExpression(value.Select, relative)
 	case *iterateInst:
 		selection := documentSelectionPlan{}
-		if !selection.planIteration(value) || !streamForkPath(value.Select.AST(), selection.path, relative) {
+
+		deferred := make(map[*applyTemplatesInst]struct{})
+		if !selection.planIterationWithMapApply(value, deferred) || !streamForkPath(value.Select.AST(), selection.path, relative) {
 			return false
 		}
 
-		p.inputs = append(p.inputs, streamForkInput{inst: inst, path: selection.path, filter: selection.filter})
+		p.inputs = append(p.inputs, streamForkInput{inst: inst, path: selection.path, filter: selection.filter, iterationMapApply: deferred})
 
 		return true
 	case *applyTemplatesInst:

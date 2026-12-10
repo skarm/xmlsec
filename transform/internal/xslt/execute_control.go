@@ -249,6 +249,10 @@ func (ec *execContext) execForEachGroup(ctx context.Context, inst *forEachGroupI
 		return ec.executeDocumentSelection(ctx, plan)
 	}
 
+	if stream := ec.documentStream; stream != nil && stream.functionGroup != nil && stream.functionGroup.group == inst {
+		return stream.functionGrouping(ctx)
+	}
+
 	if stream := ec.documentStream; stream.owns(ec.contextNode) && !ec.hasForkExpression(inst.Select) {
 		return stream.group(ctx, inst)
 	}

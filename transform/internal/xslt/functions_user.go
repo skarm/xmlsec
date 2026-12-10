@@ -302,6 +302,9 @@ func (f *xslUserFunc) runFunctionBody(ctx context.Context, ec *execContext, args
 }
 
 func (f *xslUserFunc) executeFunctionBody(ctx context.Context, args []xdm.Sequence, ec *execContext) (xdm.Sequence, error) {
+	streamability := f.def.Streamability
+	defer ec.withDeclaredStreamability(streamability != "" && streamability != lexicon.StreamUnclassified)()
+
 	// If the function belongs to a package, switch function scope.
 	// Override functions always run in the main stylesheet context
 	// (currentPackage=nil) because their body is defined in the using

@@ -62,6 +62,12 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 		return ec.applyStreamEnvelopeChildren(ctx, inst, nil)
 	}
 
+	if stream := ec.documentStream; stream != nil && ec.contextNode == stream.document {
+		if root := streamDocumentElementStep(inst.Select); root != nil {
+			return ec.applyStreamEnvelopeChildren(ctx, inst, root)
+		}
+	}
+
 	items, err := ec.selectApplyTemplateItems(ctx, inst)
 	if err != nil {
 		return err
@@ -84,6 +90,8 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 	if err != nil {
 		return err
 	}
+
+	defer ec.leaveStreamedGroupingContext()()
 
 	restoreTunnel := ec.pushTunnelArguments(newTunnelParams)
 
@@ -424,6 +432,10 @@ func (ec *execContext) execCallTemplate(ctx context.Context, inst *callTemplateI
 		return dynamicError(errCodeXTDE3052, "abstract template %q was invoked without an implementation", tmpl.Name)
 	}
 
+	if (ec.streamGroupScope == streamGroupRecords || ec.streamGroupScope == streamGroupEnclosed) && tmpl.ContextItemUse != ctxItemAbsent {
+		return ErrSourceStreamingUnavailable
+	}
+
 	// XTTE0590: check context-item type constraint
 	if err := ec.checkContextItemType(tmpl); err != nil {
 		return err
@@ -443,6 +455,8 @@ func (ec *execContext) execCallTemplate(ctx context.Context, inst *callTemplateI
 		return err
 	}
 
+	defer ec.leaveStreamedGroupingContext()()
+
 	// Arguments run in the caller's merge context. Clear it for the
 	// called template's defaults and body (XTDE3480/XTDE3510).
 	savedInMerge := ec.inMergeAction
@@ -451,6 +465,7 @@ func (ec *execContext) execCallTemplate(ctx context.Context, inst *callTemplateI
 	defer func() { ec.inMergeAction = savedInMerge }()
 
 	defer ec.pushTunnelArguments(newTunnelParams)()
+	defer ec.withDeclaredStreamability(false)()
 
 	// Switch package function scope if the template belongs to a different package.
 	savedFnsNS, savedPackage := ec.cachedFnsNS, ec.currentPackage
@@ -547,6 +562,7 @@ func (ec *execContext) execNextMatch(ctx context.Context, inst *nextMatchInst) e
 	}
 
 	defer ec.pushTunnelArguments(newTunnelParams)()
+	defer ec.leaveStreamedGroupingContext()()
 
 	if ec.contextItem != nil {
 		return ec.execNextAtomicMatch(ctx, mode, pv)
@@ -702,6 +718,7 @@ func (ec *execContext) execApplyImports(ctx context.Context, inst *applyImportsI
 	}
 
 	defer ec.pushTunnelArguments(newTunnelParams)()
+	defer ec.leaveStreamedGroupingContext()()
 
 	// xsl:apply-imports searches only within the current module's import
 	// tree. MinImportPrec marks the lowest precedence among the module's

@@ -7,6 +7,15 @@
     {
       "suite": "xslt30",
       "file": "tests/strm/si-fork/_si-fork-test-set.xml",
+      "name": "si-fork-814",
+      "version": "3.0",
+      "result": "<error code=\"XQDY0137\"/>",
+      "reference": "https://www.w3.org/TR/xpath-31/#id-map-constructors",
+      "reason": "The processor's XSLT 3.0 profile uses XPath 3.1. XPath 3.1 section 3.11.1 assigns XQDY0137 to duplicate keys in the map constructor used here. The xsl:map instruction in si-fork-813 still uses XTDE3365."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/si-fork/_si-fork-test-set.xml",
       "name": "si-fork-953",
       "version": "3.0",
       "result": "<assert>deep-equal(/out/in ! count(AUTHOR), (1, 4, 1))</assert>",

@@ -11,18 +11,22 @@ import (
 )
 
 func (p *documentSelectionPlan) planIteration(inst *iterateInst) bool {
+	return p.planIterationWithMapApply(inst, nil)
+}
+
+func (p *documentSelectionPlan) planIterationWithMapApply(inst *iterateInst, deferred map[*applyTemplatesInst]struct{}) bool {
 	if p.hasSelection() || inst.usesXSLT10() || !p.planRecordPath(inst.Select) {
 		return false
 	}
 
 	for _, param := range inst.Params {
-		if len(param.Body) != 0 || param.Select != nil && !motionlessSourceExpression(param.Select) {
+		if len(param.Body) != 0 || !streamIterationInitializer(param.Select) {
 			return false
 		}
 	}
 
-	use := streamModeUse{withVariables: true}
-	if !boundedStreamModeBody(inst.OnCompletion, use) {
+	use := streamModeUse{withVariables: true, iterationMapApply: deferred}
+	if !streamIterationBody(inst.OnCompletion, use) {
 		return false
 	}
 
@@ -34,6 +38,16 @@ func (p *documentSelectionPlan) planIteration(inst *iterateInst) bool {
 	p.iterate = inst
 
 	return true
+}
+
+func streamIterationInitializer(expr *xpath.Expression) bool {
+	if expr == nil || motionlessSourceExpression(expr) {
+		return true
+	}
+
+	sequence, ok := expr.AST().(xpath.SequenceExpr)
+
+	return ok && len(sequence.Items) == 0
 }
 
 func streamIterationBody(body []instruction, use streamModeUse) bool {
@@ -69,6 +83,14 @@ func streamIterationInstruction(inst instruction, use streamModeUse) bool {
 		}
 
 		return streamIterationBody(value.Otherwise, use)
+	case *applyTemplatesInst:
+		if use.iterationMapApply != nil && streamIterationMapApply(value) {
+			use.iterationMapApply[value] = struct{}{}
+
+			return true
+		}
+
+		return boundedStreamModeInstruction(inst, use)
 	default:
 		return boundedStreamModeInstruction(inst, use)
 	}
@@ -148,6 +170,7 @@ func (ec *execContext) readStreamIteration(ctx context.Context, plan *documentSe
 
 type streamIteration struct {
 	inst     *iterateInst
+	replay   *streamIterationReplay
 	values   map[string]xdm.Sequence
 	types    map[string]*xdm.SequenceType
 	position int
@@ -176,6 +199,7 @@ func (ec *execContext) stepStreamIteration(ctx context.Context, state *streamIte
 
 	defer ec.pushDeclarationBaseURI(state.inst.StaticBaseURI)()
 	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
+	defer ec.pushIterationReplay(state.replay)()
 
 	state.position++
 	ec.setIterateContext(xdm.NodeItem{Node: node}, state.position)
@@ -209,6 +233,7 @@ func (ec *execContext) finishStreamIteration(ctx context.Context, state *streamI
 
 	defer ec.pushDeclarationBaseURI(state.inst.StaticBaseURI)()
 	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
+	defer ec.pushIterationReplay(state.replay)()
 
 	return ec.completeIterate(ctx, state.inst.OnCompletion, state.values)
 }

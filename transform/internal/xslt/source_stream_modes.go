@@ -61,6 +61,7 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 }
 
 type streamModeUse struct {
+	iterationMapApply map[*applyTemplatesInst]struct{}
 	mode              string
 	defaultMode       string
 	localDispatch     bool
@@ -76,6 +77,7 @@ type streamModeUse struct {
 	groupParent       bool
 	groupWithinRecord bool
 	localFork         bool
+	absentGroup       bool
 }
 
 func streamAppliesToCopy(expr *xpath.Expression) bool {
@@ -297,6 +299,8 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	switch v := inst.(type) {
 	case *literalResultElement:
 		return boundedStreamModeElement(v, use)
+	case *attributeInst:
+		return boundedStreamAttribute(v, use)
 	case *literalTextInst:
 		return boundedStreamModeAVT(v.TVT, use)
 	case *textInst:
@@ -307,12 +311,16 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 		return !v.CopyAccumulators && boundedStreamModeXPath(v.Select, use) && boundedStreamModeAVT(v.CopyNamespacesAVT, use)
 	case *ifInst:
 		return boundedStreamModeXPath(v.Test, use) && boundedStreamModeBody(v.Body, use)
+	case *tryCatchInst:
+		return boundedStreamTry(v, use)
+	case *elementInst:
+		return boundedGroupElement(v, use)
 	case *copyInst:
 		return boundedStreamLocalCopy(v, use)
 	case *variableInst:
 		return use.withVariables && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	case *applyTemplatesInst:
-		return boundedStreamLocalApply(v, use) || use.grouped && boundedGroupApply(v, use)
+		return boundedStreamApply(v, use)
 	case *forEachInst:
 		return boundedStreamLocalLoop(v, use)
 	case *forEachGroupInst:
@@ -320,6 +328,16 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	default:
 		return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 	}
+}
+
+func boundedStreamApply(inst *applyTemplatesInst, use streamModeUse) bool {
+	return boundedStreamLocalApply(inst, use) || use.grouped && boundedGroupApply(inst, use)
+}
+
+func boundedStreamAttribute(inst *attributeInst, use streamModeUse) bool {
+	return inst.TypeName == "" && inst.Validation == "" && boundedStreamModeAVT(inst.Name, use) &&
+		boundedStreamModeAVT(inst.Namespace, use) && boundedStreamModeAVT(inst.Separator, use) &&
+		boundedStreamModeXPath(inst.Select, use) && boundedStreamModeBody(inst.Body, use)
 }
 
 func boundedStreamGroupingInstruction(inst instruction, use streamModeUse) bool {
@@ -346,13 +364,17 @@ func boundedStreamGroupingInstruction(inst instruction, use streamModeUse) bool 
 		}
 
 		return true
-	case *elementInst:
-		return boundedGroupElement(v, use)
 	case *resultDocumentInst:
 		return boundedGroupResultDocument(v, use)
+	case *callTemplateInst:
+		return boundedGroupArguments(v.Params, use)
+	case *mapInst:
+		return boundedStreamModeBody(v.Body, use)
+	case *mapEntryInst:
+		return boundedStreamModeXPath(v.Key, use) && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	case *xslSequenceInst:
 		return boundedStreamModeXPath(v.Select, use) &&
-			(use.constructing || streamGroupSequenceAtomic(v.Select) || use.groupParent && streamGroupReadsParentName(v.Select))
+			(use.constructing || streamGroupSequenceGrounded(v.Select) || use.groupParent && streamGroupReadsParentName(v.Select))
 	default:
 		return false
 	}
@@ -482,8 +504,10 @@ func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 		case xpath.BinaryExpr:
 			valid = v.Op != xpath.TokenNodePre && v.Op != xpath.TokenNodeFol
 		case xpath.NamedFunctionRef, xpath.DynamicFunctionCall, xpath.InlineFunctionExpr,
-			xpath.PlaceholderExpr, xpath.MapConstructorExpr, xpath.ArrayConstructorExpr:
+			xpath.PlaceholderExpr:
 			valid = false
+		case xpath.MapConstructorExpr, xpath.ArrayConstructorExpr:
+			valid = use.grouped
 		case xpath.RootExpr:
 			valid = use.detached
 		case xpath.LocationPath:
@@ -524,16 +548,17 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, "string-join", "number", fnNameData, "concat",
 		"normalize-space", "string-length", lexicon.FnName, "local-name", "node-name", "namespace-uri", "true", "false",
 		"upper-case", "lower-case", sourceAggregateSum, "min", "max", sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
-		"insert-before", "tail", "tokenize", "ends-with", "round",
+		"insert-before", "tail", "tokenize", "ends-with", "round", "distinct-values",
+		"string-to-codepoints", "codepoints-to-string", "contains", "substring-after", "matches", "replace",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
 		return use.singleton || use.knownSize
 	case "current-group", "current-grouping-key":
-		return use.grouped
+		return use.grouped || use.absentGroup
 	case lexicon.FnGenerateID:
 		return use.localFork
-	case fnNameCopyOf, "current":
+	case fnNameCopyOf, fnNameCurrent:
 		return true
 	case nameBaseURI, "document-uri":
 		return use.detached
@@ -580,6 +605,8 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 	ec.setIterateContext(item, position)
 	ec.size = 1
 	ec.inMergeAction = false
+
+	defer ec.leaveStreamedGroupingContext()()
 
 	if plan.applyProjection {
 		doc.SetURL(resolved)

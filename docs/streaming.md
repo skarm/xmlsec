@@ -139,6 +139,11 @@ records and keeps node snapshots only for the current record. The scalar
 accumulator path can finish reading after an `exists()` result is known so
 that a following `accumulator-after()` sees the final value.
 
+On the principal input, a streamable mode can use compatible accumulators
+while dispatching records to fork branches. Every input record advances the
+accumulators, even when no branch selects it. Detached copies used for
+grouping keep their own before and after values.
+
 For supported forward selections, `xsl:for-each-group` can use
 `group-adjacent`, `group-starting-with` and `group-ending-with`. The selection
 can include attributes, text or the immediate child nodes of a streamed
@@ -152,6 +157,11 @@ grounded with supported `copy-of()` selections. These forms retain the
 selected population within the invocation's node budget and use the same
 grouping and ordering rules as ordinary execution.
 
+The population can also combine a forward selection with grounded operands
+before and after it. An absorbing stylesheet function can group its input
+directly from the stream when its first parameter is used only as the
+population of that grouping.
+
 ## Forking a streamed input
 
 Multiple `xsl:fork` branches can consume the same input in one XML pass, on
@@ -163,9 +173,8 @@ executor buffers branch results and emits them in stylesheet order.
 The branch results and the largest selected subtree count toward
 execution limits.
 
-Arbitrary XPath input projections, forks that depend on streamed
-accumulators, and streamed merge sources remain outside this bounded
-execution path.
+Arbitrary XPath input projections and streamed merge sources remain outside
+this bounded execution path.
 
 ## Serialization
 
