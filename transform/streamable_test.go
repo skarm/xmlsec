@@ -82,6 +82,9 @@ func TestGuaranteedStreamableSelectionPreflight(t *testing.T) {
 	for _, test := range []struct{ name, old, change string }{
 		{"descendant-path", "/f:feed/f:row", "//f:row"},
 		{"last-filter", "/f:feed/f:row", "/f:feed/f:row[last()]"},
+		{"numeric-filter", "/f:feed/f:row", "/f:feed/f:row[@label=1]"},
+		{"inherited-xml-filter", "/f:feed/f:row", "/f:feed/f:row[@xml:lang]"},
+		{"ancestor-filter", "/f:feed/f:row", "/f:feed[@label]/f:row"},
 		{"second-consumption", "copy-of(.)", "(copy-of(.), copy-of(.))"},
 		{"all-attributes", "@label", "@*"},
 		{"inherited-xml-attribute", "@label", "@xml:lang"},
@@ -96,6 +99,50 @@ func TestGuaranteedStreamableSelectionPreflight(t *testing.T) {
 				t.Fatalf("compile = %v, %v", compiled, err)
 			}
 		})
+	}
+}
+
+func TestGuaranteedStreamableAttributePredicates(t *testing.T) {
+	t.Parallel()
+
+	const input = `<feed xmlns="urn:feed" xmlns:a="urn:feed" xml:lang="en">
+  <row label="first" a:kind="yes"><n>1</n></row>
+  <row label="wrong-namespace" kind="yes"><n>2</n></row>
+  <row a:kind="yes"><n>3</n></row>
+  <row label="" a:kind="yes"><n>4</n></row>
+  <row label="last" a:kind="no"><n>5</n></row>
+</feed>`
+	const expected = "[first=1;=4;]"
+	e := engine(t, transform.Config{})
+	src := []byte(strings.Replace(forwardStreamStylesheet, "/f:feed/f:row", "/f:feed/f:row[@label][@f:kind eq 'yes']", 1))
+	streamed, err := e.CompileStreamableXSLT(t.Context(), src, transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	count, err := streamed.Write(t.Context(), &output, strings.NewReader(input), transform.StreamableOptions{})
+	if err != nil || count != int64(len(expected)) || output.String() != expected {
+		t.Fatalf("streamed = %q, %d, %v; want %q", output.String(), count, err, expected)
+	}
+
+	style, err := e.CompileXSLT(t.Context(), src, transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := e.Parse(t.Context(), []byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := style.Transform(t.Context(), doc, transform.XSLTContext{})
+	if err != nil || !bytes.Equal(result.Primary, output.Bytes()) {
+		t.Fatalf("tree output = %q, %v; want the same bytes", result.Primary, err)
+	}
+
+	output.Reset()
+	count, err = streamed.Write(t.Context(), &output, strings.NewReader(input), transform.StreamableOptions{MaxRecords: 3})
+	if !errors.Is(err, transform.ErrLimit) || output.String() != "[first=1;" || count != int64(output.Len()) {
+		t.Fatalf("streamed with candidate budget = %q, %d, %v", output.String(), count, err)
 	}
 }
 

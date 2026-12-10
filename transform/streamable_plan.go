@@ -92,12 +92,13 @@ func (s *StreamableStylesheet) streamSelection(template document.Element, render
 			return streamPlanError("each streamed node must be copied once into the rendering mode")
 		}
 
-		path, err := streamChildPath(inst)
+		path, filter, err := streamChildPath(inst)
 		if err != nil {
 			return err
 		}
 
 		s.path = path
+		s.filter = filter
 	}
 
 	if len(s.path) == 0 {
@@ -107,38 +108,93 @@ func (s *StreamableStylesheet) streamSelection(template document.Element, render
 	return nil
 }
 
-func streamChildPath(inst document.Element) ([]document.Name, error) {
+type streamAttributePredicate struct {
+	name   document.Name
+	equals *string // If nil, the attribute only needs to be present.
+}
+
+func streamChildPath(inst document.Element) ([]document.Name, []streamAttributePredicate, error) {
 	expr, err := xpath.Parse(streamAttr(inst, "select"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	path, ok := parsedStreamPath(expr)
 	if !ok || !path.Absolute || len(path.Steps) == 0 {
-		return nil, streamPlanError("selection must be an absolute path of child names")
+		return nil, nil, streamPlanError("selection must be an absolute path of child names")
 	}
 
 	names := make([]document.Name, 0, len(path.Steps))
-	for _, step := range path.Steps {
+
+	var predicates []streamAttributePredicate
+
+	for i, step := range path.Steps {
 		test, isName := step.NodeTest.(xdm.NameTest)
-		if step.Axis != xpath.AxisChild || !isName || len(step.Predicates) != 0 || !xmlchar.IsValidNCName(test.Local) {
-			return nil, streamPlanError("selection must be an absolute path of child names")
+		if step.Axis != xpath.AxisChild || !isName || !xmlchar.IsValidNCName(test.Local) || (i != len(path.Steps)-1 && len(step.Predicates) != 0) {
+			return nil, nil, streamPlanError("selection must be an absolute path of child names with predicates only on the final step")
 		}
 
 		name := document.Name{Local: test.Local, Space: test.URI}
 		if test.Prefix != "" {
 			uri, exists := inst.Namespace(test.Prefix)
 			if !exists {
-				return nil, streamPlanError("undefined prefix in child path")
+				return nil, nil, streamPlanError("undefined prefix in child path")
 			}
 
 			name.Space = uri
 		}
 
 		names = append(names, name)
+
+		for _, expression := range step.Predicates {
+			predicate, err := streamSelectionPredicate(inst, expression)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			predicates = append(predicates, predicate)
+		}
 	}
 
-	return names, nil
+	return names, predicates, nil
+}
+
+func streamSelectionPredicate(inst document.Element, expression xpath.Expr) (streamAttributePredicate, error) {
+	var predicate streamAttributePredicate
+
+	if comparison, ok := expression.(xpath.BinaryExpr); ok && (comparison.Op == xpath.TokenEq || comparison.Op == xpath.TokenEquals) {
+		literal, ok := comparison.Right.(xpath.LiteralExpr)
+
+		value, isString := literal.Value.(string)
+		if !ok || !isString {
+			return predicate, streamPlanError("streamed attribute comparisons require a string literal")
+		}
+
+		predicate.equals = &value
+		expression = comparison.Left
+	}
+
+	path, ok := parsedStreamPath(expression)
+	if !ok || path.Absolute || len(path.Steps) != 1 || path.Steps[0].Axis != xpath.AxisAttribute ||
+		len(path.Steps[0].Predicates) != 0 || !streamSafeAttributes(inst, path.Steps) {
+		return predicate, streamPlanError("streamed predicates must test a single named attribute")
+	}
+
+	test, _ := path.Steps[0].NodeTest.(xdm.NameTest)
+
+	name := document.Name{Local: test.Local, Space: test.URI}
+	if test.Prefix != "" {
+		var exists bool
+
+		name.Space, exists = inst.Namespace(test.Prefix)
+		if !exists {
+			return predicate, streamPlanError("undefined prefix in streamed attribute predicate")
+		}
+	}
+
+	predicate.name = name
+
+	return predicate, nil
 }
 
 func parsedStreamPath(expr xpath.Expr) (xpath.LocationPath, bool) {

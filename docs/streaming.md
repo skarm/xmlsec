@@ -65,6 +65,11 @@ write literal text before and after the loop. The renderer supports
 `xsl:text`, `xsl:value-of`, `xsl:if` and grounded `xsl:for-each` with
 selected pure XPath functions.
 
+The final path step accepts predicates that test the presence of a named
+attribute outside the XML namespace or compare its value to a string literal
+with `=` or `eq`. The record count and record size limits also apply to
+candidates filtered out by those predicates.
+
 `StreamableStylesheet.Write` checks the complete incoming XML and can deliver
 each rendered result before reading the rest. Input and output bytes, record
 count, record size and execution remain bounded by the selected options and

@@ -16,6 +16,7 @@ import (
 type StreamableStylesheet struct {
 	style  *Stylesheet
 	path   []document.Name
+	filter []streamAttributePredicate
 	render Name
 	before string
 	after  string
@@ -34,9 +35,10 @@ type StreamableOptions struct {
 const streamableOperation = "compile streamable XSLT"
 
 // CompileStreamableXSLT admits the supported guaranteed-streamable stylesheet
-// form. It requires a streamable default mode, an absolute child-name path,
-// a single consuming copy-of(.) per item, a grounded rendering mode and
-// UTF-8 text output. Other stylesheet forms return ErrUnsupported.
+// form. It requires a streamable default mode, an absolute child-name path
+// with optional attribute predicates on its final step, a single consuming
+// copy-of(.) per item, a grounded rendering mode and UTF-8 text output.
+// Other stylesheet forms return ErrUnsupported.
 func (e *Engine) CompileStreamableXSLT(ctx context.Context, source []byte, options XSLTOptions) (*StreamableStylesheet, error) {
 	ctx, cancel, err := e.invocation(ctx)
 	if err != nil {
@@ -119,6 +121,14 @@ func (s *StreamableStylesheet) Write(ctx context.Context, dst io.Writer, src io.
 	}
 
 	err = engine.inputParseOptions().ReadRecords(ctx, src, records, func(record *document.Document) error {
+		element := record.Root()
+		for _, predicate := range s.filter {
+			value, present := element.Attribute(predicate.name)
+			if !present || (predicate.equals != nil && value != *predicate.equals) {
+				return nil
+			}
+		}
+
 		return s.writeGrounded(ctx, &writer, record, options.Dynamic)
 	})
 	if err != nil {
