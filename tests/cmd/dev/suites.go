@@ -103,34 +103,37 @@ type suitePin struct {
 }
 
 type suiteOptions struct {
-	kind                 string
-	directory            string
-	version              string
-	report               string
-	limitsProfile        string
-	xsdVersion           string
-	xpath10Compatibility bool
-	xsltAssertions       bool
-	setMatch             *regexp.Regexp
-	caseMatch            *regexp.Regexp
-	limit                int
-	timeout              time.Duration
-	currentTime          time.Time
-	resourceSnapshots    map[string]suiteResourceSnapshot
+	kind                  string
+	directory             string
+	version               string
+	report                string
+	limitsProfile         string
+	xsdVersion            string
+	xpath10Compatibility  bool
+	xsltAssertions        bool
+	setMatch              *regexp.Regexp
+	caseMatch             *regexp.Regexp
+	limit                 int
+	timeout               time.Duration
+	currentTime           time.Time
+	resourceSnapshots     map[string]suiteResourceSnapshot
+	correctedExpectations bool
+	expectations          suiteExpectations
 }
 
 type suiteOutcome struct {
-	Set              string `json:"set"`
-	Name             string `json:"name"`
-	File             string `json:"file"`
-	Status           string `json:"status"`
-	Kind             string `json:"kind,omitempty"`
-	Reason           string `json:"reason,omitempty"`
-	ErrorCode        string `json:"error_code,omitempty"`
-	FailureCause     string `json:"failure_cause,omitempty"`
-	FailureSignature string `json:"failure_signature,omitempty"`
-	TimedOut         bool   `json:"timed_out,omitempty"`
-	ExecutionVersion string `json:"execution_version,omitempty"`
+	Set                  string `json:"set"`
+	Name                 string `json:"name"`
+	File                 string `json:"file"`
+	Status               string `json:"status"`
+	Kind                 string `json:"kind,omitempty"`
+	Reason               string `json:"reason,omitempty"`
+	ErrorCode            string `json:"error_code,omitempty"`
+	FailureCause         string `json:"failure_cause,omitempty"`
+	FailureSignature     string `json:"failure_signature,omitempty"`
+	TimedOut             bool   `json:"timed_out,omitempty"`
+	ExecutionVersion     string `json:"execution_version,omitempty"`
+	CorrectedExpectation bool   `json:"corrected_expectation,omitempty"`
 }
 
 type suiteReport struct {
@@ -231,6 +234,13 @@ func runSuites(ctx context.Context, root string, args []string, out, stderr io.W
 		return err
 	}
 
+	if options.correctedExpectations {
+		options.expectations, err = loadSuiteExpectations(root, options, pin)
+		if err != nil {
+			return err
+		}
+	}
+
 	report, err := executeSuite(ctx, options, pin)
 	if err != nil {
 		return err
@@ -285,7 +295,7 @@ func runSuites(ctx context.Context, root string, args []string, out, stderr io.W
 func suiteSourceDigest(ctx context.Context, root string) (string, error) {
 	listing, err := suiteGit(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--",
 		"*.go", "go.mod", "go.sum", ":(glob)**/testdata/**",
-		"build/w3c-suites.json", "build/interop-inputs.txt", "build/interop-transform-inputs.txt")
+		"build/w3c-suites.json", suiteExpectationsPath, "build/interop-inputs.txt", "build/interop-transform-inputs.txt")
 	if err != nil {
 		return "", err
 	}
@@ -377,6 +387,7 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "builtin datatype and regex edition: 1.0 or 1.1; schema validation stays disabled")
 	flags.BoolVar(&options.xsltAssertions, "assertions", false, "enable XSLT assertion checking in direct and nested transforms")
 	flags.BoolVar(&options.xpath10Compatibility, "xpath10-compatibility", false, "enable the XPath 1.0 compatibility property for modern QT3 expressions")
+	flags.BoolVar(&options.correctedExpectations, "corrected-expectations", false, "apply the reviewed, revision-bound W3C catalog expectation corrections")
 	setPattern := flags.String("sets", ".*", "test-set name pattern")
 	casePattern := flags.String("match", ".*", "test-case name pattern")
 	flags.IntVar(&options.limit, "limit", 0, "selected-case limit; remaining cases are explicitly skipped")
@@ -406,6 +417,11 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 
 	if options.kind != suiteQT3 && options.xpath10Compatibility {
 		return options, errors.New("xpath10-compatibility applies only to QT3; XSLT uses stylesheet-local version modes")
+	}
+
+	if options.correctedExpectations && (!validSuiteExpectationVersion(options.kind, options.version) ||
+		options.xsdVersion != suiteVersion10 || options.xpath10Compatibility) {
+		return options, errors.New("corrected expectations require QT3 3.1 or XSLT 3.0 with XSD 1.0 and XPath 1.0 compatibility disabled")
 	}
 
 	var err error
@@ -754,6 +770,11 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 		report.Settings["resource_snapshots_sha256"] = digests
 	}
 
+	seenCorrections := make(map[suiteExpectationKey]struct{}, len(options.expectations.cases))
+	if options.expectations.digest != "" {
+		report.Settings["corrected_expectations_sha256"] = options.expectations.digest
+	}
+
 	selected := 0
 
 	for _, entry := range catalog.children("test-set") {
@@ -777,6 +798,16 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			item := suiteCase{set: entry.attr(lexicon.AttrName), file: entry.attr(suiteFile), base: filepath.Dir(path), setNode: set, node: node, environments: environments}
 
 			outcome := suiteOutcome{Set: item.set, File: item.file, Name: node.attr(lexicon.AttrName)}
+
+			key := suiteExpectationKey{file: outcome.File, name: outcome.Name}
+			if _, corrected := options.expectations.cases[key]; corrected {
+				if _, exists := seenCorrections[key]; exists {
+					return nil, fmt.Errorf("duplicate publisher case for suite expectation %s/%s", key.file, key.name)
+				}
+
+				seenCorrections[key] = struct{}{}
+			}
+
 			if !options.setMatch.MatchString(item.set) || !options.caseMatch.MatchString(outcome.Name) {
 				outcome.Status, outcome.Reason = suiteSkipped, "not selected by the explicit set/case filter"
 			} else if options.limit > 0 && selected >= options.limit {
@@ -789,6 +820,20 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			report.Cases = append(report.Cases, outcome)
 			report.Totals[outcome.Status]++
 		}
+	}
+
+	if len(seenCorrections) != len(options.expectations.cases) {
+		var missing []string
+
+		for key := range options.expectations.cases {
+			if _, exists := seenCorrections[key]; !exists {
+				missing = append(missing, key.file+"/"+key.name)
+			}
+		}
+
+		slices.Sort(missing)
+
+		return nil, fmt.Errorf("suite expectations have no publisher case: %s", strings.Join(missing, ", "))
 	}
 
 	return report, nil
@@ -859,7 +904,23 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		return result
 	}
 
-	assertionErr = checkSuiteAssertion(ctx, evaluation, item.node.child(suiteResultVariable))
+	assertion := item.node.child(suiteResultVariable)
+	correction := options.expectations.cases[suiteExpectationKey{file: outcome.File, name: outcome.Name}]
+
+	if correction != nil && assertion != nil {
+		bound, err := bindCorrectedExpectation(correction, assertion)
+		if err != nil {
+			assertionErr = suiteHarness("corrected suite expectation: %w", err)
+		} else {
+			assertion = bound
+			result.CorrectedExpectation = true
+		}
+	}
+
+	if assertionErr == nil {
+		assertionErr = checkSuiteAssertion(ctx, evaluation, assertion)
+	}
+
 	if failure := suiteDeadlineFailure(ctx, assertionErr); failure != nil {
 		assertionErr = failure
 		result.Status, result.Kind, result.Reason = suiteFailed, suiteResourceLimit, failure.Error()

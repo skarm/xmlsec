@@ -52,7 +52,7 @@ default run to distinguish size or depth limits from language discrepancies.
 Reports are written before nonzero exit on applicable failures. No passing
 applicable case also means failure. Outcomes are:
 
-- `passed`: the original assertion accepted the result or expected standard error.
+- `passed`: the selected assertion accepted the result or expected standard error.
 - `failed`: assertion, implementation, limit, panic, dependency or harness failure;
   `kind` and `reason` identify the cause.
 - `skipped`: excluded by explicit filters or case-count limits.
@@ -62,6 +62,32 @@ Missing mandatory implementation and unknown dependencies remain failures.
 Schema awareness, W3C streaming, XQuery and XML 1.1 are outside this profile.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
+
+## Reviewed expectations
+
+The default reports use the original publisher assertions. For the XPath 3.1
+and XSLT 3.0 runs with XSD 1.0, `-corrected-expectations` selects the exact
+case-level replacements in [w3c-expectations.json](../build/w3c-expectations.json).
+Each replacement names its case, explains the change and cites the relevant W3C
+recommendation. The runner requires the matching publisher revision and applies
+the replacement to the result of the original case. The stylesheet or query,
+resources, applicability rules and budgets all come from the selected catalog
+and execution profile. Reports record the correction file's SHA-256 digest and
+mark each evaluated replacement with `corrected_expectation`.
+
+To run both complete catalogs with the reviewed expectations, the expanded
+finite budgets and an offline snapshot for the declared remote XSLT fixture,
+use the following commands.
+
+```sh
+go run ./tests/cmd/dev suites -suite=qt3 -dir=/path/to/qt3tests \
+  -version=3.1 -corrected-expectations -limits=stress -timeout=30s -report=/tmp/qt3-corrected.json
+go run ./tests/cmd/dev suites -suite=xslt30 -dir=/path/to/xslt30-test \
+  -version=3.0 -assertions -corrected-expectations -limits=stress -timeout=30s \
+  -resource-snapshots=/path/to/manifest.json -report=/tmp/xslt-corrected.json
+```
+
+The thirteen required baseline reports continue to use original assertions.
 
 ## Deterministic environment and boundaries
 
@@ -74,7 +100,7 @@ The resolver reads local paths confined to the suite checkout. Traversal and
 escaping symlinks fail. There is no network fallback or result-document filesystem
 writer. Catalog/file URI references honor percent encoding and inherited
 `xml:base`; resource identity is tracked separately.
-Original publisher octets/assertions are retained, including encoding declarations.
+The pinned checkout retains the original publisher octets, including encoding declarations.
 
 For a catalog-declared remote file, `-resource-snapshots=/path/manifest.json`
 allows an offline snapshot. The manifest is a JSON array with `url`, `file`
@@ -85,9 +111,8 @@ The manifest does not authorize requests for undeclared remote URLs.
 
 The adapter supports scoped environments, typed parameters, sources, collections,
 package/module declarations and initial XSLT calls. Unsupported preprocessing,
-validation, metadata or assertions retain explicit outcomes. Add a component
-regression for each confirmed engine defect; do not rewrite publisher fixtures
-or treat pass rates as normative coverage.
+validation, metadata or assertions retain explicit outcomes. Confirmed engine
+defects have component regressions. Use the normative register for coverage.
 
 The XSLT catalog host enables legacy EXSLT Common `node-set()` and the Saxon 6
 `saxon:output` spelling for secondary results returned in memory. It also

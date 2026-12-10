@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
@@ -71,6 +72,7 @@ func TestParseSuiteOptionsRejectsIncompatibleSettings(t *testing.T) {
 		{"unknown_xsd_version", []string{"-xsd-version=1.2"}, "xsd-version must be"},
 		{"xpath_compatibility_in_xslt", []string{"-suite=xslt30", "-version=3.0", "-xpath10-compatibility"}, "applies only to QT3"},
 		{"xslt_version_31", []string{"-suite=xslt30", "-version=3.1"}, "select XPath"},
+		{"corrected_expectation_edition", []string{"-version=3.0", "-corrected-expectations"}, "corrected expectations require"},
 		{"negative_case_limit", []string{"-limit=-1"}, "nonnegative limit"},
 		{"nonpositive_timeout", []string{"-timeout=0"}, "positive timeout"},
 		{"unexpected_operand", []string{"catalog.xml"}, "no positional arguments"},
@@ -83,6 +85,102 @@ func TestParseSuiteOptionsRejectsIncompatibleSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSuiteCorrectedExpectations(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const revision = "publisher-revision"
+	const testSet = "fixture.xml"
+	writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+suiteQTNamespace+`"><test-set name="fixture" file="`+testSet+`"/></catalog>`)
+	writeFixture(t, root, testSet, `<test-set xmlns="`+suiteQTNamespace+`">
+		<test-case name="corrected"><test>parse-xml('&lt;v&gt;7&lt;/v&gt;')</test>
+			<result xmlns:t="urn:test" xml:base="expected/"><assert>string($result/v) eq '8'</assert></result>
+		</test-case>
+		<test-case name="unrelated"><test>8</test><result><assert-eq>7</assert-eq></result></test-case>
+	</test-set>`)
+	writeFixture(t, root, "expected/value.xml", `<v>7</v>`)
+
+	pin := suitePin{Revision: revision, Catalog: suiteCatalog, Namespace: suiteQTNamespace}
+	options, err := parseSuiteOptions([]string{"-dir", root}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	original, err := executeSuite(ctx, options, pin)
+	if err != nil || original.Totals[suiteFailed] != 2 || original.Cases[0].CorrectedExpectation {
+		t.Fatal(original, err)
+	}
+
+	entry := suiteExpectation{
+		Suite: suiteQT3, Version: suiteVersion31, File: testSet, Name: "corrected",
+		Reference: "https://www.w3.org/TR/xpath-31/", Reason: "Numeric equality uses the supplied literal.",
+		Result: `<all-of>
+			<assert>string($result/v) eq '7' and QName('urn:test', 't:ok') eq xs:QName('t:ok')</assert>
+			<assert-xml file="value.xml"/>
+		</all-of>`,
+	}
+	options.expectations = fixtureSuiteExpectations(t, root, pin, options, entry)
+	corrected, err := executeSuite(ctx, options, pin)
+	if err != nil || corrected.Totals[suitePassed] != 1 || corrected.Totals[suiteFailed] != 1 ||
+		!corrected.Cases[0].CorrectedExpectation || corrected.Cases[1].CorrectedExpectation ||
+		corrected.Settings["corrected_expectations_sha256"] != options.expectations.digest {
+		t.Fatal(corrected, err)
+	}
+
+	t.Run("replacement_is_evaluated", func(t *testing.T) {
+		wrong, negative := entry, options
+		wrong.Result = "<assert-eq>9</assert-eq>"
+		negative.expectations = fixtureSuiteExpectations(t, root, pin, negative, wrong)
+
+		result, err := executeSuite(ctx, negative, pin)
+		if err != nil || result.Totals[suiteFailed] != 2 || !result.Cases[0].CorrectedExpectation {
+			t.Fatal(result, err)
+		}
+	})
+	t.Run("unmatched_case_is_rejected", func(t *testing.T) {
+		missing, negative := entry, options
+		missing.Name = "missing"
+		negative.expectations = fixtureSuiteExpectations(t, root, pin, negative, missing)
+		if _, err := executeSuite(ctx, negative, pin); err == nil || !strings.Contains(err.Error(), "have no publisher case") {
+			t.Fatal(err)
+		}
+	})
+	t.Run("different_revision_is_rejected", func(t *testing.T) {
+		changedPin := pin
+		changedPin.Revision = "different"
+		if _, err := loadSuiteExpectations(root, options, changedPin); err == nil || !strings.Contains(err.Error(), "publisher revision") {
+			t.Fatal(err)
+		}
+	})
+	t.Run("wildcard_error_is_rejected", func(t *testing.T) {
+		wildcard := entry
+		wildcard.Result = `<any-of><assert-eq>7</assert-eq><error code="XTDE0040 *"/></any-of>`
+		if _, err := decodeSuiteExpectation(wildcard, filepath.Join(root, testSet)); err == nil || !strings.Contains(err.Error(), "wildcard error") {
+			t.Fatal(err)
+		}
+	})
+}
+
+func fixtureSuiteExpectations(t *testing.T, root string, pin suitePin, options suiteOptions, entry suiteExpectation) suiteExpectations {
+	t.Helper()
+
+	raw, err := json.Marshal(suiteExpectationFile{Revisions: map[string]string{options.kind: pin.Revision}, Corrections: []suiteExpectation{entry}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, suiteExpectationsPath, string(raw))
+	expectations, err := loadSuiteExpectations(root, options, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return expectations
 }
 
 func TestParseSuiteOptionsPreservesFlagValueErrors(t *testing.T) {

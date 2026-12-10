@@ -1048,6 +1048,10 @@ func TestLanguageResidualCoverage(t *testing.T) {
 			t.Fatal("baseline proof profiles require the pinned checkout without optional remote snapshots", file)
 		}
 
+		if _, corrected := settings["corrected_expectations_sha256"]; corrected {
+			t.Fatal("baseline proof profiles require the original publisher expectations", file)
+		}
+
 		if !languageProofSetting(settings["limits"], suiteLimits(suiteOptions{limitsProfile: fmt.Sprint(settings["limits_profile"])})) {
 			t.Fatal("suite report has different resource bounds", file)
 		}

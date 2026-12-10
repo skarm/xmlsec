@@ -1,0 +1,512 @@
+{
+  "revisions": {
+    "qt3": "201a6e466940cdfc727f4babfedcde5332b9f578",
+    "xslt30": "fddf1cf920087e791f13315d68dfbe874d97dc56"
+  },
+  "corrections": [
+    {
+      "suite": "qt3",
+      "file": "fn/format-date.xml",
+      "name": "format-date-011",
+      "version": "3.1",
+      "result": "<assert-string-value normalize-space=\"true\"> [2005-12-04:1] [2005-12-07:2] [2005-12-10:2] [2005-12-13:3] [2005-12-16:3] [2005-12-19:4] [2005-12-22:4] [2005-12-25:4] [2005-12-28:5] [2005-12-31:5] [2006-01-03:1] [2006-01-06:1] [2006-01-09:2] [2006-01-12:2] [2006-01-15:2] [2006-01-18:3] [2006-01-21:3] [2006-01-24:4] [2006-01-27:4] [2006-01-30:1] [2006-02-02:1] [2006-02-05:1] [2006-02-08:2] [2006-02-11:2] [2006-02-14:3] [2006-02-17:3] [2006-02-20:4] [2006-02-23:4] [2006-02-26:4] [2006-03-01:1] [2006-03-04:1] [2006-03-07:2] [2006-03-10:2] [2006-03-13:3] [2006-03-16:3] [2006-03-19:3] [2006-03-22:4] [2006-03-25:4] [2006-03-28:5] [2006-03-31:5] [2006-04-03:1] [2006-04-06:1] [2006-04-09:1] [2006-04-12:2] [2006-04-15:2] [2006-04-18:3] [2006-04-21:3] [2006-04-24:4] </assert-string-value>",
+      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#formatting-dates-and-times",
+      "reason": "F&O 3.1 §9.8.4.8 assigns an ISO week to the month that contains its Thursday. Monday 2006-01-30 belongs to the week of Thursday 2006-02-02, the first February week. The other 47 rows are unchanged."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/serialize.xml",
+      "name": "serialize-xml-007b",
+      "version": "3.1",
+      "result": "<all-of>\n  <assert-type>xs:string</assert-type>\n  <assert><![CDATA[\n    let $actual := parse-xml($result)/*, $source := doc('../docs/atomic.xml')/*\n    return node-name($actual) eq node-name($source)\n      and deep-equal($actual/@*, $source/@*)\n      and deep-equal($actual/*, $source/*)\n      and (every $prefix in in-scope-prefixes($source)\n           satisfies namespace-uri-for-prefix($prefix, $actual) eq namespace-uri-for-prefix($prefix, $source))\n      and empty($actual/text()[normalize-space()])\n  ]]></assert>\n</all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#serparams-in-xdm-instance",
+      "reason": "The output:xindent element is outside the standard parameter names. Serialization 3.1 §3.1 validates the selected standard children and serializes the original document. The test compares the complete element payload, namespace bindings and attributes after parsing XML, allowing indentation."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/serialize.xml",
+      "name": "serialize-xml-015b",
+      "version": "3.1",
+      "result": "<all-of>\n  <assert-type>xs:string</assert-type>\n  <assert><![CDATA[\n    let $actual := parse-xml($result)/*, $source := doc('../docs/atomic.xml')/*\n    return node-name($actual) eq node-name($source)\n      and deep-equal($actual/@*, $source/@*)\n      and deep-equal($actual/*, $source/*)\n      and (every $prefix in in-scope-prefixes($source)\n           satisfies namespace-uri-for-prefix($prefix, $actual) eq namespace-uri-for-prefix($prefix, $source))\n      and empty($actual/text()[normalize-space()])\n  ]]></assert>\n</all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#serparams-in-xdm-instance",
+      "reason": "The value2 attribute is on the outer document element, outside the standard parameter elements. Serialization 3.1 §3.1 validates the selected standard children and serializes the original document. The test compares the complete element payload, namespace bindings and attributes after parsing XML, allowing indentation."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/serialize.xml",
+      "name": "serialize-xml-016b",
+      "version": "3.1",
+      "result": "<all-of>\n  <assert-type>xs:string</assert-type>\n  <assert><![CDATA[\n    let $actual := parse-xml($result)/*, $source := doc('../docs/atomic.xml')/*\n    return node-name($actual) eq node-name($source)\n      and deep-equal($actual/@*, $source/@*)\n      and deep-equal($actual/*, $source/*)\n      and (every $prefix in in-scope-prefixes($source)\n           satisfies namespace-uri-for-prefix($prefix, $actual) eq namespace-uri-for-prefix($prefix, $source))\n      and empty($actual/text()[normalize-space()])\n  ]]></assert>\n</all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#serparams-in-xdm-instance",
+      "reason": "The output:outdent element is outside the standard parameter names. Serialization 3.1 §3.1 validates the selected standard children and serializes the original document. The test compares the complete element payload, namespace bindings and attributes after parsing XML, allowing indentation."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/serialize.xml",
+      "name": "serialize-xml-020b",
+      "version": "3.1",
+      "result": "<all-of>\n  <assert-type>xs:string</assert-type>\n  <assert><![CDATA[\n    let $actual := parse-xml($result)/*, $source := doc('../docs/atomic.xml')/*\n    return node-name($actual) eq node-name($source)\n      and deep-equal($actual/@*, $source/@*)\n      and deep-equal($actual/*, $source/*)\n      and (every $prefix in in-scope-prefixes($source)\n           satisfies namespace-uri-for-prefix($prefix, $actual) eq namespace-uri-for-prefix($prefix, $source))\n      and empty($actual/text()[normalize-space()])\n  ]]></assert>\n</all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#serparams-in-xdm-instance",
+      "reason": "The indent element is in no namespace and cannot select the standard output:indent parameter. Serialization 3.1 §3.1 validates the selected standard children and serializes the original document. The test compares the complete element payload, namespace bindings and attributes after parsing XML, allowing indentation."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/transform.xml",
+      "name": "fn-transform-27",
+      "version": "3.1",
+      "result": "<assert-true/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-transform",
+      "reason": "F&O 3.1 §16.3.2 makes cache an efficiency hint and permits different transformation execution scopes. The catalog host shares its fixed clock with both transformations here, so both results should use the same time."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/transform.xml",
+      "name": "fn-transform-43",
+      "version": "3.1",
+      "result": "<all-of>\n                <assert>map:size($result) = 3 to 4</assert>\n                <assert>contains(string-join(map:keys($result)), 'section1.html')</assert>\n                <assert>some $key in map:keys($result) satisfies ends-with($key,\n                    'transform/sandbox/fn-transform-43/section3.html')</assert>\n                <assert><![CDATA[some $key in map:keys($result)[ends-with(., 'transform/sandbox/fn-transform-43/section2.html')] satisfies parse-xml($result?($key))//h1 = 'Header for section 2']]></assert>\n            </all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-transform",
+      "reason": "F&O 3.1 §16.3.2 distinguishes secondary result documents from the principal result. Select section2 by its output URI before parsing, since the empty principal serialization need not have a document element and map key order is implementation-dependent."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/as/_as-test-set.xml",
+      "name": "as-1303",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><e1>truetruetruetrue</e1><e2>truefalsetruefalse</e2><e3>truefalsefalsetrue</e3><e4>truefalsefalsetrue</e4><e5>truetruetruetrue</e5><e6>falsefalsefalsefalsetruefalsetruefalse</e6></out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#stylesheet-stripping",
+      "reason": "Stylesheet whitespace-only text nodes are stripped under section 4.3. The exact expected result excludes indentation added in the publisher assertion and retains every element, attribute, and meaningful text value."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/as/_as-test-set.xml",
+      "name": "as-1304",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><e1>falsetruetruefalse</e1><e2>falsetruetruefalse</e2><e3>falsefalsefalsefalse</e3><e4>falsetruetruefalse</e4><e5>falsefalsefalsefalse</e5><e6>falsetruetruefalse</e6><e7>falsetruetruefalse</e7><e8>truetruetruetrue</e8></out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#stylesheet-stripping",
+      "reason": "Stylesheet whitespace-only text nodes are stripped under section 4.3. The exact expected result excludes indentation added in the publisher assertion and retains every element, attribute, and meaningful text value."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/mode/_mode-test-set.xml",
+      "name": "mode-1439",
+      "version": "3.0",
+      "result": "<error code=\"XTSE1660\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE1660",
+      "reason": "The unchanged typed=\"yes\" mode requires schema awareness; the Basic profile must reject it statically. The separate schema-aware control exercises XTTE3100 on the same untyped input."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/static/_static-test-set.xml",
+      "name": "static-012",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0050\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0050",
+      "reason": "The absent xs:integer parameter is implicitly mandatory and belongs to the stylesheet, so the caller must supply it before static analysis. XTDE0700 is for template invocation."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/static/_static-test-set.xml",
+      "name": "static-013",
+      "version": "3.0",
+      "result": "<error code=\"XTTE0590\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE0590",
+      "reason": "The static parameter has a supplied default xs:date that cannot undergo function conversion to xs:integer. This is a type error for the specified value rather than a missing mandatory parameter."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/static/_static-test-set.xml",
+      "name": "static-013c",
+      "version": "3.0",
+      "result": "<assert-string-value>110889</assert-string-value>",
+      "reference": "https://www.w3.org/TR/xslt-30/#stylesheet-parameters",
+      "reason": "The catalog parameter supplies the XPath integer literal 111. Its catalog as annotation is descriptive; the stylesheet accepts the integer and its text value template emits 999 multiplied by 111. The separate explicit xs:string control must still fail XTTE0590."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
+      "name": "accumulator-038",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0040\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0040",
+      "reason": "The named initial template main is private in the explicit package. The entry point is ineligible; the existing public-entry control still checks the accumulator type error."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/attribute-set/_attribute-set-test-set.xml",
+      "name": "attribute-set-1508",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><test color=\"green\" text-decoration=\"underline\"/><foocopy color=\"green\" text-decoration=\"underline\" font-size=\"14pt\">a</foocopy></out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#stylesheet-stripping",
+      "reason": "Stylesheet whitespace-only text nodes are stripped under section 4.3. The exact expected result excludes indentation added in the publisher assertion and retains every element, attribute, and meaningful text value."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/attribute-set/_attribute-set-test-set.xml",
+      "name": "attribute-set-1509",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><test color=\"green\" text-decoration=\"underline\"/><foocopy color=\"green\" text-decoration=\"underline\" font-size=\"14pt\">a</foocopy></out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#stylesheet-stripping",
+      "reason": "Stylesheet whitespace-only text nodes are stripped under section 4.3. The exact expected result excludes indentation added in the publisher assertion and retains every element, attribute, and meaningful text value."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/context-item/_context-item-test-set.xml",
+      "name": "context-item-903",
+      "version": "3.0",
+      "result": "<any-of><error code=\"XTSE0020\"/><error code=\"XPST0008\"/><error code=\"XTSE1660\"/></any-of>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE1660",
+      "reason": "The Basic processor can reject the element test whose custom annotation cannot match an untyped node with XTSE1660. The catalog also contains an undeclared schema type and retains its two original diagnostic alternatives."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/expose/_expose-test-set.xml",
+      "name": "expose-926",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<wrong/>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/xslt-30/#element-expose",
+      "reason": "The published XSLT 3.0 Recommendation permits an EQName without an arity to match function components. The draft E36 expectation cannot be imposed on the published profile. After the valid exposure compiles, the catalog default xsl:initial-template returns its literal element named wrong."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/function/_function-test-set.xml",
+      "name": "function-1701",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><a>1</a><a>2</a><a>3</a><a>4</a><a>5</a><a>One</a><a>Two</a><a>Three</a><a>Four</a><a>Five</a><a>A</a><a>B</a><a>C</a><a>D</a><a>E</a></out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#stylesheet-stripping",
+      "reason": "Stylesheet whitespace-only text nodes are stripped under section 4.3. The exact expected result excludes indentation added in the publisher assertion and retains every element, attribute, and meaningful text value."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/output/_output-test-set.xml",
+      "name": "output-0102c",
+      "version": "3.0",
+      "result": "<serialization-matches><![CDATA[href=\"% %C2%96 %C2%96 a (&quot;|&#0*34;|&#x0*22;)  %C2%A1 (&lt;|&#0*60;|&#x0*3[cC];) (>|&gt;|&#0*62;|&#x0*3[eE];) (&amp;|&#0*38;|&#x0*26;) end\"]]></serialization-matches>",
+      "reference": "https://www.w3.org/TR/REC-xml/#sec-references",
+      "reason": "XML 1.0 permits equivalent named or numeric character references and a literal greater-than sign in this attribute. The complete href still checks percent encoding and all original lexical content after XML character expansion."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/output/_output-test-set.xml",
+      "name": "output-0103c",
+      "version": "3.0",
+      "result": "<serialization-matches><![CDATA[href=\"% %C2%96 (&#0*150;|&#x0*96;) a (&quot;|&#0*34;|&#x0*22;)  ¡ (&lt;|&#0*60;|&#x0*3[cC];) (>|&gt;|&#0*62;|&#x0*3[eE];) (&amp;|&#0*38;|&#x0*26;) end\"]]></serialization-matches>",
+      "reference": "https://www.w3.org/TR/REC-xml/#sec-references",
+      "reason": "XML 1.0 permits equivalent named or numeric character references and a literal greater-than sign in this attribute. The complete href still checks percent encoding and all original lexical content after XML character expansion."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/output/_output-test-set.xml",
+      "name": "output-0602a",
+      "version": "3.0",
+      "result": "<all-of><not><serialization-matches><![CDATA[<body(\\s[^<>]*)?\\sxmlns\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"']]]></serialization-matches></not><serialization-matches><![CDATA[<svg\\s[^<>]*xmlns\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"']]]></serialization-matches></all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#html-output",
+      "reason": "The HTML output method preserves the SVG namespace on the outer SVG element. An unused SVG prefix declaration on body is allowed, while body itself remains an HTML element."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/output/_output-test-set.xml",
+      "name": "output-0603a",
+      "version": "3.0",
+      "result": "<all-of><assert><![CDATA[count($result//Q{http://www.w3.org/1998/Math/MathML}mi[@Q{http://www.w3.org/2000/svg}att = \"34\"]) eq 1]]></assert><any-of><serialization-matches><![CDATA[<mi(((\\s[^<>]*)?\\sxmlns:svg\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"'][^<>]*\\ssvg:att\\s*=\\s*[\"']34[\"'])|((\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*\\sxmlns:svg\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"']))[^<>]*>]]></serialization-matches><all-of>\n    <serialization-matches flags=\"s\"><![CDATA[<body(\\s[^<>]*)?\\sxmlns:svg\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"'][^<>]*>.*<math(\\s[^<>]*)?>\\s*<mrow(\\s[^<>]*)?>\\s*<mi(\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*>]]></serialization-matches>\n    <not><serialization-matches><![CDATA[<(math|mrow)(\\s[^<>]*)?\\sxmlns:svg\\s*=]]></serialization-matches></not>\n    <not><serialization-matches><![CDATA[<mi((\\s[^<>]*)?\\sxmlns:svg\\s*=[^<>]*\\ssvg:att\\s*=\\s*[\"']34[\"']|(\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*\\sxmlns:svg\\s*=)]]></serialization-matches></not>\n    <not><serialization-matches flags=\"s\"><![CDATA[</body\\s*>.*<math(\\s[^<>]*)?>\\s*<mrow(\\s[^<>]*)?>\\s*<mi(\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*>]]></serialization-matches></not>\n  </all-of></any-of></all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#html-output",
+      "reason": "The serialized MathML mi attribute retains value 34 and the SVG namespace. This vector accepts a correct binding on mi itself or a body binding inherited through math and mrow without a nearer redeclaration."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/output/_output-test-set.xml",
+      "name": "output-0724",
+      "version": "3.0",
+      "result": "<any-of><serialization-matches><![CDATA[^(<!DOCTYPE (HTML|html)>\\s*)?<input value=\"%E2%9C%88\">$]]></serialization-matches><serialization-matches><![CDATA[^(<!DOCTYPE (HTML|html)>\\s*)?<input type=\"text\" value=\"%E2%9C%88\">$]]></serialization-matches><serialization-matches><![CDATA[^(<!DOCTYPE (HTML|html)>\\s*)?<input value=\"%E2%9C%88\" type=\"text\">$]]></serialization-matches></any-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#list-of-uri-attributes",
+      "reason": "Appendix D includes INPUT/@value among URI attributes. With URI escaping enabled, the airplane character becomes %E2%9C%88. Retain the publisher alternatives for optional type and attribute order."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/override/_override-test-set.xml",
+      "name": "override-f-020",
+      "version": "3.0",
+      "result": "<error code=\"XTSE3055\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE3055",
+      "reason": "An overriding component is homonymous with a locally declared function in the same using package. XTSE3055 specifically covers this conflict regardless of import precedence."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/package/_package-test-set.xml",
+      "name": "package-021err",
+      "version": "3.0",
+      "result": "<error code=\"XTSE0020\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0020",
+      "reason": "The exact secondary package uses function declaration names containing #0, which cannot be EQNames. The existing corrected-source test separately verifies the intended XTSE3050 conflict."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/package/_package-test-set.xml",
+      "name": "package-022err",
+      "version": "3.0",
+      "result": "<error code=\"XTSE0020\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0020",
+      "reason": "The exact included module uses component=\"function#0\" where only a component kind is valid. The existing corrected-source test separately verifies the intended XTSE3050 conflict."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/package/_package-test-set.xml",
+      "name": "package-200",
+      "version": "3.0",
+      "result": "<error code=\"XTSE0020\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0020",
+      "reason": "The package-version range includes literal apostrophes, making the attribute lexically invalid. Removing them selects the supplied matching package; its availability is independently checked."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/use-package/_use-package-test-set.xml",
+      "name": "use-package-170",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<fo:block xmlns:fo=\"http://www.w3.org/1999/XSL/Format\" color=\"red\">\n    <fo:inline>ph:Phrase text</fo:inline>\n    <fo:inline>ph:Bold text</fo:inline>\n</fo:block>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/use-package/_use-package-test-set.xml",
+      "name": "use-package-171",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<fo:block xmlns:fo=\"http://www.w3.org/1999/XSL/Format\" color=\"red\">\n    <fo:inline>ph:Phrase text</fo:inline>\n    <fo:inline>ph:Bold text</fo:inline>\n</fo:block>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/use-package/_use-package-test-set.xml",
+      "name": "use-package-172",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<fo:block xmlns:fo=\"http://www.w3.org/1999/XSL/Format\" color=\"red\">\n    <fo:inline>right:Phrase text</fo:inline>\n    <fo:inline>right:Bold text</fo:inline>\n</fo:block>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/use-package/_use-package-test-set.xml",
+      "name": "use-package-173",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<fo:block xmlns:fo=\"http://www.w3.org/1999/XSL/Format\" color=\"red\">\n    <fo:inline>one:<fo:inline>two:<fo:inline>ph:Phrase text</fo:inline></fo:inline></fo:inline>\n    <fo:inline>one:<fo:inline>two:<fo:inline>ph:Bold text</fo:inline></fo:inline></fo:inline>\n</fo:block>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/fn/extension-functions/_extension-functions-test-set.xml",
+      "name": "extension-functions-0105",
+      "version": "3.0",
+      "result": "<error code=\"XTSE0085\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0085",
+      "reason": "The stylesheet places the reserved XML Schema namespace in extension-element-prefixes. The extension-specific static error applies; the control using a nonreserved namespace still exercises fallback."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/fn/format-date/_format-date-test-set.xml",
+      "name": "format-date-011",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<?xml version=\"1.0\" encoding=\"UTF-8\"?><out>;\n<t date=\"2005-12-04\">1</t>;\n<t date=\"2005-12-07\">2</t>;\n<t date=\"2005-12-10\">2</t>;\n<t date=\"2005-12-13\">3</t>;\n<t date=\"2005-12-16\">3</t>;\n<t date=\"2005-12-19\">4</t>;\n<t date=\"2005-12-22\">4</t>;\n<t date=\"2005-12-25\">4</t>;\n<t date=\"2005-12-28\">5</t>;\n<t date=\"2005-12-31\">5</t>;\n<t date=\"2006-01-03\">1</t>;\n<t date=\"2006-01-06\">1</t>;\n<t date=\"2006-01-09\">2</t>;\n<t date=\"2006-01-12\">2</t>;\n<t date=\"2006-01-15\">2</t>;\n<t date=\"2006-01-18\">3</t>;\n<t date=\"2006-01-21\">3</t>;\n<t date=\"2006-01-24\">4</t>;\n<t date=\"2006-01-27\">4</t>;\n<t date=\"2006-01-30\">1</t>;\n<t date=\"2006-02-02\">1</t>;\n<t date=\"2006-02-05\">1</t>;\n<t date=\"2006-02-08\">2</t>;\n<t date=\"2006-02-11\">2</t>;\n<t date=\"2006-02-14\">3</t>;\n<t date=\"2006-02-17\">3</t>;\n<t date=\"2006-02-20\">4</t>;\n<t date=\"2006-02-23\">4</t>;\n<t date=\"2006-02-26\">4</t>;\n<t date=\"2006-03-01\">1</t>;\n<t date=\"2006-03-04\">1</t>;\n<t date=\"2006-03-07\">2</t>;\n<t date=\"2006-03-10\">2</t>;\n<t date=\"2006-03-13\">3</t>;\n<t date=\"2006-03-16\">3</t>;\n<t date=\"2006-03-19\">3</t>;\n<t date=\"2006-03-22\">4</t>;\n<t date=\"2006-03-25\">4</t>;\n<t date=\"2006-03-28\">5</t>;\n<t date=\"2006-03-31\">5</t>;\n<t date=\"2006-04-03\">1</t>;\n<t date=\"2006-04-06\">1</t>;\n<t date=\"2006-04-09\">1</t>;\n<t date=\"2006-04-12\">2</t>;\n<t date=\"2006-04-15\">2</t>;\n<t date=\"2006-04-18\">3</t>;\n<t date=\"2006-04-21\">3</t>;\n<t date=\"2006-04-24\">4</t>;\n</out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#date-picture-string",
+      "reason": "The ISO week containing 2006-01-30 is assigned to February by its Thursday. Change its week number to 1 and retain the other 47 dates, values, and XML content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/fn/json-to-xml/_json-to-xml-test-set.xml",
+      "name": "json-to-xml-typed-010",
+      "version": "3.0",
+      "result": "<error code=\"XTSE1650\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE1650",
+      "reason": "The exact stylesheet contains an unconditional xsl:import-schema. The Basic processor must reject the declaration before invoking json-to-xml; the independent reduced JSON control still tests its validate option."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/fn/key/_key-test-set.xml",
+      "name": "key-092",
+      "version": "3.0",
+      "result": "<any-of><error code=\"XTSE0010\"/><error code=\"XTSE1205\"/></any-of>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE1205",
+      "reason": "The declaration simultaneously uses @use with nonempty content and places xsl:template in an invalid sequence constructor. Either actual static error can be diagnosed first; no success or arbitrary error is accepted."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/fn/type-available/_type-available-test-set.xml",
+      "name": "type-available-0151",
+      "version": "3.0",
+      "result": "<assert>count(/out/*) eq 1 and /out/a = 'true'</assert>",
+      "reference": "https://www.w3.org/TR/xslt-30/#testing-type-availability",
+      "reason": "In this profile the builtin schema inventory includes the optional dateTimeStamp type even when XSD 1.0 is selected for validation rules. Minimal Basic inventories are also conforming; separate exact-provider and unknown-namespace controls secure this profile expectation."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/analyze-string/_analyze-string-test-set.xml",
+      "name": "analyze-string-097a",
+      "version": "3.0",
+      "result": "<assert-xml ignore-prefixes=\"true\"><![CDATA[<analyze-string-result xmlns=\"http://www.w3.org/2005/xpath-functions\"\n            ><match><group nr=\"4\">SUM(</group></match\n            ><match><group nr=\"8\">A1</group></match\n            ><match><group nr=\"10\">:</group></match\n            ><match><group nr=\"8\">B2</group></match\n            ><match><group nr=\"5\">)</group></match\n            ></analyze-string-result>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-analyze-string",
+      "reason": "Section 5.6.5 specifies expanded element names and content. Ignore the lexical choice of prefix while retaining exact comparison of namespaces, group numbers, and match text."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/attribute/_attribute-test-set.xml",
+      "name": "attribute-0301",
+      "version": "3.0",
+      "result": "<all-of><serialization-matches><![CDATA[(<!DOCTYPE (HTML|html)>\\s*)?<html>]]></serialization-matches><serialization-matches><![CDATA[<html>\\s*<title>test</title>\\s*<body>]]></serialization-matches><serialization-matches><![CDATA[<body>\\s+père]]></serialization-matches><serialization-matches><![CDATA[<a href=\"http://p%C3%A8re\">url</a>]]></serialization-matches><serialization-matches><![CDATA[<input type=\"text\" name=\"test1\" value=\"p%C3%A8re\">\\s+<input type=\"text\" name=\"test1\" value=\"p%C3%A8re\">]]></serialization-matches><serialization-matches><![CDATA[<textarea name=\"test2\" wrap=\"virtual\" rows=\"4\" cols=\"40\">père</textarea>]]></serialization-matches></all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#list-of-uri-attributes",
+      "reason": "Appendix D includes INPUT/@value among URI attributes. With URI escaping enabled, use UTF-8 percent encoding for both input controls and retain the publisher checks for all other markup and text."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/evaluate/_evaluate-test-set.xml",
+      "name": "evaluate-042",
+      "version": "3.0",
+      "result": "<error code=\"XTDE3160\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE3160",
+      "reason": "The missing XPath variable is a static error in the xsl:evaluate target expression. The surrounding XSLT instruction must report XTDE3160; the existing corrected variable-binding control asserts all nine outputs."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/evaluate/_evaluate-test-set.xml",
+      "name": "evaluate-048",
+      "version": "3.0",
+      "result": "<any-of><assert>/out/*:html</assert><error code=\"XTDE3160\"/><error code=\"XPTY0004\"/></any-of>",
+      "reference": "https://www.w3.org/TR/xpath-31/#id-function-calls",
+      "reason": "Retain the original successful and static-error branches. A profile may leave the optional XSLT-only function out of the dynamic function library; calling the resulting empty function-lookup value raises the XPath single-function type error."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/for-each-group/_for-each-group-test-set.xml",
+      "name": "for-each-group-085",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out>\n   <t n=\"T\"><tt n=\"U\"/><tt n=\"U\"/></t>\n   <t n=\"U\"><tt n=\"U\"/><tt n=\"U\"/></t>\n   <t n=\"V\"><tt n=\"U\"/><tt n=\"U\"/></t>\n   <t n=\"W\"><tt n=\"U\"/><tt n=\"U\"/></t>\n</out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/iterate/_iterate-test-set.xml",
+      "name": "iterate-023",
+      "version": "3.0",
+      "result": "<any-of><error code=\"XTSE0010\"/><error code=\"XTSE3120\"/></any-of>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE3120",
+      "reason": "The input contains both a misplaced on-completion instruction and a next-iteration outside tail position. Either actual static error can be reported; the separate edit isolates the on-completion rule."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/iterate/_iterate-test-set.xml",
+      "name": "iterate-024",
+      "version": "3.0",
+      "result": "<any-of><error code=\"XTSE0010\"/><error code=\"XTSE0090\"/></any-of>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0090",
+      "reason": "The input contains both a misplaced on-completion instruction and a disallowed export attribute. Either actual static error can be reported; the separate edit isolates the on-completion rule."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/number/_number-test-set.xml",
+      "name": "number-0111",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out>[1:881676371:789154819:525050370(1:881676371:789154819:525050369)(١:٨٨١٦٧٦٣٧١:٧٨٩١٥٤٨١٩:٥٢٥٠٥٠٣٦٨)]</out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#formatting-supplied-number",
+      "reason": "Section 12.2 rounds each supplied value after number() converts it to binary64, then applies the position-specific start-at offset. The expected XML checks all three values, grouping separators, and Arabic-Indic digit formatting."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/number/_number-test-set.xml",
+      "name": "number-0902",
+      "version": "3.0",
+      "result": "<any-of><assert-xml><![CDATA[<out>\n  \n    αaaa\n    βbbb\n    γccc\n    δddd\n    εeee\n    ζfff\n    ηggg\n    θhhh\n    ιiii\n    κjjj\n    λkkk\n    μlll\n    νmmm\n    ξnnn\n    οooo\n    πppp\n    ρqqq\n    σrrr\n    τsss\n    υttt\n    φuuu\n    χvvv\n    ψwww\n    ωxxx\n    ααyyy\n    αβzzz\n    αγaab\n    αδaac\n    αεaad\n    αζaae\n    αηaaf\n    αθaag\n  \n  \n    αddd\n    βeee\n    γfff\n  \n</out>]]></assert-xml><assert-xml file=\"number-0902.out\"/></any-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#formatting-the-number",
+      "reason": "Section 12.4 leaves additional alphabetic sequences implementation-defined. Accept the conventional 24-letter sequence and the published alternative that treats final sigma as a distinct digit. Both assertions compare full XML, literal text, and numbering restart at each chapter."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/on-non-empty/_on-non-empty-test-set.xml",
+      "name": "on-non-empty-004",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out>23<doc>\n\t<item>a</item>\n\t<item>b</item>\n\t<item>c</item>\n</doc></out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/on-non-empty/_on-non-empty-test-set.xml",
+      "name": "on-non-empty-005",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><doc>\n\t<item>a</item>\n\t<item>b</item>\n\t<item>c</item>\n</doc>23</out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#strip",
+      "reason": "The source whitespace-only text nodes are preserved under section 4.4.2 because no matching declaration strips them. The exact expected result includes their original characters and retains all non-whitespace content."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-0600a",
+      "version": "3.0",
+      "result": "<error code=\"XTTE0590\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE0590",
+      "reason": "The XSLT 3.0 processor uses the visible parameter value after defaulting and its conversion to xs:integer fails. The original XTTE0600 assertion remains appropriate for the XSLT 2.0 edition."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-0610d",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0050\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0050",
+      "reason": "The implicitly mandatory global records parameter is absent during stylesheet priming. The existing positive control supplies it and checks the content and URI of the secondary document."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-0720a",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0640\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0640",
+      "reason": "XSLT 3.0 reports the circularity when execution reaches the participating attribute sets. XTSE0720 remains the distinct XSLT 2.0 edition expectation."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-0720b",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0640\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0640",
+      "reason": "XSLT 3.0 reports the circularity when execution reaches the participating attribute sets. XTSE0720 remains the distinct XSLT 2.0 edition expectation."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-0720c",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0640\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0640",
+      "reason": "XSLT 3.0 reports the circularity when execution reaches the participating attribute sets. XTSE0720 remains the distinct XSLT 2.0 edition expectation."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-0720d",
+      "version": "3.0",
+      "result": "<error code=\"XTDE0640\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0640",
+      "reason": "XSLT 3.0 reports the circularity when execution reaches the participating attribute sets. XTSE0720 remains the distinct XSLT 2.0 edition expectation."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-1370a",
+      "version": "3.0",
+      "result": "<error code=\"XPDY0002\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#unparsed-entity-uri",
+      "reason": "The one-argument unparsed-entity-uri call has absent context, which invokes XPDY0002 under XSLT 3.0. XTDE1370 applies when a node is supplied but its root is not a document node."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/misc/error/_error-test-set.xml",
+      "name": "error-1380a",
+      "version": "3.0",
+      "result": "<error code=\"XPDY0002\"/>",
+      "reference": "https://www.w3.org/TR/xslt-30/#unparsed-entity-public-id",
+      "reason": "The one-argument unparsed-entity-public-id call has absent context, which invokes XPDY0002 under XSLT 3.0. XTDE1380 applies when a node is supplied but its root is not a document node."
+    }
+  ]
+}
