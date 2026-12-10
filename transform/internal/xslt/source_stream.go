@@ -104,9 +104,31 @@ func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 		if plan := planDocumentSelection(inst.Body); plan != nil {
 			return &sourceStreamPlan{selection: plan}
 		}
+
+		if plan := planGroupedSourceLoop(inst.Body); plan != nil {
+			return &sourceStreamPlan{selection: plan}
+		}
 	}
 
 	return nil
+}
+
+func planGroupedSourceLoop(body []instruction) *documentSelectionPlan {
+	if len(body) != 1 {
+		return nil
+	}
+
+	loop, ok := body[0].(*forEachInst)
+	if !ok || loop.usesXSLT10() || len(loop.Sort) != 0 || loop.Select == nil || !principalRecordBody(loop.Body) {
+		return nil
+	}
+
+	path, filter, ok := loop.Select.StreamingGroupedRecordFilter()
+	if !ok || !boundedStreamModeXPath(filter, streamModeUse{grouped: true, withVariables: true}) {
+		return nil
+	}
+
+	return &documentSelectionPlan{path: path, filter: filter, loop: loop, walkMatches: path[0].Descendants}
 }
 
 func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
@@ -344,7 +366,8 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	if inst.StreamPlan.apply != nil {
-		return validation != validationStrict && inst.TypeName == "" && ec.canApplyStreamedMode(inst.StreamPlan)
+		return validation != validationStrict && inst.TypeName == "" && (ec.canApplyStreamedMode(inst.StreamPlan) ||
+			sourceStreamingRequirement(ctx) != nil && len(inst.UseAccumulators) == 0 && ec.streamedRootSelection(inst.StreamPlan) != nil)
 	}
 
 	if inst.StreamPlan.projection != "" {
@@ -422,7 +445,13 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 			return ec.executeStreamedRootMode(ctx, inst, plan.rootApply, options, input, reader, original, resolved)
 		}
 
-		return ec.executeDocumentStreamMode(ctx, plan.rootApply, options, input, reader, original, resolved)
+		return ec.executeDocumentStreamMode(ctx, plan.rootApply, nil, options, input, reader, original, resolved)
+	}
+
+	if plan.apply != nil && !ec.canApplyStreamedMode(plan) {
+		root := ec.streamedRootSelection(plan)
+
+		return ec.executeDocumentStreamMode(ctx, plan.apply, root, options, input, reader, original, resolved)
 	}
 
 	if plan.typeTest != nil && (inst.TypeName != "" || ec.effectiveValidation(inst.Validation) == validationStrict) {

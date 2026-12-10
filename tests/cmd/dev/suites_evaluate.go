@@ -189,8 +189,6 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 		return nil, suiteHarness("test invocation is missing")
 	}
 
-	var err error
-
 	environment.executionVersion = fmt.Sprintf("%d.%d", compiled.Version()/10, compiled.Version()%10)
 
 	invocation := transform.XSLTContext{Parameters: environment.variables, Context: environment.dynamicContext(), BaseOutputURI: environment.baseOutputURI}
@@ -221,17 +219,7 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 	}
 
 	if initial := test.child("initial-template"); initial != nil {
-		name := initial.attr(lexicon.AttrName)
-		if name == "" {
-			name = "Q{http://www.w3.org/1999/XSL/Transform}initial-template"
-		}
-
-		invocation.Template, err = suiteQName(name, suiteScopedNamespaces(environment, initial))
-		if err != nil {
-			return nil, err
-		}
-
-		if err := suiteInitialParameters(ctx, environment, initial, &invocation); err != nil {
+		if err := suiteInitialTemplate(ctx, environment, initial, &invocation); err != nil {
 			return nil, err
 		}
 	}
@@ -276,7 +264,12 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 }
 
 func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Stylesheet, environment *preparedSuiteEnvironment, test *suiteNode, uri string, invocation transform.XSLTContext) (*transform.Result, error) {
-	if environment.contextSpecified || test.child("initial-template") != nil || test.child("initial-function") != nil {
+	initial := test.child("initial-template")
+	if initial != nil && environment.streamingDiagnostic != nil && !environment.contextSpecified {
+		return probeNamedSuiteSourceDocuments(ctx, compiled, environment, initial, invocation)
+	}
+
+	if environment.contextSpecified || initial != nil || test.child("initial-function") != nil {
 		return nil, transform.ErrSourceStreamingUnavailable
 	}
 
@@ -296,8 +289,44 @@ func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Styl
 	}
 
 	result, err := compiled.ExecuteStream(ctx, reader, uri, invocation)
+	environment.streamedPrincipal = err == nil && result != nil
 
 	return result, errors.Join(err, reader.Close())
+}
+
+// A named initial template has no initial match selection. It can still open
+// streamed secondary inputs. Keep that evidence separate from principal
+// streaming and report a required global context as unavailable.
+func probeNamedSuiteSourceDocuments(ctx context.Context, compiled *transform.Stylesheet, environment *preparedSuiteEnvironment, initial *suiteNode, invocation transform.XSLTContext) (*transform.Result, error) {
+	if err := suiteInitialTemplate(ctx, environment, initial, &invocation); err != nil {
+		return nil, err
+	}
+
+	environment.streamingDiagnostic.Invocation = "guarded-named-template"
+	invocation.RequireStreamedSourceDocuments = true
+
+	result, err := compiled.Execute(ctx, nil, invocation)
+	if detail, ok := errors.AsType[*transform.Error](err); ok && (detail.Code == "XPDY0002" || detail.Code == "XTDE3086") {
+		return nil, transform.ErrSourceStreamingUnavailable
+	}
+
+	return result, err
+}
+
+func suiteInitialTemplate(ctx context.Context, environment *preparedSuiteEnvironment, initial *suiteNode, invocation *transform.XSLTContext) error {
+	name := initial.attr(lexicon.AttrName)
+	if name == "" {
+		name = "Q{http://www.w3.org/1999/XSL/Transform}initial-template"
+	}
+
+	template, err := suiteQName(name, suiteScopedNamespaces(environment, initial))
+	if err != nil {
+		return err
+	}
+
+	invocation.Template = template
+
+	return suiteInitialParameters(ctx, environment, initial, invocation)
 }
 
 func suiteInitialMode(ctx context.Context, environment *preparedSuiteEnvironment, initial *suiteNode, invocation *transform.XSLTContext) error {

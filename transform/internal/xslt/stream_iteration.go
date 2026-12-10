@@ -57,7 +57,8 @@ func streamIterationInstruction(inst instruction, use streamModeUse) bool {
 
 		return true
 	case *breakInst:
-		return value.Select == nil && boundedStreamModeBody(value.Body, use)
+		return (value.Select == nil || use.grouped && boundedStreamModeXPath(value.Select, use) &&
+			(use.constructing || streamGroupSequenceAtomic(value.Select))) && boundedStreamModeBody(value.Body, use)
 	case *ifInst:
 		return boundedStreamModeXPath(value.Test, use) && streamIterationBody(value.Body, use)
 	case *chooseInst:
@@ -74,7 +75,7 @@ func streamIterationInstruction(inst instruction, use streamModeUse) bool {
 }
 
 func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, visit func(xdm.Node) error) (int, error) {
-	return readStreamRecords(ctx, options, input, records, plan.path, false, plan.label, func(snapshot *tree.Document) error {
+	return readStreamRecords(ctx, options, input, records, plan.path, plan.groupInput.shallow, plan.label, func(snapshot *tree.Document) error {
 		node, err := ec.wrapStreamRecord(ctx, options, snapshot)
 		if err != nil {
 			return err
@@ -85,15 +86,48 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 		ec.docOrderCache = xpath.NewDocOrderCache()
 		defer func() { ec.docOrderCache = order }()
 
-		if plan.filter != nil {
-			keep, err := ec.evalXPathEBV(ctx, plan.filter, node)
-			if err != nil || !keep {
-				return err
+		filteredVisit := func(node xdm.Node) error {
+			if plan.filter != nil {
+				keep, err := ec.evalXPathEBV(ctx, plan.filter, node)
+				if err != nil || !keep {
+					return err
+				}
 			}
+
+			return visit(node)
 		}
 
-		return visit(node)
+		if plan.walkMatches {
+			return walkSelectedRecords(ctx, node, plan.path[0], filteredVisit)
+		}
+
+		return filteredVisit(node)
 	})
+}
+
+func walkSelectedRecords(ctx context.Context, node xdm.Node, step tree.RecordStep, visit func(xdm.Node) error) error {
+	element, ok := node.(*xdm.Element)
+	if !ok {
+		return nil
+	}
+
+	if err := xpath.Charge(ctx, 1); err != nil {
+		return err
+	}
+
+	if streamStepMatches(step, tree.Name{Local: element.LocalName(), Space: element.URI()}) {
+		if err := visit(node); err != nil {
+			return err
+		}
+	}
+
+	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+		if err := walkSelectedRecords(ctx, child, step, visit); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (ec *execContext) readStreamIteration(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {

@@ -150,6 +150,7 @@ type suiteOptions struct {
 }
 
 type suiteOutcome struct {
+	Streaming              *suiteStreamingDiagnostic `json:"streaming_diagnostic,omitempty"`
 	Set                    string                    `json:"set"`
 	Name                   string                    `json:"name"`
 	File                   string                    `json:"file"`
@@ -166,7 +167,6 @@ type suiteOutcome struct {
 	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
 	StreamedSourceDocument bool                      `json:"streamed_source_document,omitempty"`
-	Streaming              *suiteStreamingDiagnostic `json:"streaming_diagnostic,omitempty"`
 	StreamedPrincipal      bool                      `json:"streamed_principal_source,omitempty"`
 }
 
@@ -1160,7 +1160,7 @@ func recordSuiteExecution(result *suiteOutcome, evaluation *suiteEvaluation) {
 	environment := evaluation.environment
 	result.ExecutionVersion = environment.executionVersion
 	result.StreamedSourceDocument = evaluation.result.StreamedSourceDocument()
-	result.StreamedPrincipal = environment.streamedPrincipalURI() != "" && evaluation.result != nil
+	result.StreamedPrincipal = environment.streamedPrincipal && evaluation.result != nil
 
 	if result.Streaming != nil {
 		result.Streaming.recordExecution(evaluation)

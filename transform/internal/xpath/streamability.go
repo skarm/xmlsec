@@ -94,6 +94,16 @@ func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, boo
 // StreamingRecordFilter compiles a terminal, non-positional filter separately
 // from its child path, preserving its static XPath context.
 func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bool) {
+	return e.streamingRecordFilter(false)
+}
+
+// StreamingGroupedRecordFilter allows a filter to read the containing
+// grounded group, independently of the records of a nested source document.
+func (e *Expression) StreamingGroupedRecordFilter() ([]tree.RecordStep, *Expression, bool) {
+	return e.streamingRecordFilter(true)
+}
+
+func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Expression, bool) {
 	path, ok := derefExpr(e.AST()).(LocationPath)
 	if !ok || len(path.Steps) == 0 {
 		return nil, nil, false
@@ -110,7 +120,11 @@ func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bo
 	path.Steps[last].Predicates = nil
 
 	steps, ok := e.StreamingChildPath(path)
-	if !ok {
+	if grouped && !ok {
+		steps, ok = e.StreamingCountPath(path)
+	}
+
+	if !ok || grouped && steps[0].Descendants && len(steps) != 1 {
 		return nil, nil, false
 	}
 
@@ -123,7 +137,12 @@ func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bo
 	filter.ast, filter.program, filter.prefixPlan = predicates[0], program, prefixes
 	focus := StreamClass{Posture: StreamStriding, Kinds: StreamElement}
 
-	class := filter.ClassifyStream(StreamContext{Focus: focus, Current: focus})
+	scope := StreamContext{Focus: focus, Current: focus}
+	if grouped {
+		scope.Group = StreamClass{Posture: StreamGrounded, Kinds: StreamNodes}
+	}
+
+	class := filter.ClassifyStream(scope)
 	if class.Unknown || class.Sweep != StreamMotionless || class.Kinds == 0 || class.Kinds&StreamNumeric != 0 {
 		return nil, nil, false
 	}

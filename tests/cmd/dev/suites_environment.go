@@ -611,6 +611,7 @@ type preparedSuiteEnvironment struct {
 	resources                  *suiteResourceResolver
 	documents                  map[string]*transform.Document
 	output                     *suiteNode
+	streamingDiagnostic        *suiteStreamingDiagnostic
 	stylesheet                 suiteEnvironmentRef
 	xmlVersion                 string
 	baseURI                    string
@@ -620,8 +621,9 @@ type preparedSuiteEnvironment struct {
 	language                   string
 	schemaAware                bool
 	requireStreamedDocuments   bool
-	streamingDiagnostic        *suiteStreamingDiagnostic
+	unstreamedControl          bool
 	probeStreamedPrincipal     bool
+	streamedPrincipal          bool
 	allowStreamingFallback     bool
 	principalStreamUnsupported bool
 	hasSchema                  bool
@@ -1524,7 +1526,7 @@ func suiteParameterStringLiteral(expression string) (string, bool) {
 
 func loadSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) error {
 	streamPrincipal := environment.probeStreamedPrincipal && streamedPrincipalRequested(node)
-	if err := checkSuiteSourceIssues(node, environment.xmlVersion == suiteVersion11, streamPrincipal, environment.allowStreamingFallback); err != nil {
+	if err := checkSuiteSourceIssues(node, environment.xmlVersion == suiteVersion11, streamPrincipal, environment.allowStreamingFallback || environment.unstreamedControl && streamedPrincipalRequested(node)); err != nil {
 		return err
 	}
 
@@ -1680,7 +1682,7 @@ func checkSuiteSourceIssues(node *suiteNode, allowXML11, principal, fallback boo
 }
 
 func readSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) (*transform.Document, string, error) {
-	if err := checkSuiteSourceIssues(node, environment.xmlVersion == suiteVersion11, false, environment.allowStreamingFallback); err != nil {
+	if err := checkSuiteSourceIssues(node, environment.xmlVersion == suiteVersion11, false, environment.allowStreamingFallback || environment.unstreamedControl && streamedPrincipalRequested(node)); err != nil {
 		return nil, "", err
 	}
 

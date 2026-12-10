@@ -63,9 +63,17 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		defer func() { ec.depth-- }()
 	}
 
+	if ec.streamGroupDispatch != nil && !ec.streamGroupModeUsesLocalPatterns(mode) {
+		return ErrSourceStreamingUnavailable
+	}
+
 	tmpl, err := ec.selectNodeTemplate(ctx, node, mode)
 	if err != nil {
 		return err
+	}
+
+	if ec.streamGroupDispatch != nil && tmpl != nil && !ec.streamGroupCanRunRule(tmpl, mode) {
+		return ErrSourceStreamingUnavailable
 	}
 
 	if sameMode {

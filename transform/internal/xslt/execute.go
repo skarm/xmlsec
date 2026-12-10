@@ -139,12 +139,14 @@ type execContext struct {
 	defaultValidation            string                  // runtime copy of stylesheet.defaultValidation (save/restore per scope)
 	defaultCollation             string                  // current default-collation URI (empty = codepoint)
 	tunnelParams                 map[string]xdm.Sequence // tunnel parameters passed through apply-templates
-	currentGroup                 xdm.Sequence            // current-group() value during for-each-group
-	currentGroupKey              xdm.Sequence            // current-grouping-key() value during for-each-group
-	inGroupContext               bool                    // true when inside for-each-group body
-	groupHasKey                  bool                    // true when innermost for-each-group uses group-by or group-adjacent
-	depth                        int                     // recursion depth
-	namedContinuationsDisabled   bool                    // use ordinary named calls for text continuations after storage fills
+	streamingGroup               bool
+	streamGroupDispatch          map[string]bool
+	currentGroup                 xdm.Sequence // current-group() value during for-each-group
+	currentGroupKey              xdm.Sequence // current-grouping-key() value during for-each-group
+	inGroupContext               bool         // true when inside for-each-group body
+	groupHasKey                  bool         // true when innermost for-each-group uses group-by or group-adjacent
+	depth                        int          // recursion depth
+	namedContinuationsDisabled   bool         // use ordinary named calls for text continuations after storage fills
 	outputStack                  []*outputFrame
 	keyTables                    map[string]*keyTable
 	inputTrees                   map[inputTreeKey]inputTreeCopy
@@ -1358,8 +1360,8 @@ func (ec *execContext) spliceConditionalSequence(action conditionalAction, seq x
 
 	parent := placeholder.Parent()
 	out := ec.currentOutput()
-
 	savedCurrent := out.current
+
 	if parent != nil {
 		out.current = parent.(xdm.MutableNode) //nolint:forcetypeassert // The selected output-tree node implements MutableNode.
 		defer func() {

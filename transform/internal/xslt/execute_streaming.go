@@ -461,6 +461,13 @@ func (ec *execContext) completeIterate(ctx context.Context, body []instruction, 
 // execFork evaluates xsl:fork branches sequentially over materialized data and emits
 // their results in branch order.
 func (ec *execContext) execFork(ctx context.Context, inst *forkInst) error {
+	if stream := ec.documentStream; stream.owns(ec.contextNode) {
+		saved := stream.forkGroup
+
+		stream.forkGroup = streamForkGroup(inst)
+		defer func() { stream.forkGroup = saved }()
+	}
+
 	for _, branch := range inst.Branches {
 		for _, child := range branch {
 			if err := ec.executeInstruction(ctx, child); err != nil {

@@ -12,11 +12,14 @@ import (
 )
 
 type documentSelectionPlan struct {
-	path    []tree.RecordStep
-	loop    *forEachInst
-	iterate *iterateInst
-	filter  *xpath.Expression
-	apply   *sourceStreamPlan
+	path        []tree.RecordStep
+	loop        *forEachInst
+	iterate     *iterateInst
+	group       *forEachGroupInst
+	groupInput  streamGroupInput
+	walkMatches bool
+	filter      *xpath.Expression
+	apply       *sourceStreamPlan
 }
 
 type documentSelection struct {
@@ -160,6 +163,12 @@ func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 		return p.planLoop(value)
 	case *iterateInst:
 		return p.planIteration(value)
+	case *forEachGroupInst:
+		return p.planGrouping(value, false)
+	case *forkInst:
+		group := streamForkGroup(value)
+
+		return group != nil && p.planGrouping(group, true)
 	case *applyTemplatesInst:
 		if p.hasSelection() {
 			return false
@@ -198,7 +207,7 @@ func (p *documentSelectionPlan) planLoop(loop *forEachInst) bool {
 }
 
 func (p *documentSelectionPlan) hasSelection() bool {
-	return p.loop != nil || p.apply != nil || p.iterate != nil
+	return p.loop != nil || p.apply != nil || p.iterate != nil || p.group != nil
 }
 
 func (p *documentSelectionPlan) planRecordPath(expr *xpath.Expression) bool {
@@ -271,10 +280,14 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 
 	if plan.apply != nil {
 		if plan.apply.rootApply != nil {
-			return ec.executeDocumentApplySelection(ctx, plan)
+			return ec.executeDocumentApplySelection(ctx, plan, plan.apply.rootApply, nil)
 		}
 
 		if !ec.canApplyStreamedMode(plan.apply) {
+			if root := ec.streamedRootSelection(plan.apply); root != nil {
+				return ec.executeDocumentApplySelection(ctx, plan, plan.apply.apply, root)
+			}
+
 			return ErrSourceStreamingUnavailable
 		}
 	}
@@ -303,6 +316,10 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 }
 
 func (ec *execContext) readDocumentSelection(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
+	if plan.group != nil {
+		return ec.readStreamGroups(ctx, plan, options, input, records)
+	}
+
 	if plan.iterate != nil {
 		return ec.readStreamIteration(ctx, plan, options, input, records)
 	}
@@ -358,9 +375,8 @@ func newStreamedDocument(uri string) *xdm.Document {
 	return doc
 }
 
-func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *documentSelection) error {
-	apply := plan.apply.rootApply
-	if !ec.canDispatchStreamedDocument(apply) {
+func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *documentSelection, apply *applyTemplatesInst, root *tree.RecordStep) error {
+	if root == nil && !ec.canDispatchStreamedDocument(apply) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -370,7 +386,7 @@ func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *
 	}
 
 	err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), func() error {
-		return ec.execApplyTemplates(ctx, apply, nil)
+		return ec.dispatchStreamedDocument(ctx, apply, root)
 	})
 	plan.completed = err == nil
 

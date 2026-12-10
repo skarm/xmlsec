@@ -59,7 +59,7 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 	}
 
 	if inst.Select == nil && ec.documentStream.owns(ec.contextNode) {
-		return ec.applyStreamEnvelopeChildren(ctx, inst)
+		return ec.applyStreamEnvelopeChildren(ctx, inst, nil)
 	}
 
 	items, err := ec.selectApplyTemplateItems(ctx, inst)
@@ -73,6 +73,8 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 			return err
 		}
 	}
+
+	defer ec.withStreamGroupDispatch(inst)()
 
 	mode := inst.Mode
 	// When mode is absent (empty), use the stylesheet's default-mode

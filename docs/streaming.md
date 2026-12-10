@@ -93,7 +93,7 @@ The bounded profile can dispatch document and root element rules, then
 process the root's children in order through `xsl:apply-templates`. Within
 the current subtree, template rules can apply the same mode to descendants
 and attributes. Forward selections over absolute child paths support
-`xsl:apply-templates`, `xsl:for-each` and `xsl:iterate` with supported
+`xsl:apply-templates`, `xsl:for-each`, `xsl:iterate` and `xsl:for-each-group` with supported
 motionless predicates. Each selected subtree is grounded separately.
 `xsl:iterate` can carry atomic values and detached copies between records.
 Template bodies can open independent `xsl:source-document` streams,
@@ -139,9 +139,20 @@ records and keeps node snapshots only for the current record. The scalar
 accumulator path can finish reading after an `exists()` result is known so
 that a following `accumulator-after()` sees the final value.
 
-The shared executor admits specific single-pass forms. Grouping, fork and
-merge still require additional streaming support. XPath selections that
-need the size of the full population require materialization.
+For supported forward selections, `xsl:for-each-group` can use
+`group-adjacent`, `group-starting-with` and `group-ending-with`. The selection
+can include attributes, text or the immediate child nodes of a streamed
+root. The executor retains the active group and reads ahead by one item
+when it needs to decide where a group ends. Group bodies can use
+`current-group()`, `current-grouping-key()` and the group's `position()`.
+
+A grouping instruction directly inside `xsl:fork` can group the stream
+by key or sort groups. Grouping and sorting also work over populations
+grounded with supported `copy-of()` selections. These forms retain the
+selected population within the invocation's node budget and use the same
+grouping and ordering rules as ordinary execution. The shared executor
+still has gaps in support for forks with multiple consuming branches and
+for streamed merge sources.
 
 ## Serialization
 

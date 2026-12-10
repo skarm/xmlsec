@@ -13,6 +13,7 @@ const (
 	suitePrincipal            = "principal"
 	suiteErrorElement         = "error"
 	suiteStreamingFallback    = "streaming-fallback"
+	suiteStreamingControl     = "unstreamed-control"
 )
 
 type suiteStreamingDiagnostic struct {
@@ -125,6 +126,8 @@ func compileStreamingDiagnostic(ctx context.Context, environment *preparedSuiteE
 
 func (d *suiteStreamingDiagnostic) startExecution(environment *preparedSuiteEnvironment) error {
 	switch {
+	case environment.unstreamedControl:
+		d.Invocation = suiteStreamingControl
 	case environment.allowStreamingFallback:
 		d.Invocation = "fallback"
 	case environment.principalStreamUnsupported:
@@ -142,7 +145,7 @@ func (d *suiteStreamingDiagnostic) startExecution(environment *preparedSuiteEnvi
 
 func markUnverifiedSuiteStreaming(outcome *suiteOutcome) {
 	diagnostic := outcome.Streaming
-	if diagnostic == nil || diagnostic.Invocation == "" || outcome.StreamedSourceDocument || outcome.StreamedPrincipal || diagnostic.Invocation == "fallback" {
+	if diagnostic == nil || diagnostic.Invocation == "" || outcome.StreamedSourceDocument || outcome.StreamedPrincipal || diagnostic.Invocation == "fallback" || diagnostic.Invocation == suiteStreamingControl {
 		return
 	}
 
@@ -177,6 +180,47 @@ func configureSuiteStreamingEnvironment(options suiteOptions, item suiteCase, en
 	environment.requireStreamedDocuments = suiteProbesSourceDocuments(options, item) && suiteRequiresStreamedDocuments(item)
 	environment.probeStreamedPrincipal = environment.requireStreamedDocuments || options.streamingDiagnostics && !options.streamingFallback
 	environment.allowStreamingFallback = options.streamingFallback
+	environment.unstreamedControl = options.streamingDiagnostics && suiteUnstreamedControl(item)
+
+	if environment.unstreamedControl {
+		environment.probeStreamedPrincipal = false
+		environment.requireStreamedDocuments = false
+	}
+}
+
+// Paired W3C cases disable stylesheet streaming with a static STREAMABLE
+// parameter. The explicit stylesheet variant takes precedence in this probe
+// even when the catalog source still carries the streaming marker.
+func suiteUnstreamedControl(item suiteCase) bool {
+	environment := item.node.child("environment")
+	test := item.node.child("test")
+
+	if environment == nil || test == nil {
+		return false
+	}
+
+	hasPrincipal := false
+
+	for _, source := range environment.Children {
+		if source.XMLName.Local == suiteSourceTag && source.attr(suiteRoleAttribute) == "." && source.attr(suiteStreamingFeature) != "" {
+			hasPrincipal = true
+
+			break
+		}
+	}
+
+	if !hasPrincipal {
+		return false
+	}
+
+	for _, param := range test.Children {
+		if param.XMLName.Local == suiteParam && param.attr("name") == "STREAMABLE" &&
+			param.attr("static") == suiteYes && strings.TrimSpace(param.attr("select")) == "false()" {
+			return true
+		}
+	}
+
+	return false
 }
 
 func configureSuiteStreamingInvocation(environment *preparedSuiteEnvironment, invocation *transform.XSLTContext) error {

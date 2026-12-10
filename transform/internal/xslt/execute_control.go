@@ -245,36 +245,33 @@ func (ec *execContext) selectGroupPopulation(ctx context.Context, inst *forEachG
 }
 
 func (ec *execContext) execForEachGroup(ctx context.Context, inst *forEachGroupInst) error {
+	if plan := ec.activeDocumentSelection(); plan != nil && plan.group == inst {
+		return ec.executeDocumentSelection(ctx, plan)
+	}
+
+	if stream := ec.documentStream; stream.owns(ec.contextNode) {
+		return stream.group(ctx, inst)
+	}
+
 	seq, err := ec.selectGroupPopulation(ctx, inst)
 	if err != nil {
 		return err
 	}
 
-	// Resolve collation key function: explicit collation attribute takes
-	// precedence, then fall back to the default collation in scope.
-	var collationKeyFn func(string) string
-
-	if inst.Collation != nil {
-		collationURI, collErr := inst.Collation.evaluate(ctx, ec.contextNode)
-		if collErr != nil {
-			return collErr
-		}
-
-		collationURI = resolveAgainstBaseURI(collationURI, ec.effectiveStaticBaseURI())
-
-		collationKeyFn, err = xpath.ResolveCollationKeyFunc(collationURI)
-		if err != nil {
-			return dynamicErrorCause(errCodeXTDE1110, err, "unsupported grouping collation %q", collationURI)
-		}
-	} else if inst.DefaultCollation != "" {
-		collationKeyFn, err = xpath.ResolveCollationKeyFunc(inst.DefaultCollation)
-		if err != nil {
-			return dynamicErrorCause(errCodeXTDE1110, err, "unsupported grouping collation %q", inst.DefaultCollation)
-		}
+	collationKeyFn, err := ec.resolveGroupingCollation(ctx, inst)
+	if err != nil {
+		return err
 	}
 
+	return ec.executeGroupPopulation(ctx, inst, seq, collationKeyFn)
+}
+
+func (ec *execContext) executeGroupPopulation(ctx context.Context, inst *forEachGroupInst, seq xdm.Sequence, collationKeyFn func(string) string) error {
 	// Build groups based on the grouping mode
-	var groups []fegGroup
+	var (
+		groups []fegGroup
+		err    error
+	)
 
 	switch {
 	case inst.GroupBy != nil:
@@ -301,65 +298,68 @@ func (ec *execContext) execForEachGroup(ctx context.Context, inst *forEachGroupI
 		}
 	}
 
-	savedCurrent := ec.currentNode
-	savedContext := ec.contextNode
-	savedItem := ec.contextItem
-	savedPos := ec.position
-	savedSize := ec.size
-	savedGroup := ec.currentGroup
-	savedGroupKey := ec.currentGroupKey
-	savedInGroupCtx := ec.inGroupContext
-	savedGroupHasKey := ec.groupHasKey
-	ec.size = len(groups)
-	ec.inGroupContext = true
-
-	ec.groupHasKey = inst.GroupBy != nil || inst.GroupAdjacent != nil
 	defer ec.withoutTemplateRule()()
-	defer func() {
-		ec.currentNode = savedCurrent
-		ec.contextNode = savedContext
-		ec.contextItem = savedItem
-		ec.position = savedPos
-		ec.size = savedSize
-		ec.currentGroup = savedGroup
-		ec.currentGroupKey = savedGroupKey
-		ec.inGroupContext = savedInGroupCtx
-		ec.groupHasKey = savedGroupHasKey
-	}()
 
-	for i, g := range groups {
-		if err := ctx.Err(); err != nil {
+	hasKey := inst.GroupBy != nil || inst.GroupAdjacent != nil
+	for i, group := range groups {
+		if err := ec.executeGroupBody(ctx, inst.Body, group, i+1, len(groups), hasKey); err != nil {
 			return err
 		}
-
-		ec.position = i + 1
-		ec.currentGroup = g.items
-		ec.currentGroupKey = g.key
-
-		// Context item is the first item of the group
-		if len(g.items) > 0 {
-			if ni, ok := g.items[0].(xdm.NodeItem); ok {
-				ec.currentNode = ni.Node
-				ec.contextNode = ni.Node
-				ec.contextItem = nil // clear atomic context when entering node context
-			} else {
-				ec.contextItem = g.items[0]
-				ec.contextNode = nil
-				ec.currentNode = nil
-			}
-		}
-
-		ec.pushVarScope()
-
-		if err := ec.executeSequenceConstructor(ctx, inst.Body); err != nil {
-			ec.popVarScope()
-			return err
-		}
-
-		ec.popVarScope()
 	}
 
 	return nil
+}
+
+func (ec *execContext) resolveGroupingCollation(ctx context.Context, inst *forEachGroupInst) (func(string) string, error) {
+	uri := inst.DefaultCollation
+	if inst.Collation != nil {
+		value, err := inst.Collation.evaluate(ctx, ec.contextNode)
+		if err != nil {
+			return nil, err
+		}
+
+		uri = resolveAgainstBaseURI(value, ec.effectiveStaticBaseURI())
+	} else if uri == "" {
+		return nil, nil
+	}
+
+	key, err := xpath.ResolveCollationKeyFunc(uri)
+	if err != nil {
+		return nil, dynamicErrorCause(errCodeXTDE1110, err, "unsupported grouping collation %q", uri)
+	}
+
+	return key, nil
+}
+
+func (ec *execContext) executeGroupBody(ctx context.Context, body []instruction, group fegGroup, position, size int, hasKey bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
+
+	savedGroup, savedKey := ec.currentGroup, ec.currentGroupKey
+	savedInGroup, savedHasKey := ec.inGroupContext, ec.groupHasKey
+
+	defer func() {
+		ec.currentGroup, ec.currentGroupKey = savedGroup, savedKey
+		ec.inGroupContext, ec.groupHasKey = savedInGroup, savedHasKey
+	}()
+
+	ec.size = size
+	ec.currentGroup, ec.currentGroupKey = group.items, group.key
+	ec.inGroupContext, ec.groupHasKey = true, hasKey
+
+	if len(group.items) > 0 {
+		ec.setIterateContext(group.items[0], position)
+	} else {
+		ec.position = position
+	}
+
+	ec.pushVarScope()
+	defer ec.popVarScope()
+
+	return ec.executeSequenceConstructor(ctx, body)
 }
 
 func (ec *execContext) withSortGroupContext(groups []fegGroup, hasKey bool, fn func(i int, node xdm.Node) error) error {
@@ -477,21 +477,10 @@ func (ec *execContext) groupAdjacent(ctx context.Context, seq xdm.Sequence, adjE
 		item := seq.Get(i)
 		ec.setIterateContext(item, i+1)
 
-		result, err := ec.evalXPath(ctx, adjExpr, ec.contextNode)
+		keys, err := ec.evalAdjacentGroupingKey(ctx, adjExpr, composite)
 		if err != nil {
 			return nil, err
 		}
-
-		atoms, err := xpath.FnAtomize(ctx, result.Sequence())
-		if err != nil {
-			return nil, err
-		}
-
-		if !composite && len(atoms) != 1 {
-			return nil, dynamicError(errCodeXTTE1100, "group-adjacent key must atomize to exactly one value")
-		}
-
-		keys := atomicGroupingSequence(atoms)
 
 		equal, err := ec.groupingKeysEqual(ctx, keys, previousKey, collationKeyFn)
 		if err != nil {
@@ -505,17 +494,35 @@ func (ec *execContext) groupAdjacent(ctx context.Context, seq xdm.Sequence, adjE
 			continue
 		}
 
-		if len(atoms) > limit-retainedKeys {
+		if xdm.SequenceLen(keys) > limit-retainedKeys {
 			return nil, xpath.ErrBudget
 		}
 
-		retainedKeys += len(atoms)
+		retainedKeys += xdm.SequenceLen(keys)
 		groups = appendAdjacentGroup(groups, initialKey, currentItems)
 		initialKey = keys
 		currentItems = xdm.ItemSlice{item}
 	}
 
 	return appendAdjacentGroup(groups, initialKey, currentItems), nil
+}
+
+func (ec *execContext) evalAdjacentGroupingKey(ctx context.Context, expr *xpath.Expression, composite bool) (xdm.Sequence, error) {
+	result, err := ec.evalXPath(ctx, expr, ec.contextNode)
+	if err != nil {
+		return nil, err
+	}
+
+	atoms, err := xpath.FnAtomize(ctx, result.Sequence())
+	if err != nil {
+		return nil, err
+	}
+
+	if !composite && len(atoms) != 1 {
+		return nil, dynamicError(errCodeXTTE1100, "group-adjacent key must atomize to exactly one value")
+	}
+
+	return atomicGroupingSequence(atoms), nil
 }
 
 func (ec *execContext) groupingKeysEqual(ctx context.Context, a, b xdm.Sequence, collationKey func(string) string) (bool, error) {

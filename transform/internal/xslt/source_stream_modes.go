@@ -61,13 +61,20 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 }
 
 type streamModeUse struct {
-	mode          string
-	defaultMode   string
-	localDispatch bool
-	position      bool
-	detached      bool
-	singleton     bool
-	withVariables bool
+	mode              string
+	defaultMode       string
+	localDispatch     bool
+	position          bool
+	detached          bool
+	singleton         bool
+	withVariables     bool
+	grouped           bool
+	constructing      bool
+	knownSize         bool
+	groupAttributes   bool
+	groupText         bool
+	groupParent       bool
+	groupWithinRecord bool
 }
 
 func streamAppliesToCopy(expr *xpath.Expression) bool {
@@ -186,7 +193,7 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 
 	use := streamModeUse{
 		mode: mode, defaultMode: sheet.defaultMode, localDispatch: !plan.applyCopy, position: !plan.applyCopy,
-		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true,
+		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true, groupWithinRecord: len(plan.path) > 1,
 	}
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
@@ -300,18 +307,72 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	case *ifInst:
 		return boundedStreamModeXPath(v.Test, use) && boundedStreamModeBody(v.Body, use)
 	case *copyInst:
-		return v.Select == nil && len(v.UseAttrSets) == 0 && v.TypeName == "" && v.Validation == "" &&
-			boundedStreamModeAVT(v.CopyNamespacesAVT, use) && boundedStreamModeAVT(v.InheritNamespacesAVT, use) &&
-			boundedStreamModeBody(v.Body, use)
+		return boundedStreamLocalCopy(v, use)
 	case *variableInst:
 		return use.withVariables && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	case *applyTemplatesInst:
-		return boundedStreamLocalApply(v, use)
+		return boundedStreamLocalApply(v, use) || use.grouped && boundedGroupApply(v, use)
 	case *forEachInst:
-		return len(v.Sort) == 0 && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
+		return boundedStreamLocalLoop(v, use)
+	case *forEachGroupInst:
+		return (use.grouped || use.groupWithinRecord) && boundedNestedGroup(v, use)
+	default:
+		return use.grouped && boundedStreamGroupingInstruction(inst, use)
+	}
+}
+
+func boundedStreamGroupingInstruction(inst instruction, use streamModeUse) bool {
+	switch v := inst.(type) {
+	case *chooseInst:
+		for _, branch := range v.When {
+			if !boundedStreamModeXPath(branch.Test, use) || !boundedStreamModeBody(branch.Body, use) {
+				return false
+			}
+		}
+
+		return boundedStreamModeBody(v.Otherwise, use)
+	case *wherePopulatedInst:
+		return boundedStreamModeBody(v.Body, use)
+	case *sequenceInst:
+		return boundedStreamModeBody(v.Body, use)
+	case *iterateInst:
+		return boundedGroupIteration(v, use)
+	case *forkInst:
+		for _, branch := range v.Branches {
+			if !boundedStreamModeBody(branch, use) {
+				return false
+			}
+		}
+
+		return true
+	case *elementInst:
+		return boundedGroupElement(v, use)
+	case *resultDocumentInst:
+		return boundedGroupResultDocument(v, use)
+	case *xslSequenceInst:
+		return boundedStreamModeXPath(v.Select, use) &&
+			(use.constructing || streamGroupSequenceAtomic(v.Select) || use.groupParent && streamGroupReadsParentName(v.Select))
 	default:
 		return false
 	}
+}
+
+func boundedStreamLocalCopy(inst *copyInst, use streamModeUse) bool {
+	return inst.Select == nil && len(inst.UseAttrSets) == 0 && inst.TypeName == "" && inst.Validation == "" &&
+		boundedStreamModeAVT(inst.CopyNamespacesAVT, use) && boundedStreamModeAVT(inst.InheritNamespacesAVT, use) &&
+		boundedStreamModeBody(inst.Body, use)
+}
+
+func boundedStreamLocalLoop(inst *forEachInst, use streamModeUse) bool {
+	if len(inst.Sort) != 0 || !boundedStreamModeXPath(inst.Select, use) {
+		return false
+	}
+
+	if use.grouped {
+		use.knownSize = true
+	}
+
+	return boundedStreamModeBody(inst.Body, use)
 }
 
 // Local dispatch stays within the selected record, and only targets a mode
@@ -369,7 +430,7 @@ func boundedStreamChildSelection(expr *xpath.Expression, use streamModeUse) bool
 }
 
 func boundedStreamModeElement(inst *literalResultElement, use streamModeUse) bool {
-	if len(inst.UseAttrSets) != 0 || !boundedStreamModeBody(inst.Body, use) {
+	if len(inst.UseAttrSets) != 0 {
 		return false
 	}
 
@@ -379,7 +440,9 @@ func boundedStreamModeElement(inst *literalResultElement, use streamModeUse) boo
 		}
 	}
 
-	return true
+	use.constructing = true
+
+	return boundedStreamModeBody(inst.Body, use)
 }
 
 func boundedStreamModeAVT(value *avt, use streamModeUse) bool {
@@ -398,6 +461,10 @@ func boundedStreamModeAVT(value *avt, use streamModeUse) bool {
 
 func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 	if expr == nil {
+		return true
+	}
+
+	if streamGroupRecordNavigation(expr, use) {
 		return true
 	}
 
@@ -455,10 +522,14 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, "string-join", "number", fnNameData, "concat",
 		"normalize-space", "string-length", "name", "local-name", "node-name", "namespace-uri", "true", "false",
-		"upper-case", "lower-case", "sum", "min", "max", "avg", lexicon.FnPosition:
+		"upper-case", "lower-case", "sum", "min", "max", "avg", "year-from-date", "day-from-date", fnNameFormatDate,
+		"insert-before", "tail", "tokenize", "ends-with",
+		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
-		return use.singleton
+		return use.singleton || use.knownSize
+	case "current-group", "current-grouping-key":
+		return use.grouped
 	case fnNameCopyOf, "current":
 		return true
 	case nameBaseURI, "document-uri":
