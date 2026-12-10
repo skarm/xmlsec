@@ -179,6 +179,19 @@ func TestSuiteDependencyDistinguishesUnsupportedFromUnknown(t *testing.T) {
 		{name: "default_output_encoding", kind: "default_output_encoding", value: "UTF-8", supported: true, known: true},
 		{name: "default_calendar", kind: "default_calendar_in_date_formatting_functions", value: "AD", supported: true, known: true},
 		{name: "nondefault_calendar", kind: "default_calendar_in_date_formatting_functions", value: "ISO", known: true},
+		{name: "default_language", kind: "default-language", value: "fr-CA", options: suiteOptions{language: "fr-CA"}, supported: true, known: true},
+		{name: "default_numbering_language_stays_english", kind: "default_language_for_numbering", value: "en", options: suiteOptions{language: "de"}, supported: true, known: true},
+		{name: "numbering_language", kind: "languages_for_numbering", value: "de", options: suiteOptions{language: "de"}, supported: true, known: true},
+		{name: "default_context_locale_is_not_a_formatter", kind: suiteLanguage, value: "fr-CA", options: suiteOptions{language: "fr-CA"}, known: true},
+		{name: "cldr_spellout_german", kind: suiteDependencyFeature, value: "fn-format-integer-CLDR", options: suiteOptions{language: "de"}, supported: true, known: true},
+		{name: "cldr_spellout_baseline", kind: suiteDependencyFeature, value: "fn-format-integer-CLDR", known: true},
+		{name: "cldr_ordinal_italian", kind: "ordinal_scheme_name", value: "CLDR", options: suiteOptions{language: "it"}, supported: true, known: true},
+		{name: "inflected_ordinal_german", kind: "ordinal_scheme_name", value: "inflection", options: suiteOptions{language: "de"}, supported: true, known: true},
+		{name: "inflection_not_advertised_for_italian", kind: "ordinal_scheme_name", value: "inflection", options: suiteOptions{language: "it"}, known: true},
+		{name: "xml10_edition_alternate", kind: "xml-version", value: "1.0:5+ 1.1", supported: true, known: true},
+		{name: "xml11_edition_alternate", kind: "xml-version", value: "1.0:5+ 1.1", options: suiteOptions{xmlVersion: suiteVersion11}, supported: true, known: true},
+		{name: "xml11_excludes_xml10", kind: "xml-version", value: "1.0", options: suiteOptions{xmlVersion: suiteVersion11}, known: true},
+		{name: "xml10_excludes_older_editions", kind: "xml-version", value: "1.0:4-", known: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

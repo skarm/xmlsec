@@ -338,6 +338,10 @@ func (e *Engine) CompileXPath(ctx context.Context, source string, options XPathO
 		evaluator = evaluator.XPath10Compat()
 	}
 
+	if e.allowXML11 {
+		evaluator = evaluator.AllowXML11Chars()
+	}
+
 	evaluator, err = e.xpathDecimalFormats(ctx, evaluator, options.DecimalFormats, version)
 	if err != nil {
 		return nil, wrapXPath(opCompileXPath, err, version)

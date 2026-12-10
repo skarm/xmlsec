@@ -619,16 +619,18 @@ func TestSuitePackageVersionsShareName(t *testing.T) {
 
 	writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+suiteXSLTNamespace+`"><test-set name="packages" file="packages.xml"/></catalog>`)
 	writeFixture(t, root, "packages.xml", `<test-set xmlns="`+suiteXSLTNamespace+`">
-  <environment name="versions"><package role="secondary" file="one.xsl" uri="urn:library" package-version="1"/><package role="secondary" file="two.xsl" uri="urn:library" package-version="2"/></environment>
+  <environment name="versions"><package role="secondary" file="one.xsl" uri="urn:library" package-version="1"/><package role="secondary" file="two.xsl" uri="urn:library" package-version="2"/><package role="secondary" file="earlier.xsl" uri="urn:library" package-version="0.9"/></environment>
   <environment name="stale"><package role="secondary" file="one.xsl" uri="urn:library" package-version="99"/><package role="secondary" file="two.xsl" uri="urn:library" name="urn:stale-name" package-version="0"/></environment>
   <test-case name="highest"><environment ref="versions"/><dependencies><package_version_resolution value="highest_version"/></dependencies><test><package role="principal" file="main.xsl"/><initial-template name="main"/></test><result><assert-string-value>2</assert-string-value></result></test-case>
-  <test-case name="declaration-identity"><environment ref="stale"/><test><package role="principal" file="main.xsl"/><initial-template name="main"/></test><result><assert-string-value>2</assert-string-value></result></test-case>
+  <test-case name="lowest"><environment ref="versions"/><dependencies><package_version_resolution value="lowest_version"/></dependencies><test><package role="principal" file="main.xsl"/><initial-template name="main"/></test><result><assert-string-value>1</assert-string-value></result></test-case>
+  <test-case name="declaration-identity"><environment ref="stale"/><dependencies><package_version_resolution value="highest_version"/></dependencies><test><package role="principal" file="main.xsl"/><initial-template name="main"/></test><result><assert-string-value>2</assert-string-value></result></test-case>
+  <test-case name="lowest-declaration-identity"><environment ref="stale"/><dependencies><package_version_resolution value="lowest_version"/></dependencies><test><package role="principal" file="main.xsl"/><initial-template name="main"/></test><result><assert-string-value>1</assert-string-value></result></test-case>
   <test-case name="default-version"><environment><package role="secondary" file="default.xsl" name="urn:default" package-version="99"/></environment><test><package role="principal" file="default-main.xsl"/><initial-template name="main"/></test><result><assert-string-value>default</assert-string-value></result></test-case>
   <test-case name="shadow-identity"><environment><package role="secondary" file="shadow.xsl" name="urn:shadow" package-version="3"/></environment><test><package role="principal" file="shadow-main.xsl"/><initial-template name="main"/></test><result><assert-string-value>shadow</assert-string-value></result></test-case>
   <test-case name="foreign-root"><environment><package role="secondary" file="foreign.xsl" name="urn:foreign" package-version="4"/></environment><test><package role="principal" file="foreign-main.xsl"/><initial-template name="main"/></test><result><error code="XTSE3000"/></result></test-case>
 </test-set>`)
 
-	for name, value := range map[string]string{"one.xsl": "1", "two.xsl": "2"} {
+	for name, value := range map[string]string{"one.xsl": "1", "two.xsl": "2", "earlier.xsl": "0.9"} {
 		writeFixture(t, root, name, `<xsl:package xmlns:xsl="`+lexicon.NamespaceXSLT+`" version="3.0" name="urn:library" package-version="`+value+`"><xsl:template name="value" visibility="public"><xsl:text>`+value+`</xsl:text></xsl:template></xsl:package>`)
 	}
 
@@ -641,11 +643,24 @@ func TestSuitePackageVersionsShareName(t *testing.T) {
 		writeFixture(t, root, packageName+"-main.xsl", `<xsl:package xmlns:xsl="`+lexicon.NamespaceXSLT+`" version="3.0" name="urn:application"><xsl:use-package name="urn:`+packageName+`" package-version="`+version+`"/><xsl:template name="main" visibility="public"><xsl:call-template name="value"/></xsl:template></xsl:package>`)
 	}
 
-	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: time.Second, setMatch: regexp.MustCompile(".*"), caseMatch: regexp.MustCompile(".*")}
+	for _, selection := range []string{suitePackageHighest, suitePackageLowest} {
+		t.Run(selection, func(t *testing.T) {
+			options, err := parseSuiteOptions([]string{
+				suiteDirectoryFlag, root, "-suite=" + suiteXSLT, "-version=" + suiteVersion30, "-package-version-resolution=" + selection,
+			}, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	report, err := executeSuite(t.Context(), options, suitePin{Catalog: suiteCatalog, Namespace: suiteXSLTNamespace})
-	if err != nil || report.Totals[suitePassed] != 5 || report.Totals[suiteFailed] != 0 {
-		t.Fatal(report, err)
+			report, err := executeSuite(t.Context(), options, suitePin{Catalog: suiteCatalog, Namespace: suiteXSLTNamespace})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Totals[suitePassed] != 5 || report.Totals[suiteNotApplicable] != 2 || report.Totals[suiteFailed] != 0 ||
+				report.Settings["package_version_resolution"] != selection {
+				t.Fatal(report)
+			}
+		})
 	}
 }
 
@@ -826,13 +841,139 @@ func TestSuiteXMLExpectedDocumentEncoding(t *testing.T) {
 	}
 
 	input := []byte("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><r>caf\xe9</r>")
-	node, err := parseSuiteXMLFragment(t.Context(), &preparedSuiteEnvironment{engine: engine}, input)
+	node, err := parseSuiteXMLFragment(t.Context(), &preparedSuiteEnvironment{engine: engine}, input, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	children := node.Children()
 	if len(children) != 1 || children[0].Name().Local != "r" || node.Value() != "café" {
 		t.Fatalf("expected ISO-8859-1 document with one root containing café, got children %v, text %q", children, node.Value())
+	}
+}
+
+func TestSuiteXML11Assertion(t *testing.T) {
+	engine, err := transform.NewEngine(transform.Config{AllowXML11: true, AllowSingleByteEncodings: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const fragment = `<a xmlns:p="urn:p"><b xmlns:p="">&#7;</b></a>`
+	const noControl = `<a xmlns:p="urn:p"><b xmlns:p=""/></a>`
+	const textDeclaration = `<?xml version="1.1" encoding="UTF-8"?>`
+
+	for _, test := range []struct {
+		name          string
+		actual        string
+		expected      string
+		inputXML11    bool
+		assertVersion string
+		wantError     string
+	}{
+		{"restricted character and undeclaration", fragment, fragment, true, "\n +1.10\t ", ""},
+		{"explicit declaration", fragment, textDeclaration + fragment, true, suiteVersion11, ""},
+		{"multiple top-level nodes", fragment + "text", fragment + "text", true, suiteVersion11, ""},
+		{"significant inner whitespace", noControl, strings.Replace(noControl, "<b", " <b", 1), true, suiteVersion11, "XML child counts differ"},
+		{"explicit XML 1.0 declaration", noControl, `<?xml version="1.0" encoding="UTF-8"?>` + noControl, true, suiteVersion11, "prefix undeclaration"},
+		{"XML 1.1 assertion disabled by the profile", fragment, fragment, false, suiteVersion11, "SERE0006"},
+		{"XML 1.0 assertion within XML 1.1 profile", fragment, fragment, true, suiteVersion10, "SERE0006"},
+		{"XML 1.0 assertion rejects XML 1.1 document", `<a/>`, textDeclaration + `<a/>`, true, suiteVersion10, "expected XML fragment"},
+		{"XML 1.0 assertion accepts XML 1.0 document", `<a/>`, `<?xml version="1.0" encoding="UTF-8"?><a/>`, true, suiteVersion10, ""},
+		{"unversioned assertion accepts an XML 1.1 document", `<a/>`, textDeclaration + `<a/>`, true, "", ""},
+		{"BOM agrees with declaration", `<a/>`, lexicon.BOMUTF8 + textDeclaration + `<a/>`, true, suiteVersion11, ""},
+		{"BOM conflicts with declaration", `<a/>`, lexicon.BOMUTF8 + `<?xml version="1.1" encoding="ISO-8859-1"?><a/>`, true, suiteVersion11, "encoding"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			environment := &preparedSuiteEnvironment{engine: engine}
+			if test.inputXML11 {
+				environment.xmlVersion = suiteVersion11
+			}
+
+			sequence, err := environment.query(t.Context(), "parse-xml-fragment($xml)", transform.Bindings{{Local: "xml"}: transform.Values(transform.String(textDeclaration + test.actual))})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			assertion := &suiteNode{XMLName: xml.Name{Local: "assert-xml"}, Text: test.expected}
+			if test.assertVersion != "" {
+				assertion.Attributes = []xml.Attr{{Name: xml.Name{Local: suiteXMLVersionAttribute}, Value: test.assertVersion}}
+			}
+
+			evaluation := &suiteEvaluation{environment: environment, sequence: sequence}
+			err = checkSuiteAssertion(t.Context(), evaluation, assertion)
+			if test.wantError == "" && err != nil || test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError)) {
+				t.Fatalf("assert-xml returned %v, want %q", err, test.wantError)
+			}
+		})
+	}
+}
+
+func TestSuiteXMLAssertionVersion(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  string
+	}{
+		{" 1.0\n", suiteVersion10},
+		{"1.1", suiteVersion11},
+		{"", ""},
+		{"1.2", ""},
+		{"unknown", ""},
+	} {
+		assertion := &suiteNode{Attributes: []xml.Attr{{Name: xml.Name{Local: "xml-version"}, Value: test.value}}}
+		got, err := suiteXMLAssertionVersion(assertion)
+		if got != test.want || (err != nil) != (test.want == "") {
+			t.Errorf("xml-version %q returned %q, %v, want %q", test.value, got, err, test.want)
+		}
+	}
+}
+
+func TestSuiteXML11ExpectedDocumentUTF16(t *testing.T) {
+	engine, err := transform.NewEngine(transform.Config{AllowXML11: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const source = `<?xml version="1.1" encoding="UTF-16BE"?><r>&#7;</r>`
+
+	data := make([]byte, 0, len(source)*2)
+	for _, octet := range []byte(source) {
+		data = append(data, 0, octet)
+	}
+
+	node, err := parseSuiteXMLFragment(t.Context(), &preparedSuiteEnvironment{engine: engine}, data, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.Value() != "\a" {
+		t.Fatalf("expected the UTF-16 document's restricted character, got %q", node.Value())
+	}
+}
+
+func TestSuiteXMLFragmentDeclarationValidation(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		input       string
+		xml11       bool
+		children    int
+		wantFailure bool
+	}{
+		{"XML 1.1 document with UTF-8 declaration", `<?xml version="1.1" encoding="UTF-8"?><a/>`, true, 1, false},
+		{"XML 1.1 document with unsupported encoding", `<?xml version="1.1" encoding="unsupported"?><a/>`, true, 0, true},
+		{"XML 1.1 declaration in XML 1.0 mode", `<?xml version="1.1" encoding="UTF-8"?><a/>`, false, 0, true},
+		{"XML 1.0 fragment with version declaration", `<?xml version="1.0"?><a/><b/>`, false, 2, false},
+		{"XML 1.0 fragment with encoding-only declaration", `<?xml encoding="UTF-8"?><a/><b/>`, false, 2, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			engine, err := transform.NewEngine(transform.Config{AllowXML11: test.xml11})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			environment := &preparedSuiteEnvironment{engine: engine}
+			node, err := parseSuiteXMLFragment(t.Context(), environment, []byte(test.input), test.xml11)
+			if (err != nil) != test.wantFailure || len(node.Children()) != test.children {
+				t.Fatalf("parse returned %d children and %v, want %d children and error=%t", len(node.Children()), err, test.children, test.wantFailure)
+			}
+		})
 	}
 }
 
@@ -2595,7 +2736,7 @@ func residualXPath(t *testing.T, environment *preparedSuiteEnvironment, version,
 	if err != nil {
 		return transform.Sequence{}, err
 	}
-	return query.Evaluate(t.Context(), environment.document, transform.XPathContext{Variables: environment.variables, ContextItem: environment.contextItem, Context: suiteDynamicContext(environment.currentTime)})
+	return query.Evaluate(t.Context(), environment.document, transform.XPathContext{Variables: environment.variables, ContextItem: environment.contextItem, Context: environment.dynamicContext()})
 }
 
 type qtResidualProofControl struct {
@@ -3382,7 +3523,7 @@ func runXSLTResidualCatalogLoads(t *testing.T, directory string) {
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
 				xsdVersion: suiteVersion10, timeout: suiteDefaultTimeout, limitsProfile: "default",
-				xsltAssertions: true, currentTime: suiteDynamicContext(time.Time{}).CurrentTime,
+				xsltAssertions: true, currentTime: suiteDynamicContext(time.Time{}, "").CurrentTime,
 			}
 			limits := suiteLimits(options)
 

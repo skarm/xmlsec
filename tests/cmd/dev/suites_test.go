@@ -69,7 +69,11 @@ func TestParseSuiteOptionsRejectsIncompatibleSettings(t *testing.T) {
 		diagnostic string
 	}{
 		{"unknown_limit_profile", []string{"-limits=huge"}, "limits must be"},
+		{"unknown_locale", []string{"-language=es"}, "language must be"},
+		{"unknown_package_order", []string{"-suite=xslt30", "-version=3.0", "-package-version-resolution=newest"}, "must be highest or lowest"},
+		{"package_order_on_qt3", []string{"-package-version-resolution=lowest"}, "applies only to XSLT"},
 		{"unknown_xsd_version", []string{"-xsd-version=1.2"}, "xsd-version must be"},
+		{"unknown_xml_version", []string{"-xml-version=1.2"}, "xml-version must be"},
 		{"xpath_compatibility_in_xslt", []string{"-suite=xslt30", "-version=3.0", "-xpath10-compatibility"}, "applies only to QT3"},
 		{"xslt_version_31", []string{"-suite=xslt30", "-version=3.1"}, "select XPath"},
 		{"corrected_expectation_edition", []string{"-version=3.0", "-corrected-expectations"}, "corrected expectations require"},
@@ -84,6 +88,79 @@ func TestParseSuiteOptionsRejectsIncompatibleSettings(t *testing.T) {
 				t.Errorf("parseSuiteOptions(%v) error = %v, want diagnostic containing %q", tc.args, err, tc.diagnostic)
 			}
 		})
+	}
+}
+
+func TestSuiteLanguageProfileReachesEvaluationAndAssertions(t *testing.T) {
+	t.Parallel()
+
+	const result = `<result><assert>string($result) = 'fr-CA' and default-language() = 'fr-CA'</assert></result>`
+
+	for _, tc := range []struct {
+		kind, namespace, version, invocation string
+	}{
+		{suiteQT3, suiteQTNamespace, suiteVersion31, `<test>default-language()</test>`},
+		{suiteXSLT, suiteXSLTNamespace, suiteVersion30, `<test><stylesheet file="stylesheet.xsl"/><initial-template name="go"/></test>`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			t.Parallel()
+
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+tc.namespace+`"><test-set name="fixture" file="fixture.xml"/></catalog>`)
+			writeFixture(t, root, "fixture.xml", `<test-set xmlns="`+tc.namespace+`"><test-case name="language"><dependency type="default-language" value="fr-CA"/>`+tc.invocation+result+`</test-case></test-set>`)
+			writeFixture(t, root, "stylesheet.xsl", `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template name="go"><xsl:value-of select="default-language()"/></xsl:template></xsl:stylesheet>`)
+
+			options, err := parseSuiteOptions([]string{"-dir", root, "-suite=" + tc.kind, "-version=" + tc.version, "-language=fr-CA"}, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			report, err := executeSuite(t.Context(), options, suitePin{Catalog: suiteCatalog, Namespace: tc.namespace})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Totals[suitePassed] != 1 || report.Settings["default_language"] != "fr-CA" {
+				t.Fatal(report)
+			}
+		})
+	}
+}
+
+func TestSuiteXML11InputProfile(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, suiteCatalog, `<catalog xmlns="`+suiteQTNamespace+`"><test-set name="xml11" file="set.xml"/></catalog>`)
+	writeFixture(t, root, "set.xml", `<test-set xmlns="`+suiteQTNamespace+`"><test-case name="undeclaration">
+  <dependency type="xml-version" value="1.1"/>
+  <environment><source role="." file="input.xml" xml-version="1.1"/></environment>
+  <test>empty(in-scope-prefixes(/root/child)[.='p'])</test>
+  <result><assert-true/></result>
+</test-case></test-set>`)
+	writeFixture(t, root, "input.xml", `<?xml version="1.1"?><root xmlns:p="urn:example"><child xmlns:p=""/></root>`)
+
+	pin := suitePin{Catalog: suiteCatalog, Namespace: suiteQTNamespace}
+	for _, profile := range []struct {
+		version string
+		status  string
+	}{{suiteVersion10, suiteNotApplicable}, {suiteVersion11, suitePassed}} {
+		options, err := parseSuiteOptions([]string{"-dir", root, "-xml-version=" + profile.version}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		report, err := executeSuite(t.Context(), options, pin)
+		if err != nil || len(report.Cases) != 1 || report.Cases[0].Status != profile.status || report.Settings["xml_version"] != profile.version {
+			t.Fatal(profile, report, err)
+		}
 	}
 }
 

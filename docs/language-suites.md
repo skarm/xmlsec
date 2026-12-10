@@ -33,6 +33,9 @@ are regular expressions. Omit filters and leave `-limit=0` for complete catalogs
 The default per-case deadline is `-timeout=20s`.
 
 `-xsd-version=1.0|1.1` selects datatype/regex rules; suite default is 1.0.
+`-xml-version=1.0|1.1` selects the XML input and character profile, independently
+of the schema datatype edition. The default is XML 1.0 Fifth Edition. Use a
+separate XML 1.1 run for publisher cases that require XML 1.1 behavior.
 `-xpath10-compatibility` selects explicitly matching QT3 dependencies; XSLT uses
 stylesheet-local modes. `-assertions` enables direct XSLT assertions, default off.
 Nested `fn:transform` retains its own assertion option.
@@ -59,7 +62,7 @@ applicable case also means failure. Outcomes are:
 - `not-applicable`: a known dependency excludes the selected profile.
 
 Missing mandatory implementation and unknown dependencies remain failures.
-Schema awareness, W3C streaming, XQuery and XML 1.1 are outside this profile.
+Schema awareness, W3C streaming and XQuery are outside these profiles.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
 
@@ -102,11 +105,29 @@ go run ./tests/cmd/dev suites -suite=xslt30 -dir=/path/to/xslt30-test \
 ```
 
 The thirteen required baseline reports continue to use original assertions.
+For a complete QT3 XML 1.1 run, add `-xml-version=1.1` to the QT3 command.
+For a complete XSLT XML 1.1 run, add `-xml-version=1.1 -limits=stress -timeout=30s`
+to the XSLT command. The additional XSLT catalog self-checks
+require the expanded finite budgets.
 
 ## Deterministic environment and boundaries
 
 The default clock is `2026-01-01T00:00:00Z`; `-current-time` selects another fixed
-RFC 3339 instant. Timezone is UTC, language English and default collation codepoint.
+RFC 3339 instant. Timezone is UTC and the default collation is codepoint.
+The default language is English. `-language=en|de|fr|it|fr-CA` selects the
+language shared by the test and its assertions. English, German, French and
+Italian also select matching formatting dependencies. Canadian French is
+available for tests of the dynamic default language. The German and Italian
+profiles recognize the catalog's named ordinal word forms. The German profile
+also recognizes its grammatical suffixes for ordinal numbering.
+An `xsl:number` instruction with no `lang` attribute uses English.
+
+The XSLT runner selects the highest declared package version satisfying the
+stylesheet's constraint by default. Set `-package-version-resolution=lowest`
+to select the lowest matching version and its associated catalog dependencies.
+Reports record both selections under `default_language` and
+`package_version_resolution`.
+
 Reports record pins, source/executable hashes, platform, versions and settings.
 Source changes during execution invalidate the run.
 

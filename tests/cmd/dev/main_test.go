@@ -1054,9 +1054,11 @@ func TestLanguageResidualCoverage(t *testing.T) {
 			t.Fatal("proof requires the complete pinned catalog without skipped cases", file)
 		}
 		for setting, want := range map[string]any{
-			"current_time": suiteDefaultCurrentTime, "implicit_timezone": "UTC", "default_language": "en", "default_collation": "Unicode codepoint",
-			"network": false, "schema_aware": false, "w3c_streaming": false, "allow_single_byte_encodings": true, "set_pattern": ".*", "case_pattern": ".*",
+			"current_time": suiteDefaultCurrentTime, "implicit_timezone": "UTC", "default_language": suiteDefaultLanguage, "default_collation": "Unicode codepoint",
+			"package_version_resolution": suitePackageHighest,
+			"network":                    false, "schema_aware": false, "w3c_streaming": false, "allow_single_byte_encodings": true, "set_pattern": ".*", "case_pattern": ".*",
 			"legacy_xslt_extensions": report.Suite == suiteXSLT,
+			"xml_version":            suiteVersion10,
 		} {
 			if settings[setting] != want {
 				t.Fatal("suite report has different proof context", file, setting, settings[setting], want)

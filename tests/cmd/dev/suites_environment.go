@@ -96,7 +96,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 		})
 	}
 
-	issues = append(issues, suiteEnvironmentIssues(item)...)
+	issues = append(issues, suiteEnvironmentIssues(options, item)...)
 
 	// Malformed metadata is a harness failure even when a separate condition
 	// makes the test inapplicable. Otherwise preserve the first known exclusion.
@@ -160,8 +160,9 @@ func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope str
 	return issue
 }
 
-func suiteEnvironmentIssues(item suiteCase) []suiteApplicabilityIssue {
-	stylesheetIssues := suiteStylesheetIssues(item.node.child("test"))
+func suiteEnvironmentIssues(options suiteOptions, item suiteCase) []suiteApplicabilityIssue {
+	allowXML11 := options.xmlVersion == suiteVersion11
+	stylesheetIssues := suiteStylesheetIssues(item.node.child("test"), allowXML11)
 	selected := item.node.child("environment")
 	if selected == nil {
 		return stylesheetIssues
@@ -192,24 +193,24 @@ func suiteEnvironmentIssues(item suiteCase) []suiteApplicabilityIssue {
 	}
 
 	for _, source := range sources {
-		issues = append(issues, suiteSourceIssues(source)...)
+		issues = append(issues, suiteSourceIssues(source, allowXML11)...)
 
 		if issue := suiteSourceValidationIssue(source); issue.Status != "" {
 			issues = append(issues, issue)
 		}
 	}
 
-	issues = append(issues, suiteStylesheetIssues(ref.node)...)
+	issues = append(issues, suiteStylesheetIssues(ref.node, allowXML11)...)
 
 	return append(issues, stylesheetIssues...)
 }
 
-func suiteStylesheetIssues(container *suiteNode) []suiteApplicabilityIssue {
+func suiteStylesheetIssues(container *suiteNode, allowXML11 bool) []suiteApplicabilityIssue {
 	var issues []suiteApplicabilityIssue
 
 	for _, kind := range []string{suiteStylesheetTag, suitePackageTag} {
 		for _, node := range container.children(kind) {
-			if issue := suiteXMLVersionIssue(node, kind); issue.Status != "" {
+			if issue := suiteXMLVersionIssue(node, kind, allowXML11); issue.Status != "" {
 				issues = append(issues, issue)
 			}
 		}
@@ -237,15 +238,15 @@ func suiteSourceValidationIssue(source *suiteNode) suiteApplicabilityIssue {
 	return issue
 }
 
-func suiteSourceRequirements(source *suiteNode) (string, string) {
-	if issues := suiteSourceIssues(source); len(issues) != 0 {
+func suiteSourceRequirements(source *suiteNode, allowXML11 bool) (string, string) {
+	if issues := suiteSourceIssues(source, allowXML11); len(issues) != 0 {
 		return issues[0].Status, issues[0].Reason
 	}
 
 	return "", ""
 }
 
-func suiteSourceIssues(source *suiteNode) []suiteApplicabilityIssue {
+func suiteSourceIssues(source *suiteNode, allowXML11 bool) []suiteApplicabilityIssue {
 	var issues []suiteApplicabilityIssue
 	for _, name := range []string{"xinclude", "streaming", "defines-stylesheet"} {
 		value := strings.Trim(source.attr(name), " \t\r\n")
@@ -266,26 +267,28 @@ func suiteSourceIssues(source *suiteNode) []suiteApplicabilityIssue {
 		}
 	}
 
-	if issue := suiteXMLVersionIssue(source, suiteSourceTag); issue.Status != "" {
+	if issue := suiteXMLVersionIssue(source, suiteSourceTag, allowXML11); issue.Status != "" {
 		issues = append(issues, issue)
 	}
 
 	return issues
 }
 
-func suiteXMLVersionIssue(node *suiteNode, scope string) suiteApplicabilityIssue {
-	value := strings.TrimSpace(node.attr("xml-version"))
+func suiteXMLVersionIssue(node *suiteNode, scope string, allowXML11 bool) suiteApplicabilityIssue {
+	value := strings.Trim(node.attr(suiteXMLVersionAttribute), " \t\r\n")
 	if value == "" {
 		return suiteApplicabilityIssue{}
 	}
 
-	issue := suiteApplicabilityIssue{Scope: scope, Kind: "xml-version", Value: value}
+	issue := suiteApplicabilityIssue{Scope: scope, Kind: suiteXMLVersionAttribute, Value: value}
 
 	switch suiteSourceXMLVersion(value) {
 	case "":
 		issue.Status, issue.Reason = suiteFailed, fmt.Sprintf("invalid %s xml-version=%q", scope, value)
-	case "1.1":
-		issue.Status, issue.Reason = suiteNotApplicable, scope+" xml-version requires the optional XML 1.1 input profile"
+	case suiteVersion11:
+		if !allowXML11 {
+			issue.Status, issue.Reason = suiteNotApplicable, scope+" xml-version requires the optional XML 1.1 input profile"
+		}
 	}
 
 	return issue
@@ -317,18 +320,25 @@ func suiteDependency(options suiteOptions, kind, value string) (bool, bool) {
 		return suiteLanguageMatches(options, value), true
 	case suiteDependencyFeature:
 		return suiteFeature(options, value)
-	case "xml-version":
-		return value == suiteVersion10 || strings.Contains(value, "1.0:5+"), true
+	case suiteXMLVersionAttribute:
+		editions := strings.Fields(value)
+		selected := suiteXMLVersionName(options)
+
+		return slices.Contains(editions, selected) || selected == suiteVersion10 && slices.Contains(editions, "1.0:5+"), true
 	case "xsd-version":
 		return value == suiteXSDVersionName(options), true
 	case "unicode-version":
 		// Catalog dependencies name an edition, not a minimum. Category counts
 		// and case mappings can change between Unicode releases.
 		return value == strings.TrimSuffix(unicode.Version, ".0"), true
-	case "default-language", "default_language_for_numbering":
+	case "default-language":
+		return value == options.languageName(), true
+	case "default_language_for_numbering":
 		return value == suiteDefaultLanguage, true
 	case suiteLanguage, "languages_for_numbering":
-		return value == suiteDefaultLanguage, true
+		language := options.languageName()
+
+		return value == language && language != suiteCanadianFrench, true
 	case "unicode-normalization-form":
 		return slices.Contains([]string{"NFC", "NFD", "NFKC", "NFKD", "FULLY-NORMALIZED"}, value), true
 	case "additional_normalization_form":
@@ -361,7 +371,14 @@ func suiteImplementationDependency(options suiteOptions, kind, value string) (bo
 	case "default_calendar_in_date_formatting_functions":
 		return value == "AD", true
 	case "package_version_resolution":
-		return value == "highest_version" || value == "unspecified", true
+		return value == options.packageResolution()+"_version" || value == "unspecified", true
+	case "ordinal_scheme_name":
+		switch value {
+		case "CLDR":
+			return suiteOrdinalSpelloutProfile(options), true
+		case "inflection":
+			return options.languageName() == suiteGermanLanguage, true
+		}
 	case "enable_assertions":
 		return options.xsltAssertions, true
 	case "detect_accumulator_cycles", "recognize_id_as_uri_fragment":
@@ -435,6 +452,14 @@ func suiteNumberingRange(value string) (string, bool) {
 	}
 }
 
+func suiteXMLVersionName(options suiteOptions) string {
+	if options.xmlVersion == suiteVersion11 {
+		return suiteVersion11
+	}
+
+	return suiteVersion10
+}
+
 func suiteXSDVersionName(options suiteOptions) string {
 	if options.xsdVersion == suiteVersion11 {
 		return suiteVersion11
@@ -469,14 +494,26 @@ func suiteLanguageMatches(options suiteOptions, required string) bool {
 	return false
 }
 
+// The catalog uses the named German base ordinal and Italian masculine and
+// feminine word ordinals. These selectors are supported by the number formatters.
+func suiteOrdinalSpelloutProfile(options suiteOptions) bool {
+	language := options.languageName()
+
+	return language == suiteGermanLanguage || language == suiteItalianLanguage
+}
+
 func suiteFeature(options suiteOptions, name string) (bool, bool) {
 	switch name {
-	case "schemaImport", "schemaValidation", "typedData", "schema_aware", "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", "streaming", "streaming-fallback", "XML_1.1", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
+	case "schemaImport", "schemaValidation", "typedData", "schema_aware", "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", "streaming", "streaming-fallback", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
 		return false, true
 	case suiteXPath10Feature:
 		return options.xpath10Compatibility, true
+	case "fn-format-integer-CLDR":
+		return suiteOrdinalSpelloutProfile(options), true
 	case "simple-uca-fallback", "advanced-uca-fallback", "olson-timezone":
 		return true, true
+	case "XML_1.1":
+		return options.xmlVersion == suiteVersion11, true
 	case "XSD_1.1":
 		return suiteXSDVersion(options) == transform.XMLSchema11, true
 	case "higherOrderFunctions", "higher_order_functions":
@@ -491,6 +528,7 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 }
 
 type preparedSuiteEnvironment struct {
+	xmlVersion       string
 	engine           *transform.Engine
 	document         *transform.Document
 	namespaces       map[string]string
@@ -508,6 +546,11 @@ type preparedSuiteEnvironment struct {
 	baseOutputURI    string
 	executionVersion string
 	currentTime      time.Time
+	language         string
+}
+
+func (e *preparedSuiteEnvironment) dynamicContext() transform.DynamicContext {
+	return suiteDynamicContext(e.currentTime, e.language)
 }
 
 type suitePackage struct {
@@ -527,7 +570,7 @@ func (e *preparedSuiteEnvironment) query(ctx context.Context, expression string,
 		return transform.Sequence{}, err
 	}
 
-	return query.Evaluate(ctx, e.document, transform.XPathContext{Variables: bindings, ContextItem: e.contextItem, Context: suiteDynamicContext(e.currentTime)})
+	return query.Evaluate(ctx, e.document, transform.XPathContext{Variables: bindings, ContextItem: e.contextItem, Context: e.dynamicContext()})
 }
 
 type suiteResourceResolver struct {
@@ -539,19 +582,33 @@ type suiteResourceResolver struct {
 	uriCollections       map[string][]string
 	directoryCollections bool
 	packages             []suitePackage
+	lowestPackageVersion bool
 	fileLimit            int
 	mediaTypes           map[string]string
 }
 
 func (r *suiteResourceResolver) ResolvePackage(ctx context.Context, name, constraint string) (transform.PackageResource, error) {
-	var selected *suitePackage
+	required := packageversion.ParseConstraint(constraint)
+
+	var (
+		selected        *suitePackage
+		selectedVersion packageversion.Version
+	)
 
 	for i := range r.packages {
 		candidate := &r.packages[i]
+		if candidate.name != name {
+			continue
+		}
 
 		version := packageversion.Parse(candidate.version)
-		if candidate.name == name && packageversion.ParseConstraint(constraint).Matches(version) && (selected == nil || version.Compare(packageversion.Parse(selected.version)) > 0) {
-			selected = candidate
+		if !required.Matches(version) {
+			continue
+		}
+
+		order := version.Compare(selectedVersion)
+		if selected == nil || order < 0 && r.lowestPackageVersion || order > 0 && !r.lowestPackageVersion {
+			selected, selectedVersion = candidate, version
 		}
 	}
 
@@ -849,7 +906,8 @@ func prepareSuiteEnvironment(ctx context.Context, options suiteOptions, item sui
 func suiteEngineConfig(options suiteOptions, limits transform.Limits, resources *suiteResourceResolver) transform.Config {
 	return transform.Config{
 		Limits: limits, XMLSchemaVersion: suiteXSDVersion(options), EnableXSLTAssertions: options.xsltAssertions,
-		AllowSingleByteEncodings: true, Resolver: resources, CollectionResolver: resources, PackageResolver: resources,
+		AllowXML11: options.xmlVersion == suiteVersion11, AllowSingleByteEncodings: true,
+		Resolver: resources, CollectionResolver: resources, PackageResolver: resources,
 		EnableXSLTLegacyExtensions: options.kind == suiteXSLT,
 	}
 }
@@ -860,6 +918,7 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 	resources := &suiteResourceResolver{
 		root: options.directory, resources: make(map[string]string), collections: make(map[string]transform.Sequence),
 		uriCollections: make(map[string][]string), snapshots: options.resourceSnapshots, directoryCollections: options.kind == suiteXSLT,
+		lowestPackageVersion: options.packageResolution() == suitePackageLowest,
 	}
 	if options.limitsProfile == suiteLanguage || options.limitsProfile == suiteStress {
 		resources.fileLimit = limits.MaxInputBytes
@@ -870,9 +929,11 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 		return nil, err
 	}
 
-	environment := &preparedSuiteEnvironment{currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
+	environment := &preparedSuiteEnvironment{xmlVersion: suiteXMLVersionName(options), currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
 	suiteNamespaceDeclarations(item.setNode, environment.namespaces)
 	suiteNamespaceDeclarations(item.node, environment.namespaces)
+
+	environment.language = options.languageName()
 
 	selected := item.node.child("environment")
 	if selected == nil {
@@ -1270,7 +1331,7 @@ func suiteParameterStringLiteral(expression string) (string, bool) {
 }
 
 func loadSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) error {
-	if status, reason := suiteSourceRequirements(node); status != "" {
+	if status, reason := suiteSourceRequirements(node, environment.xmlVersion == suiteVersion11); status != "" {
 		return suiteHarness("%s", reason)
 	}
 	// Sources without a role only declare retrievable resources. Defer their
@@ -1372,7 +1433,7 @@ func loadSuiteSelectedSource(ctx context.Context, environment *preparedSuiteEnvi
 }
 
 func readSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) (*transform.Document, string, error) {
-	if status, reason := suiteSourceRequirements(node); status != "" {
+	if status, reason := suiteSourceRequirements(node, environment.xmlVersion == suiteVersion11); status != "" {
 		return nil, "", suiteHarness("%s", reason)
 	}
 
@@ -1781,10 +1842,14 @@ func suiteQName(lexical string, namespaces map[string]string) (transform.Name, e
 	return transform.Name{Space: space, Local: local}, nil
 }
 
-func suiteDynamicContext(currentTime time.Time) transform.DynamicContext {
+func suiteDynamicContext(currentTime time.Time, language string) transform.DynamicContext {
 	if currentTime.IsZero() {
 		currentTime, _ = time.Parse(time.RFC3339Nano, suiteDefaultCurrentTime)
 	}
 
-	return transform.DynamicContext{CurrentTime: currentTime, ImplicitTimezone: time.UTC, DefaultLanguage: suiteDefaultLanguage}
+	if language == "" {
+		language = suiteDefaultLanguage
+	}
+
+	return transform.DynamicContext{CurrentTime: currentTime, ImplicitTimezone: time.UTC, DefaultLanguage: language}
 }

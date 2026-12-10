@@ -111,8 +111,9 @@ type Config struct {
 	// Schema selects an explicitly compiled schema for schema-aware XPath and
 	// XSLT. Use ValidateXML to supply a typed XML document to those operations.
 	Schema *xsd.Schema
-	// AllowXML11 enables XML 1.1 declarations in language inputs. The
-	// XMLDSig transform parser continues to use XML 1.0.
+	// AllowXML11 enables XML 1.1 declarations in language inputs and XML 1.1
+	// code points in standalone XPath's codepoints-to-string. The XMLDSig
+	// transform parser continues to use XML 1.0.
 	AllowXML11 bool
 	// EnableXSLTAssertions enables xsl:assert for direct XSLT invocations.
 	// Nested fn:transform calls use their own enable-assertions option, default false.

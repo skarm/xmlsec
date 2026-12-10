@@ -507,6 +507,15 @@
       "result": "<error code=\"XPDY0002\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#unparsed-entity-public-id",
       "reason": "The one-argument unparsed-entity-public-id call has absent context, which invokes XPDY0002 under XSLT 3.0. XTDE1380 applies when a node is supplied but its root is not a document node."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/type/namespace/_namespace-test-set.xml",
+      "name": "namespace-2606",
+      "version": "3.0",
+      "result": "<all-of>\n  <assert-xml xml-version=\"1.1\">&lt;a xmlns:n=\"http://n1.com/\" xmlns:m=\"http://m1.com/\" xmlns:k=\"http://k1.com/\"&gt;&lt;b xmlns:k=\"http://k2.com/\" xmlns:m=\"\"&gt;&lt;c xmlns:n=\"\" xmlns:k=\"\"/&gt;&lt;/b&gt;&lt;/a&gt;</assert-xml>\n  <assert><![CDATA[\n    let $a := ($result/self::a, $result/a)[1], $b := $a/b, $c := $b/c\n    return deep-equal(sort(in-scope-prefixes($a)), ('k','m','n','xml'))\n      and namespace-uri-for-prefix('k',$a) eq 'http://k1.com/'\n      and namespace-uri-for-prefix('m',$a) eq 'http://m1.com/'\n      and namespace-uri-for-prefix('n',$a) eq 'http://n1.com/'\n      and deep-equal(sort(in-scope-prefixes($b)), ('k','n','xml'))\n      and namespace-uri-for-prefix('k',$b) eq 'http://k2.com/'\n      and namespace-uri-for-prefix('n',$b) eq 'http://n1.com/'\n      and deep-equal(in-scope-prefixes($c), 'xml')\n  ]]></assert>\n</all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#xml-indent",
+      "reason": "The XML 1.1 expected file contains indentation absent from the XDM result. Serialization 3.1 section 5.1.4 distinguishes serializer indentation from text nodes in the data model. The replacement preserves all elements and namespace bindings, including the prefix undeclarations, and omits only indentation whitespace."
     }
   ]
 }

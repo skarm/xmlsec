@@ -41,3 +41,46 @@ func TestEngineOptInXML11(t *testing.T) {
 		t.Fatalf("parse-xml with configured XML 1.1 = %v, %v", result, err)
 	}
 }
+
+func TestXPathXML11Characters(t *testing.T) {
+	t.Parallel()
+
+	plain := engine(t, transform.Config{})
+	configured := engine(t, transform.Config{AllowXML11: true})
+	ctx := t.Context()
+	const formFeed = `codepoints-to-string(12)`
+
+	for _, test := range []struct {
+		name       string
+		expression string
+		want       string
+		code       string
+	}{
+		{name: "character", expression: formFeed, want: "\x0c"},
+		{name: "range", expression: `codepoints-to-string(8 to 13)`, want: "\x08\t\n\x0b\x0c\r"},
+		{name: "not token whitespace", expression: `contains-token('a' || ` + formFeed + ` || 'b', 'b')`, want: "false"},
+		{name: "not JSON whitespace", expression: `json-to-xml('[' || ` + formFeed + ` || '1]')`, code: "FOJS0001"},
+		{name: "null remains invalid", expression: `codepoints-to-string(0)`, code: errCodeFOCH0001},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := query(t, plain, test.expression, transform.XPath31).Evaluate(ctx, nil, transform.XPathContext{})
+			if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != errCodeFOCH0001 {
+				t.Fatalf("default XPath error = %v, want %s", err, errCodeFOCH0001)
+			}
+
+			result, err := query(t, configured, test.expression, transform.XPath31).Evaluate(ctx, nil, transform.XPathContext{})
+			if test.code != "" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != test.code {
+					t.Fatalf("XML 1.1 XPath error = %v, want %s", err, test.code)
+				}
+
+				return
+			}
+			if err != nil || text(t, result) != test.want {
+				t.Fatalf("XML 1.1 XPath result = %v, %v, want %q", result, err, test.want)
+			}
+		})
+	}
+}

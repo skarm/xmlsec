@@ -159,7 +159,7 @@ func evaluateQT3(ctx context.Context, options suiteOptions, item suiteCase, envi
 
 	environment.executionVersion = options.version
 
-	return query.Evaluate(ctx, environment.document, transform.XPathContext{Variables: environment.variables, ContextItem: environment.contextItem, Context: suiteDynamicContext(environment.currentTime)})
+	return query.Evaluate(ctx, environment.document, transform.XPathContext{Variables: environment.variables, ContextItem: environment.contextItem, Context: environment.dynamicContext()})
 }
 
 func evaluateXSLTSuite(ctx context.Context, options suiteOptions, item suiteCase, environment *preparedSuiteEnvironment, warn func(string)) (*transform.Result, error) {
@@ -192,7 +192,7 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 
 	environment.executionVersion = fmt.Sprintf("%d.%d", compiled.Version()/10, compiled.Version()%10)
 
-	invocation := transform.XSLTContext{Parameters: environment.variables, Context: suiteDynamicContext(environment.currentTime), BaseOutputURI: environment.baseOutputURI}
+	invocation := transform.XSLTContext{Parameters: environment.variables, Context: environment.dynamicContext(), BaseOutputURI: environment.baseOutputURI}
 	invocation.OnWarning = warn
 
 	if environment.output.attr("serialize") != suiteYes {

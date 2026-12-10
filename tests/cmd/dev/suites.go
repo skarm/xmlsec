@@ -34,8 +34,12 @@ import (
 
 // The harness pins its default dynamic language and per-case timeout.
 const (
-	// Pinned language for dependency matching, evaluation and reports; it does not read the process locale.
+	// Default language for dependency matching, evaluation and reports.
 	suiteDefaultLanguage = "en"
+	suiteGermanLanguage  = "de"
+	suiteFrenchLanguage  = "fr"
+	suiteItalianLanguage = "it"
+	suiteCanadianFrench  = "fr-CA"
 	// Per-case wall-clock default, also emitted by the preparation launcher.
 	suiteDefaultTimeout        = 20 * time.Second
 	suiteLanguageInputBytes    = 32 << 20
@@ -53,6 +57,11 @@ const (
 )
 
 const suiteXSLTNamespace = "http://www.w3.org/2012/10/xslt-test-catalog"
+
+const (
+	suitePackageHighest = "highest"
+	suitePackageLowest  = "lowest"
+)
 
 // Outcome spellings distinguish harness failures and resource exhaustion from
 // normative error expectations; unsupported assertions cannot pass as errors.
@@ -111,7 +120,10 @@ type suiteOptions struct {
 	version                  string
 	report                   string
 	limitsProfile            string
+	language                 string
+	packageVersionResolution string
 	xsdVersion               string
+	xmlVersion               string
 	xpath10Compatibility     bool
 	xsltAssertions           bool
 	setMatch                 *regexp.Regexp
@@ -140,6 +152,22 @@ type suiteOutcome struct {
 	CorrectedExpectation   bool                      `json:"corrected_expectation,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
 	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
+}
+
+func (options suiteOptions) languageName() string {
+	if options.language == "" {
+		return suiteDefaultLanguage
+	}
+
+	return options.language
+}
+
+func (options suiteOptions) packageResolution() string {
+	if options.packageVersionResolution == suitePackageLowest {
+		return suitePackageLowest
+	}
+
+	return suitePackageHighest
 }
 
 type suiteReport struct {
@@ -395,7 +423,10 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.StringVar(&options.report, "report", "", "JSON report file; empty writes stdout")
 	snapshotManifest := flags.String("resource-snapshots", "", "optional local manifest for declared remote resource snapshots")
 	flags.StringVar(&options.limitsProfile, "limits", "default", "default, language, or stress; explicit finite development budgets")
+	flags.StringVar(&options.language, "language", suiteDefaultLanguage, "catalog locale: en, de, fr, it, or fr-CA")
+	flags.StringVar(&options.packageVersionResolution, "package-version-resolution", suitePackageHighest, "matching XSLT package version to select: highest or lowest")
 	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "builtin datatype and regex edition: 1.0 or 1.1; schema validation stays disabled")
+	flags.StringVar(&options.xmlVersion, suiteXMLVersionAttribute, suiteVersion10, "language input profile: 1.0 or 1.1")
 	flags.BoolVar(&options.xsltAssertions, "assertions", false, "enable XSLT assertion checking in direct and nested transforms")
 	flags.BoolVar(&options.xpath10Compatibility, "xpath10-compatibility", false, "enable the XPath 1.0 compatibility property for modern QT3 expressions")
 	flags.BoolVar(&options.correctedExpectations, "corrected-expectations", false, "apply the reviewed, revision-bound W3C catalog expectation corrections")
@@ -423,8 +454,26 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 		return options, errors.New("limits must be default, language, or stress")
 	}
 
+	switch options.language {
+	case suiteDefaultLanguage, suiteGermanLanguage, suiteFrenchLanguage, suiteItalianLanguage, suiteCanadianFrench:
+	default:
+		return options, errors.New("language must be en, de, fr, it, or fr-CA")
+	}
+
+	if options.packageVersionResolution != suitePackageHighest && options.packageVersionResolution != suitePackageLowest {
+		return options, errors.New("package-version-resolution must be highest or lowest")
+	}
+
+	if options.kind != suiteXSLT && options.packageVersionResolution == suitePackageLowest {
+		return options, errors.New("lowest package-version-resolution applies only to XSLT")
+	}
+
 	if options.xsdVersion != suiteVersion10 && options.xsdVersion != suiteVersion11 {
 		return options, errors.New("xsd-version must be 1.0 or 1.1")
+	}
+
+	if options.xmlVersion != suiteVersion10 && options.xmlVersion != suiteVersion11 {
+		return options, errors.New("xml-version must be 1.0 or 1.1")
 	}
 
 	if options.kind != suiteQT3 && options.xpath10Compatibility {
@@ -755,13 +804,15 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			"limits":                      suiteLimits(options),
 			"limits_profile":              options.limitsProfile,
 			"case_timeout":                options.timeout.String(),
-			"current_time":                suiteDynamicContext(options.currentTime).CurrentTime.Format(time.RFC3339Nano),
+			"current_time":                suiteDynamicContext(options.currentTime, options.languageName()).CurrentTime.Format(time.RFC3339Nano),
 			"implicit_timezone":           "UTC",
-			"default_language":            suiteDefaultLanguage,
+			"default_language":            options.languageName(),
+			"package_version_resolution":  options.packageResolution(),
 			"default_collation":           "Unicode codepoint",
 			"schema_aware":                false,
 			"legacy_xslt_extensions":      options.kind == suiteXSLT,
 			"xsd_version":                 suiteXSDVersionName(options),
+			"xml_version":                 suiteXMLVersionName(options),
 			"xpath_1_0_compatibility":     options.xpath10Compatibility,
 			"xslt_assertions":             options.xsltAssertions,
 			"unicode_version":             unicode.Version,

@@ -28,8 +28,9 @@ const (
 )
 
 const (
-	suiteUTF16BE = "utf-16be"
-	suiteUTF16LE = "utf-16le"
+	suiteUTF16BE             = "utf-16be"
+	suiteUTF16LE             = "utf-16le"
+	suiteXMLVersionAttribute = "xml-version"
 )
 
 func checkSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, assertion *suiteNode) error {
@@ -452,10 +453,22 @@ func suiteXMLAssertion(ctx context.Context, e *suiteEvaluation, assertion *suite
 		return err
 	}
 
+	version, err := suiteXMLAssertionVersion(assertion)
+	if err != nil {
+		return err
+	}
+
 	// assert-xml tests the XDM result independently of a stylesheet's output
 	// method, indentation or character maps. Serialize the primary sequence with
 	// explicit neutral XML parameters before applying the comparison.
-	serialized, err := e.assertionValue(ctx, `serialize($result, map{'method':'xml','omit-xml-declaration':true(),'indent':false()})`, nil)
+	xml11 := e.environment.xmlVersion == suiteVersion11 && version == suiteVersion11
+
+	serialize := `serialize($result, map{'method':'xml','omit-xml-declaration':true(),'indent':false()})`
+	if xml11 {
+		serialize = `serialize($result, map{'method':'xml','version':'1.1','undeclare-prefixes':true(),'omit-xml-declaration':true(),'indent':false()})`
+	}
+
+	serialized, err := e.assertionValue(ctx, serialize, nil)
 	if err != nil {
 		return err
 	}
@@ -465,9 +478,14 @@ func suiteXMLAssertion(ctx context.Context, e *suiteEvaluation, assertion *suite
 		return suiteHarness("result serialization: %w", err)
 	}
 
-	left, leftErr := parseSuiteXMLFragment(ctx, e.environment, []byte(actual))
+	parseEnvironment, err := suiteAssertionXMLEnvironment(e, version)
+	if err != nil {
+		return suiteHarness("assertion XML parser: %w", err)
+	}
 
-	right, rightErr := parseSuiteXMLFragment(ctx, e.environment, expected)
+	left, leftErr := parseSuiteXMLFragment(ctx, parseEnvironment, []byte(actual), xml11)
+
+	right, rightErr := parseSuiteXMLFragment(ctx, parseEnvironment, expected, xml11)
 	if (leftErr != nil || rightErr != nil) && !errors.Is(leftErr, transform.ErrLimit) && !errors.Is(rightErr, transform.ErrLimit) && ctx.Err() == nil {
 		// XDM namespace names can be xs:anyURI strings that the XML input
 		// profile rejects. Preserve exact namespace identity with one injective
@@ -483,8 +501,8 @@ func suiteXMLAssertion(ctx context.Context, e *suiteEvaluation, assertion *suite
 		}
 
 		if actualErr == nil && expectedErr == nil {
-			left, leftErr = parseSuiteXMLFragment(ctx, e.environment, mappedActual)
-			right, rightErr = parseSuiteXMLFragment(ctx, e.environment, mappedExpected)
+			left, leftErr = parseSuiteXMLFragment(ctx, parseEnvironment, mappedActual, xml11)
+			right, rightErr = parseSuiteXMLFragment(ctx, parseEnvironment, mappedExpected, xml11)
 		}
 	}
 
@@ -505,6 +523,45 @@ func suiteXMLAssertion(ctx context.Context, e *suiteEvaluation, assertion *suite
 	return compareSuiteXMLNodes(ctx, left, right, ignorePrefixes)
 }
 
+func suiteAssertionXMLEnvironment(e *suiteEvaluation, version string) (*preparedSuiteEnvironment, error) {
+	if version != suiteVersion10 || e.environment.xmlVersion != suiteVersion11 {
+		return e.environment, nil
+	}
+
+	// An explicit XML 1.0 assertion requires a strict decoder. With no
+	// assertion version, the expected document can supply its own declaration.
+	config := suiteEngineConfig(e.options, suiteLimits(e.options), e.environment.resources)
+	config.AllowXML11 = false
+
+	engine, err := transform.NewEngine(config)
+	if err != nil {
+		return nil, err
+	}
+
+	environment := *e.environment
+	environment.engine = engine
+	environment.xmlVersion = suiteVersion10
+
+	return &environment, nil
+}
+
+func suiteXMLAssertionVersion(assertion *suiteNode) (string, error) {
+	for _, attribute := range assertion.Attributes {
+		if attribute.Name != (xml.Name{Local: suiteXMLVersionAttribute}) {
+			continue
+		}
+
+		version := suiteSourceXMLVersion(strings.Trim(attribute.Value, " \t\r\n"))
+		if version == "" {
+			return "", suiteHarness("invalid assert-xml xml-version %q", attribute.Value)
+		}
+
+		return version, nil
+	}
+
+	return "", nil
+}
+
 // Rewrite only namespace declaration values; every other original byte stays
 // intact, including literal attribute whitespace versus character references.
 // All nonreserved, nonempty URIs share one mapping, so a publisher URI that
@@ -518,19 +575,25 @@ func rewriteSuiteNamespaceNames(ctx context.Context, data []byte, aliases map[st
 		return nil, errors.New("namespace comparison fallback requires UTF-8 XML")
 	}
 
-	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
-	if bytes.HasPrefix(data, []byte("<?xml ")) {
-		_, tail, ok := bytes.Cut(data, []byte("?>"))
+	var output bytes.Buffer
+
+	text := bytes.TrimPrefix(data, []byte(lexicon.BOMUTF8))
+	output.Write(data[:len(data)-len(text)])
+
+	data = text
+	if hasSuiteXMLDeclaration(data) {
+		prolog, tail, ok := bytes.Cut(data, []byte("?>"))
 		if !ok {
 			return nil, errors.New("invalid XML declaration")
 		}
+
+		output.Write(prolog)
+		output.WriteString("?>")
 
 		data = tail
 	}
 
 	decoder := xml.NewDecoder(bytes.NewReader(data)) // #nosec G709 -- Local comparison bytes; RawToken never resolves external entities.
-
-	var output bytes.Buffer
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -667,9 +730,25 @@ func suiteNamespaceAttributeValue(raw []byte) (string, error) {
 	return element.Attr[0].Value, nil
 }
 
-func parseSuiteXMLFragment(ctx context.Context, environment *preparedSuiteEnvironment, data []byte) (document.Node, error) {
+func hasSuiteXMLDeclaration(data []byte) bool {
+	const prefix = "<?xml"
+
+	return len(data) > len(prefix) && bytes.HasPrefix(data, []byte(prefix)) && bytes.IndexByte([]byte(" \t\r\n"), data[len(prefix)]) >= 0
+}
+
+func parseSuiteXMLFragment(ctx context.Context, environment *preparedSuiteEnvironment, data []byte, xml11 bool) (document.Node, error) {
+	text := bytes.TrimPrefix(data, []byte(lexicon.BOMUTF8))
+	// A byte stream with NULs may be UTF-16 without a BOM. Let the XML
+	// decoder choose its encoding without prefixing UTF-8 bytes.
+	implicitXML11 := xml11 && !hasSuiteXMLDeclaration(text) && utf8.Valid(text) && bytes.IndexByte(text, 0) < 0
+
 	// Preserve the encoding declaration for complete documents. Whitespace
-	// outside the root does not become content in this path.
+	// outside the root does not become content in this path. Inline XML 1.1
+	// comparisons may omit the declaration because the assertion names it.
+	if implicitXML11 {
+		data = append([]byte(`<?xml version="1.1"?>`), text...)
+	}
+
 	if parsed, err := environment.engine.Parse(ctx, data); err == nil {
 		node, _ := parsed.Root().Node()
 		return node.Reference(), nil
@@ -677,17 +756,20 @@ func parseSuiteXMLFragment(ctx context.Context, environment *preparedSuiteEnviro
 		return document.Node{}, err
 	}
 
-	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
-	if bytes.HasPrefix(data, []byte("<?xml ")) {
-		_, tail, ok := bytes.Cut(data, []byte("?>"))
-		if !ok {
-			return document.Node{}, errors.New("invalid XML declaration")
+	if implicitXML11 {
+		text = append([]byte(`<?xml version="1.1" encoding="UTF-8"?>`), text...)
+	} else if hasSuiteXMLDeclaration(text) {
+		tail, err := validateSuiteFragmentDeclaration(ctx, environment.engine, data, text)
+		if err != nil {
+			return document.Node{}, err
 		}
 
-		data = tail
+		if !xml11 {
+			text = tail
+		}
 	}
 
-	parsed, err := environment.query(ctx, "parse-xml-fragment($xml)", transform.Bindings{{Local: "xml"}: transform.Values(transform.String(string(data)))})
+	parsed, err := environment.query(ctx, "parse-xml-fragment($xml)", transform.Bindings{{Local: "xml"}: transform.Values(transform.String(string(text)))})
 	if err != nil {
 		return document.Node{}, err
 	}
@@ -703,6 +785,32 @@ func parseSuiteXMLFragment(ctx context.Context, environment *preparedSuiteEnviro
 	}
 
 	return node.Reference(), nil
+}
+
+// Fragment parsing takes already decoded characters. Validate a lexical XML
+// declaration against the input decoder before stripping it or using TextDecl
+// rules, which can accept an unsupported encoding label.
+func validateSuiteFragmentDeclaration(ctx context.Context, parser *transform.Engine, data, text []byte) ([]byte, error) {
+	_, tail, ok := bytes.Cut(text, []byte("?>"))
+	if !ok {
+		return nil, errors.New("invalid XML declaration")
+	}
+
+	declaration := data[:len(data)-len(tail)]
+	offset := len(data) - len(text) + len("<?xml")
+
+	var probe io.Reader = bytes.NewReader(declaration)
+	if bytes.HasPrefix(bytes.TrimLeft(declaration[offset:], " \t\r\n"), []byte("encoding")) {
+		// A TextDecl can omit the version. The probe is a document, with
+		// XML 1.0 as the default version for a parsed entity.
+		probe = io.MultiReader(bytes.NewReader(declaration[:offset]), strings.NewReader(` version="1.0"`), bytes.NewReader(declaration[offset:]))
+	}
+
+	if _, err := parser.ParseReader(ctx, io.MultiReader(probe, strings.NewReader("<r/>"))); err != nil {
+		return nil, err
+	}
+
+	return tail, nil
 }
 
 // Compare parsed XML rather than fn:deep-equal, which ignores comment and PI
