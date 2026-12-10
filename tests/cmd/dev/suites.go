@@ -83,6 +83,10 @@ const (
 	suiteURIAttribute       = "uri"
 	suiteNamespace          = "namespace"
 	suitePackageTag         = "package"
+	suiteSourceTag          = "source"
+	suiteStylesheetTag      = "stylesheet"
+	suiteSkipValidation     = "skip"
+	suiteXPath10Feature     = "xpath-1.0-compatibility"
 	suiteResourceTag        = "resource"
 	suiteOutput             = "output"
 	suiteParam              = "param"
@@ -102,37 +106,40 @@ type suitePin struct {
 }
 
 type suiteOptions struct {
-	kind                  string
-	directory             string
-	version               string
-	report                string
-	limitsProfile         string
-	xsdVersion            string
-	xpath10Compatibility  bool
-	xsltAssertions        bool
-	setMatch              *regexp.Regexp
-	caseMatch             *regexp.Regexp
-	limit                 int
-	timeout               time.Duration
-	currentTime           time.Time
-	resourceSnapshots     map[string]suiteResourceSnapshot
-	correctedExpectations bool
-	expectations          suiteExpectations
+	kind                     string
+	directory                string
+	version                  string
+	report                   string
+	limitsProfile            string
+	xsdVersion               string
+	xpath10Compatibility     bool
+	xsltAssertions           bool
+	setMatch                 *regexp.Regexp
+	caseMatch                *regexp.Regexp
+	limit                    int
+	timeout                  time.Duration
+	currentTime              time.Time
+	resourceSnapshots        map[string]suiteResourceSnapshot
+	correctedExpectations    bool
+	expectations             suiteExpectations
+	applicabilityCorrections suiteApplicabilityCorrections
 }
 
 type suiteOutcome struct {
-	Set                  string `json:"set"`
-	Name                 string `json:"name"`
-	File                 string `json:"file"`
-	Status               string `json:"status"`
-	Kind                 string `json:"kind,omitempty"`
-	Reason               string `json:"reason,omitempty"`
-	ErrorCode            string `json:"error_code,omitempty"`
-	FailureCause         string `json:"failure_cause,omitempty"`
-	FailureSignature     string `json:"failure_signature,omitempty"`
-	TimedOut             bool   `json:"timed_out,omitempty"`
-	ExecutionVersion     string `json:"execution_version,omitempty"`
-	CorrectedExpectation bool   `json:"corrected_expectation,omitempty"`
+	Set                    string                    `json:"set"`
+	Name                   string                    `json:"name"`
+	File                   string                    `json:"file"`
+	Status                 string                    `json:"status"`
+	Kind                   string                    `json:"kind,omitempty"`
+	Reason                 string                    `json:"reason,omitempty"`
+	ErrorCode              string                    `json:"error_code,omitempty"`
+	FailureCause           string                    `json:"failure_cause,omitempty"`
+	FailureSignature       string                    `json:"failure_signature,omitempty"`
+	TimedOut               bool                      `json:"timed_out,omitempty"`
+	ExecutionVersion       string                    `json:"execution_version,omitempty"`
+	CorrectedExpectation   bool                      `json:"corrected_expectation,omitempty"`
+	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
+	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
 }
 
 type suiteReport struct {
@@ -233,6 +240,11 @@ func runSuites(ctx context.Context, root string, args []string, out, stderr io.W
 		return err
 	}
 
+	options.applicabilityCorrections, err = loadSuiteApplicabilityCorrections(root, options.kind, pin)
+	if err != nil {
+		return err
+	}
+
 	if options.correctedExpectations {
 		options.expectations, err = loadSuiteExpectations(root, options, pin)
 		if err != nil {
@@ -294,7 +306,7 @@ func runSuites(ctx context.Context, root string, args []string, out, stderr io.W
 func suiteSourceDigest(ctx context.Context, root string) (string, error) {
 	listing, err := suiteGit(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--",
 		"*.go", "go.mod", "go.sum", ":(glob)**/testdata/**",
-		"build/w3c-suites.json", suiteExpectationsPath, "build/interop-inputs.txt", "build/interop-transform-inputs.txt")
+		"build/w3c-suites.json", suiteExpectationsPath, suiteApplicabilityCorrectionsPath, "build/interop-inputs.txt", "build/interop-transform-inputs.txt")
 	if err != nil {
 		return "", err
 	}
@@ -379,7 +391,7 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.SetOutput(stderr)
 	flags.StringVar(&options.kind, "suite", suiteQT3, "qt3 or xslt30")
 	flags.StringVar(&options.directory, "dir", "", "unmodified checkout at the pinned revision")
-	flags.StringVar(&options.version, suiteVersion, suiteVersion31, "XPath 2.0/3.0/3.1 or XSLT 2.0/3.0")
+	flags.StringVar(&options.version, suiteVersion, suiteVersion31, "XPath 2.0/3.0/3.1 or XSLT 1.0/2.0/3.0")
 	flags.StringVar(&options.report, "report", "", "JSON report file; empty writes stdout")
 	snapshotManifest := flags.String("resource-snapshots", "", "optional local manifest for declared remote resource snapshots")
 	flags.StringVar(&options.limitsProfile, "limits", "default", "default, language, or stress; explicit finite development budgets")
@@ -401,9 +413,10 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 		return options, errors.New("a suite directory, positive timeout and nonnegative limit are required; no positional arguments")
 	}
 
-	validVersion := options.version == suiteVersion20 || options.version == suiteVersion30 || options.version == suiteVersion31 && options.kind == suiteQT3
+	validVersion := options.version == suiteVersion20 || options.version == suiteVersion30 ||
+		options.version == suiteVersion31 && options.kind == suiteQT3 || options.version == suiteVersion10 && options.kind == suiteXSLT
 	if !validVersion {
-		return options, errors.New("select XPath 2.0/3.0/3.1 or XSLT 2.0/3.0")
+		return options, errors.New("select XPath 2.0/3.0/3.1 or XSLT 1.0/2.0/3.0")
 	}
 
 	if options.limitsProfile != "default" && options.limitsProfile != suiteLanguage && options.limitsProfile != suiteStress {
@@ -707,12 +720,13 @@ func writeSuiteReport(path string, out io.Writer, report *suiteReport) error {
 }
 
 type suiteCase struct {
-	set          string
-	file         string
-	base         string
-	setNode      *suiteNode
-	node         *suiteNode
-	environments map[string]suiteEnvironmentRef
+	set                  string
+	file                 string
+	base                 string
+	setNode              *suiteNode
+	node                 *suiteNode
+	environments         map[string]suiteEnvironmentRef
+	ignoredSetDependency *suiteNode
 }
 
 type suiteEnvironmentRef struct {
@@ -769,12 +783,19 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 		report.Settings["resource_snapshots_sha256"] = digests
 	}
 
-	seenCorrections := make(map[suiteExpectationKey]struct{}, len(options.expectations.cases))
+	if options.applicabilityCorrections.digest != "" {
+		report.Settings["applicability_corrections_sha256"] = options.applicabilityCorrections.digest
+	}
+
 	if options.expectations.digest != "" {
 		report.Settings["corrected_expectations_sha256"] = options.expectations.digest
 	}
 
 	selected := 0
+
+	seenCorrections := make(map[suiteExpectationKey]struct{}, len(options.expectations.cases))
+
+	seenApplicability := make(map[suiteExpectationKey]struct{}, len(options.applicabilityCorrections.cases))
 
 	for _, entry := range catalog.children("test-set") {
 		set, path, err := readSuiteReferencedNode(options.directory, options.directory, entry)
@@ -799,6 +820,18 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			outcome := suiteOutcome{Set: item.set, File: item.file, Name: node.attr(lexicon.AttrName)}
 
 			key := suiteExpectationKey{file: outcome.File, name: outcome.Name}
+			if _, exists := options.applicabilityCorrections.cases[key]; exists {
+				if _, duplicate := seenApplicability[key]; duplicate {
+					return nil, fmt.Errorf("duplicate publisher case for suite applicability correction %s/%s", key.file, key.name)
+				}
+
+				if err := options.applicabilityCorrections.apply(&item); err != nil {
+					return nil, err
+				}
+
+				seenApplicability[key] = struct{}{}
+			}
+
 			if _, corrected := options.expectations.cases[key]; corrected {
 				if _, exists := seenCorrections[key]; exists {
 					return nil, fmt.Errorf("duplicate publisher case for suite expectation %s/%s", key.file, key.name)
@@ -821,21 +854,29 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 		}
 	}
 
-	if len(seenCorrections) != len(options.expectations.cases) {
-		var missing []string
-
-		for key := range options.expectations.cases {
-			if _, exists := seenCorrections[key]; !exists {
-				missing = append(missing, key.file+"/"+key.name)
-			}
-		}
-
-		slices.Sort(missing)
-
+	if missing := missingSuiteCorrections(options.expectations.cases, seenCorrections); len(missing) != 0 {
 		return nil, fmt.Errorf("suite expectations have no publisher case: %s", strings.Join(missing, ", "))
 	}
 
+	if missing := missingSuiteCorrections(options.applicabilityCorrections.cases, seenApplicability); len(missing) != 0 {
+		return nil, fmt.Errorf("suite applicability corrections have no publisher case: %s", strings.Join(missing, ", "))
+	}
+
 	return report, nil
+}
+
+func missingSuiteCorrections[T any](corrections map[suiteExpectationKey]T, seen map[suiteExpectationKey]struct{}) []string {
+	var missing []string
+
+	for key := range corrections {
+		if _, exists := seen[key]; !exists {
+			missing = append(missing, key.file+"/"+key.name)
+		}
+	}
+
+	slices.Sort(missing)
+
+	return missing
 }
 
 func suiteEnvironments(node *suiteNode, base string, previous map[string]suiteEnvironmentRef) map[string]suiteEnvironmentRef {
@@ -866,7 +907,10 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		}
 	}()
 
-	status, reason := suiteApplicability(options, item)
+	status, reason, issues := suiteApplicabilityDetails(options, item)
+	result.CorrectedApplicability = item.ignoredSetDependency != nil
+	result.ApplicabilityIssues = issues
+
 	if status != "" {
 		result.Status, result.Reason = status, reason
 		if status == suiteFailed {

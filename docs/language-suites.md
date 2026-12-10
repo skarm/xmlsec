@@ -28,7 +28,7 @@ go run ./tests/cmd/dev suites -suite=xslt30 -dir=/absolute/path/to/xslt30-test \
   -version=3.0 -sets='^(expand-text|deep-equal)$' -report=/tmp/xslt.json
 ```
 
-QT3 versions are 2.0/3.0/3.1; XSLT versions are 2.0/3.0. `-sets` and `-match`
+QT3 versions are 2.0/3.0/3.1; XSLT versions are 1.0/2.0/3.0. `-sets` and `-match`
 are regular expressions. Omit filters and leave `-limit=0` for complete catalogs.
 The default per-case deadline is `-timeout=20s`.
 
@@ -62,6 +62,20 @@ Missing mandatory implementation and unknown dependencies remain failures.
 Schema awareness, W3C streaming, XQuery and XML 1.1 are outside this profile.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
+
+For an evaluated case, `applicability_issues` lists each unmatched or unresolved
+condition with its origin. Malformed declarations fail even if another condition
+excludes the case. Otherwise, `reason` summarizes the first known exclusion or
+the unresolved dependencies. A `requires-harness` issue reports missing setup
+support, such as strict source validation. Preparation still reports that error
+when the case is applicable.
+
+The runner automatically applies the reviewed, revision-bound dependency
+corrections in [w3c-applicability.json](../build/w3c-applicability.json). Each
+entry drops one exact inherited condition that conflicts with the exact local
+condition retained for that case. Reports identify corrected cases with
+`corrected_applicability` and record the manifest's SHA-256 digest. Publisher
+queries, stylesheets and assertions are preserved by these dependency corrections.
 
 ## Reviewed expectations
 

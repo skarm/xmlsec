@@ -868,6 +868,7 @@ func TestLanguageNormativeEvidence(t *testing.T) {
 	loaded := make(map[string]suiteCase)
 	catalogs := make(map[string]*suiteNode)
 	verified := make(map[string]string)
+	applicability := make(map[string]suiteApplicabilityCorrections)
 	results := make(map[string]suiteOutcome)
 	for _, r := range register.Normative {
 		if !languageVerificationDocument(r.Norm.Document) || r.Applies.Status == normNotApplicable {
@@ -911,6 +912,12 @@ func TestLanguageNormativeEvidence(t *testing.T) {
 										t.Fatal(err)
 									}
 									catalogs[p.Suite] = catalog
+									corrections, err := loadSuiteApplicabilityCorrections(root, p.Suite, pins[p.Suite])
+									if err != nil {
+										t.Fatal(err)
+									}
+
+									applicability[p.Suite] = corrections
 								}
 								outcome, ok := results[identity]
 								if !ok {
@@ -930,6 +937,10 @@ func TestLanguageNormativeEvidence(t *testing.T) {
 										limitsProfile: "default", xsltAssertions: true, timeout: time.Second,
 										currentTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), setMatch: regexp.MustCompile(".*"), caseMatch: regexp.MustCompile(".*"),
 									}
+									if err := applicability[p.Suite].apply(&item); err != nil {
+										t.Fatal(err)
+									}
+
 									outcome = executeSuiteCase(t.Context(), options, item, suiteOutcome{Set: item.set, File: p.File, Name: p.Name})
 									results[identity] = outcome
 								}
@@ -986,12 +997,19 @@ func TestLanguageResidualCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	inventories := make(map[string]map[string]bool)
+	applicability := make(map[string]suiteApplicabilityCorrections)
 	for kind, env := range map[string]string{suiteQT3: "XMLSEC_QT3_DIR", suiteXSLT: "XMLSEC_XSLT_DIR"} {
 		directory := languageProofDirectory(t, env)
 		if err := verifySuiteCheckout(t.Context(), directory, pins[kind]); err != nil {
 			t.Fatal(err)
 		}
-		inventories[kind] = languageCatalogInventory(t, directory, pins[kind], kind == suiteQT3)
+		corrections, err := loadSuiteApplicabilityCorrections(root, kind, pins[kind])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		applicability[kind] = corrections
+		inventories[kind] = languageCatalogInventory(t, directory, pins[kind], corrections, kind == suiteQT3)
 	}
 	reports := filepath.SplitList(residualRequired(t, "XMLSEC_P3_SUITE_REPORTS"))
 	entries := make(map[string]residualEvidence)
@@ -1052,6 +1070,11 @@ func TestLanguageResidualCoverage(t *testing.T) {
 			t.Fatal("baseline proof profiles require the original publisher expectations", file)
 		}
 
+		corrections := applicability[report.Suite]
+		if settings["applicability_corrections_sha256"] != corrections.digest {
+			t.Fatal("suite report uses different applicability corrections", file)
+		}
+
 		if !languageProofSetting(settings["limits"], suiteLimits(suiteOptions{limitsProfile: fmt.Sprint(settings["limits_profile"])})) {
 			t.Fatal("suite report has different resource bounds", file)
 		}
@@ -1064,6 +1087,10 @@ func TestLanguageResidualCoverage(t *testing.T) {
 			}
 			if _, exists := seenCases[identity]; exists {
 				t.Fatal("missing, foreign or duplicate publisher case", file, identity)
+			}
+			_, corrected := corrections.cases[suiteExpectationKey{file: item.File, name: item.Name}]
+			if item.CorrectedApplicability != corrected || item.Status == suiteNotApplicable && len(item.ApplicabilityIssues) == 0 {
+				t.Fatal("suite report lacks applicability evidence", file, identity)
 			}
 			seenCases[identity] = struct{}{}
 			if _, known := totals[item.Status]; !known {
@@ -1473,7 +1500,7 @@ func languageProofSetting[T comparable](value any, want T) bool {
 
 // The inventory value identifies cases that still need execution (or report
 // an unresolved dependency) in the XPath 2.0 compatibility profile.
-func languageCatalogInventory(t *testing.T, directory string, pin suitePin, checkXPath20 bool) map[string]bool {
+func languageCatalogInventory(t *testing.T, directory string, pin suitePin, corrections suiteApplicabilityCorrections, checkXPath20 bool) map[string]bool {
 	t.Helper()
 	catalog, _, err := readSuiteNode(directory, directory, pin.Catalog)
 	if err != nil {
@@ -1498,6 +1525,10 @@ func languageCatalogInventory(t *testing.T, directory string, pin suitePin, chec
 			applicable := false
 			if checkXPath20 {
 				item := suiteCase{set: entry.attr("name"), file: file, base: base, setNode: set, node: node, environments: environments}
+				if err := corrections.apply(&item); err != nil {
+					t.Fatal(err)
+				}
+
 				status, _ := suiteApplicability(options, item)
 				applicable = status != suiteNotApplicable
 			}

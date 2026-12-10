@@ -1,13 +1,122 @@
 package main
 
 import (
+	"encoding/json"
 	"encoding/xml"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform"
 )
+
+func TestSuiteApplicabilityCorrectionRequiresBothExactDependencies(t *testing.T) {
+	t.Parallel()
+
+	const inherited = `<dependency type="feature" value="fn-load-xquery-module" satisfied="true"/>`
+	const local = `<dependency type="feature" value="fn-load-xquery-module" satisfied="false"/>`
+	const unrelated = `<dependency type="feature" value="higherOrderFunctions"/>`
+
+	correction := suiteApplicabilityCorrection{
+		Inherited: suiteDependencyMatcher{Kind: "feature", Value: "fn-load-xquery-module", Satisfied: "true"},
+		Local:     suiteDependencyMatcher{Kind: "feature", Value: "fn-load-xquery-module", Satisfied: "false"},
+	}
+
+	for _, tt := range []struct {
+		name        string
+		set, branch string
+		matches     bool
+	}{
+		{"exact", inherited, local, true},
+		{"missing inherited", unrelated, local, false},
+		{"missing local", inherited, unrelated, false},
+		{"duplicate inherited", inherited + inherited, local, false},
+		{"duplicate local", inherited, local + local, false},
+		{"different inherited polarity spelling", strings.ReplaceAll(inherited, `"true"`, `"1"`), local, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			contents := `<test-set>` + unrelated + tt.set + `<test-case name="test">` + tt.branch + `</test-case></test-set>`
+			set, _, err := decodeSuiteNode([]byte(contents), filepath.Join(t.TempDir(), "set.xml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			item := suiteCase{file: "set.xml", setNode: set, node: set.child("test-case")}
+			removed, err := correction.inheritedDependency(item)
+			if !tt.matches {
+				if err == nil || removed != nil {
+					t.Fatalf("matched a stale dependency: %v, %v", removed, err)
+				}
+				return
+			}
+
+			if err != nil || removed != set.children("dependency")[1] || len(item.node.children("dependency")) != 1 {
+				t.Fatalf("removed %v instead of just the exact inherited dependency: %v", removed, err)
+			}
+		})
+	}
+}
+
+func TestSuiteApplicabilityCorrectionManifest(t *testing.T) {
+	t.Parallel()
+
+	entry := suiteApplicabilityCorrection{
+		Suite:     suiteXSLT,
+		File:      "tests/attr/package-version/set.xml",
+		Name:      "package-version-912a",
+		Reason:    "Case tests the rejection of packages in XSLT 2.0.",
+		Inherited: suiteDependencyMatcher{Kind: "spec", Value: "XSLT30+"},
+		Local:     suiteDependencyMatcher{Kind: "spec", Value: "XSLT20"},
+	}
+	overlap := entry
+	overlap.Local.Value = "XSLT30"
+	escape := entry
+	escape.File = "../collection.xml"
+
+	for _, tt := range []struct {
+		name       string
+		revision   string
+		entries    []suiteApplicabilityCorrection
+		diagnostic string
+	}{
+		{"exact", "pinned", []suiteApplicabilityCorrection{entry}, ""},
+		{"pin mismatch", "other", []suiteApplicabilityCorrection{entry}, "publisher revision"},
+		{"duplicate case", "pinned", []suiteApplicabilityCorrection{entry, entry}, "duplicate"},
+		{"overlapping specifications", "pinned", []suiteApplicabilityCorrection{overlap}, "conflicting"},
+		{"escaping path", "pinned", []suiteApplicabilityCorrection{escape}, "relative catalog file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			data, err := json.Marshal(suiteApplicabilityCorrectionFile{Revisions: map[string]string{suiteXSLT: "pinned"}, Corrections: tt.entries})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			writeFixture(t, root, suiteApplicabilityCorrectionsPath, string(data))
+			corrections, err := loadSuiteApplicabilityCorrections(root, suiteXSLT, suitePin{Revision: tt.revision})
+			if tt.diagnostic != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.diagnostic) {
+					t.Fatalf("manifest error %v, want %q", err, tt.diagnostic)
+				}
+				return
+			}
+
+			key := suiteExpectationKey{file: entry.File, name: entry.Name}
+			if err != nil || len(corrections.digest) != 64 || len(corrections.cases) != 1 || corrections.cases[key] != entry {
+				t.Fatalf("unexpected loaded manifest: %#v, %v", corrections, err)
+			}
+		})
+	}
+}
 
 func TestSuiteParameterStringLiteral(t *testing.T) {
 	t.Parallel()

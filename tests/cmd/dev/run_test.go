@@ -255,6 +255,60 @@ func TestSuiteTypedFailureIdentity(t *testing.T) {
 	}
 }
 
+func TestSuiteReportsAllApplicabilityIssues(t *testing.T) {
+	set, _, err := decodeSuiteNode([]byte(`<test-set xmlns="`+suiteQTNamespace+`">
+  <dependency type="feature" value="schemaImport"/>
+  <test-case name="blocked">
+    <dependency type="unicode-version" value="7.0"/>
+    <dependency type="feature" value="unresolved-test-feature"/>
+    <environment>
+      <schema uri="urn:example:schema" file="schema.xsd"/>
+      <source role="." xinclude="true" streaming="true" xml-version="1.1" validation="strict"/>
+    </environment>
+  </test-case>
+</test-set>`), "catalog.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	item := suiteCase{setNode: set, node: set.child("test-case")}
+	options := suiteOptions{kind: suiteQT3, version: suiteVersion31, xpath10Compatibility: true}
+	outcome := executeSuiteCase(t.Context(), options, item, suiteOutcome{})
+
+	got := make([]string, 0, len(outcome.ApplicabilityIssues))
+	for _, issue := range outcome.ApplicabilityIssues {
+		got = append(got, issue.Scope+"/"+issue.Kind+"/"+issue.Status)
+	}
+
+	want := []string{
+		"test-set/feature/not-applicable", "test-case/unicode-version/not-applicable",
+		"test-case/feature/unresolved", "profile/xpath-1.0-compatibility/not-applicable",
+		"environment/schema-awareness/not-applicable", "source/xinclude/not-applicable",
+		"source/streaming/not-applicable", "source/xml-version/not-applicable", "source/validation/requires-harness",
+	}
+	if outcome.Status != suiteNotApplicable || !strings.Contains(outcome.Reason, "schemaImport") || !slices.Equal(got, want) {
+		t.Fatalf("applicability report = %s, %q, %v", outcome.Status, outcome.Reason, got)
+	}
+}
+
+func TestSuiteApplicabilityReportsMalformedSourceBeforeExclusion(t *testing.T) {
+	set, _, err := decodeSuiteNode([]byte(`<test-set>
+  <dependency type="feature" value="streaming"/>
+  <test-case><environment><source role="." xml-version="bad"/></environment></test-case>
+</test-set>`), "catalog.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	item := suiteCase{setNode: set, node: set.child("test-case")}
+	outcome := executeSuiteCase(t.Context(), suiteOptions{}, item, suiteOutcome{})
+
+	if outcome.Status != suiteFailed || outcome.Kind != "dependency" ||
+		outcome.Reason != `invalid source xml-version="bad"` || len(outcome.ApplicabilityIssues) != 2 {
+		t.Fatalf("applicability report = %+v", outcome)
+	}
+}
+
 func TestSuiteStaticContextsAndReferences(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

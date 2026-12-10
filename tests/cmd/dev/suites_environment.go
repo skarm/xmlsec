@@ -34,139 +34,261 @@ const (
 	suiteMaximumEnvironmentReferences = 64
 )
 
+type suiteApplicabilityIssue struct {
+	Scope     string `json:"scope"`
+	Kind      string `json:"kind"`
+	Value     string `json:"value,omitempty"`
+	Satisfied string `json:"satisfied,omitempty"`
+	Range     string `json:"range,omitempty"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason"`
+}
+
+const (
+	suiteUnresolvedDependency = "unresolved"
+	suiteNeedsHarnessSupport  = "requires-harness"
+)
+
+func suiteNodeDependencies(node *suiteNode) []*suiteNode {
+	dependencies := node.children("dependency")
+	if group := node.child("dependencies"); group != nil {
+		dependencies = append(dependencies, group.Children...)
+	}
+
+	return dependencies
+}
+
 func suiteApplicability(options suiteOptions, item suiteCase) (string, string) {
+	status, reason, _ := suiteApplicabilityDetails(options, item)
+
+	return status, reason
+}
+
+func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, string, []suiteApplicabilityIssue) {
 	var (
-		dependencies          []*suiteNode
-		unresolved            []string
+		issues                []suiteApplicabilityIssue
 		compatibilityDeclared bool
 	)
 
-	for _, node := range []*suiteNode{item.setNode, item.node} {
-		dependencies = append(dependencies, node.children("dependency")...)
-		if group := node.child("dependencies"); group != nil {
-			dependencies = append(dependencies, group.Children...)
+	for _, source := range []struct {
+		node  *suiteNode
+		scope string
+	}{{item.setNode, "test-set"}, {item.node, "test-case"}} {
+		for _, dependency := range suiteNodeDependencies(source.node) {
+			if dependency == item.ignoredSetDependency && source.node == item.setNode {
+				continue
+			}
+
+			issue := suiteDependencyIssue(options, dependency, source.scope)
+			compatibilityDeclared = compatibilityDeclared || issue.Kind == suiteDependencyFeature && issue.Value == suiteXPath10Feature
+
+			if issue.Status != "" {
+				issues = append(issues, issue)
+			}
 		}
 	}
 
-	for _, dependency := range dependencies {
-		kind := dependency.attr("type")
-		if kind == "" {
-			kind = dependency.XMLName.Local
-		}
-
-		value := dependency.attr("value")
-		if kind == "feature" && value == "xpath-1.0-compatibility" {
-			compatibilityDeclared = true
-		}
-
-		matched, known := suiteDependency(options, kind, value)
-		if known && matched && kind == "combinations_for_numbering" && dependency.attr("range") != "" {
-			actual, supported := suiteNumberingRange(value)
-			matched = supported && strings.Join(strings.Fields(dependency.attr("range")), " ") == actual
-		}
-
-		if !known {
-			unresolved = append(unresolved, fmt.Sprintf("%s=%q", kind, value))
-			continue
-		}
-
-		if dependency.attr("satisfied") == "false" || dependency.attr("satisfied") == "0" {
-			matched = !matched
-		}
-
-		if !matched {
-			return suiteNotApplicable, fmt.Sprintf("catalog dependency %s=%q (satisfied=%s) does not match the selected language/optional-feature profile", kind, value, dependency.attr("satisfied"))
-		}
-	}
-
-	// QT3 guide/running.html requires the default compatibility property to be
-	// false unless the test explicitly requests XPath 1.0 compatibility. A
-	// compatibility-only run must not reinterpret ordinary modern expressions.
+	// Ordinary QT3 expressions require the default false compatibility property.
 	if options.kind == suiteQT3 && options.xpath10Compatibility && !compatibilityDeclared {
-		return suiteNotApplicable, "QT3 tests without an xpath-1.0-compatibility dependency require the default false compatibility property (guide/running.html)"
+		issues = append(issues, suiteApplicabilityIssue{
+			Scope: "profile", Kind: suiteXPath10Feature, Value: suiteFalse, Status: suiteNotApplicable,
+			Reason: "QT3 tests without an xpath-1.0-compatibility dependency require the default false compatibility property (guide/running.html)",
+		})
 	}
 
-	if status, reason := suiteEnvironmentApplicability(item); status != "" {
-		return status, reason
+	issues = append(issues, suiteEnvironmentIssues(item)...)
+
+	// Malformed metadata is a harness failure even when a separate condition
+	// makes the test inapplicable. Otherwise preserve the first known exclusion.
+	var firstExclusion string
+
+	var unresolved []string
+
+	for _, issue := range issues {
+		switch issue.Status {
+		case suiteFailed:
+			return issue.Status, issue.Reason, issues
+		case suiteNotApplicable:
+			if firstExclusion == "" {
+				firstExclusion = issue.Reason
+			}
+		case suiteUnresolvedDependency:
+			unresolved = append(unresolved, issue.Reason)
+		}
+	}
+
+	if firstExclusion != "" {
+		return suiteNotApplicable, firstExclusion, issues
 	}
 
 	if len(unresolved) != 0 {
-		return suiteFailed, "unresolved dependencies: " + strings.Join(unresolved, ", ") + "; unknown conditions are not silently skipped"
+		return suiteFailed, "unresolved dependencies: " + strings.Join(unresolved, ", ") + "; unknown conditions are not silently skipped", issues
 	}
 
-	return "", ""
+	return "", "", issues
 }
 
-// These catalog source properties require optional preprocessing, independently
-// of explicit dependency elements. The pinned catalog schema requires XInclude
-// expansion when requested and excludes processors that do not support it.
-func suiteEnvironmentApplicability(item suiteCase) (string, string) {
-	if item.node == nil {
-		return "", ""
+func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope string) suiteApplicabilityIssue {
+	matcher := suiteDependencyMatcherFor(dependency)
+	kind := matcher.Kind
+	issue := suiteApplicabilityIssue{
+		Scope: scope, Kind: kind, Value: matcher.Value, Satisfied: matcher.Satisfied, Range: matcher.Range,
 	}
 
+	matched, known := suiteDependency(options, kind, issue.Value)
+	if !known {
+		issue.Status = suiteUnresolvedDependency
+		issue.Reason = fmt.Sprintf("%s=%q", kind, issue.Value)
+
+		return issue
+	}
+
+	if matched && kind == "combinations_for_numbering" && issue.Range != "" {
+		actual, supported := suiteNumberingRange(issue.Value)
+		matched = supported && strings.Join(strings.Fields(issue.Range), " ") == actual
+	}
+
+	if issue.Satisfied == suiteFalse || issue.Satisfied == "0" {
+		matched = !matched
+	}
+
+	if !matched {
+		issue.Status = suiteNotApplicable
+		issue.Reason = fmt.Sprintf("catalog dependency %s=%q (satisfied=%s) does not match the selected language/optional-feature profile", kind, issue.Value, issue.Satisfied)
+	}
+
+	return issue
+}
+
+func suiteEnvironmentIssues(item suiteCase) []suiteApplicabilityIssue {
+	stylesheetIssues := suiteStylesheetIssues(item.node.child("test"))
 	selected := item.node.child("environment")
 	if selected == nil {
-		return "", ""
+		return stylesheetIssues
 	}
 
 	ref, err := resolveSuiteEnvironment(item, suiteEnvironmentRef{node: selected, base: item.base}, make(map[*suiteNode]struct{}))
 	if err != nil {
-		return "", ""
-	} // Preparation retains its existing harness error.
+		return stylesheetIssues // Preparation retains its existing harness error.
+	}
 
-	// QT3's schema element explicitly implies a schema-awareness dependency
-	// (catalog-schema.xsd, schema documentation). Do not erase the requested
-	// annotations to run those cases as untyped Basic input. XSLT's catalog has
-	// a different declaration contract, so unused XSLT schemas stay applicable.
+	var issues []suiteApplicabilityIssue
+	// QT3 schema declarations imply schema-awareness. XSLT can declare
+	// an unused schema, so its dependencies remain explicit.
 	for _, schema := range ref.node.children("schema") {
 		if schema.XMLName.Space == suiteQT3Namespace && !suiteBuiltinJSONSchema(schema) {
-			return suiteNotApplicable, "QT3 catalog schema declaration implies schema-awareness, which is outside the selected Basic profile (catalog-schema.xsd: schema)"
+			issues = append(issues, suiteApplicabilityIssue{
+				Scope: "environment", Kind: "schema-awareness", Status: suiteNotApplicable,
+				Reason: "QT3 catalog schema declaration implies schema-awareness, which is outside the selected Basic profile (catalog-schema.xsd: schema)",
+			})
+
+			break
 		}
 	}
 
-	sources := ref.node.children("source")
+	sources := ref.node.children(suiteSourceTag)
 	for _, collection := range ref.node.children("collection") {
-		sources = append(sources, collection.children("source")...)
+		sources = append(sources, collection.children(suiteSourceTag)...)
 	}
 
 	for _, source := range sources {
-		if status, reason := suiteSourceRequirements(source); status != "" {
-			return status, reason
+		issues = append(issues, suiteSourceIssues(source)...)
+
+		if issue := suiteSourceValidationIssue(source); issue.Status != "" {
+			issues = append(issues, issue)
 		}
+	}
+
+	issues = append(issues, suiteStylesheetIssues(ref.node)...)
+
+	return append(issues, stylesheetIssues...)
+}
+
+func suiteStylesheetIssues(container *suiteNode) []suiteApplicabilityIssue {
+	var issues []suiteApplicabilityIssue
+
+	for _, kind := range []string{suiteStylesheetTag, suitePackageTag} {
+		for _, node := range container.children(kind) {
+			if issue := suiteXMLVersionIssue(node, kind); issue.Status != "" {
+				issues = append(issues, issue)
+			}
+		}
+	}
+
+	return issues
+}
+
+// Validation still happens during source preparation. Report that missing
+// harness support even in cases excluded by a separate dependency.
+func suiteSourceValidationIssue(source *suiteNode) suiteApplicabilityIssue {
+	value := source.attr("validation")
+	issue := suiteApplicabilityIssue{Scope: suiteSourceTag, Kind: "validation", Value: value}
+
+	switch value {
+	case "", suiteSkipValidation:
+	case "strict", "lax":
+		issue.Status = suiteNeedsHarnessSupport
+		issue.Reason = fmt.Sprintf("source validation=%q requires unimplemented harness schema processing", value)
+	default:
+		issue.Status = suiteFailed
+		issue.Reason = fmt.Sprintf("invalid source validation=%q", value)
+	}
+
+	return issue
+}
+
+func suiteSourceRequirements(source *suiteNode) (string, string) {
+	if issues := suiteSourceIssues(source); len(issues) != 0 {
+		return issues[0].Status, issues[0].Reason
 	}
 
 	return "", ""
 }
 
-func suiteSourceRequirements(source *suiteNode) (string, string) {
+func suiteSourceIssues(source *suiteNode) []suiteApplicabilityIssue {
+	var issues []suiteApplicabilityIssue
 	for _, name := range []string{"xinclude", "streaming", "defines-stylesheet"} {
 		value := strings.Trim(source.attr(name), " \t\r\n")
-		if value == "" || value == "false" || value == "0" {
+		if value == "" || value == suiteFalse || value == "0" {
 			continue
 		}
 
+		issue := suiteApplicabilityIssue{Scope: suiteSourceTag, Kind: name, Value: value}
 		if value != suiteTrue && value != "1" {
-			return suiteFailed, fmt.Sprintf("invalid source %s=%q", name, value)
+			issue.Status, issue.Reason = suiteFailed, fmt.Sprintf("invalid source %s=%q", name, value)
+		} else if name == "xinclude" || source.attr(suiteRoleAttribute) == "." {
+			issue.Status = suiteNotApplicable
+			issue.Reason = fmt.Sprintf("source %s=%q requires optional preprocessing outside the selected language profile", name, value)
 		}
 
-		if name == "xinclude" || source.attr(suiteRoleAttribute) == "." {
-			return suiteNotApplicable, fmt.Sprintf("source %s=%q requires optional preprocessing outside the selected language profile", name, value)
-		}
-	}
-
-	if value := strings.Trim(source.attr("xml-version"), " \t\r\n"); value != "" {
-		version := suiteSourceXMLVersion(value)
-		if version == "" {
-			return suiteFailed, fmt.Sprintf("invalid source xml-version=%q", value)
-		}
-
-		if version == "1.1" {
-			return suiteNotApplicable, "source xml-version requires the optional XML 1.1 input profile"
+		if issue.Status != "" {
+			issues = append(issues, issue)
 		}
 	}
 
-	return "", ""
+	if issue := suiteXMLVersionIssue(source, suiteSourceTag); issue.Status != "" {
+		issues = append(issues, issue)
+	}
+
+	return issues
+}
+
+func suiteXMLVersionIssue(node *suiteNode, scope string) suiteApplicabilityIssue {
+	value := strings.TrimSpace(node.attr("xml-version"))
+	if value == "" {
+		return suiteApplicabilityIssue{}
+	}
+
+	issue := suiteApplicabilityIssue{Scope: scope, Kind: "xml-version", Value: value}
+
+	switch suiteSourceXMLVersion(value) {
+	case "":
+		issue.Status, issue.Reason = suiteFailed, fmt.Sprintf("invalid %s xml-version=%q", scope, value)
+	case "1.1":
+		issue.Status, issue.Reason = suiteNotApplicable, scope+" xml-version requires the optional XML 1.1 input profile"
+	}
+
+	return issue
 }
 
 // The catalog uses an xs:decimal enumeration. Compare its exact value without
@@ -193,7 +315,7 @@ func suiteDependency(options suiteOptions, kind, value string) (bool, bool) {
 	switch kind {
 	case "spec":
 		return suiteLanguageMatches(options, value), true
-	case "feature":
+	case suiteDependencyFeature:
 		return suiteFeature(options, value)
 	case "xml-version":
 		return value == suiteVersion10 || strings.Contains(value, "1.0:5+"), true
@@ -338,12 +460,8 @@ func suiteLanguageMatches(options suiteOptions, required string) bool {
 	current, _ := strconv.Atoi(strings.ReplaceAll(options.version, ".", ""))
 
 	for choice := range strings.FieldsSeq(required) {
-		if !strings.HasPrefix(choice, prefix) {
-			continue
-		}
-
-		minimum, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(choice, prefix), "+"))
-		if err == nil && (current == minimum || strings.HasSuffix(choice, "+") && current >= minimum) {
+		language, minimum, later := parseSuiteSpec(choice)
+		if language == prefix && (current == minimum || later && current >= minimum) {
 			return true
 		}
 	}
@@ -355,14 +473,14 @@ func suiteFeature(options suiteOptions, name string) (bool, bool) {
 	switch name {
 	case "schemaImport", "schemaValidation", "typedData", "schema_aware", "schema-location-hint", "staticTyping", "moduleImport", "fn-load-xquery-module", "xquery_invocation", "streaming", "streaming-fallback", "XML_1.1", "remote_http", "directory-as-collection-uri", "xsl-stylesheet-processing-instruction":
 		return false, true
-	case "xpath-1.0-compatibility":
+	case suiteXPath10Feature:
 		return options.xpath10Compatibility, true
 	case "simple-uca-fallback", "advanced-uca-fallback", "olson-timezone":
 		return true, true
 	case "XSD_1.1":
 		return suiteXSDVersion(options) == transform.XMLSchema11, true
 	case "higherOrderFunctions", "higher_order_functions":
-		return options.version != suiteVersion20, true
+		return options.version != suiteVersion10 && options.version != suiteVersion20, true
 	case "infoset-dtd", "dtd", "serialization", "namespace-axis", "namespace_axis", "arbitraryPrecisionDecimal", "backwards_compatibility", "built_in_derived_types", "disabling_output_escaping", "dynamic_evaluation", "collection-stability", "non_empty_sequence_collection", "non_unicode_codepoint_collation", "fn-transform-XSLT", "fn-transform-XSLT30", "HTML4", "HTML5":
 		return true, true
 	case "XPath_3.1":
@@ -836,13 +954,13 @@ func applySuiteEnvironment(ctx context.Context, root, base string, resources *su
 		}
 	case "decimal-format":
 		return loadSuiteDecimalFormat(environment, node)
-	case "source":
+	case suiteSourceTag:
 		return loadSuiteSource(ctx, root, base, resources, environment, node)
 	case suiteResourceTag:
 		return loadSuiteResource(root, base, resources, environment, node)
 	case "collection":
 		return loadSuiteCollection(ctx, root, base, resources, environment, node)
-	case "stylesheet", suitePackageTag:
+	case suiteStylesheetTag, suitePackageTag:
 		return loadSuiteModule(root, base, environment, node)
 	case suiteOutput:
 		return loadSuiteOutput(base, environment, node)
@@ -1090,7 +1208,7 @@ func suiteParameterValue(ctx context.Context, environment *preparedSuiteEnvironm
 
 	var bindings transform.Bindings
 
-	if source := node.attr("source"); source != "" {
+	if source := node.attr(suiteSourceTag); source != "" {
 		if expression != "" {
 			return transform.Sequence{}, suiteHarness("parameter specifies both select and source")
 		}
@@ -1224,7 +1342,7 @@ func loadSuiteSelectedSource(ctx context.Context, environment *preparedSuiteEnvi
 		return suiteHarness("a select-only source requires role=\".\"")
 	}
 
-	if validation := node.attr("validation"); validation != "" && validation != "skip" {
+	if validation := node.attr("validation"); validation != "" && validation != suiteSkipValidation {
 		return suiteHarness("source validation=%q requires unimplemented harness schema processing", validation)
 	}
 
@@ -1258,7 +1376,7 @@ func readSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 		return nil, "", suiteHarness("%s", reason)
 	}
 
-	if validation := node.attr("validation"); validation != "" && validation != "skip" {
+	if validation := node.attr("validation"); validation != "" && validation != suiteSkipValidation {
 		return nil, "", suiteHarness("source validation=%q requires unimplemented harness schema processing", validation)
 	}
 
@@ -1549,7 +1667,7 @@ func loadSuiteCollection(ctx context.Context, root, base string, resources *suit
 
 	for _, child := range node.Children {
 		switch child.XMLName.Local {
-		case "source":
+		case suiteSourceTag:
 			doc, memberURI, err := readSuiteSource(ctx, root, base, resources, environment, child)
 			if err != nil {
 				return err

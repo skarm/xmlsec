@@ -322,7 +322,7 @@ func suiteInitialParameters(ctx context.Context, environment *preparedSuiteEnvir
 }
 
 func prepareSuiteInvocation(ctx context.Context, options suiteOptions, item suiteCase, test *suiteNode, environment *preparedSuiteEnvironment) error {
-	if test.child("stylesheet") != nil || test.child(suitePackageTag) != nil {
+	if test.child(suiteStylesheetTag) != nil || test.child(suitePackageTag) != nil {
 		environment.stylesheet = suiteEnvironmentRef{}
 	}
 
@@ -334,7 +334,7 @@ func prepareSuiteInvocation(ctx context.Context, options suiteOptions, item suit
 			if err := loadSuiteParameter(ctx, environment, node); err != nil {
 				return err
 			}
-		case "stylesheet", suitePackageTag:
+		case suiteStylesheetTag, suitePackageTag:
 			if err := loadSuiteModule(options.directory, item.base, environment, node); err != nil {
 				return err
 			}
@@ -389,7 +389,11 @@ func suiteStylesheetSource(options suiteOptions, environment *preparedSuiteEnvir
 	}
 
 	processor := transform.XSLT30
-	if options.version == suiteVersion20 {
+
+	switch options.version {
+	case suiteVersion10:
+		processor = transform.XSLT10
+	case suiteVersion20:
 		processor = transform.XSLT20
 	}
 

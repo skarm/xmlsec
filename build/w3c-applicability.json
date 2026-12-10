@@ -1,0 +1,287 @@
+{
+  "revisions": {
+    "qt3": "201a6e466940cdfc727f4babfedcde5332b9f578",
+    "xslt30": "fddf1cf920087e791f13315d68dfbe874d97dc56"
+  },
+  "corrections": [
+    {
+      "suite": "qt3",
+      "file": "misc/CombinedErrorCodes.xml",
+      "name": "typeswitch-in-xpath",
+      "inherited": {
+        "kind": "spec",
+        "value": "XQ10+"
+      },
+      "local": {
+        "kind": "spec",
+        "value": "XP20+"
+      },
+      "reason": "The case checks that XPath rejects the XQuery typeswitch expression. Its XPath dependency conflicts with the surrounding error-code set’s XQuery-only dependency."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-901",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-902",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-903",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-904",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-905",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-906",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-907",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-908",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-909",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-910",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-911",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-912",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-913",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "qt3",
+      "file": "fn/load-xquery-module.xml",
+      "name": "fn-load-xquery-module-914",
+      "inherited": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "true"
+      },
+      "local": {
+        "kind": "feature",
+        "value": "fn-load-xquery-module",
+        "satisfied": "false"
+      },
+      "reason": "The case explicitly tests behavior without XQuery module loading, while the surrounding set requires module loading."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/assert/_assert-test-set.xml",
+      "name": "assert-007",
+      "inherited": {
+        "kind": "enable_assertions"
+      },
+      "local": {
+        "kind": "enable_assertions",
+        "satisfied": "false"
+      },
+      "reason": "The case checks that an assertion is inactive when assertions are disabled. The surrounding set requires assertions to be enabled."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/package-version/_package-version-test-set.xml",
+      "name": "package-version-912a",
+      "inherited": {
+        "kind": "spec",
+        "value": "XSLT30+"
+      },
+      "local": {
+        "kind": "spec",
+        "value": "XSLT20"
+      },
+      "reason": "The case checks that XSLT 2.0 rejects xsl:package. The surrounding set requires XSLT 3.0 or later."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/package-version/_package-version-test-set.xml",
+      "name": "package-version-912b",
+      "inherited": {
+        "kind": "spec",
+        "value": "XSLT30+"
+      },
+      "local": {
+        "kind": "spec",
+        "value": "XSLT10"
+      },
+      "reason": "The case checks that XSLT 1.0 rejects xsl:package. The surrounding set requires XSLT 3.0 or later."
+    }
+  ]
+}
