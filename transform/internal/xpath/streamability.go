@@ -226,6 +226,24 @@ func (e *Expression) StreamingFunction(call FunctionCall) (string, bool) {
 	return call.Name, ns == lexicon.NamespaceFn
 }
 
+// StreamingTypeName resolves an element type test in its expression's static namespace context.
+func (e *Expression) StreamingTypeName(lexical string) (tree.Name, bool) {
+	if lexical == "" {
+		return tree.Name{}, true
+	}
+
+	prefix, name := "", lexical
+	if !strings.HasPrefix(lexical, lexicon.EQNamePrefix) {
+		if p, local, found := strings.Cut(lexical, ":"); found {
+			prefix, name = p, local
+		}
+	}
+
+	resolved := streamClassifier{namespaces: e.staticNamespaces}.qualifiedName(prefix, name, e.staticNamespaces[""])
+
+	return tree.Name{Space: resolved.URI, Local: resolved.Name}, resolved.Name != "" && (prefix == "" || resolved.URI != "")
+}
+
 // WalkExpr visits the shared XPath syntax tree, calling fn for each expression.
 // Returning false skips that node's children.
 func WalkExpr(expr Expr, fn func(Expr) bool) {

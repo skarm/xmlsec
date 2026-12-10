@@ -795,7 +795,8 @@ func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*
 
 	// XTSE3430: sort-before-merge="yes" is incompatible with streamable="yes".
 	// Fall back to non-streaming, raising no fatal error.
-	if src.SortBeforeMerge && src.StreamableAttr {
+	src.StreamableDeclared = src.StreamableAttr
+	if src.SortBeforeMerge {
 		src.StreamableAttr = false
 	}
 

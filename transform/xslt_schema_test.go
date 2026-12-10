@@ -130,6 +130,68 @@ func TestXSLTStreamedSourceValidatesEntireSimpleSequence(t *testing.T) {
 	}
 }
 
+func TestXSLTStreamedNestedSchemaTypeTestAndDocumentIDs(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:element name="feed"><xs:complexType><xs:sequence><xs:element ref="batch"/><xs:element ref="keys"/></xs:sequence></xs:complexType></xs:element>
+			<xs:element name="batch"><xs:complexType><xs:sequence><xs:element ref="row" maxOccurs="unbounded"/></xs:sequence></xs:complexType></xs:element>
+			<xs:element name="row"><xs:complexType>
+				<xs:sequence><xs:element name="price" type="xs:decimal"/></xs:sequence>
+				<xs:attribute name="ref" type="xs:IDREF" use="required"/><xs:attribute name="id" type="xs:ID"/>
+			</xs:complexType></xs:element>
+			<xs:element name="keys"><xs:complexType mixed="true">
+				<xs:sequence minOccurs="0" maxOccurs="unbounded"><xs:element ref="key"/></xs:sequence>
+				<xs:attribute name="title" type="xs:string" use="required"/>
+			</xs:complexType></xs:element>
+			<xs:element name="key" type="xs:ID"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes" validation="strict">
+				<xsl:value-of select="//price instance of element(*, xs:decimal)+"/>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	for _, tc := range []struct {
+		name, end, code string
+		version         transform.XMLSchemaVersion
+	}{
+		{"forward reference", `</batch><keys title="ids">keys<key>name</key></keys></feed>`, "", transform.XMLSchema11},
+		{"missing reference", `</batch><keys title="ids"><key>other</key></keys></feed>`, "XTTE1555", transform.XMLSchema11},
+		{"duplicate ID in XSD 1.0", `</batch><keys title="ids"><key>name</key><key>name</key></keys></feed>`, "XTTE1555", transform.XMLSchema10},
+		{"one ID owner in XSD 1.1", `</batch><keys title="ids"><key>name</key><key>name</key></keys></feed>`, "", transform.XMLSchema11},
+		{"different ID owners in XSD 1.1", `<row ref="name" id="same"><price>2</price></row><row ref="name" id="same"><price>3</price></row></batch><keys title="ids"><key>name</key></keys></feed>`, "XTTE1555", transform.XMLSchema11},
+		{"bad content", `<row ref="name"><price>wrong</price></row></batch><keys title="ids"><key>name</key></keys></feed>`, "XTTE1510", transform.XMLSchema11},
+		{"missing required attribute", `</batch><keys><key>name</key></keys></feed>`, "XTTE1510", transform.XMLSchema11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true, XMLSchemaVersion: tc.version, Limits: transform.Limits{MaxNodes: 256},
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(io.MultiReader(strings.NewReader("<feed><batch>"),
+						strings.NewReader(strings.Repeat(`<row ref="name"><price>1.5</price></row>`, 500)), strings.NewReader(tc.end))), nil
+				}),
+			})
+			options := transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true}
+			sheet, err := e.CompileXSLT(t.Context(), []byte(style), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true})
+			if tc.code != "" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != tc.code {
+					t.Fatalf("error = %v, want %s", err, tc.code)
+				}
+			} else if err != nil || string(out.Primary) != "true" {
+				t.Fatalf("output = %v, error = %v", out, err)
+			}
+		})
+	}
+}
+
 func TestXSLTSourceValidationPreservesSimpleContentWhitespace(t *testing.T) {
 	t.Parallel()
 

@@ -77,12 +77,23 @@ engine limits. Storage includes one grounded subtree and its result, parser
 tokens and ancestor context. Partial output can precede a later input or
 output error. Unsupported stylesheet forms fail at compilation.
 
+## Static streamability checks
+
+Set `XSLTOptions.CheckStreamability` to check streamable declarations during
+stylesheet compilation. The compiler considers XPath posture and sweep,
+operand use, template modes, and separate streaming scopes introduced by
+`xsl:source-document`. It reports proven violations as `XTSE3430`. A successful
+check does not guarantee that the streaming executor supports every
+construct used by the stylesheet.
+
 ## Streamed source documents
 
 `xsl:source-document streamable="yes"` reads supported XML resources through
 the stylesheet resolver. It can count named elements or their text nodes,
 test whether a selection is empty, make a shallow element copy, or ground
-disjoint subtrees for `xsl:copy-of`. The parser checks the entire XML source.
+disjoint subtrees for `xsl:copy-of`. It can also apply simple rules of a
+streamable mode to an element selection one subtree at a time, or pass an
+explicit copy to a rendering mode. The parser checks the entire XML source.
 During execution it retains the open ancestors, the current parser token and
 any subtree currently being grounded. The transform still retains its result.
 
@@ -92,8 +103,14 @@ source needs another execution path. It covers validation of each selected
 copy with a schema. It also permits strict or named-type validation of an
 attribute-free source root containing one repeated global simple element.
 That path validates every child, including children outside the selection.
-Root assertions, identity constraints, alternate governing types and more
-general content models require the tree validator.
+For a descendant element type test, the source can also have nested ordered
+sequences of distinct global particles. The parser checks each enclosing
+sequence and validates each grounded record against the schema. Document
+IDs and references share an index charged to the invocation budget.
+XSD 1.1 assertions that impose an upper bound on the number of named
+children use the sequence counter. Other assertions on an envelope,
+scoped identity constraints and alternate governing types require
+the tree validator.
 
 ## Serialization
 

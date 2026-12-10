@@ -445,13 +445,13 @@ func (c *compiler) setInstructionExtensionURIs(elem *xdm.Element) {
 
 func (c *compiler) recordInstructionSource(elem *xdm.Element, inst instruction) {
 	// Record source location for $err:line-number / $err:module in xsl:catch
-	if si, ok := inst.(interface{ setSourceInfo(int, string) }); ok {
+	if si, ok := inst.(interface{ setSourceInfo(int, string, bool) }); ok {
 		module := ""
 		if doc := elem.OwnerDocument(); doc != nil {
 			module = doc.URL()
 		}
 
-		si.setSourceInfo(elem.Line(), module)
+		si.setSourceInfo(elem.Line(), module, c.backwardsCompatible())
 	}
 	// Compute effective static base URI from xml:base on the stylesheet element.
 	// This is set generically so that static-base-uri() returns the correct

@@ -109,6 +109,10 @@ func (o ParseOptions) ReadRootRecords(ctx context.Context, r io.Reader, options 
 	return o.parserOptions().ReadRootRecords(ctx, r, options, hooks, emit)
 }
 
+func (o ParseOptions) ReadNestedRecords(ctx context.Context, r io.Reader, options tree.RecordOptions, hooks tree.NestedRecordHooks, emit func(*tree.Document) error) error {
+	return o.parserOptions().ReadNestedRecords(ctx, r, options, hooks, emit)
+}
+
 // ProbeDTD identifies a DOCTYPE while retaining the prefetched input for replay.
 func (o ParseOptions) ProbeDTD(ctx context.Context, r io.Reader) (io.Reader, bool, error) {
 	return o.parserOptions().ProbeDTD(ctx, r)

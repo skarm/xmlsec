@@ -2,6 +2,7 @@ package transform_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -26,6 +27,123 @@ const forwardStreamStylesheet = `<xsl:stylesheet version="3.0" xmlns:xsl="http:/
     <xsl:value-of select="concat(@label, '=', string-join(f:n, ','))"/><xsl:text>;</xsl:text>
   </xsl:template>
 </xsl:stylesheet>`
+
+func TestXSLTStaticStreamability(t *testing.T) {
+	t.Parallel()
+
+	const start = `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:fn" xmlns:lib="http://www.w3.org/2005/xpath-functions" version="3.0">`
+	e := engine(t, transform.Config{})
+	for _, tc := range []struct {
+		name, declarations string
+		invalid            bool
+	}{
+		{"alternative reads", `<xsl:mode streamable="yes"/><xsl:template match="r"><xsl:sequence select="if (@x) then lib:count(a) else count(b)"/></xsl:template>`, false},
+		{"double read", `<xsl:mode streamable="yes"/><xsl:template match="r"><xsl:value-of select="lib:count(a)+count(b)"/></xsl:template>`, true},
+		{"navigation after grounding", `<xsl:mode streamable="yes"/><xsl:template match="r"><xsl:sequence select="copy-of(a)/b/following-sibling::*"/></xsl:template>`, false},
+		{"positional match", `<xsl:mode streamable="yes"/><xsl:template match="r/a[1]"/>`, true},
+		{"XSLT 1.0 instruction", `<xsl:mode streamable="yes"/><xsl:template match="r"><xsl:apply-templates version="1.0"/></xsl:template>`, true},
+		{"element predicate", `<xsl:mode streamable="yes"/><xsl:template match="r/a[@id='valid']"/>`, false},
+		{"pattern bottom-up navigation", `<xsl:mode streamable="yes"/><xsl:template match="r/a[b]"/>`, true},
+		{"source escape", `<xsl:template name="main"><xsl:source-document href="doc.xml" streamable="yes"><xsl:sequence select="r/a"/></xsl:source-document></xsl:template>`, true},
+		{"bad filter function", `<xsl:function name="f:bad" as="element()*" streamability="filter"><xsl:param name="input" as="element()"/><xsl:sequence select="$input/child::*"/></xsl:function>`, true},
+		{"motionless attribute set", `<xsl:attribute-set name="a" streamable="yes"><xsl:attribute name="x" select="string(@a)"/></xsl:attribute-set>`, false},
+		{"consuming attribute set", `<xsl:attribute-set name="a" streamable="yes"><xsl:attribute name="x" select="count(child::*)"/></xsl:attribute-set>`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			source := []byte(start + tc.declarations + `</xsl:stylesheet>`)
+			sheet, err := e.CompileXSLT(t.Context(), source, transform.XSLTOptions{CheckStreamability: true})
+			if tc.invalid {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTSE3430" || sheet != nil {
+					t.Fatalf("checked compile = %v, %v; want XTSE3430", sheet, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.CompileXSLT(t.Context(), source, transform.XSLTOptions{}); err != nil {
+				t.Fatalf("materialized compile: %v", err)
+			}
+		})
+	}
+}
+
+func TestXSLTSourceAppliesBoundedMode(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode name="m" streamable="yes"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:apply-templates select="items/item" mode="m"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="item" mode="m"><xsl:if test="@label = 'end'"><xsl:value-of select="@label"/></xsl:if></xsl:template>
+	</xsl:stylesheet>`
+	const n = 500
+	resolver := transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(io.MultiReader(strings.NewReader("<items>"), strings.NewReader(strings.Repeat(`<item label="a"/>`, n)), strings.NewReader(`<item label="end"/></items>`))), nil
+	})
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 128}, Resolver: resolver})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt := transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true}
+	output, err := sheet.Transform(t.Context(), nil, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(output.Primary) != "end" {
+		t.Errorf("rendered result = %q, want end", output.Primary)
+	}
+}
+
+func TestXSLTSourceAppliesBoundedModeToCopies(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode name="m"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:for-each select="items/item">
+					<xsl:apply-templates select="copy-of(.)" mode="m"/>
+				</xsl:for-each>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="item" mode="m"><xsl:value-of select="base-uri(.)"/><xsl:text>|</xsl:text></xsl:template>
+	</xsl:stylesheet>`
+	const input = `<items><item xml:base="relative/"/><item/></items>`
+	const expected = "https://example.test/data/relative/|https://example.test/data/items.xml|"
+	resolver := transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	})
+	e := engine(t, transform.Config{Resolver: resolver})
+	options := transform.XSLTOptions{BaseURI: "https://example.test/data/stylesheet.xsl", CheckStreamability: true}
+	opt := transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true}
+
+	for _, streamed := range []bool{false, true} {
+		source := style
+		opt.RequireStreamedSourceDocuments = streamed
+		if !streamed {
+			source = strings.ReplaceAll(source, `streamable="yes"`, `streamable="no"`)
+		}
+
+		sheet, err := e.CompileXSLT(t.Context(), []byte(source), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		output, err := sheet.Transform(t.Context(), nil, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(output.Primary) != expected {
+			t.Errorf("streamed %t result = %q, want %q", streamed, output.Primary, expected)
+		}
+	}
+}
 
 func TestGuaranteedStreamableChildSelection(t *testing.T) {
 	t.Parallel()

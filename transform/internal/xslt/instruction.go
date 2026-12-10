@@ -42,15 +42,19 @@ func (*collationScopeInst) instructionTag() {}
 // sourceInfo records the source location of an instruction in the stylesheet.
 // Embedded in instruction types to report location for xsl:catch error variables.
 type sourceInfo struct {
-	SourceLine    int    // line number in the stylesheet
-	SourceModule  string // stylesheet URI (module)
-	StaticBaseURI string // effective static base URI from xml:base (non-empty when overridden)
+	SourceLine      int    // line number in the stylesheet
+	SourceModule    string // stylesheet URI (module)
+	StaticBaseURI   string // effective static base URI from xml:base (non-empty when overridden)
+	compatibility10 bool
 }
 
-func (s *sourceInfo) setSourceInfo(line int, module string) {
+func (s *sourceInfo) setSourceInfo(line int, module string, compatibility10 bool) {
 	s.SourceLine = line
 	s.SourceModule = module
+	s.compatibility10 = compatibility10
 }
+
+func (s *sourceInfo) usesXSLT10() bool { return s.compatibility10 }
 
 func (s *sourceInfo) getSourceLine() int { return s.SourceLine }
 
@@ -543,17 +547,18 @@ type forEachGroupInst struct {
 func (*forEachGroupInst) instructionTag() {}
 
 type mergeSource struct {
-	Name            string
-	ForEachSource   *xpath.Expression // XPath expr evaluating to sequence of URIs
-	ForEachItem     *xpath.Expression // XPath expr evaluating to sequence of items (nodes)
-	Select          *xpath.Expression
-	UseAccumulators []string
-	StreamableAttr  bool
-	SortBeforeMerge bool
-	BaseURI         string // effective base URI for resolving for-each-source URIs
-	Validation      string // validation mode (strict/lax/preserve/strip) for loaded sources
-	TypeName        string // named schema type annotation (e.g., "Q{ns}typeName")
-	Keys            []*mergeKey
+	Name               string
+	ForEachSource      *xpath.Expression // XPath expr evaluating to sequence of URIs
+	ForEachItem        *xpath.Expression // XPath expr evaluating to sequence of items (nodes)
+	Select             *xpath.Expression
+	UseAccumulators    []string
+	StreamableAttr     bool
+	StreamableDeclared bool // declaration retained even when tree evaluation is selected
+	SortBeforeMerge    bool
+	BaseURI            string // effective base URI for resolving for-each-source URIs
+	Validation         string // validation mode (strict/lax/preserve/strip) for loaded sources
+	TypeName           string // named schema type annotation (e.g., "Q{ns}typeName")
+	Keys               []*mergeKey
 }
 
 type mergeKey struct {

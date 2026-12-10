@@ -11,12 +11,22 @@ import (
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/xsd"
+)
+
+const (
+	sourceAggregateCount  = "count"
+	sourceAggregateEmpty  = "empty"
+	sourceAggregateExists = "exists"
 )
 
 type sourceStreamPlan struct {
 	path       []tree.RecordStep
 	copy       *copyOfInst
 	shallow    *copyInst
+	apply      *applyTemplatesInst
+	applyCopy  bool
+	typeTest   *streamedTypeTest
 	aggregate  string
 	valueOf    *valueOfInst
 	motionless bool
@@ -84,6 +94,8 @@ func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 	switch body := inst.Body[0].(type) {
 	case *copyOfInst:
 		return planStreamCopy(body.Select, body)
+	case *applyTemplatesInst:
+		return planStreamApplyTemplates(body.Select, body, false)
 	case *forEachInst:
 		return planStreamForEach(body)
 	case *valueOfInst:
@@ -111,6 +123,8 @@ func planStreamForEach(loop *forEachInst) *sourceStreamPlan {
 		if inst.Select != nil && inst.Select.String() == "." {
 			return planStreamCopy(loop.Select, inst)
 		}
+	case *applyTemplatesInst:
+		return planStreamApplyTemplates(loop.Select, inst, true)
 	case *copyInst:
 		if inst.Select == nil && len(inst.Body) == 0 && len(inst.UseAttrSets) == 0 && inst.CopyNamespacesAVT == nil && inst.InheritNamespacesAVT == nil {
 			if path, ok := streamChildPath(loop.Select); ok {
@@ -237,13 +251,17 @@ func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
 		return nil
 	}
 
+	if instance, ok := expression.(xpath.InstanceOfExpr); ok {
+		return planStreamInstanceOf(selectExpr, instance)
+	}
+
 	call, ok := expression.(xpath.FunctionCall)
 	if !ok || len(call.Args) != 1 {
 		return nil
 	}
 
 	name, builtin := selectExpr.StreamingFunction(call)
-	if !builtin || name != "count" && name != "exists" && name != "empty" {
+	if !builtin || name != sourceAggregateCount && name != sourceAggregateExists && name != sourceAggregateEmpty {
 		return nil
 	}
 
@@ -263,6 +281,16 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	validation := ec.effectiveValidation(inst.Validation)
 	if inst.StreamPlan == nil || fragment != "" || validation == validationLax {
 		return false
+	}
+
+	if inst.StreamPlan.apply != nil {
+		return validation != validationStrict && inst.TypeName == "" && ec.canApplyStreamedMode(inst.StreamPlan)
+	}
+
+	if inst.StreamPlan.typeTest != nil && (validation == validationStrict || inst.TypeName != "") {
+		path := inst.StreamPlan.path
+
+		return sourceStreamingRequirement(ctx) != nil && len(path) == 1 && path[0].Descendants
 	}
 
 	if validation == validationStrict || inst.TypeName != "" {
@@ -309,6 +337,10 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 
 	defer ec.withoutTemplateRule()()
 
+	if plan.typeTest != nil && (inst.TypeName != "" || ec.effectiveValidation(inst.Validation) == validationStrict) {
+		return ec.executeSchemaInstanceStream(ctx, inst, options, input, reader, original)
+	}
+
 	if validation := ec.planStreamValidation(inst); validation != nil {
 		return ec.executeValidatedSourceStream(ctx, plan, validation, options, input, reader, original)
 	}
@@ -328,6 +360,14 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 	if plan.shallow != nil {
 		emit = func(doc *tree.Document) error {
 			processingErr = ec.shallowCopyStreamedElement(ctx, plan.shallow, doc)
+
+			return processingErr
+		}
+	}
+
+	if plan.apply != nil {
+		emit = func(doc *tree.Document) error {
+			processingErr = ec.applyStreamedRecord(ctx, plan, doc, resolved)
 
 			return processingErr
 		}
@@ -356,6 +396,13 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 		doc.SetURL(resolved)
 
 		return ec.executeSourceDocumentBody(ctx, inst, doc, original, "")
+	}
+
+	if plan.typeTest != nil {
+		typ := plan.typeTest.typ
+		untyped := typ.Space == xsd.Namespace && (typ.Local == "untyped" || typ.Local == lexicon.TypeAnyType)
+
+		return ec.writeStreamTypeTest(ctx, plan, count, typ.Local == "" || untyped)
 	}
 
 	return ec.writeStreamAggregate(ctx, plan, count)
@@ -453,16 +500,20 @@ func (ec *execContext) writeStreamAggregate(ctx context.Context, plan *sourceStr
 	var item xdm.AtomicValue
 
 	switch plan.aggregate {
-	case "count":
+	case sourceAggregateCount:
 		item = xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(count)}
-	case "exists":
+	case sourceAggregateExists:
 		item = xdm.AtomicValue{TypeName: xdm.TypeBoolean, Value: count != 0}
-	case "empty":
+	case sourceAggregateEmpty:
 		item = xdm.AtomicValue{TypeName: xdm.TypeBoolean, Value: count == 0}
 	default:
 		return nil
 	}
 
+	return ec.writeStreamAtomic(ctx, plan, item)
+}
+
+func (ec *execContext) writeStreamAtomic(ctx context.Context, plan *sourceStreamPlan, item xdm.AtomicValue) error {
 	sequence := xdm.ItemSlice{item}
 	if plan.valueOf != nil {
 		value, err := stringifySimpleContent(ctx, sequence, " ")

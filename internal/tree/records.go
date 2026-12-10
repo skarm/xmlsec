@@ -48,6 +48,20 @@ type RootRecordHooks struct {
 	Text  func(whitespaceOnly bool) error
 }
 
+// NestedRecordHooks checks the enclosing elements of individually grounded
+// records. Returning true from Start selects the whole current subtree; End
+// and Text then skip that subtree. The attribute slice is borrowed for Start.
+type NestedRecordHooks struct {
+	Start func(Name, []Attribute) (ground bool, err error)
+	Text  func(whitespaceOnly bool) error
+	End   func() error
+}
+
+type recordHooks struct {
+	root   RootRecordHooks
+	nested *NestedRecordHooks
+}
+
 // ReadRecords validates an XML stream and emits independent immutable record
 // snapshots. Memory is bounded by one record/token plus ancestor metadata;
 // retaining snapshots in emit is the caller's choice. Earlier callbacks and
@@ -68,7 +82,7 @@ func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options Re
 		steps[i].Name = name
 	}
 
-	_, err := o.readSelectedRecords(ctx, src, options, steps, false, false, emit, nil, RootRecordHooks{})
+	_, err := o.readSelectedRecords(ctx, src, options, steps, false, false, emit, nil, recordHooks{})
 
 	return err
 }
@@ -79,7 +93,7 @@ func (o ParseOptions) ReadRecords(ctx context.Context, src io.Reader, options Re
 // without synthesizing inherited XML attributes on the selected element.
 // With shallow selection the snapshot contains just the element start tag.
 func (o ParseOptions) ReadSelectedRecords(ctx context.Context, src io.Reader, options RecordOptions, steps []RecordStep, shallow bool, emit func(*Document) error) (int, error) {
-	return o.readSelectedRecords(ctx, src, options, slices.Clone(steps), true, shallow, emit, nil, RootRecordHooks{})
+	return o.readSelectedRecords(ctx, src, options, slices.Clone(steps), true, shallow, emit, nil, recordHooks{})
 }
 
 // CountSelectedText counts text-node children of matching elements. The filter
@@ -90,7 +104,7 @@ func (o ParseOptions) CountSelectedText(ctx context.Context, src io.Reader, opti
 		return 0, ErrMalformed
 	}
 
-	return o.readSelectedRecords(ctx, src, options, slices.Clone(steps), true, false, nil, filter, RootRecordHooks{})
+	return o.readSelectedRecords(ctx, src, options, slices.Clone(steps), true, false, nil, filter, recordHooks{})
 }
 
 func (o ParseOptions) ReadRootRecords(ctx context.Context, src io.Reader, options RecordOptions, hooks RootRecordHooks, emit func(*Document) error) error {
@@ -99,12 +113,25 @@ func (o ParseOptions) ReadRootRecords(ctx context.Context, src io.Reader, option
 	}
 
 	anyElement := RecordStep{AnyLocal: true, AnyNamespace: true}
-	_, err := o.readSelectedRecords(ctx, src, options, []RecordStep{anyElement, anyElement}, true, false, emit, nil, hooks)
+	_, err := o.readSelectedRecords(ctx, src, options, []RecordStep{anyElement, anyElement}, true, false, emit, nil, recordHooks{root: hooks})
 
 	return err
 }
 
-func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, options RecordOptions, steps []RecordStep, exactAttributes, shallow bool, emit func(*Document) error, textFilter func(Name, bool, bool) bool, hooks RootRecordHooks) (int, error) {
+// ReadNestedRecords streams the surrounding XML and grounds one subtree at a
+// time as directed by the enclosing model.
+func (o ParseOptions) ReadNestedRecords(ctx context.Context, src io.Reader, options RecordOptions, hooks NestedRecordHooks, emit func(*Document) error) error {
+	if emit == nil || hooks.Start == nil || hooks.Text == nil || hooks.End == nil {
+		return ErrMalformed
+	}
+
+	anyElement := RecordStep{AnyLocal: true, AnyNamespace: true}
+	_, err := o.readSelectedRecords(ctx, src, options, []RecordStep{anyElement}, true, false, emit, nil, recordHooks{nested: &hooks})
+
+	return err
+}
+
+func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, options RecordOptions, steps []RecordStep, exactAttributes, shallow bool, emit func(*Document) error, textFilter func(Name, bool, bool) bool, hooks recordHooks) (int, error) {
 	if ctx == nil || nilcheck.IsNil(src) || len(steps) == 0 {
 		return 0, ErrMalformed
 	}
@@ -143,7 +170,7 @@ func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, op
 	p.compatibleVersions = exactAttributes && o.AllowDTD
 	records := recordState{
 		parser: &p, steps: steps, maxRecords: options.MaxRecords, emit: emit,
-		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, rootHooks: hooks, shallow: shallow,
+		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, hooks: hooks, shallow: shallow,
 	}
 
 	for {
@@ -213,7 +240,8 @@ type recordState struct {
 	textFilter      func(Name, bool, bool) bool
 	hasText         bool
 	nonWhitespace   bool
-	rootHooks       RootRecordHooks
+	hooks           recordHooks
+	selectedDepth   int
 	shallow         bool
 }
 
@@ -238,15 +266,9 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 		return err
 	}
 
-	if _, start := token.(*xml.StartElement); start && r.selected == nil && r.textFilter == nil && r.matches() {
-		if r.emit == nil {
-			if err := r.addRecord(); err != nil {
-				return err
-			}
-		} else {
-			r.selected = p.stack[len(p.stack)-1].node
-			r.start = offset
-			p.count = 1
+	if r.selected == nil {
+		if err := r.openRecord(token, offset); err != nil {
+			return err
 		}
 	}
 
@@ -257,7 +279,7 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 		}
 
 		_, end := token.(*xml.EndElement)
-		if r.shallow || end && len(p.stack) == len(r.steps)-1 {
+		if r.shallow || end && len(p.stack) == r.selectedDepth-1 {
 			if err := r.emitRecord(int(size)); err != nil {
 				return err
 			}
@@ -279,6 +301,52 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 	return nil
 }
 
+func (r *recordState) openRecord(token xml.Token, offset int64) error {
+	stack := r.parser.stack
+	if hooks := r.hooks.nested; hooks != nil {
+		switch value := token.(type) {
+		case *xml.StartElement:
+			node := stack[len(stack)-1].node
+
+			ground, err := hooks.Start(node.Name, node.Attrs)
+			if err != nil {
+				return err
+			}
+
+			if ground {
+				r.beginRecord(node, offset, len(stack))
+			}
+		case *xml.EndElement:
+			return hooks.End()
+		case *xml.CharData:
+			if len(stack) != 0 {
+				return hooks.Text(xmlchar.IsAllSpace(string(*value)))
+			}
+		}
+
+		return nil
+	}
+
+	if _, start := token.(*xml.StartElement); !start || r.textFilter != nil || !r.matches() {
+		return nil
+	}
+
+	if r.emit == nil {
+		return r.addRecord()
+	}
+
+	r.beginRecord(stack[len(stack)-1].node, offset, len(stack))
+
+	return nil
+}
+
+func (r *recordState) beginRecord(node *Node, offset int64, depth int) {
+	r.selected = node
+	r.selectedDepth = depth
+	r.start = offset
+	r.parser.count = 1
+}
+
 func (r *recordState) observeRoot(token xml.Token) error {
 	if len(r.parser.stack) != 1 {
 		return nil
@@ -286,13 +354,13 @@ func (r *recordState) observeRoot(token xml.Token) error {
 
 	switch value := token.(type) {
 	case *xml.StartElement:
-		if r.rootHooks.Start != nil {
+		if r.hooks.root.Start != nil {
 			root := r.parser.stack[0].node
-			return r.rootHooks.Start(root.Name, root.Attrs)
+			return r.hooks.root.Start(root.Name, root.Attrs)
 		}
 	case *xml.CharData:
-		if r.rootHooks.Text != nil {
-			return r.rootHooks.Text(xmlchar.IsAllSpace(string(*value)))
+		if r.hooks.root.Text != nil {
+			return r.hooks.root.Text(xmlchar.IsAllSpace(string(*value)))
 		}
 	}
 

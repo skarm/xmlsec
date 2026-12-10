@@ -49,6 +49,9 @@ type XSLTOptions struct {
 	// StaticParameters binds static stylesheet parameters during compilation.
 	// Values cannot be replaced through XSLTContext.Parameters.
 	StaticParameters Bindings
+	// CheckStreamability applies XSLT 3.0 static streamability checks to
+	// declared-streamable constructs. Proven violations return XTSE3430.
+	CheckStreamability bool
 }
 
 // XSLTContext supplies invocation parameters and an optional named entry point.
@@ -418,6 +421,12 @@ func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, optio
 	sheet, err := compiler.Compile(ctx, doc)
 	if err != nil {
 		return nil, xsltError(opCompileXSLT, err)
+	}
+
+	if options.CheckStreamability {
+		if err := sheet.CheckStreamability(ctx); err != nil {
+			return nil, xsltError(opCompileXSLT, err)
+		}
 	}
 
 	return &Stylesheet{engine: e, native: sheet, version: map[int]XSLTVersion{int(XSLT10): XSLT10, int(XSLT20): XSLT20, int(XSLT30): XSLT30}[version]}, nil
