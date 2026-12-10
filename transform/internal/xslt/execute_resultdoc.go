@@ -921,10 +921,7 @@ func (ec *execContext) execSecondaryResultDocument(ctx context.Context, inst *re
 		ec.resultDocItems[dupKey] = stagedItems
 	}
 
-	if stagedOutDef != nil {
-		ec.resultDocOutputDefs[dupKey] = stagedOutDef
-	}
-
+	ec.resultDocOutputDefs[dupKey] = stagedOutDef
 	ec.resultDocuments[dupKey] = tmpDoc
 	ec.resultDocHrefs[dupKey] = href
 

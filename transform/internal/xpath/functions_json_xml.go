@@ -59,8 +59,14 @@ func fnJSONToXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 	}
 
 	ec := getFnContext(ctx)
-	if opts.validate && (ec == nil || ec.jsonDocumentValidator == nil) {
-		return nil, &xdm.Error{Code: errCodeFOJS0004, Message: "json-to-xml: schema validation and typed data are unavailable"}
+
+	var validate func(context.Context, *xdm.Document) (*xdm.Document, error)
+	if opts.validate {
+		if ec == nil || ec.jsonDocumentValidator == nil {
+			return nil, &xdm.Error{Code: errCodeFOJS0004, Message: "json-to-xml: schema validation and typed data are unavailable"}
+		}
+
+		validate = ec.jsonDocumentValidator
 	}
 
 	s, err = preprocessJSONStringLiterals(s)
@@ -101,8 +107,8 @@ func fnJSONToXML(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 		return nil, &xdm.Error{Code: errCodeFOER0000, Message: fmt.Sprintf("json-to-xml: failed to build result: %v", err)}
 	}
 
-	if opts.validate {
-		doc, err = ec.jsonDocumentValidator(ctx, doc)
+	if validate != nil {
+		doc, err = validate(ctx, doc)
 		if err != nil {
 			if failure := ControlFailure(ctx, err); failure != nil {
 				return nil, failure

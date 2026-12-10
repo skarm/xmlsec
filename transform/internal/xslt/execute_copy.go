@@ -222,7 +222,6 @@ func (ec *execContext) validateAndAnnotateCopiedElement(ctx context.Context, out
 	}
 
 	ec.annotateNode(copiedElem, typeName)
-	ec.annotateAttributesFromType(copiedElem, typeName)
 	propagateAnnotationToPending(out, pendingBefore, copiedElem, typeName)
 
 	return nil

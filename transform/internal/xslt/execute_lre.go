@@ -482,7 +482,6 @@ func execLiteralResultElementTypeName(ctx context.Context, inst *literalResultEl
 		}
 
 		ec.annotateNode(elem, inst.TypeName)
-		ec.annotateAttributesFromType(elem, inst.TypeName)
 	}
 
 	return nil

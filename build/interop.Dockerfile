@@ -105,7 +105,10 @@ RUN sh /opt/inputs/openam/patch-openam.sh /opt/inputs/openam /opt/inputs/openam/
 
 FROM native-runtime AS native
 
-ENV SAXON_CLASSPATH= SAXON20_CLASSPATH= SERIALIZATION_SCHEMA_DIR= JSON_SCHEMA_FILE=
+ENV SAXON_CLASSPATH="" \
+    SAXON20_CLASSPATH="" \
+    SERIALIZATION_SCHEMA_DIR="" \
+    JSON_SCHEMA_FILE=""
 COPY . .
 CMD ["make", "interop-native"]
 

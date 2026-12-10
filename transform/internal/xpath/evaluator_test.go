@@ -397,16 +397,19 @@ func TestEvaluationEntryCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, deadline := range []bool{false, true} {
-				ctx, cancel := context.WithCancel(t.Context())
+				var (
+					ctx    context.Context
+					cancel context.CancelFunc
+				)
+
 				want := context.Canceled
 				if deadline {
-					cancel()
 					ctx, cancel = context.WithDeadline(t.Context(), time.Unix(0, 0))
 					want = context.DeadlineExceeded
 				} else {
-					cancel()
+					ctx, cancel = context.WithCancel(t.Context())
 				}
-				defer cancel()
+				cancel()
 				evaluator := NewEvaluator(DefaultEvaluatorOptions)
 				if got, err := evaluator.Evaluate(ctx, expr, doc); !errors.Is(err, want) || got != nil {
 					t.Errorf("Evaluate: %v, %v; want %v", got, err, want)

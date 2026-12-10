@@ -260,7 +260,7 @@ func coerceItemWithContext(ctx context.Context, item xdm.Item, itemType string, 
 	case strings.HasPrefix(itemType, lexicon.KindSchemaAttribute+"("):
 		return coerceSchemaAttributeTest(item, itemType, ec)
 	default:
-		return coerceToAtomicType(ctx, item, itemType, ec)
+		return coerceToAtomicType(item, itemType, ec)
 	}
 }
 
@@ -500,10 +500,10 @@ func coerceSchemaAttributeTest(item xdm.Item, itemType string, ec *execContext) 
 }
 
 // coerceToAtomicType atomizes a node/value and casts to the target atomic type.
-func coerceToAtomicType(ctx context.Context, item xdm.Item, targetType string, ec *execContext) (xdm.Item, error) {
+func coerceToAtomicType(item xdm.Item, targetType string, ec *execContext) (xdm.Item, error) {
 	// If already an atomic value, check/cast the type
 	if av, ok := item.(xdm.AtomicValue); ok {
-		return castAtomicToType(ctx, av, targetType, ec)
+		return castAtomicToType(av, targetType, ec)
 	}
 
 	// Node item — atomize first
@@ -517,10 +517,10 @@ func coerceToAtomicType(ctx context.Context, item xdm.Item, targetType string, e
 		return nil, fmt.Errorf("cannot atomize node for type %s: %w", targetType, err)
 	}
 
-	return castAtomicToType(ctx, av, targetType, ec)
+	return castAtomicToType(av, targetType, ec)
 }
 
-func castAtomicToType(ctx context.Context, av xdm.AtomicValue, targetType string, ec ...*execContext) (xdm.Item, error) {
+func castAtomicToType(av xdm.AtomicValue, targetType string, ec ...*execContext) (xdm.Item, error) {
 	// Normalize target type
 	target := normalizeTypeName(targetType, ec...)
 
@@ -554,11 +554,6 @@ func castAtomicToType(ctx context.Context, av xdm.AtomicValue, targetType string
 
 		cast, err := xpath.CastFromString(s, target)
 		if err != nil {
-			// Try schema-aware cast for user-defined types.
-			if schemaCast, ok := trySchemaCast(ctx, s, target, ec...); ok {
-				return schemaCast, nil
-			}
-
 			return nil, fmt.Errorf("cannot cast %q to %s: %w", s, targetType, err)
 		}
 
@@ -597,13 +592,6 @@ func castAtomicToType(ctx context.Context, av xdm.AtomicValue, targetType string
 
 	// No implicit cast path found — type mismatch.
 	return nil, fmt.Errorf("cannot convert %s to %s", av.TypeName, targetType)
-}
-
-// trySchemaCast attempts to cast a string to a user-defined schema type by
-// resolving to the built-in base type, casting to that, validating facets,
-// and returning the result with the user-defined type name.
-func trySchemaCast(ctx context.Context, s, target string, ec ...*execContext) (xdm.Item, bool) {
-	return nil, false
 }
 
 // normalizeTypeName normalizes a type name. xs: and xsd: prefixes are

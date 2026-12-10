@@ -196,8 +196,6 @@ func (ec *execContext) validateComputedElementType(ctx context.Context, elem *xd
 		return err
 	}
 
-	ec.annotateAttributesFromType(elem, typeName)
-
 	return nil
 }
 
@@ -292,12 +290,6 @@ func (ec *execContext) stripSchemaNode(node xdm.Node) {
 		ec.nilledGen++
 	}
 }
-
-// annotateAttributesFromType annotates each attribute on elem with the type
-// declared in the complex type definition identified by typeName.  This is
-// needed so that "instance of attribute(*, xs:integer)" works on attributes
-// of elements constructed with xsl:type or type="…".
-func (ec *execContext) annotateAttributesFromType(elem *xdm.Element, typeName string) {}
 
 // resolveComputedAttributeName resolves the expanded name of a computed
 // xsl:attribute exactly once, honoring an explicit namespace= attribute when

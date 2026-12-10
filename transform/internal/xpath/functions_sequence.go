@@ -496,7 +496,7 @@ func deepEqualAtomic(a, b xdm.AtomicValue, opts deepEqualOptions) (bool, error) 
 		af := a.ToFloat64()
 		if b.TypeName == xdm.TypeDouble || b.TypeName == xdm.TypeFloat {
 			bf := b.ToFloat64()
-			if af != af && bf != bf { // both NaN
+			if math.IsNaN(af) && math.IsNaN(bf) {
 				return true, nil
 			}
 		}
