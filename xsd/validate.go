@@ -254,6 +254,7 @@ type annotationCollector struct {
 	raw    backend.TypeAnnotations
 	nilled backend.NilledElements
 	models map[*backend.TypeDef]elementModel
+	scopes map[*helium.Element]*backend.TypeDef
 	typer  *valueTyper
 }
 
@@ -293,6 +294,15 @@ func (c *annotationCollector) collect(elem *helium.Element, decl *backend.Elemen
 
 	if err := c.recordAttributes(elem, original, td); err != nil {
 		return err
+	}
+
+	if c.schema.version == Version11 {
+		if c.scopes == nil {
+			c.scopes = make(map[*helium.Element]*backend.TypeDef)
+		}
+
+		c.scopes[elem] = td
+		defer delete(c.scopes, elem)
 	}
 
 	return c.recordChildren(elem, td)

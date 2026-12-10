@@ -1,9 +1,7 @@
 package xsd
 
 import (
-	"math"
 	"slices"
-	"sort"
 	"strings"
 
 	helium "github.com/lestrrat-go/helium"
@@ -16,28 +14,23 @@ import (
 type elementModel struct {
 	declared map[document.Name]*backend.ElementDecl
 	wild     []*backend.Wildcard
-	fixed    *fixedSequence
+	content  *backend.TypeDef
 	hasSkip  bool
 }
 
 func (c *annotationCollector) recordChildren(elem *helium.Element, typ *backend.TypeDef) error {
 	model := c.elementModelFor(typ)
 
-	fixed := model.fixed
-	if fixed != nil && !fixed.matchesCount(elem) {
-		fixed = nil
+	if model.content != nil {
+		return c.recordMixedWildcardChildren(elem, model)
 	}
-
-	position := 0
 
 	for child := range helium.ChildElements(elem) {
 		if err := c.ctx.Err(); err != nil {
 			return err
 		}
 
-		name := elementName(child)
-		decl, assess := c.assessedChild(model, fixed, position, child, name)
-		position++
+		decl, assess := c.assessedChild(model, child, elementName(child))
 
 		if !assess {
 			continue
@@ -51,29 +44,46 @@ func (c *annotationCollector) recordChildren(elem *helium.Element, typ *backend.
 	return nil
 }
 
-func (c *annotationCollector) assessedChild(model elementModel, fixed *fixedSequence, position int, child *helium.Element, name document.Name) (*backend.ElementDecl, bool) {
-	if fixed != nil {
-		switch term := fixed.termAt(position).(type) {
-		case *backend.ElementDecl:
-			if !term.IsRef && term.Name.Local == name.Local && term.Name.NS == name.Space {
-				return term, true
+func (c *annotationCollector) recordMixedWildcardChildren(elem *helium.Element, model elementModel) error {
+	children := slices.Collect(helium.ChildElements(elem))
+
+	terms, err := c.matchParticles(elem, children, model.content)
+	if err != nil {
+		return err
+	}
+
+	for i, child := range children {
+		decl, assess := c.assessmentForTerm(model, terms[i], child, elementName(child))
+		if assess {
+			if err := c.recordAssessedChild(child, decl); err != nil {
+				return err
 			}
-			// A reference or an applicable substitution uses the actual
-			// global declaration of the assessed child.
-			decl, _ := c.schema.schema.LookupElement(name.Local, name.Space)
-
-			return decl, true
-		case *backend.Wildcard:
-			if term.ProcessContents == backend.ProcessSkip {
-				return nil, false
-			}
-
-			decl, _ := c.schema.schema.LookupElement(name.Local, name.Space)
-
-			return decl, true
 		}
 	}
 
+	return nil
+}
+
+func (c *annotationCollector) assessmentForTerm(model elementModel, term backend.ParticleTerm, child *helium.Element, name document.Name) (*backend.ElementDecl, bool) {
+	switch term := term.(type) {
+	case *backend.ElementDecl:
+		if !term.IsRef && term.Name == (backend.QName{Local: name.Local, NS: name.Space}) {
+			return term, true
+		}
+	case *backend.Wildcard:
+		if isSkipWildcard(term) {
+			return nil, false
+		}
+	default:
+		return c.assessedChild(model, child, name)
+	}
+
+	decl, _ := c.schema.schema.LookupElement(name.Local, name.Space)
+
+	return decl, true
+}
+
+func (c *annotationCollector) assessedChild(model elementModel, child *helium.Element, name document.Name) (*backend.ElementDecl, bool) {
 	if decl := model.declared[name]; decl != nil {
 		return decl, !c.matchesInferredTypeUnderSkip(model, child, name)
 	}
@@ -146,9 +156,9 @@ func (c *annotationCollector) elementModelFor(typ *backend.TypeDef) elementModel
 	}
 
 	model.hasSkip = slices.ContainsFunc(model.wild, isSkipWildcard)
-	if typ.OpenContent == nil && model.hasSkip &&
+	if model.hasSkip &&
 		(len(model.declared) != 0 || slices.ContainsFunc(model.wild, func(w *backend.Wildcard) bool { return !isSkipWildcard(w) })) {
-		model.fixed = analyzeFixedSequence(typ.ContentModel, c.schema.limits.MaxDepth, make(map[*backend.ModelGroup]*fixedSequence))
+		model.content = typ
 	}
 
 	c.models[typ] = model
@@ -158,116 +168,18 @@ func (c *annotationCollector) elementModelFor(typ *backend.TypeDef) elementModel
 
 func isSkipWildcard(w *backend.Wildcard) bool { return w.ProcessContents == backend.ProcessSkip }
 
-type fixedSequence struct {
-	particles []fixedParticle
-	width     int // children consumed by one repetition
-	length    int // children consumed across all repetitions
-}
-
-type fixedParticle struct {
-	term   backend.ParticleTerm
-	nested *fixedSequence
-	end    int // exclusive element offset within one repetition
-}
-
-// Analyze only sequences with a fixed number of repetitions at every level.
-// Store one range per particle, regardless of its occurrence count. Cycles,
-// size overflow and variable-width models fall back to conservative matching.
-func analyzeFixedSequence(group *backend.ModelGroup, depth int, cache map[*backend.ModelGroup]*fixedSequence) *fixedSequence {
-	if group == nil || depth == 0 || group.Compositor != backend.CompositorSequence || group.MinOccurs != group.MaxOccurs || group.MinOccurs < 0 {
-		return nil
-	}
-
-	if fixed, ok := cache[group]; ok {
-		return fixed
-	}
-
-	cache[group] = nil
-	fixed := &fixedSequence{}
-
-	for _, particle := range group.Particles {
-		entry, width := fixedParticleWidth(particle, depth-1, cache)
-		if width < 0 || fixed.width > math.MaxInt-width {
-			return nil
-		}
-
-		if width != 0 {
-			fixed.width += width
-			entry.end = fixed.width
-			fixed.particles = append(fixed.particles, entry)
-		}
-	}
-
-	if group.MaxOccurs != 0 && fixed.width > math.MaxInt/group.MaxOccurs {
-		return nil
-	}
-
-	fixed.length = fixed.width * group.MaxOccurs
-	cache[group] = fixed
-
-	return fixed
-}
-
-func fixedParticleWidth(particle *backend.Particle, depth int, cache map[*backend.ModelGroup]*fixedSequence) (fixedParticle, int) {
-	if nested, ok := particle.Term.(*backend.ModelGroup); ok {
-		group := analyzeFixedSequence(nested, depth, cache)
-		if group == nil {
-			return fixedParticle{}, -1
-		}
-
-		return fixedParticle{nested: group}, group.length
-	}
-
-	if particle.MinOccurs != particle.MaxOccurs || particle.MinOccurs < 0 {
-		return fixedParticle{}, -1
-	}
-
-	return fixedParticle{term: particle.Term}, particle.MaxOccurs
-}
-
-func (s *fixedSequence) matchesCount(parent *helium.Element) bool {
-	count := 0
-
-	for child := range helium.Children(parent) {
-		switch child.Type() {
-		case helium.ElementNode:
-			count++
-		case helium.EntityRefNode:
-			return false
-		}
-	}
-
-	return count == s.length
-}
-
-func (s *fixedSequence) termAt(index int) backend.ParticleTerm {
-	for s != nil {
-		index %= s.width
-		position := sort.Search(len(s.particles), func(i int) bool { return index < s.particles[i].end })
-
-		entry := s.particles[position]
-		if entry.nested == nil {
-			return entry.term
-		}
-
-		if position > 0 {
-			index -= s.particles[position-1].end
-		}
-
-		s = entry.nested
-	}
-
-	return nil
-}
-
 func (c *annotationCollector) indexGroup(model *elementModel, group *backend.ModelGroup, visited map[*backend.ModelGroup]bool) {
-	if group == nil || visited[group] {
+	if group == nil || group.MaxOccurs == 0 || visited[group] {
 		return
 	}
 
 	visited[group] = true
 
 	for _, particle := range group.Particles {
+		if particle.MaxOccurs == 0 {
+			continue
+		}
+
 		switch term := particle.Term.(type) {
 		case *backend.ElementDecl:
 			name := document.Name{Space: term.Name.NS, Local: term.Name.Local}

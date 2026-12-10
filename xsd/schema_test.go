@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -379,6 +380,152 @@ func TestFixedWildcardPositionBeforeExplicitElement(t *testing.T) {
 	integer := document.Name{Space: xsd.Namespace, Local: "integer"}
 	if value, assessed := result.Annotation(children[1].Node()); !assessed || value.Type != integer {
 		t.Errorf("explicit position = %+v, %t; want %v", value, assessed, integer)
+	}
+}
+
+func TestVariableWildcardAssessment(t *testing.T) {
+	t.Parallel()
+	const start = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="count" type="xs:integer"/>
+  <xs:element name="root" type="model"/>
+  <xs:complexType name="model">`
+	const end = `</xs:complexType></xs:schema>`
+	const root = `<root xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`
+	const unknown = `<unknown xsi:type="xs:integer">12</unknown>`
+	const known = `<count xsi:type="xs:integer">24</count>`
+	const skipped = `<count xsi:type="xs:integer">unassessed</count>`
+	const cut = `<cut/>`
+	integer := document.Name{Space: xsd.Namespace, Local: "integer"}
+	for _, test := range []struct {
+		name, model, content string
+		version              xsd.Version
+		typed                []int
+	}{
+		{"repeated tail", `<xs:sequence><xs:any processContents="skip"/>
+      <xs:any processContents="strict" maxOccurs="unbounded"/></xs:sequence>`, skipped + unknown + known, xsd.Version10, []int{1, 2}},
+		{"repeated groups", `<xs:sequence maxOccurs="unbounded">
+      <xs:any processContents="skip" notQName="cut" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="cut"/>
+      <xs:any processContents="lax" notQName="cut"/>
+    </xs:sequence>`, skipped + unknown + cut + known + cut + unknown, xsd.Version11, []int{3, 5}},
+		{"branch precedence", `<xs:choice maxOccurs="unbounded">
+      <xs:any processContents="skip"/><xs:element ref="count"/>
+    </xs:choice>`, unknown + known + unknown, xsd.Version11, []int{1}},
+		{"all spill", `<xs:all><xs:element ref="count" maxOccurs="2"/>
+      <xs:any processContents="skip" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:all>`, unknown + known + known + skipped, xsd.Version11, []int{1, 2}},
+		{"open suffix", `<xs:openContent mode="suffix"><xs:any processContents="lax"/></xs:openContent>
+    <xs:sequence><xs:any processContents="skip"/></xs:sequence>`, skipped + unknown + known, xsd.Version11, []int{1, 2}},
+		{"open interleave", `<xs:openContent mode="interleave"><xs:any processContents="skip"/></xs:openContent>
+    <xs:sequence><xs:any processContents="lax" maxOccurs="2"/></xs:sequence>`, unknown + known + skipped, xsd.Version11, []int{0, 1}},
+		{
+			"interleave trial annotations", `<xs:openContent mode="interleave"><xs:any processContents="skip"/></xs:openContent>
+    <xs:sequence><xs:any processContents="lax" minOccurs="0" maxOccurs="unbounded"/></xs:sequence>`,
+			`<count>15</count><count>not an integer</count><count>25</count>`, xsd.Version11,
+			[]int{0},
+		},
+		{
+			"interleave all early failure", `<xs:openContent mode="interleave"><xs:any processContents="skip"/></xs:openContent>
+    <xs:all><xs:any processContents="lax" minOccurs="0" maxOccurs="unbounded"/></xs:all>`,
+			skipped + known, xsd.Version11,
+			[]int{1},
+		},
+		{
+			"suffix backtracking", `<xs:openContent mode="suffix"><xs:any processContents="skip"/></xs:openContent>
+    <xs:sequence><xs:sequence minOccurs="2" maxOccurs="2"><xs:element name="a" type="xs:integer" maxOccurs="unbounded"/></xs:sequence>
+      <xs:element name="b" type="xs:integer"/></xs:sequence>`,
+			`<a>1</a><a>2</a><b>3</b>` + unknown, xsd.Version11,
+			[]int{0, 1, 2},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			s := schema(t, start+test.model+end, xsd.CompileOptions{Version: test.version})
+			doc := xml(t, root+test.content+`</root>`)
+			for _, validate := range []func() (*xsd.Result, error){
+				func() (*xsd.Result, error) { return s.Validate(t.Context(), doc) },
+				func() (*xsd.Result, error) { return s.ValidateType(t.Context(), doc, document.Name{Local: "model"}) },
+			} {
+				result, err := validate()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, child := range result.AugmentedDocument().Root().Children() {
+					annotation, assessed := result.Annotation(child.Node())
+					if slices.Contains(test.typed, i) {
+						if !assessed || annotation.Type != integer {
+							t.Errorf("child %d: expected integer annotation, got %+v, %v", i, annotation, assessed)
+						}
+					} else if assessed && child.Name().Local != "cut" {
+						t.Errorf("child %d: unexpected annotation %+v", i, annotation)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestInterleaveWildcardTypeAlternativeTrials(t *testing.T) {
+	t.Parallel()
+	const declaration = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:complexType name="Number"><xs:simpleContent><xs:extension base="xs:integer">
+    <xs:attribute name="flag" type="xs:string" default="on"/>
+  </xs:extension></xs:simpleContent></xs:complexType>
+  <xs:complexType name="Text"><xs:simpleContent><xs:extension base="xs:string">
+    <xs:attribute name="flag" type="xs:string"/>
+  </xs:extension></xs:simpleContent></xs:complexType>
+  <xs:element name="value" type="xs:anyType">
+    <xs:alternative test="@mode = 'number'" type="xs:integer"/>
+    <xs:alternative test="not(@flag)" type="Number"/>
+    <xs:alternative type="Text"/>
+  </xs:element>
+  <xs:element name="plain" type="xs:integer"/>
+  <xs:element name="root"><xs:complexType>
+    <xs:choice><xs:element ref="middle"/><xs:element ref="bounded"/><xs:element ref="explicit"/></xs:choice>
+    <xs:attribute name="mode" type="xs:string" inheritable="true"/>
+  </xs:complexType></xs:element>
+  <xs:element name="middle"><xs:complexType>
+    <xs:openContent mode="interleave"><xs:any processContents="skip"/></xs:openContent>
+    <xs:sequence><xs:any processContents="lax" minOccurs="0" maxOccurs="unbounded"/></xs:sequence>
+  </xs:complexType></xs:element>
+  <xs:element name="bounded"><xs:complexType>
+    <xs:openContent mode="interleave"><xs:any processContents="skip"/></xs:openContent>
+    <xs:sequence><xs:any processContents="lax" minOccurs="0" maxOccurs="2"/></xs:sequence>
+  </xs:complexType></xs:element>
+  <xs:element name="explicit"><xs:complexType>
+    <xs:openContent mode="interleave"><xs:any processContents="skip"/></xs:openContent>
+    <xs:sequence><xs:element ref="value"/><xs:any notQName="value" processContents="lax" minOccurs="0"/></xs:sequence>
+  </xs:complexType></xs:element>
+</xs:schema>`
+	s := schema(t, declaration, xsd.CompileOptions{Version: xsd.Version11})
+	for _, test := range []struct {
+		name, rootAttrs, content string
+		assessedCount            int
+	}{
+		{"failed default never escapes", "", `<middle><value>text</value></middle>`, 0},
+		{"default changes next trial", "", `<middle><value>text</value><value>99</value></middle>`, 1},
+		{"inherited attribute controls typing", ` mode="number"`, `<middle><value>text</value></middle>`, 0},
+		{"structural spill preserves trial changes", "", `<bounded><value>text</value><value>99</value><value>7</value></bounded>`, 2},
+		{"explicit declaration influences spill", "", `<explicit><value>text</value><plain>42</plain></explicit>`, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			doc := xml(t, `<root`+test.rootAttrs+`>`+test.content+`</root>`)
+			result, err := s.Validate(t.Context(), doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, child := range result.AugmentedDocument().Root().Children()[0].Children() {
+				annotation, assessed := result.Annotation(child.Node())
+				want := i < test.assessedCount
+				if assessed != want || (want && annotation.Type != (document.Name{Local: "Text"})) {
+					t.Errorf("child %d: assessed=%v, got %+v; wanted assessed=%v", i, assessed, annotation, want)
+				}
+				if _, present := child.Attribute(document.Name{Local: "flag"}); present != want {
+					t.Errorf("child %d: flag present=%v; want %v", i, present, want)
+				}
+			}
+		})
 	}
 }
 
