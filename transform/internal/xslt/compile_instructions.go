@@ -278,6 +278,12 @@ func (c *compiler) compileInstructionPayload(ctx context.Context, elem *xdm.Elem
 
 	if uri := elem.URI(); uri != "" && c.extensionURIs != nil {
 		if _, isExt := c.extensionURIs[uri]; isExt {
+			if c.stylesheet.supportsLegacySaxonOutput(uri, elem.LocalName()) {
+				inst, err := c.compileResultDocument(ctx, elem)
+
+				return inst, true, err
+			}
+
 			inst, err := c.compileFallback(ctx, elem)
 			return inst, false, err
 		}
@@ -286,6 +292,11 @@ func (c *compiler) compileInstructionPayload(ctx context.Context, elem *xdm.Elem
 	inst, err := c.compileLiteralResultElement(ctx, elem)
 
 	return inst, true, err
+}
+
+func (s *Stylesheet) supportsLegacySaxonOutput(uri, local string) bool {
+	return s.legacyExtensions && s.processorLanguage() >= processorXSLT20 &&
+		uri == "http://icl.com/saxon" && local == nameOutput
 }
 
 func (c *compiler) instructionUseWhen(ctx context.Context, elem *xdm.Element) (bool, error) {

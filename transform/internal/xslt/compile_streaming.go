@@ -712,19 +712,40 @@ func (c *compiler) compileMerge(ctx context.Context, elem *xdm.Element) (instruc
 func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*mergeSource, error) {
 	defer c.pushElementVersion(elem)()
 
+	restore, err := c.pushMergeSourceScope(ctx, elem)
+	if err != nil {
+		return nil, err
+	}
+	defer restore()
+
 	if err := c.validateXSLTAttrs(ctx, elem, mergeSourceAllowedAttrs); err != nil {
 		return nil, err
+	}
+
+	validation, validates := elem.GetAttribute(nameValidation)
+	typeName, typed := elem.GetAttribute(lexicon.AttrType)
+
+	if validates && typed {
+		return nil, staticError(errCodeXTSE1505, "xsl:merge-source: validation and type are mutually exclusive")
+	}
+
+	if _, hasSource := elem.GetAttribute(nameForEachSource); !hasSource && (validates || typed) {
+		return nil, staticError(errCodeXTSE0020, "xsl:merge-source: validation and type require for-each-source")
 	}
 
 	src := &mergeSource{
 		Name:       getAttr(elem, xslAttrName),
 		BaseURI:    stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
-		Validation: c.validationMode(getAttr(elem, nameValidation)),
+		Validation: c.validationMode(validation),
 	}
 	// The type attribute names a schema type against which each source
 	// document is validated; the resulting PSVI type annotations flow onto
 	// the selected merge items (mirroring xsl:source-document).
-	if typeName := getAttr(elem, lexicon.AttrType); typeName != "" {
+	if typed {
+		if err := c.checkTypeAttrSchemaAware(ctx, "xsl:merge-source", typeName); err != nil {
+			return nil, err
+		}
+
 		src.TypeName = resolveXSDTypeNameNS(typeName, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
@@ -840,6 +861,12 @@ func (c *compiler) compileMergeSourceSelection(elem *xdm.Element, src *mergeSour
 func (c *compiler) compileMergeKey(ctx context.Context, elem *xdm.Element) (*mergeKey, error) {
 	defer c.pushElementVersion(elem)()
 
+	restore, err := c.pushMergeSourceScope(ctx, elem)
+	if err != nil {
+		return nil, err
+	}
+	defer restore()
+
 	if err := c.validateXSLTAttrs(ctx, elem, attributeNames(xslAttrSelect, nameOrder, nameCollation, nameDataType, lexicon.AttrLang, nameCaseOrder)); err != nil {
 		return nil, err
 	}
@@ -880,6 +907,23 @@ func (c *compiler) compileMergeKey(ctx context.Context, elem *xdm.Element) (*mer
 	}
 
 	return mk, nil
+}
+
+func (c *compiler) pushMergeSourceScope(ctx context.Context, elem *xdm.Element) (func(), error) {
+	if declarations := len(elem.Namespaces()); declarations > 0 {
+		if err := xpath.Charge(ctx, len(c.nsBindings)+declarations); err != nil {
+			return nil, err
+		}
+	}
+
+	savedNamespaces := c.pushElementNamespaces(ctx, elem)
+	_, restoreText := c.pushFlowClauseTextContext(elem)
+
+	return func() {
+		c.nsBindings = savedNamespaces
+
+		restoreText()
+	}, nil
 }
 
 func (c *compiler) compileMergeKeyCollation(elem *xdm.Element, key *mergeKey) error {

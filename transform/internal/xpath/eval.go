@@ -419,7 +419,7 @@ func dispatchFunctionExpr(evalFn exprEvaluator, ctx context.Context, ec *evalCon
 	case SequenceExpr:
 		return evalSequenceExpr(evalFn, ctx, ec, e)
 	case FunctionCall:
-		return evalFunctionCall(evalFn, ctx, ec, e)
+		return evalFunctionCall(evalFn, ctx, ec, e, nil)
 	case DynamicFunctionCall:
 		return evalDynamicFunctionCall(evalFn, ctx, ec, e)
 	case NamedFunctionRef:

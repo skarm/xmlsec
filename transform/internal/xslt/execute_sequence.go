@@ -263,6 +263,21 @@ func (ec *execContext) execLiteralText(ctx context.Context, inst *literalTextIns
 }
 
 func (ec *execContext) execXSLSequence(ctx context.Context, inst *xslSequenceInst) error {
+	if tail := ec.functionTail; tail != nil && tail.caller.tailSequence == inst {
+		eval := ec.withFocus(ec.scopedXPathEvaluator(ctx, ec.isCompatExpr(inst.Select)))
+
+		seq, deferred, err := eval.EvaluateTailCall(ec.xpathContext(ctx), inst.Select, ec.contextNode, tail.accept)
+		if err != nil {
+			return err
+		}
+
+		if deferred {
+			return errFunctionTailCall
+		}
+
+		return ec.writeXSLSequence(seq)
+	}
+
 	result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
 	if err != nil {
 		return err

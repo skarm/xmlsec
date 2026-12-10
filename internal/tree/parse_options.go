@@ -19,6 +19,9 @@ type ParseOptions struct {
 	// Namespaces 1.0 permits deprecated relative namespace names. Keep their
 	// literal values; they are never resolved against an XML base URI.
 	AllowRelativeNamespaces bool
+	// StripDTDElementWhitespace selects XDM construction from the Infoset.
+	// XML document profiles retain element-content whitespace.
+	StripDTDElementWhitespace bool
 }
 
 func (o ParseOptions) ParseReader(ctx context.Context, src io.Reader) (*Document, error) {

@@ -14,7 +14,7 @@ import (
 )
 
 func (ec *execContext) fnElementAvailable(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	return introspectionElementAvailable(ctx, args, ec.stylesheet.processorLanguage(), ec.stylesheet.dynamicEvaluationDisabled, ec.stylesheet.schemaAware)
+	return introspectionElementAvailable(ctx, args, ec.stylesheet)
 }
 
 // function-available(name, arity?) returns true if the named function is available.
@@ -60,7 +60,7 @@ func (ec *execContext) functionAvailable(ctx context.Context, name xdm.QNameValu
 		}
 	}
 
-	if function, found := ec.xsltFunctionsNS()[qname]; found {
+	if function, found := ec.xsltFunctionsNS(ctx)[qname]; found {
 		return functionAvailableAtArity(function, arity)
 	}
 
@@ -432,17 +432,19 @@ func (ec *execContext) builtinFunctionAvailable(uri, local string, arity int) bo
 	return xpath.BuiltinFunctionAvailable(ec.stylesheet.xpathVersion(), uri, local, arity)
 }
 
-func introspectionElementAvailable(ctx context.Context, args []xdm.Sequence, processor int, disabled, schemaAware bool) (xdm.Sequence, error) {
+func introspectionElementAvailable(ctx context.Context, args []xdm.Sequence, stylesheet *Stylesheet) (xdm.Sequence, error) {
+	processor := stylesheet.processorLanguage()
 	name, err := introspectionArgumentName(ctx, args, xpath.FnDefaultXMLNamespace(ctx), errCodeXTDE1440, processor)
 	if err != nil {
 		return nil, err
 	}
 
 	if name.URI == lexicon.NamespaceXSLT && name.Local == lexicon.XSLTElementImportSchema {
-		return xdm.SingleBoolean(schemaAware && processor >= processorXSLT30), nil
+		return xdm.SingleBoolean(stylesheet.schemaAware && processor >= processorXSLT30), nil
 	}
 
-	return xdm.SingleBoolean(elementAvailable(name, processor, disabled)), nil
+	return xdm.SingleBoolean(stylesheet.supportsLegacySaxonOutput(name.URI, name.Local) ||
+		elementAvailable(name, processor, stylesheet.dynamicEvaluationDisabled)), nil
 }
 
 func introspectionArgumentName(ctx context.Context, args []xdm.Sequence, defaultNS, code string, processor int) (xdm.QNameValue, error) {

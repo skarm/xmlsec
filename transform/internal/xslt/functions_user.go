@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"strconv"
 	"strings"
 
@@ -90,6 +91,31 @@ func (f *xslMultiArityFunc) addVariant(v *xslUserFunc) {
 type xslUserFunc struct {
 	def *xslFunction
 	ec  *execContext
+}
+
+var errFunctionTailCall = errors.New("xslt: function tail call deferred")
+
+type functionTailCall struct {
+	caller   *xslFunction
+	owner    *execContext
+	target   *xslUserFunc
+	args     []xdm.Sequence
+	carriers int
+}
+
+func (call *functionTailCall) accept(target xpath.Function, args []xdm.Sequence, carriers int) bool {
+	if overload, ok := target.(*xslMultiArityFunc); ok {
+		target = overload.findVariant(len(args))
+	}
+
+	fn, ok := target.(*xslUserFunc)
+	if !ok || fn == nil || fn.ec != call.owner || fn.def.tailSequence == nil || *fn.def.returnType != *call.caller.returnType {
+		return false
+	}
+
+	call.target, call.args, call.carriers = fn, args, carriers
+
+	return true
 }
 
 func (f *xslUserFunc) MinArity() int { return len(f.def.Params) }
@@ -175,6 +201,65 @@ func (f *xslUserFunc) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequen
 		}
 	}
 
+	result, err := f.runFunctionBody(ctx, ec, args)
+	if err != nil {
+		return nil, err
+	}
+
+	if cacheable && f.def.cacheResult(result) {
+		ec.functionResultCache[cacheKey] = cloneXPathSequence(result)
+	}
+
+	if reuseScalar {
+		ec.rememberScalarResult(ctx, scalarKey, result)
+	}
+
+	return result, nil
+}
+
+func (f *xslUserFunc) runFunctionBody(ctx context.Context, ec *execContext, args []xdm.Sequence) (xdm.Sequence, error) {
+	previous := ec.functionTail
+	if f.def.tailSequence == nil && previous == nil {
+		return f.executeFunctionBody(ctx, args, ec)
+	}
+
+	defer func() { ec.functionTail = previous }()
+
+	var (
+		tail                     functionTailCall
+		returnScans, occurrences int
+	)
+
+	for {
+		ec.functionTail = nil
+		if f.def.tailSequence != nil {
+			tail = functionTailCall{caller: f.def, owner: ec}
+			ec.functionTail = &tail
+		}
+
+		result, err := f.executeFunctionBody(ctx, args, ec)
+		if !errors.Is(err, errFunctionTailCall) {
+			if err == nil && returnScans != 0 {
+				err = xpath.ChargeDeferredTailResult(ctx, result, returnScans, occurrences)
+			}
+
+			return result, err
+		}
+
+		// Both callers declare the same atomic result. The ordinary result
+		// conversion at the end applies to every call. Preserve their budget
+		// charges separately, without retaining the scopes of the callers.
+		if tail.carriers > math.MaxInt-occurrences {
+			return nil, xpath.ErrBudget
+		}
+
+		returnScans++
+		occurrences += tail.carriers
+		f, args = tail.target, tail.args
+	}
+}
+
+func (f *xslUserFunc) executeFunctionBody(ctx context.Context, args []xdm.Sequence, ec *execContext) (xdm.Sequence, error) {
 	// If the function belongs to a package, switch function scope.
 	// Override functions always run in the main stylesheet context
 	// (currentPackage=nil) because their body is defined in the using
@@ -310,14 +395,6 @@ func (f *xslUserFunc) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequen
 		}
 
 		result = xdm.Materialize(checked)
-	}
-
-	if cacheable && f.def.cacheResult(result) {
-		ec.functionResultCache[cacheKey] = cloneXPathSequence(result)
-	}
-
-	if reuseScalar {
-		ec.rememberScalarResult(ctx, scalarKey, result)
 	}
 
 	return result, nil
@@ -810,6 +887,7 @@ func (c *compiler) prepareCompiledFunction(ctx context.Context, fn *xslFunction,
 
 	fn.scalarMemo = compileScalarMemo(fn, elem)
 	fn.projectNames = compileElementNameProjection(fn)
+	fn.tailSequence = fn.staticTailSequence()
 
 	if !fn.Cache || !fn.selectOnly {
 		return nil
@@ -853,6 +931,31 @@ func (c *compiler) prepareCompiledFunction(ctx context.Context, fn *xslFunction,
 	fn.cacheAtomicSelf = true
 
 	return nil
+}
+
+func (fn *xslFunction) staticTailSequence() *xslSequenceInst {
+	if fn.OwnerPackage != nil || fn.IsOverride || fn.Visibility == visAbstract || fn.Cache || fn.NewEachTime != "" || fn.scalarMemo != nil || fn.projectNames || fn.returnType == nil || len(fn.Body) == 0 {
+		return nil
+	}
+
+	atomic, ok := fn.returnType.ItemTest.(xdm.AtomicOrUnionType)
+	if !ok || !strings.HasPrefix(atomic.Name, lexicon.EQNamePrefix+lexicon.NamespaceXSD+"}") {
+		return nil
+	}
+
+	last := len(fn.Body) - 1
+	for _, inst := range fn.Body[:last] {
+		if variable, ok := inst.(*variableInst); !ok || variable.Select == nil {
+			return nil
+		}
+	}
+
+	sequence, ok := fn.Body[last].(*xslSequenceInst)
+	if !ok || !sequence.Select.HasStaticTailCall() {
+		return nil
+	}
+
+	return sequence
 }
 
 func (fn *xslFunction) cacheResult(result xdm.Sequence) bool {

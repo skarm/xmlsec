@@ -290,10 +290,12 @@ func compilePrepared(ctx context.Context, doc *xdm.Document, cfg *compileConfig)
 		return nil, staticError(errCodeXTSE0010, "root element must be xsl:stylesheet, xsl:transform, or xsl:package, got %s", root.Name())
 	}
 
+	resources, _ := invocationResources(ctx)
 	c := &compiler{
 		invocation: ctx,
 		stylesheet: &Stylesheet{
 			dynamicEvaluationDisabled: dynamicEvaluationDisabled(ctx),
+			legacyExtensions:          resources.LegacyExtensions,
 			namedTemplates:            make(map[string]*template),
 			modeTemplates:             make(map[string][]*template),
 			keys:                      make(map[string][]*keyDef),
@@ -758,7 +760,7 @@ func (c *compiler) staticEvaluator(ctx context.Context) xpath.Evaluator {
 	fns := c.useWhenFunctions()
 	fns[fnNameTransform] = &xsltFunc{min: 1, max: 1, fn: c.staticFnTransform, name: fnNameTransform, signature: xpath.HostBuiltin(xpathProfile31, fnNameTransform)}
 
-	eval := c.useWhenEvaluator(ctx).Functions(fns, staticFunctionsNS(fns))
+	eval := c.useWhenEvaluator(ctx).Functions(fns, c.staticFunctionsNS(ctx, fns))
 	if c.parseOptions != nil {
 		eval = eval.ParseOptions(*c.parseOptions)
 	}
@@ -826,16 +828,16 @@ func (c *compiler) useWhenFunctions() map[string]xpath.Function {
 			return introspectionTypeAvailable(ctx, args, processor, c.schemaDeclsForValidation())
 		}),
 		fnNameElementAvailable: newIntrospectionFunc(fnNameElementAvailable, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-			return introspectionElementAvailable(ctx, args, processor, disabled, c.stylesheet.schemaAware)
+			return introspectionElementAvailable(ctx, args, c.stylesheet)
 		}),
 		funcAvailableSystemProperties: &xsltFunc{min: 0, max: 0, fn: fnAvailableSystemProperties, name: funcAvailableSystemProperties},
 	}
 }
 
-func (c *compiler) useWhenEvaluator(_ context.Context) xpath.Evaluator {
+func (c *compiler) useWhenEvaluator(ctx context.Context) xpath.Evaluator {
 	fns := c.useWhenFunctions()
 
-	eval := xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).TraceWriter(io.Discard).Functions(fns, staticFunctionsNS(fns))
+	eval := xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).TraceWriter(io.Discard).Functions(fns, c.staticFunctionsNS(ctx, fns))
 	if c.parseOptions != nil {
 		eval = eval.ParseOptions(*c.parseOptions)
 	}
@@ -1404,6 +1406,10 @@ func (c *compiler) hostFunctionAvailable(uri, name string, arity int) bool {
 		return arity >= function.MinArity() && (function.MaxArity() < 0 || arity <= function.MaxArity())
 	}
 
+	if key.Name == legacyNodeSetName() && c.stylesheet.legacyExtensions && c.stylesheet.processorLanguage() >= processorXSLT20 {
+		return arity == 1
+	}
+
 	return uri == lexicon.NamespaceFn && xsltFunctionAcceptsVersionArity(c.stylesheet.processorLanguage(), name, arity) &&
 		(c.stylesheet.processorLanguage() >= processorXSLT30 || !xslt30Function(name))
 }
@@ -1489,11 +1495,13 @@ func isShadowAttributeName(name string) bool {
 	return len(name) > 1 && name[0] == '_' && name[1] != '_' && name[1:] != lexicon.PrefixXMLNS
 }
 
-func staticFunctionsNS(fns map[string]xpath.Function) map[xpath.QualifiedName]xpath.Function {
+func (c *compiler) staticFunctionsNS(ctx context.Context, fns map[string]xpath.Function) map[xpath.QualifiedName]xpath.Function {
 	namespaced := make(map[xpath.QualifiedName]xpath.Function, len(fns))
 	for name, function := range fns {
 		namespaced[xpath.QualifiedName{URI: xpath.NSFn, Name: name}] = function
 	}
+
+	c.stylesheet.addLegacyNodeSet(ctx, namespaced)
 
 	return namespaced
 }

@@ -65,11 +65,12 @@ type residualEvidence struct {
 }
 
 type residualFailureCondition struct {
-	Profile    string   `json:"profile"`
-	Kind       string   `json:"kind"`
-	ErrorCodes []string `json:"error_codes"`
-	Cause      string   `json:"cause"`
-	Signature  string   `json:"signature,omitempty"`
+	Profile      string   `json:"profile"`
+	Kind         string   `json:"kind"`
+	ErrorCodes   []string `json:"error_codes"`
+	Cause        string   `json:"cause"`
+	Signature    string   `json:"signature,omitempty"`
+	DeadlineOnly bool     `json:"deadline_only,omitempty"`
 }
 
 type standardDocument struct {
@@ -272,6 +273,10 @@ func (c *conformanceCheck) residualConditions(id string, residual residualEviden
 
 		if failure.Kind != suiteResourceLimit && failure.Signature == "" || failure.Kind == suiteResourceLimit && failure.Signature != "" {
 			c.problem(id, "non-resource failures require a stable diagnostic signature; timing-dependent resource text must be excluded")
+		}
+
+		if failure.DeadlineOnly && (residual.Disposition != suiteResourceLimit || failure.Kind != suiteResourceLimit) {
+			c.problem(id, "deadline-only conditions require a resource-limit disposition and kind")
 		}
 
 		codes := make(map[string]struct{})

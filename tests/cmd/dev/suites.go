@@ -32,7 +32,7 @@ import (
 	"github.com/skarm/xmlsec/transform"
 )
 
-// The harness pins its default dynamic language and per-case timeout. The language profile explicitly raises individual resource budgets; prepared runs and direct suite execution use the same timeout default.
+// The harness pins its default dynamic language and per-case timeout.
 const (
 	// Pinned language for dependency matching, evaluation and reports; it does not read the process locale.
 	suiteDefaultLanguage = "en"
@@ -44,6 +44,13 @@ const (
 	suiteLanguageOutputBytes   = 64 << 20
 	suiteLanguageNodes         = 2_000_000
 	suiteLanguageOperations    = 50_000_000
+	suiteStressResourceBytes   = 256 << 20
+	suiteStressResources       = 16_384
+	suiteStressOutputBytes     = 256 << 20
+	suiteStressNodes           = 5_000_000
+	suiteStressOperations      = 200_000_000
+	suiteStressDepth           = 512
+	suiteStressTimeout         = 30 * time.Second
 )
 
 const suiteXSLTNamespace = "http://www.w3.org/2012/10/xslt-test-catalog"
@@ -71,6 +78,7 @@ const (
 	suiteNotApplicable      = "not-applicable"
 	suiteMaxFileBytes       = 16 << 20
 	suiteLanguage           = "language"
+	suiteStress             = "stress"
 	suiteFile               = "file"
 	suiteRoleAttribute      = "role"
 	suiteURIAttribute       = "uri"
@@ -108,6 +116,7 @@ type suiteOptions struct {
 	limit                int
 	timeout              time.Duration
 	currentTime          time.Time
+	resourceSnapshots    map[string]suiteResourceSnapshot
 }
 
 type suiteOutcome struct {
@@ -120,6 +129,7 @@ type suiteOutcome struct {
 	ErrorCode        string `json:"error_code,omitempty"`
 	FailureCause     string `json:"failure_cause,omitempty"`
 	FailureSignature string `json:"failure_signature,omitempty"`
+	TimedOut         bool   `json:"timed_out,omitempty"`
 	ExecutionVersion string `json:"execution_version,omitempty"`
 }
 
@@ -316,10 +326,17 @@ func suiteSourceDigest(ctx context.Context, root string) (string, error) {
 
 func suiteLimits(options suiteOptions) transform.Limits {
 	limits := transform.DefaultLimits()
-	if options.limitsProfile == suiteLanguage {
+	if options.limitsProfile == suiteLanguage || options.limitsProfile == suiteStress {
 		limits.MaxInputBytes, limits.MaxResourceBytes = suiteLanguageInputBytes, suiteLanguageResourceBytes
 		limits.MaxProgramBytes, limits.MaxOutputBytes = suiteLanguageProgramBytes, suiteLanguageOutputBytes
 		limits.MaxNodes, limits.MaxOperations = suiteLanguageNodes, suiteLanguageOperations
+	}
+
+	if options.limitsProfile == suiteStress {
+		limits.MaxResourceBytes, limits.MaxResources = suiteStressResourceBytes, suiteStressResources
+		limits.MaxOutputBytes, limits.MaxNodes = suiteStressOutputBytes, suiteStressNodes
+		limits.MaxOperations, limits.MaxDepth = suiteStressOperations, suiteStressDepth
+		limits.Timeout = suiteStressTimeout
 	}
 
 	return limits
@@ -355,7 +372,8 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	flags.StringVar(&options.directory, "dir", "", "unmodified checkout at the pinned revision")
 	flags.StringVar(&options.version, suiteVersion, suiteVersion31, "XPath 2.0/3.0/3.1 or XSLT 2.0/3.0")
 	flags.StringVar(&options.report, "report", "", "JSON report file; empty writes stdout")
-	flags.StringVar(&options.limitsProfile, "limits", "default", "default or language; explicit development budgets, never unbounded")
+	snapshotManifest := flags.String("resource-snapshots", "", "optional local manifest for declared remote resource snapshots")
+	flags.StringVar(&options.limitsProfile, "limits", "default", "default, language, or stress; explicit finite development budgets")
 	flags.StringVar(&options.xsdVersion, "xsd-version", suiteVersion10, "builtin datatype and regex edition: 1.0 or 1.1; schema validation stays disabled")
 	flags.BoolVar(&options.xsltAssertions, "assertions", false, "enable XSLT assertion checking in direct and nested transforms")
 	flags.BoolVar(&options.xpath10Compatibility, "xpath10-compatibility", false, "enable the XPath 1.0 compatibility property for modern QT3 expressions")
@@ -378,8 +396,8 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 		return options, errors.New("select XPath 2.0/3.0/3.1 or XSLT 2.0/3.0")
 	}
 
-	if options.limitsProfile != "default" && options.limitsProfile != suiteLanguage {
-		return options, errors.New("limits must be default or language")
+	if options.limitsProfile != "default" && options.limitsProfile != suiteLanguage && options.limitsProfile != suiteStress {
+		return options, errors.New("limits must be default, language, or stress")
 	}
 
 	if options.xsdVersion != suiteVersion10 && options.xsdVersion != suiteVersion11 {
@@ -413,6 +431,13 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 	}
 
 	options.directory, err = filepath.Abs(options.directory)
+	if err != nil {
+		return options, err
+	}
+
+	if *snapshotManifest != "" {
+		options.resourceSnapshots, err = loadSuiteResourceSnapshots(*snapshotManifest)
+	}
 
 	return options, err
 }
@@ -706,6 +731,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			"default_language":            suiteDefaultLanguage,
 			"default_collation":           "Unicode codepoint",
 			"schema_aware":                false,
+			"legacy_xslt_extensions":      options.kind == suiteXSLT,
 			"xsd_version":                 suiteXSDVersionName(options),
 			"xpath_1_0_compatibility":     options.xpath10Compatibility,
 			"xslt_assertions":             options.xsltAssertions,
@@ -719,6 +745,15 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 			"case_limit":                  options.limit,
 		},
 	}
+	if len(options.resourceSnapshots) > 0 {
+		digests := make(map[string]string, len(options.resourceSnapshots))
+		for uri, snapshot := range options.resourceSnapshots {
+			digests[uri] = snapshot.digest
+		}
+
+		report.Settings["resource_snapshots_sha256"] = digests
+	}
+
 	selected := 0
 
 	for _, entry := range catalog.children("test-set") {
@@ -882,11 +917,11 @@ func recordSuiteFailure(result *suiteOutcome, executionErr, assertionErr error) 
 
 	switch {
 	case result.Kind == suiteResourceLimit:
-		for _, err := range []error{executionErr, assertionErr} {
-			if errors.Is(err, transform.ErrLimit) || errors.Is(err, context.DeadlineExceeded) {
-				result.FailureCause = "resource-bound"
-				return
-			}
+		result.TimedOut = errors.Is(executionErr, context.DeadlineExceeded) || errors.Is(assertionErr, context.DeadlineExceeded)
+		if result.TimedOut || errors.Is(executionErr, transform.ErrLimit) || errors.Is(assertionErr, transform.ErrLimit) {
+			result.FailureCause = "resource-bound"
+
+			return
 		}
 
 		result.FailureCause = "untyped-resource-failure"

@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -409,14 +413,16 @@ func (e *preparedSuiteEnvironment) query(ctx context.Context, expression string,
 }
 
 type suiteResourceResolver struct {
-	root           string
-	resources      map[string]string
-	unavailable    map[string]string // declared remote files; never fetched by this offline runner
-	collections    map[string]transform.Sequence
-	uriCollections map[string][]string
-	packages       []suitePackage
-	fileLimit      int
-	mediaTypes     map[string]string
+	root                 string
+	resources            map[string]string
+	unavailable          map[string]string // declared remote files; this runner never fetches them
+	snapshots            map[string]suiteResourceSnapshot
+	collections          map[string]transform.Sequence
+	uriCollections       map[string][]string
+	directoryCollections bool
+	packages             []suitePackage
+	fileLimit            int
+	mediaTypes           map[string]string
 }
 
 func (r *suiteResourceResolver) ResolvePackage(ctx context.Context, name, constraint string) (transform.PackageResource, error) {
@@ -446,6 +452,10 @@ func (r *suiteResourceResolver) Resolve(ctx context.Context, uri string) (io.Rea
 	}
 
 	if remote, declared := r.unavailable[uri]; declared {
+		if snapshot, exists := r.snapshots[remote]; exists {
+			return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(snapshot.data)), mediaType: r.mediaTypes[uri]}, nil
+		}
+
 		return nil, fmt.Errorf("declared resource %q is unavailable in the offline suite profile", remote)
 	}
 
@@ -500,11 +510,106 @@ func (r *suiteResourceResolver) ResolveURICollection(ctx context.Context, uri st
 	}
 
 	values, ok := r.uriCollections[uri]
-	if !ok {
+	if ok {
+		return slices.Clone(values), nil
+	}
+
+	if !r.directoryCollections {
 		return nil, fmt.Errorf("suite URI collection not declared: %q", uri)
 	}
 
-	return slices.Clone(values), nil
+	return r.resolveDirectoryURICollection(ctx, uri)
+}
+
+// The XSLT catalog includes Saxon directory collection URIs. The harness
+// supports their nonrecursive filename-filter form inside the catalog checkout.
+func (r *suiteResourceResolver) resolveDirectoryURICollection(ctx context.Context, uri string) ([]string, error) {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != suiteFile || u.Host != "" || u.User != nil || u.Fragment != "" {
+		return nil, fmt.Errorf("suite URI collection not declared: %q", uri)
+	}
+
+	query, err := url.ParseQuery(u.RawQuery)
+
+	pattern := query.Get("select")
+	if err != nil || len(query) != 1 || len(query["select"]) != 1 || pattern == "" || strings.ContainsAny(pattern, "/\\") {
+		return nil, fmt.Errorf("suite URI collection not declared: %q", uri)
+	}
+
+	if _, err := filepath.Match(pattern, ""); err != nil {
+		return nil, err
+	}
+
+	path := suiteFileURIPath(u.Path)
+
+	relative, err := filepath.Rel(r.root, path)
+	if err != nil {
+		return nil, err
+	}
+
+	root, err := os.OpenRoot(r.root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	info, err := root.Stat(relative)
+	if err != nil {
+		return nil, err
+	}
+
+	if !info.IsDir() {
+		return nil, fmt.Errorf("suite URI collection %q does not address a directory", uri)
+	}
+
+	dir, err := root.Open(relative)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+
+	return readSuiteDirectoryCollection(ctx, dir, path, pattern)
+}
+
+func readSuiteDirectoryCollection(ctx context.Context, dir *os.File, path, pattern string) ([]string, error) {
+	const (
+		batchSize  = 256
+		maxEntries = 16_384
+	)
+
+	var values []string
+
+	seen := 0
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		entries, err := dir.ReadDir(batchSize)
+
+		seen += len(entries)
+		if seen > maxEntries {
+			return nil, transform.ErrLimit
+		}
+
+		for _, entry := range entries {
+			match, _ := filepath.Match(pattern, entry.Name())
+			if match && entry.Type().IsRegular() {
+				values = append(values, suiteFileURI(filepath.Join(path, entry.Name())))
+			}
+		}
+
+		if errors.Is(err, io.EOF) {
+			slices.Sort(values)
+
+			return values, nil
+		}
+
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 type suiteMediaReader struct {
@@ -514,6 +619,111 @@ type suiteMediaReader struct {
 
 func (r *suiteMediaReader) MediaType() string { return r.mediaType }
 
+type suiteResourceSnapshot struct {
+	data   []byte
+	digest string
+}
+
+type suiteSnapshotEntry struct {
+	URL    string `json:"url"`
+	File   string `json:"file"`
+	SHA256 string `json:"sha256"`
+}
+
+func loadSuiteResourceSnapshots(manifest string) (map[string]suiteResourceSnapshot, error) {
+	const maxManifestBytes = 64 << 10
+
+	root, err := os.OpenRoot(filepath.Dir(manifest))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	raw, err := readSuiteSnapshotFile(root, filepath.Base(manifest), maxManifestBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+
+	var entries []suiteSnapshotEntry
+	if err := decoder.Decode(&entries); err != nil {
+		return nil, fmt.Errorf("resource snapshots manifest: %w", err)
+	}
+
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("resource snapshots manifest must contain one JSON array")
+	}
+
+	if len(entries) == 0 {
+		return nil, errors.New("resource snapshots manifest is empty")
+	}
+
+	snapshots := make(map[string]suiteResourceSnapshot, len(entries))
+	remaining := suiteMaxFileBytes
+
+	for _, entry := range entries {
+		uri, err := url.Parse(entry.URL)
+		if err != nil || uri.Scheme != lexicon.SchemeHTTP && uri.Scheme != lexicon.SchemeHTTPS ||
+			uri.Hostname() == "" || uri.User != nil || uri.Fragment != "" || uri.String() != entry.URL {
+			return nil, fmt.Errorf("invalid resource snapshot URL %q", entry.URL)
+		}
+
+		if _, exists := snapshots[entry.URL]; exists {
+			return nil, fmt.Errorf("duplicate resource snapshot URL %q", entry.URL)
+		}
+
+		data, err := readSuiteSnapshotFile(root, filepath.FromSlash(entry.File), remaining)
+		if err != nil {
+			return nil, err
+		}
+
+		sum := sha256.Sum256(data)
+
+		digest := hex.EncodeToString(sum[:])
+		if digest != entry.SHA256 {
+			return nil, fmt.Errorf("resource snapshot SHA-256 mismatch for %q", entry.URL)
+		}
+
+		snapshots[entry.URL] = suiteResourceSnapshot{data: data, digest: digest}
+		remaining -= len(data)
+	}
+
+	return snapshots, nil
+}
+
+func readSuiteSnapshotFile(root *os.Root, name string, maximum int) ([]byte, error) {
+	if !filepath.IsLocal(name) {
+		return nil, fmt.Errorf("resource snapshot path must be relative to the manifest: %q", name)
+	}
+
+	info, err := root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("resource snapshot must be a regular file: %q", name)
+	}
+
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+
+	data, readErr := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return nil, err
+	}
+
+	if len(data) > maximum {
+		return nil, fmt.Errorf("resource snapshot %q exceeds the remaining %d-byte limit", name, maximum)
+	}
+
+	return data, nil
+}
+
 func prepareSuiteEnvironment(ctx context.Context, options suiteOptions, item suiteCase) (*preparedSuiteEnvironment, error) {
 	return prepareSuiteEnvironmentWithLimits(ctx, options, item, suiteLimits(options))
 }
@@ -521,12 +731,21 @@ func prepareSuiteEnvironment(ctx context.Context, options suiteOptions, item sui
 // prepareSuiteEnvironmentWithLimits keeps fixture construction and all resource
 // policies identical when reproducing a case with explicit finite host budgets.
 func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions, item suiteCase, limits transform.Limits) (*preparedSuiteEnvironment, error) {
-	resources := &suiteResourceResolver{root: options.directory, resources: make(map[string]string), collections: make(map[string]transform.Sequence), uriCollections: make(map[string][]string)}
-	if options.limitsProfile == suiteLanguage {
+	resources := &suiteResourceResolver{
+		root: options.directory, resources: make(map[string]string), collections: make(map[string]transform.Sequence),
+		uriCollections: make(map[string][]string), snapshots: options.resourceSnapshots, directoryCollections: options.kind == suiteXSLT,
+	}
+	if options.limitsProfile == suiteLanguage || options.limitsProfile == suiteStress {
 		resources.fileLimit = limits.MaxInputBytes
 	}
 
-	engine, err := transform.NewEngine(transform.Config{Limits: limits, XMLSchemaVersion: suiteXSDVersion(options), EnableXSLTAssertions: options.xsltAssertions, AllowSingleByteEncodings: true, Resolver: resources, CollectionResolver: resources, PackageResolver: resources})
+	config := transform.Config{
+		Limits: limits, XMLSchemaVersion: suiteXSDVersion(options), EnableXSLTAssertions: options.xsltAssertions,
+		AllowSingleByteEncodings: true, Resolver: resources, CollectionResolver: resources, PackageResolver: resources,
+		EnableXSLTLegacyExtensions: options.kind == suiteXSLT,
+	}
+
+	engine, err := transform.NewEngine(config)
 	if err != nil {
 		return nil, err
 	}

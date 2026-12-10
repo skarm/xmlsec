@@ -47,6 +47,26 @@ func TestCompilePackageCallsPublicComponents(t *testing.T) {
 	requireSerialization(t, got, err, "", "XTDE0041")
 }
 
+func TestCompilePackageRejectsFunctionReferenceForTemplate(t *testing.T) {
+	t.Parallel()
+
+	const library = `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" name="urn:library" version="3.0">
+		<xsl:template name="start" visibility="public">ok</xsl:template>
+	</xsl:package>`
+	const app = `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" name="urn:app" version="3.0">
+		<xsl:use-package name="urn:library">
+			<xsl:accept component="template" names="start#0" visibility="public"/>
+		</xsl:use-package>
+	</xsl:package>`
+	resolver := contractPackageResolver(func(context.Context, string, string) (io.ReadCloser, string, error) {
+		return io.NopCloser(strings.NewReader(library)), "https://example.test/library.xsl", nil
+	})
+	ss, err := NewCompiler().PackageResolver(resolver).Compile(t.Context(), parseTestDocument(t, app))
+	if detail, ok := errors.AsType[*XSLTError](err); ss != nil || !ok || detail.Code != errCodeXTSE3030 {
+		t.Fatalf("Compile returned stylesheet=%t, error=%v, want no stylesheet and XTSE3030", ss != nil, err)
+	}
+}
+
 func TestCompileFunctionAttributeWhitespace(t *testing.T) {
 	t.Parallel()
 

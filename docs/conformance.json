@@ -871362,7 +871362,7 @@
       "file": "map/for-each.xml",
       "name": "map-for-each-014",
       "disposition": "resource-limit",
-      "reason": "The original constructs a map with 500000 distinct entries and projects all 500000 keys. Direct construction avoids the temporary sequence of one-entry maps; the required cardinality still exceeds the default collection limit. The bounded language profile with an extended finite deadline passes the full assertion.",
+      "reason": "The original builds a map with 500000 distinct entries and projects all its keys. Direct construction avoids the temporary sequence of one-entry maps. The unchanged case passes with the explicit finite stress profile, while its required cardinality exceeds the default item limit.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871405,7 +871405,7 @@
       "file": "map/keys.xml",
       "name": "map-keys-014",
       "disposition": "resource-limit",
-      "reason": "The original constructs a map with 500000 distinct entries and requests all 500000 keys. Direct map construction avoids the temporary sequence of one-entry maps but the original still exceeds the default 100000-item collection limit. The bounded language profile with an extended finite deadline passes the full assertion.",
+      "reason": "The original builds a map with 500000 distinct entries and requests all its keys. Direct construction avoids the temporary sequence of one-entry maps. The unchanged case passes with the explicit finite stress profile, while its required cardinality exceeds the default item limit.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871448,7 +871448,7 @@
       "file": "map/remove.xml",
       "name": "map-remove-012",
       "disposition": "resource-limit",
-      "reason": "The original constructs a map with 500000 distinct entries and returns 499999 after one removal. Direct construction avoids the temporary sequence of one-entry maps; the required cardinality still exceeds the default collection limit. The bounded language profile with an extended finite deadline passes the full assertion.",
+      "reason": "The original builds a map with 500000 distinct entries and returns 499999 entries after removal. Direct construction avoids the temporary sequence of one-entry maps. The unchanged case passes with the explicit finite stress profile, while its required cardinality exceeds the default item limit.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872273,7 +872273,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-002",
       "disposition": "resource-limit",
-      "reason": "The original needs 234 distinct test-set resources. The default invocation exhausts its 128 external loads before any URI repeats. The complete unchanged publisher assertion passes with explicitly bounded extra host resources and work.",
+      "reason": "The original traversal uses 234 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872334,7 +872334,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-003",
       "disposition": "resource-limit",
-      "reason": "The original needs 234 distinct test-set resources. The default invocation exhausts its 128 external loads before any URI repeats. The complete unchanged publisher assertion passes with explicitly bounded extra host resources and work.",
+      "reason": "The original traversal uses 234 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872395,7 +872395,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-006b",
       "disposition": "resource-limit",
-      "reason": "The default invocation exhausts its 128 external loads before any URI repeats. The complete original traversal used 6577 distinct URIs and passed its unchanged publisher assertion with explicitly bounded extra host resources and work.",
+      "reason": "The original traversal uses 6577 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872447,7 +872447,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-007",
       "disposition": "resource-limit",
-      "reason": "The default invocation exhausts its 128 external loads before any URI repeats. The complete original traversal used 6829 distinct URIs to compute observed element and attribute pairs and passed its unchanged publisher assertion with explicitly bounded extra host resources and work.",
+      "reason": "The original traversal uses 6829 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872725,8 +872725,8 @@
       "suite": "xslt30",
       "file": "tests/misc/docbook/_docbook-test-set.xml",
       "name": "docbook-001",
-      "disposition": "optional-feature",
-      "reason": "The original does not register optional EXSLT node-set. Supplying its real callback changes the affected output to the complete publisher contract; docbook001 additionally requires optional chunk-output support, demonstrated by callback-only termination and an explicit test-only standard result-document adapter. Ready libxslt/Saxon independently run the original with their supplied extensions and satisfy the original publisher contract.",
+      "disposition": "fixed",
+      "reason": "The catalog host explicitly enables the legacy Saxon secondary-output alias and EXSLT Common node-set. The original stylesheets produce both the principal result and the in-memory CSS secondary result.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872734,60 +872734,14 @@
           "case": "docbook-001"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTDE1425"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [XTDE1425]: XTDE1425: extension function Q{http://exslt.org/common}node-set#1 is unavailable"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTDE1425"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [XTDE1425]: XTDE1425: extension function Q{http://exslt.org/common}node-set#1 is unavailable"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTDE1425"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [XTDE1425]: XTDE1425: extension function Q{http://exslt.org/common}node-set#1 is unavailable"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTDE1425"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [XTDE1425]: XTDE1425: extension function Q{http://exslt.org/common}node-set#1 is unavailable"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTDE1425"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [XTDE1425]: XTDE1425: extension function Q{http://exslt.org/common}node-set#1 is unavailable"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/misc/docbook/_docbook-test-set.xml",
       "name": "docbook-002",
-      "disposition": "optional-feature",
-      "reason": "The original does not register optional EXSLT node-set. Supplying its real callback changes the affected output to the complete publisher contract; docbook001 additionally requires optional chunk-output support, demonstrated by callback-only termination and an explicit test-only standard result-document adapter. Ready libxslt/Saxon independently run the original with their supplied extensions and satisfy the original publisher contract.",
+      "disposition": "fixed",
+      "reason": "The catalog host explicitly enables the legacy extension profile with EXSLT Common node-set. The unchanged upstream DocBook stylesheet produces the asserted element and attribute counts.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872795,53 +872749,7 @@
           "case": "docbook-002"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "docbook-002 assertion was false"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "docbook-002 assertion was false"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "docbook-002 assertion was false"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "docbook-002 assertion was false"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "docbook-002 assertion was false"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -873288,53 +873196,16 @@
       "suite": "xslt30",
       "file": "tests/misc/error/_error-test-set.xml",
       "name": "error-1535b",
-      "disposition": "permitted-outcome",
-      "reason": "A Basic processor rejects the exact schema-aware prerequisite statically. Removing only the first forbidden schema prerequisite exposes the next unchanged fixture assertion or the explicitly verified untyped copying behavior; no PSVI support is claimed.",
+      "disposition": "fixed",
+      "reason": "The Basic processor encounters and rejects the unconditional top-level schema import with XTSE1650 before checking types on later declarations, as expected by the original assertion.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
-          "case": "error-1535b"
+          "case": "Basic_merge_error_precedence/error-1535b"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:copy requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:copy requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:copy requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:copy requires a schema-aware processor"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -873444,8 +873315,8 @@
       "suite": "xslt30",
       "file": "tests/decl/expose/_expose-test-set.xml",
       "name": "expose-925",
-      "disposition": "fixture",
-      "reason": "The exact template selector incorrectly contains an arity suffix t1#0, so XTSE0020 precedes the intended missing-component check. Replacing only that invalid selector with a valid absent name reaches the unchanged XTSE3020 assertion.",
+      "disposition": "fixed",
+      "reason": "An explicit function-arity selector cannot match a template. The compiler now diagnoses the missing template as XTSE3020; malformed selectors still fail lexical validation.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873453,44 +873324,7 @@
           "case": "expose-925"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE0020"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE3020\", got transform compile XSLT [XTSE0020]: XTSE0020: invalid component name \"t1#0\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE0020"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE3020\", got transform compile XSLT [XTSE0020]: XTSE0020: invalid component name \"t1#0\""
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE0020"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE3020\", got transform compile XSLT [XTSE0020]: XTSE0020: invalid component name \"t1#0\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE0020"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE3020\", got transform compile XSLT [XTSE0020]: XTSE0020: invalid component name \"t1#0\""
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -873762,7 +873596,7 @@
       "file": "tests/decl/function/_function-test-set.xml",
       "name": "function-0701",
       "disposition": "resource-limit",
-      "reason": "Direct indexing avoids scanning the board for each numeric positional predicate. With default depth, the original knight-tour search still exceeds the recursion guard in place-knight. The unchanged stylesheet and output assertion pass with explicit finite higher execution bounds.",
+      "reason": "Static tail calls between stylesheet functions now reuse the active invocation. The original knight’s tour passes when only its deadline is extended, with the standard depth, size and work limits. The catalog’s 1-second deadline remains sensitive to host load. Only a typed deadline may explain this case’s failures in the listed profiles.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873778,7 +873612,8 @@
             "",
             "XPDY0130"
           ],
-          "cause": "resource-bound"
+          "cause": "resource-bound",
+          "deadline_only": true
         },
         {
           "profile": "xslt30/3.0/1.0/default/false/false",
@@ -873787,7 +873622,8 @@
             "",
             "XPDY0130"
           ],
-          "cause": "resource-bound"
+          "cause": "resource-bound",
+          "deadline_only": true
         },
         {
           "profile": "xslt30/3.0/1.0/language/true/false",
@@ -873796,7 +873632,8 @@
             "",
             "XPDY0130"
           ],
-          "cause": "resource-bound"
+          "cause": "resource-bound",
+          "deadline_only": true
         },
         {
           "profile": "xslt30/3.0/1.1/default/true/false",
@@ -873805,7 +873642,8 @@
             "",
             "XPDY0130"
           ],
-          "cause": "resource-bound"
+          "cause": "resource-bound",
+          "deadline_only": true
         },
         {
           "profile": "xslt30/3.0/1.0/default/true/false",
@@ -873814,7 +873652,8 @@
             "",
             "XPDY0130"
           ],
-          "cause": "resource-bound"
+          "cause": "resource-bound",
+          "deadline_only": true
         }
       ]
     },
@@ -873900,7 +873739,7 @@
       "file": "tests/expr/higher-order-functions/_higher-order-functions-test-set.xml",
       "name": "higher-order-functions-068",
       "disposition": "resource-limit",
-      "reason": "The original continuation-passing Fibonacci computation exhausts the default recursion guard in a chain of dynamic functions. The unchanged publisher assertion passes with explicitly bounded extra depth.",
+      "reason": "The original continuation-passing recursion exceeds the default function depth. The explicit finite stress profile passes the unchanged publisher assertion with the standard depth still enforced in ordinary invocations.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873951,8 +873790,8 @@
       "suite": "xslt30",
       "file": "tests/fn/id/_id-test-set.xml",
       "name": "id-003",
-      "disposition": "permitted-outcome",
-      "reason": "The exact supplied XML retains significant layout text; ready Saxon with explicit strip:none preserves the same complete original result. Removing only whitespace between supplied source tags (retaining the DTD and every non-whitespace byte) makes the unchanged stylesheet and full publisher assertion pass. The production comparator continues to compare original text exactly.",
+      "disposition": "fixed",
+      "reason": "The XDM source construction discards element-content whitespace classified by the internal DTD. The unchanged assertion and the independent ignorable-whitespace oracle agree.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873960,60 +873799,14 @@
           "case": "id-003"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/fn/id/_id-test-set.xml",
       "name": "id-036",
-      "disposition": "permitted-outcome",
-      "reason": "The exact supplied XML retains significant layout text; ready Saxon with explicit strip:none preserves the same complete original result. Removing only whitespace between supplied source tags (retaining the DTD and every non-whitespace byte) makes the unchanged stylesheet and full publisher assertion pass. The production comparator continues to compare original text exactly.",
+      "disposition": "fixed",
+      "reason": "The XDM source construction discards element-content whitespace classified by the internal DTD. The unchanged assertion and the independent ignorable-whitespace oracle agree.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -874021,53 +873814,7 @@
           "case": "id-036"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML child counts differ"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -874380,268 +874127,108 @@
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-049",
-      "disposition": "permitted-outcome",
-      "reason": "A Basic processor rejects the exact schema-aware prerequisite statically. Removing only the first forbidden schema prerequisite exposes the next unchanged fixture assertion or the explicitly verified untyped copying behavior; no PSVI support is claimed.",
+      "disposition": "fixed",
+      "reason": "The Basic processor rejects the unconditional schema import with XTSE1650. Separately, supplying the original books schema through the public API yields the original typed merge result.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
-          "case": "merge-049"
+          "case": "Basic_merge_error_precedence/merge-049"
+        },
+        {
+          "file": "tests/cmd/dev/run_test.go",
+          "name": "TestXSLTResidualCauses",
+          "case": "merge-049/app-selected-schema"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-050",
-      "disposition": "permitted-outcome",
-      "reason": "A Basic processor rejects the exact schema-aware prerequisite statically. Removing only the first forbidden schema prerequisite exposes the next unchanged fixture assertion or the explicitly verified untyped copying behavior; no PSVI support is claimed.",
+      "disposition": "fixed",
+      "reason": "The Basic processor rejects the unconditional schema import with XTSE1650. With the application-selected books schema, the unchanged original reports the strict validation failure.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
-          "case": "merge-050"
+          "case": "Basic_merge_error_precedence/merge-050"
+        },
+        {
+          "file": "tests/cmd/dev/run_test.go",
+          "name": "TestXSLTResidualCauses",
+          "case": "merge-050/app-selected-schema"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1510\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1510\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1510\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1510\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: validation on xsl:merge-source requires a schema-aware processor"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-052",
-      "disposition": "permitted-outcome",
-      "reason": "A Basic processor rejects the exact schema-aware prerequisite statically. Removing only the first forbidden schema prerequisite exposes the next unchanged fixture assertion or the explicitly verified untyped copying behavior; no PSVI support is claimed.",
+      "disposition": "fixed",
+      "reason": "The Basic processor rejects the unconditional schema import with XTSE1650. With the application-selected books schema, the unchanged original reports the requested type validity failure.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
-          "case": "merge-052"
+          "case": "Basic_merge_error_precedence/merge-052"
+        },
+        {
+          "file": "tests/cmd/dev/run_test.go",
+          "name": "TestXSLTResidualCauses",
+          "case": "merge-052/app-selected-schema"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1540\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1540\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1540\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTTE1540\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-053",
-      "disposition": "permitted-outcome",
-      "reason": "A Basic processor rejects the exact schema-aware prerequisite statically. Removing only the first forbidden schema prerequisite exposes the next unchanged fixture assertion or the explicitly verified untyped copying behavior; no PSVI support is claimed.",
+      "disposition": "fixed",
+      "reason": "The Basic processor rejects the unconditional schema import with XTSE1650. With the application-selected books schema, simultaneous validation and type are rejected with XTSE1505.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
-          "case": "merge-053"
+          "case": "Basic_merge_error_precedence/merge-053"
+        },
+        {
+          "file": "tests/cmd/dev/run_test.go",
+          "name": "TestXSLTResidualCauses",
+          "case": "merge-053/app-selected-schema"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1505\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1505\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1505\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE1505\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-054",
-      "disposition": "permitted-outcome",
-      "reason": "A Basic processor rejects the exact schema-aware prerequisite statically. Removing only the first forbidden schema prerequisite exposes the next unchanged fixture assertion or the explicitly verified untyped copying behavior; no PSVI support is claimed.",
+      "disposition": "fixed",
+      "reason": "The Basic processor rejects the unconditional schema import with XTSE1650. With the application-selected books schema, a type on a merge source without for-each-source is rejected with XTSE0020.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
-          "case": "merge-054"
+          "case": "Basic_merge_error_precedence/merge-054"
+        },
+        {
+          "file": "tests/cmd/dev/run_test.go",
+          "name": "TestXSLTResidualCauses",
+          "case": "merge-054/app-selected-schema"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor\nexpected standard error \"XTSE1650\", got transform compile XSLT [XTSE1660]: XTSE1660: type on xsl:merge-source requires a schema-aware processor"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-097",
-      "disposition": "permitted-outcome",
-      "reason": "The exact stylesheet requests a processor-specific URI collection with no declared membership. Supplying only its two pinned member URIs makes the unchanged merge and complete publisher assertion pass.",
+      "disposition": "fixed",
+      "reason": "The confined offline catalog host resolves the publisher’s Saxon-style local directory collection with its select glob. The unchanged publisher assertion passes without network access.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -874649,44 +874236,7 @@
           "case": "merge-097"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [FODC0002]: FODC0002: fn:uri-collection: cannot resolve collection: suite URI collection not declared: \"suite:/tests/insn/merge/?select=merge-097-*.xml\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [FODC0002]: FODC0002: fn:uri-collection: cannot resolve collection: suite URI collection not declared: \"suite:/tests/insn/merge/?select=merge-097-*.xml\""
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [FODC0002]: FODC0002: fn:uri-collection: cannot resolve collection: suite URI collection not declared: \"suite:/tests/insn/merge/?select=merge-097-*.xml\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "FODC0002"
-          ],
-          "cause": "execution-error",
-          "signature": "unexpected execution error: transform execute XSLT [FODC0002]: FODC0002: fn:uri-collection: cannot resolve collection: suite URI collection not declared: \"suite:/tests/insn/merge/?select=merge-097-*.xml\""
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -874738,12 +874288,17 @@
       "file": "tests/attr/mode/_mode-test-set.xml",
       "name": "mode-1439",
       "disposition": "fixture",
-      "reason": "Missing schema-aware profile dependency in the publisher test: typed=yes on xsl:mode requires a schema-aware processor. Under the selected Basic profile XSLT30 27.2 requires static XTSE1660; the expected dynamic XTTE3100 assumes the unavailable typed-processing role. The original declares only XSLT30+, so its applicability metadata does not match its expected error.",
+      "reason": "The publisher test omits the schema-aware dependency. XSLT 3.0 section 27.2 requires XTSE1660 from the Basic processor. The unmodified stylesheet and untyped input raise the expected dynamic XTTE3100 when run through the application-configured schema-aware API.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
           "name": "TestXSLTResidualCauses",
           "case": "mode-1439"
+        },
+        {
+          "file": "tests/cmd/dev/run_test.go",
+          "name": "TestXSLTResidualCauses",
+          "case": "mode-1439/app-selected-schema"
         }
       ],
       "failures": [
@@ -874997,8 +874552,8 @@
       "suite": "xslt30",
       "file": "tests/insn/number/_number-test-set.xml",
       "name": "number-4501",
-      "disposition": "permitted-outcome",
-      "reason": "The exact supplied XML retains significant layout text; ready Saxon with explicit strip:none preserves the same complete original result. Removing only whitespace between supplied source tags (retaining the DTD and every non-whitespace byte) makes the unchanged stylesheet and full publisher assertion pass. The production comparator continues to compare original text exactly.",
+      "disposition": "fixed",
+      "reason": "The internal DTD classifies layout between elements as element-content whitespace. The XPath data model omits it while retaining the ID metadata used in the count pattern. The exact publisher assertion passes.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -875006,53 +874561,7 @@
           "case": "number-4501"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML node values differ: \"\\n  (no) a\\n  (1) b\\n  (no) c\\n  (2) d\\n  (no) e\\n  (no) f\\n  (3) g\\n  (no) h\\n\" != \"(no) a(1) b(no) c(2) d(no) e(no) f(3) g(no) h\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML node values differ: \"\\n  (no) a\\n  (1) b\\n  (no) c\\n  (2) d\\n  (no) e\\n  (no) f\\n  (3) g\\n  (no) h\\n\" != \"(no) a(1) b(no) c(2) d(no) e(no) f(3) g(no) h\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML node values differ: \"\\n  (no) a\\n  (1) b\\n  (no) c\\n  (2) d\\n  (no) e\\n  (no) f\\n  (3) g\\n  (no) h\\n\" != \"(no) a(1) b(no) c(2) d(no) e(no) f(3) g(no) h\""
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML node values differ: \"\\n  (no) a\\n  (1) b\\n  (no) c\\n  (2) d\\n  (no) e\\n  (no) f\\n  (3) g\\n  (no) h\\n\" != \"(no) a(1) b(no) c(2) d(no) e(no) f(3) g(no) h\""
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            ""
-          ],
-          "cause": "assertion-mismatch",
-          "signature": "XML node values differ: \"\\n  (no) a\\n  (1) b\\n  (no) c\\n  (2) d\\n  (no) e\\n  (no) f\\n  (3) g\\n  (no) h\\n\" != \"(no) a(1) b(no) c(2) d(no) e(no) f(3) g(no) h\""
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

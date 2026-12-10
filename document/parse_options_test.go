@@ -214,6 +214,20 @@ func TestNonValidatingXMLVersionNum(t *testing.T) {
 	}
 }
 
+func TestNonValidatingXMLElementContentWhitespace(t *testing.T) {
+	const input = `<!DOCTYPE r [<!ELEMENT r (a*)><!ELEMENT a EMPTY>]><r> <a/> </r>`
+	for _, profile := range []document.ParseProfile{document.DTDProfile, document.XML11DTDProfile} {
+		doc, err := (document.ParseOptions{Profile: profile}).ParseText(t.Context(), input)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if text := doc.Root().Text(); text != "  " {
+			t.Errorf("profile %v retained %q, want two XML whitespace nodes", profile, text)
+		}
+	}
+}
+
 func FuzzNonValidatingXML(f *testing.F) {
 	for _, input := range []string{
 		`<r/>`,

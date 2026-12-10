@@ -122,7 +122,7 @@ func parseComponentRules(ctx context.Context, elem *xdm.Element, accept bool) ([
 			return nil, err
 		}
 
-		resolved, err := resolveComponentReference(name, component, elem)
+		resolved, err := resolveComponentReference(name, elem)
 		if err != nil {
 			return nil, err
 		}
@@ -142,14 +142,16 @@ func parseComponentRules(ctx context.Context, elem *xdm.Element, accept bool) ([
 	return rules, nil
 }
 
-func resolveComponentReference(name, component string, elem *xdm.Element) (string, error) {
+// An arity is preserved in a well-formed selector. It can match only a
+// function's symbolic name, so a selector for another kind reports no match.
+func resolveComponentReference(name string, elem *xdm.Element) (string, error) {
 	const (
 		wildcardProbeLocalName = "x"
 	)
 
 	base, arity, present := splitComponentArity(name)
 	if present {
-		if component != xslElemFunction || arity == "" {
+		if arity == "" {
 			return "", staticError(errCodeXTSE0020, "invalid component name %q", name)
 		}
 

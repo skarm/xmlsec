@@ -709,8 +709,10 @@ func (s *dtdScanner) notation() {
 
 func (s *dtdScanner) element() {
 	s.space(true)
-	s.qualifiedName()
+	name := s.qualifiedName()
 	s.space(true)
+
+	elementOnly := false
 
 	if strings.HasPrefix(s.text(), "(") {
 		s.require("(")
@@ -737,6 +739,7 @@ func (s *dtdScanner) element() {
 				s.fail("mixed content repetition")
 			}
 		} else {
+			elementOnly = true
 			s.group(1)
 			s.quantifier()
 		}
@@ -746,6 +749,20 @@ func (s *dtdScanner) element() {
 
 	s.space(false)
 	s.require(">")
+
+	if s.err == nil && s.state.options.StripDTDElementWhitespace {
+		if s.state.elementOnly == nil {
+			s.state.elementOnly = make(map[string]bool)
+		}
+
+		if _, declared := s.state.elementOnly[name]; declared {
+			// A multiply declared element has no unambiguous Infoset
+			// element-content-whitespace classification.
+			elementOnly = false
+		}
+
+		s.state.elementOnly[name] = elementOnly
+	}
 }
 
 func (s *dtdScanner) quantifier() {

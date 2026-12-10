@@ -42,6 +42,13 @@ reads to 32 MiB, aggregate resource/output budgets to 64 MiB, programs to 1 MiB,
 nodes to two million and work to fifty million operations. Other bounds and
 the case deadline remain in force. This does not change library defaults.
 
+For the large catalog and map fixtures, `-limits=stress -timeout=30s` selects
+the same input and program limits as `language`, with 16,384 external loads,
+256 MiB each of aggregate resources and output, five million items, 200
+million operations and a depth of 512. The 30-second execution cap is finite
+and the separate case timeout still applies. Use this profile alongside the
+default run to distinguish size or depth limits from language discrepancies.
+
 Reports are written before nonzero exit on applicable failures. No passing
 applicable case also means failure. Outcomes are:
 
@@ -63,17 +70,30 @@ RFC 3339 instant. Timezone is UTC, language English and default collation codepo
 Reports record pins, source/executable hashes, platform, versions and settings.
 Source changes during execution invalidate the run.
 
-Only declared resources and local paths confined to the suite checkout can be
-read. Traversal and escaping symlinks fail. There is no network fallback or
-result-document filesystem writer. Catalog/file URI references honor percent
-encoding and inherited `xml:base`; resource identity is tracked separately.
+The resolver reads local paths confined to the suite checkout. Traversal and
+escaping symlinks fail. There is no network fallback or result-document filesystem
+writer. Catalog/file URI references honor percent encoding and inherited
+`xml:base`; resource identity is tracked separately.
 Original publisher octets/assertions are retained, including encoding declarations.
+
+For a catalog-declared remote file, `-resource-snapshots=/path/manifest.json`
+allows an offline snapshot. The manifest is a JSON array with `url`, `file`
+and lowercase hex `sha256` for each entry. Use the exact catalog file URL and
+a path relative to the manifest directory. The runner verifies the bytes before
+execution and records the supplied URLs and digests in `resource_snapshots_sha256`.
+The manifest does not authorize requests for undeclared remote URLs.
 
 The adapter supports scoped environments, typed parameters, sources, collections,
 package/module declarations and initial XSLT calls. Unsupported preprocessing,
 validation, metadata or assertions retain explicit outcomes. Add a component
 regression for each confirmed engine defect; do not rewrite publisher fixtures
 or treat pass rates as normative coverage.
+
+The XSLT catalog host enables legacy EXSLT Common `node-set()` and the Saxon 6
+`saxon:output` spelling for secondary results returned in memory. It also
+supports Saxon directory collection URIs with a nonrecursive `?select=` filename
+glob within the checkout. The report records these host choices under
+`legacy_xslt_extensions`.
 
 ## Executable clause and failure evidence
 

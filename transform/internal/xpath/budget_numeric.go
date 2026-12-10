@@ -89,6 +89,39 @@ func ChargeNumber(ctx context.Context, value xdm.AtomicValue) error {
 	return ChargeString(ctx, n)
 }
 
+// ChargeDeferredTailResult accounts for function return type scans and numeric
+// occurrences in the XPath expressions that would have propagated the result.
+// All of the skipped return declarations must be identical concrete types.
+func ChargeDeferredTailResult(ctx context.Context, result xdm.Sequence, returns, carriers int) error {
+	length := xdm.SequenceLen(result)
+	if length != 0 && returns > math.MaxInt/length {
+		return ErrBudget
+	}
+
+	work := length * returns
+	bytes := 0
+
+	if length == singleExpressionResult {
+		if value, atomic := result.Get(0).(xdm.AtomicValue); atomic {
+			if size, numeric := NumericSize(value); numeric {
+				each := max(minimumNumericWork, size/numericChargeBytes)
+				if carriers > (math.MaxInt-work)/each || carriers > math.MaxInt/size {
+					return ErrBudget
+				}
+
+				work += carriers * each
+				bytes = carriers * size
+			}
+		}
+	}
+
+	if err := Charge(ctx, work); err != nil {
+		return err
+	}
+
+	return ChargeString(ctx, bytes)
+}
+
 // CastAtomicContext applies invocation limits before exact numeric conversion.
 // CastAtomic remains available for public value constructors outside an engine.
 func CastAtomicContext(ctx context.Context, value xdm.AtomicValue, target string) (xdm.AtomicValue, error) {

@@ -244,3 +244,47 @@ func TestXSLTSchemaAwarePolicyAndValidationFailures(t *testing.T) {
 		t.Fatal("stylesheet selected an unconfigured schema")
 	}
 }
+
+func TestXSLTMergeSourceValidationAttributes(t *testing.T) {
+	t.Parallel()
+
+	const start = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:t="urn:typed">
+		<xsl:import-schema namespace="urn:typed"/>
+		<xsl:template name="start">
+			<xsl:merge><xsl:merge-source select="."`
+	const end = `><xsl:merge-key select="."/></xsl:merge-source>
+		<xsl:merge-action><xsl:sequence select="current-merge-group()"/></xsl:merge-action>
+		</xsl:merge></xsl:template></xsl:stylesheet>`
+
+	engine, _ := newTypedEngine(t)
+	for _, test := range []struct {
+		name       string
+		attributes string
+		code       string
+	}{
+		{"type_and_validation", ` for-each-source="'input.xml'" type="t:Money" validation="preserve"`, "XTSE1505"},
+		{"type_on_item_source", ` for-each-item="1" type="t:Money"`, "XTSE0020"},
+		{"validation_on_implicit_source", ` validation="strip"`, "XTSE0020"},
+		{"type_on_document_source", ` for-each-source="'input.xml'" type="t:Money"`, ""},
+		{"local_type_prefix", ` xmlns:local="urn:typed" for-each-source="'input.xml'" type="local:Money"`, ""},
+		{"local_default_type_namespace", ` xpath-default-namespace="urn:typed" for-each-source="'input.xml'" type="Money"`, ""},
+		{"validation_on_document_source", ` for-each-source="'input.xml'" validation="strict"`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := engine.CompileXSLT(t.Context(), []byte(start+test.attributes+end), transform.XSLTOptions{})
+			if test.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				return
+			}
+
+			if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != test.code {
+				t.Fatalf("compile error = %v, want %s", err, test.code)
+			}
+		})
+	}
+}

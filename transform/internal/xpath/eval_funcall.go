@@ -35,7 +35,7 @@ const (
 	minimumMapValueWork       = 1
 )
 
-func evalFunctionCall(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e FunctionCall) (xdm.Sequence, error) {
+func evalFunctionCall(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e FunctionCall, tail deferStaticCall) (xdm.Sequence, error) {
 	args := make([]xdm.Sequence, len(e.Args))
 	hasPlaceholders := false
 
@@ -66,12 +66,12 @@ func evalFunctionCall(evalFn exprEvaluator, ctx context.Context, ec *evalContext
 		return nil, err
 	}
 
-	return callResolvedFunction(ctx, ec, r, args, e.Args)
+	return callResolvedFunction(ctx, ec, r, args, e.Args, tail)
 }
 
 // callResolvedFunction coerces args to the declared parameter types of r and
 // calls it. args holds evaluated, enriched arguments and no placeholders.
-func callResolvedFunction(ctx context.Context, ec *evalContext, r resolvedFunction, args []xdm.Sequence, sourceArgs []Expr) (xdm.Sequence, error) {
+func callResolvedFunction(ctx context.Context, ec *evalContext, r resolvedFunction, args []xdm.Sequence, sourceArgs []Expr, tail deferStaticCall) (xdm.Sequence, error) {
 	if ec.version == xpathVersion10 && r.isBuiltin {
 		return callXPath10Builtin(ctx, ec, r, args)
 	}
@@ -102,6 +102,10 @@ func callResolvedFunction(ctx context.Context, ec *evalContext, r resolvedFuncti
 				args[i] = coerced
 			}
 		}
+	}
+
+	if tail != nil && tail(r.fn, args) {
+		return nil, errTailCall
 	}
 
 	return r.fn.Call(ec.fnContext(ctx), args)

@@ -18,6 +18,7 @@ type InvocationResources struct {
 	ParseOptions     xdm.ParseOptions
 	MaxResourceBytes int64
 	Schema           *xsd.Schema
+	LegacyExtensions bool
 }
 
 type invocationResourcesKey struct{}

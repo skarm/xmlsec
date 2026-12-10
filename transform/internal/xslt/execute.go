@@ -116,6 +116,7 @@ type execContext struct {
 	currentNode                  xdm.Node // XSLT current() node
 	contextNode                  xdm.Node // XPath context node
 	contextItem                  xdm.Item // non-nil when context is an atomic value (for-each over atomics)
+	functionTail                 *functionTailCall
 	position                     int
 	size                         int
 	localVars                    *varScope
@@ -1852,7 +1853,7 @@ func (ec *execContext) scopedXPathEvaluator(ctx context.Context, compat bool) xp
 	vars := ec.collectAllVars(ctx)
 	base, baseGen := ec.baseXPathEvaluator()
 	fns := ec.xsltFunctions()
-	fnsNS := ec.xsltFunctionsNS()
+	fnsNS := ec.xsltFunctionsNS(ctx)
 	nilled := ec.nilledElementNodes()
 	key := scopedEvalKey{
 		baseGen:     baseGen,

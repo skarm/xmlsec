@@ -118,6 +118,10 @@ type Config struct {
 	// DisableXSLTDynamicEvaluation statically disables xsl:evaluate in compiled
 	// stylesheets and nested transforms. xsl:fallback remains available.
 	DisableXSLTDynamicEvaluation bool
+	// EnableXSLTLegacyExtensions exposes Saxon 6 output as an alias of
+	// xsl:result-document and EXSLT node-set as an XDM identity function.
+	// The modern XSLT processors opt in independently of standalone XPath.
+	EnableXSLTLegacyExtensions bool
 	// AllowSingleByteEncodings permits ASCII-compatible IANA single-byte XML
 	// encodings in addition to UTF-8/UTF-16. Raw and decoded bytes share the
 	// input limit. Engine.Parse and the XMLDSig input profile remain DTD-free.
@@ -183,6 +187,7 @@ type Engine struct {
 	// xsltDynamicEvaluationDisabled statically disables xsl:evaluate, including
 	// nested transforms.
 	xsltDynamicEvaluationDisabled bool
+	xsltLegacyExtensions          bool
 	// allowSingleByteEncodings permits the configured legacy XML input encodings.
 	allowSingleByteEncodings bool
 }
@@ -285,7 +290,7 @@ func NewEngine(config Config) (*Engine, error) {
 		config.Resolver = nil
 	}
 
-	e := &Engine{limits: limits, resolver: config.Resolver, environment: maps.Clone(config.Environment), allowSingleByteEncodings: config.AllowSingleByteEncodings, xmlSchemaVersion: config.XMLSchemaVersion, xsltAssertions: config.EnableXSLTAssertions, xsltDynamicEvaluationDisabled: config.DisableXSLTDynamicEvaluation}
+	e := &Engine{limits: limits, resolver: config.Resolver, environment: maps.Clone(config.Environment), allowSingleByteEncodings: config.AllowSingleByteEncodings, xmlSchemaVersion: config.XMLSchemaVersion, xsltAssertions: config.EnableXSLTAssertions, xsltDynamicEvaluationDisabled: config.DisableXSLTDynamicEvaluation, xsltLegacyExtensions: config.EnableXSLTLegacyExtensions}
 
 	e.schema, e.allowXML11 = config.Schema, config.AllowXML11
 	if !nilcheck.IsNil(config.CollectionResolver) {

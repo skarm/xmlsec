@@ -1,14 +1,144 @@
 package transform_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/skarm/xmlsec/transform"
 )
+
+func TestXSLTMutuallyRecursiveFunctions(t *testing.T) {
+	t.Parallel()
+
+	const body = `
+		<xsl:template name="start"><xsl:value-of select="f:even(200, 0)"/></xsl:template>
+		<xsl:function name="f:even" as="xs:integer">
+		  <xsl:param name="n" as="xs:integer"/>
+		  <xsl:param name="total" as="xs:integer"/>
+		  <xsl:variable name="next" as="xs:integer" select="$n - 1"/>
+		  <xsl:sequence select="if ($n = 0) then $total else f:odd($next, $total + $n)"/>
+		</xsl:function>
+		<xsl:function name="f:odd" as="xs:integer">
+		  <xsl:param name="n" as="xs:integer"/>
+		  <xsl:param name="total" as="xs:integer"/>
+		  <xsl:sequence select="f:even($n - 1, $total + $n)"/>
+		</xsl:function>`
+	for _, test := range []struct {
+		name, body, wantError string
+		operations            int
+		outputBytes           int
+	}{
+		{name: "tail", body: body},
+		{name: "bounded work", body: body, operations: 2000},
+		{name: "cumulative numeric result", body: strings.Replace(body, `then $total else`, `then `+strings.Repeat("9", 80)+` else`, 1), outputBytes: 4000},
+		{name: "cumulative return scans", body: strings.ReplaceAll(strings.Replace(body, `then $total else`, `then 1 to 512 else`, 1), `as="xs:integer">`, `as="xs:integer*">`), operations: 20_000},
+		{name: "non-tail recursion", body: strings.Replace(body, `select="f:even($n - 1, $total + $n)"`, `select="f:even($n - 1, $total + $n) + 1"`, 1)},
+		{name: "distinct return type", body: strings.ReplaceAll(strings.Replace(body, `name="f:odd" as="xs:integer"`, `name="f:odd" as="xs:double"`, 1), `f:even(200, 0)`, `f:even(2, 0)`), wantError: "XTTE0780"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 24, MaxOperations: test.operations, MaxOutputBytes: test.outputBytes}})
+			style := stylesheet(t, e, strings.Replace(sheet("3.0", test.body), `version="3.0"`, `version="3.0" xmlns:f="urn:tail"`, 1))
+			got, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			if test.wantError != "" {
+				detail, ok := errors.AsType[*transform.Error](err)
+				if got != nil || !ok || detail.Code != test.wantError {
+					t.Fatalf("expected return-type error %s; got %v, %v", test.wantError, got, err)
+				}
+
+				return
+			}
+
+			if test.name != "tail" {
+				if got != nil || !errors.Is(err, transform.ErrLimit) {
+					t.Fatalf("expected a resource limit; got %v, %v", got, err)
+				}
+
+				return
+			}
+
+			if err != nil || got == nil || string(got.Primary) != "20100" {
+				t.Fatalf("tail calls = %v, %v; want 20100", got, err)
+			}
+		})
+	}
+}
+
+func TestXSLTTailFunctionEffects(t *testing.T) {
+	t.Parallel()
+
+	const recursive = `<xsl:function name="Q{urn:tail}walk" as="xs:integer">
+		<xsl:param name="n" as="xs:integer"/>
+		<xsl:variable name="next" select="$n - 1"/>
+		<xsl:sequence select="if ($n = 0) then %s else Q{urn:tail}walk(%s)"/>
+	</xsl:function>`
+	const call = `<xsl:value-of select="Q{urn:tail}walk(100)"/>`
+
+	t.Run("callback and argument error order", func(t *testing.T) {
+		t.Parallel()
+
+		stop := errors.New("test stopped at the twentieth argument")
+		remaining := int64(99)
+		e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 24}, Functions: []transform.Function{{
+			Name:  transform.Name{Space: "urn:tail", Local: "visit"},
+			Arity: 1,
+			Call: func(_ context.Context, args []transform.Sequence) (transform.Sequence, error) {
+				want := text(t, args[0])
+				if want != strconv.FormatInt(remaining, 10) {
+					t.Fatalf("tail argument = %s; want %d", want, remaining)
+				}
+
+				remaining--
+				if remaining == 19 {
+					return transform.Sequence{}, stop
+				}
+
+				return args[0], nil
+			},
+		}}})
+		body := fmt.Sprintf(recursive, "0", `Q{urn:tail}visit($next)`) + `<xsl:template name="start">` + call + `</xsl:template>`
+		style := stylesheet(t, e, sheet("3.0", body))
+		got, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+		if got != nil || !errors.Is(err, stop) || remaining != 19 {
+			t.Fatalf("expected the first host error after 80 ordered arguments; got %v, %v and remaining=%d", got, err, remaining)
+		}
+	})
+
+	for _, test := range []struct {
+		name, base, extra, prefix, code string
+	}{
+		{
+			name: "temporary output", base: `Q{urn:tail}publish()`, code: "XTDE1480",
+			extra: `<xsl:function name="Q{urn:tail}publish" as="xs:integer"><xsl:result-document href="urn:tail-output"><out/></xsl:result-document><xsl:sequence select="0"/></xsl:function>`,
+		},
+		{
+			name: "secondary read conflict", base: `xs:integer(doc('urn:tail-output')/out)`, code: "XTDE1500",
+			prefix: `<xsl:result-document href="urn:tail-output"><out>42</out></xsl:result-document>`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 24}, Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				t.Error("a conflicting read must be stopped before invoking the resolver")
+				return nil, transform.ErrResource
+			})})
+			body := fmt.Sprintf(recursive, test.base, "$next") + test.extra + `<xsl:template name="start">` + test.prefix + call + `</xsl:template>`
+			style := stylesheet(t, e, sheet("3.0", body))
+			got, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			detail, ok := errors.AsType[*transform.Error](err)
+			if got != nil || !ok || detail.Code != test.code {
+				t.Fatalf("expected %s; got %v, %v", test.code, got, err)
+			}
+		})
+	}
+}
 
 func TestXSLTNamedTailCalls(t *testing.T) {
 	t.Parallel()

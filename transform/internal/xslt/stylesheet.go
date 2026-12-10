@@ -160,6 +160,7 @@ type Stylesheet struct {
 	maxResourceBytes int64 // per-resource read cap from compiler; 0 = MaxResourceBytes default, <0 = unbounded
 	// dynamicEvaluationDisabled records whether the host disallows xsl:evaluate.
 	dynamicEvaluationDisabled bool
+	legacyExtensions          bool
 	schema                    *xsd.Schema
 	schemaAware               bool // a pinned schema is available in this processor profile
 	schemaImported            bool
@@ -268,6 +269,7 @@ type xslFunction struct {
 	scalarMemo      *scalarMemoPlan    // automatic reuse for a closed, effect-free scalar expression
 	projectNames    bool               // typed projection of element names without a per-item XSLT focus
 	selectOnly      bool               // Body holds only select-form xsl:sequence instructions
+	tailSequence    *xslSequenceInst   // sole statically eligible result instruction
 	paramTypes      []xdm.SequenceType // declaration-bound parameter types for XPath function conversion
 	returnType      *xdm.SequenceType  // declaration-bound return type; nil if As is empty
 }

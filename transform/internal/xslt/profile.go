@@ -268,6 +268,10 @@ func checkModernElementLanguage(elem *xdm.Element, effective int, schemaAware bo
 
 	name := elem.LocalName()
 
+	if name == lexicon.XSLTElementImportSchema && !schemaAware && isSchemaImportDeclaration(elem) {
+		return staticError(errCodeXTSE1650, "schema imports require a schema-aware processor")
+	}
+
 	def, known := lookupXSLTElement(name)
 	if known && (def.since30 || minXSLTElementVersion(name) == lexicon.XSLTVersion30) && effective < processorXSLT30 {
 		return staticError(errCodeXTSE0010, "xsl:%s requires XSLT 3.0", name)
@@ -304,6 +308,20 @@ func checkModernElementLanguage(elem *xdm.Element, effective int, schemaAware bo
 	}
 
 	return checkStaticBindingPosition(elem, effective)
+}
+
+func isSchemaImportDeclaration(elem *xdm.Element) bool {
+	parent, ok := elem.Parent().(*xdm.Element)
+	if !ok || parent.URI() != lexicon.NamespaceXSLT {
+		return false
+	}
+
+	switch parent.LocalName() {
+	case lexicon.XSLTElementStylesheet, lexicon.XSLTElementTransform, lexicon.XSLTElementPackage:
+		return parent.Parent() != nil && parent.Parent().Type() == xdm.DocumentNode
+	default:
+		return false
+	}
 }
 
 func checkStaticBindingPosition(elem *xdm.Element, processor int) error {

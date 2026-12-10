@@ -1133,8 +1133,52 @@ type vm struct {
 	program *vmProgram
 }
 
+// HasStaticTailCall reports whether a terminal position is a static call.
+func (e *Expression) HasStaticTailCall() bool {
+	if e == nil || e.program == nil {
+		return false
+	}
+
+	machine := vm{program: e.program}
+
+	return machine.hasStaticTailCall(compiledExprRef{index: e.program.root})
+}
+
+func (v *vm) hasStaticTailCall(expr Expr) bool {
+	if conditional, ok := instructionExpr[IfExpr](v, expr); ok {
+		return v.hasStaticTailCall(conditional.Then) || v.hasStaticTailCall(conditional.Else)
+	}
+
+	_, ok := instructionExpr[FunctionCall](v, expr)
+
+	return ok
+}
+
 func (v *vm) evalExpr(ctx context.Context, ec *evalContext, expr Expr) (xdm.Sequence, error) {
 	return evalWith(v.evalExprBody, ctx, ec, expr)
+}
+
+// Only direct function calls and branches returned by a conditional can hand
+// control back to the host. Arguments and conditions always use normal evaluation.
+func (v *vm) evalTailExpr(ctx context.Context, ec *evalContext, expr Expr, tail TailCallHandler, carriers int) (xdm.Sequence, error) {
+	return evalWith(func(ctx context.Context, ec *evalContext, expr Expr) (xdm.Sequence, error) {
+		if conditional, ok := instructionExpr[IfExpr](v, expr); ok {
+			branch, err := selectIfBranch(v.evalExpr, ctx, ec, conditional)
+			if err != nil {
+				return nil, err
+			}
+
+			return v.evalTailExpr(ctx, ec, branch, tail, carriers+1)
+		}
+
+		if call, ok := instructionExpr[FunctionCall](v, expr); ok && tail != nil {
+			return v.evalFunctionCall(ctx, ec, call, func(fn Function, args []xdm.Sequence) bool {
+				return tail(fn, args, carriers)
+			})
+		}
+
+		return v.evalExprBody(ctx, ec, expr)
+	}, ctx, ec, expr)
 }
 
 func (v *vm) evalExprBody(ctx context.Context, ec *evalContext, expr Expr) (xdm.Sequence, error) {
@@ -1222,7 +1266,7 @@ func (v *vm) evalInstruction(ctx context.Context, ec *evalContext, ref compiledE
 func (v *vm) evalFunctionInstruction(ctx context.Context, ec *evalContext, inst vmInstruction) (xdm.Sequence, error) {
 	switch inst.op {
 	case vmOpFunctionCall:
-		return vmEvalPayload(inst, func(e FunctionCall) (xdm.Sequence, error) { return v.evalFunctionCall(ctx, ec, e) })
+		return vmEvalPayload(inst, func(e FunctionCall) (xdm.Sequence, error) { return v.evalFunctionCall(ctx, ec, e, nil) })
 	case vmOpDynamicFunctionCall:
 		return vmEvalPayload(inst, func(e DynamicFunctionCall) (xdm.Sequence, error) {
 			return evalDynamicFunctionCall(v.evalExpr, ctx, ec, e)

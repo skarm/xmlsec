@@ -14,11 +14,9 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
-func (c *compiler) compileImportSchema(ctx context.Context, elem *xdm.Element) error {
-	const (
-		errCodeXTSE1650 = "XTSE1650"
-	)
+const errCodeXTSE1650 = "XTSE1650"
 
+func (c *compiler) compileImportSchema(ctx context.Context, elem *xdm.Element) error {
 	if !c.stylesheet.schemaAware {
 		return staticError(errCodeXTSE1650, "schema imports require a schema-aware processor")
 	}

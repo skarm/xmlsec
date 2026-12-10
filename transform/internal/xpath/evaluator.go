@@ -5,6 +5,7 @@ package xpath
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,15 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
+
+var errTailCall = errors.New("xpath: function tail call deferred to host")
+
+// TailCallHandler may accept a static function call in tail position after
+// ordinary argument evaluation, function resolution and conversion. Carriers
+// counts the terminal call and enclosing conditional result expressions.
+type TailCallHandler func(function Function, args []xdm.Sequence, carriers int) bool
+
+type deferStaticCall func(Function, []xdm.Sequence) bool
 
 // Initial focus defaults are independent position/count values. Positive
 // configured positions override their default; size zero selects its default,
@@ -641,6 +651,25 @@ func (e Evaluator) ValidateExpression(ctx context.Context, expr *Expression) err
 	}
 
 	return nil
+}
+
+// EvaluateTailCall evaluates expr, allowing the host to take over a static
+// call that supplies the expression's entire result. When deferred is true,
+// the handler accepted that call and there is no expression value yet.
+func (e Evaluator) EvaluateTailCall(ctx context.Context, expr *Expression, node xdm.Node, tail TailCallHandler) (seq xdm.Sequence, deferred bool, err error) {
+	ec, err := e.prepareEvaluation(ctx, expr, node)
+	if err != nil {
+		return nil, false, err
+	}
+
+	machine := vm{program: expr.program}
+
+	seq, err = machine.evalTailExpr(ctx, ec, compiledExprRef{index: expr.program.root}, tail, 1)
+	if errors.Is(err, errTailCall) {
+		return nil, true, nil
+	}
+
+	return seq, false, err
 }
 
 // EvaluateEBV evaluates the compiled expression against the given context

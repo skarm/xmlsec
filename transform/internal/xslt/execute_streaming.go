@@ -697,9 +697,9 @@ func (ec *execContext) resolveMergeCollations(ctx context.Context, keyDefs []*me
 	return keyCollations, nil
 }
 
-func (ec *execContext) installMergeFunctions(sources []*mergeSource) (*mergeActionState, func()) {
+func (ec *execContext) installMergeFunctions(ctx context.Context, sources []*mergeSource) (*mergeActionState, func()) {
 	ec.xsltFunctions()
-	ec.xsltFunctionsNS()
+	ec.xsltFunctionsNS(ctx)
 	state := &mergeActionState{ec: ec, validSourceNames: make(map[string]struct{})}
 
 	for _, source := range sources {
@@ -749,7 +749,7 @@ func (ec *execContext) setMergeFocus(item xdm.Item) {
 func (ec *execContext) executeMergeGroups(ctx context.Context, inst *mergeInst, groups []mergeGroup) error {
 	const absentMergeContextSize = -1
 
-	state, restoreFunctions := ec.installMergeFunctions(inst.Sources)
+	state, restoreFunctions := ec.installMergeFunctions(ctx, inst.Sources)
 	defer restoreFunctions()
 	defer ec.withoutTemplateRule()()
 

@@ -182,6 +182,82 @@ func TestXSLTResultDeliveryIdentityAndSecondary(t *testing.T) {
 	}
 }
 
+func TestXSLTLegacySaxonOutput(t *testing.T) {
+	const source = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:saxon="http://icl.com/saxon" extension-element-prefixes="saxon">
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:value-of select="element-available('saxon:output')"/>
+			<saxon:output href="{'asset.txt'}" method="text">
+				<xsl:fallback> fallback</xsl:fallback>
+				<xsl:text>secondary</xsl:text>
+			</saxon:output>
+		</xsl:template>
+	</xsl:stylesheet>`
+	entry := transform.XSLTContext{Template: transform.Name{Local: nameStart}, BaseOutputURI: "https://output.invalid/main"}
+	const asset = "https://output.invalid/asset.txt"
+	for _, test := range []struct {
+		enable bool
+		want   string
+		asset  string
+	}{
+		{false, "false fallback", ""},
+		{true, "true", "secondary"},
+	} {
+		e := engine(t, transform.Config{EnableXSLTLegacyExtensions: test.enable})
+		s, err := e.CompileXSLT(t.Context(), []byte(source), transform.XSLTOptions{ProcessorVersion: transform.XSLT30})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		result, err := s.Transform(t.Context(), nil, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		secondary, produced := result.Secondary[asset]
+		if string(result.Primary) != test.want || string(secondary) != test.asset || produced != test.enable || len(result.Secondary) > 1 {
+			t.Fatalf("opt-in %v: got %+v, %v", test.enable, result, err)
+		}
+	}
+}
+
+func TestXSLTLegacyNodeSet(t *testing.T) {
+	const (
+		exsl = "http://exslt.org/common"
+		body = `<xsl:variable name="v" static="yes" select="Q{http://exslt.org/common}node-set(2)"/>
+		  <xsl:template name="start">
+		    <xsl:value-of select="$v, Q{http://exslt.org/common}node-set(3), function-available('Q{http://exslt.org/common}node-set', 1)"/>
+		  </xsl:template>`
+	)
+
+	for _, override := range []bool{false, true} {
+		cfg := transform.Config{EnableXSLTLegacyExtensions: true}
+		want := "2 3 true"
+		if override {
+			cfg.Functions = []transform.Function{{
+				Name: transform.Name{Space: exsl, Local: "node-set"}, Arity: 1,
+				Call: func(ctx context.Context, args []transform.Sequence) (transform.Sequence, error) {
+					return transform.Values(transform.String("app")), ctx.Err()
+				},
+			}}
+			want = "app app true"
+		}
+
+		e := engine(t, cfg)
+		s := stylesheet(t, e, sheet(version30, body))
+		result, err := s.CallTemplate(t.Context(), nil, transform.Name{Local: nameStart}, transform.XSLTContext{})
+		if err != nil || text(t, result.Primary()) != want {
+			t.Fatalf("override %v: got %v, %v; want %q", override, result, err, want)
+		}
+
+		value, err := query(t, e, `exists(function-lookup(QName('http://exslt.org/common', 'node-set'),1))`, transform.XPath31).Evaluate(t.Context(), nil, transform.XPathContext{})
+		if err != nil || (text(t, value) == "true") != override {
+			t.Fatal("standalone XPath must see only application registrations", value, err)
+		}
+	}
+}
+
 func TestXPathTransformAssertionOption(t *testing.T) {
 	source := sheet(version30, `<xsl:template name="start"><xsl:assert test="false()"/><xsl:text>after</xsl:text></xsl:template>`)
 
@@ -1421,13 +1497,15 @@ func TestXSLTBasicSchemaBoundaries(t *testing.T) {
 
 	for _, version := range []string{version20, version30} {
 		for body, code := range map[string]string{
-			`<xsl:import-schema namespace="urn:x"/>`:                                             "XTSE1650",
-			`<xsl:template name="start"><xsl:element name="r" type="xs:string"/></xsl:template>`: errCodeXTSE1660,
-			`<xsl:template name="start"><r xsl:type="xs:integer"/></xsl:template>`:               errCodeXTSE1660,
-			`<xsl:template name="start"><r xsl:validation="strict"/></xsl:template>`:             errCodeXTSE1660,
-			`<xsl:template name="start" as="element(*, xs:integer)"/>`:                           errCodeXTSE1660,
-			`<xsl:param name="typed" as="attribute(*, xs:string)?"/>`:                            errCodeXTSE1660,
-			`<xsl:variable name="typed" as="document-node(element(*, xs:date))?" select="()"/>`:  errCodeXTSE1660,
+			`<xsl:import-schema namespace="urn:x"/>`: "XTSE1650",
+			`<xsl:import-schema namespace="urn:x"/><xsl:template name="start"><r xsl:validation="strict"/></xsl:template>`:                    "XTSE1650",
+			`<xsl:import-schema namespace="urn:x" use-when="false()"/><xsl:template name="start"><r xsl:validation="strict"/></xsl:template>`: errCodeXTSE1660,
+			`<xsl:template name="start"><xsl:element name="r" type="xs:string"/></xsl:template>`:                                              errCodeXTSE1660,
+			`<xsl:template name="start"><r xsl:type="xs:integer"/></xsl:template>`:                                                            errCodeXTSE1660,
+			`<xsl:template name="start"><r xsl:validation="strict"/></xsl:template>`:                                                          errCodeXTSE1660,
+			`<xsl:template name="start" as="element(*, xs:integer)"/>`:                                                                        errCodeXTSE1660,
+			`<xsl:param name="typed" as="attribute(*, xs:string)?"/>`:                                                                         errCodeXTSE1660,
+			`<xsl:variable name="typed" as="document-node(element(*, xs:date))?" select="()"/>`:                                               errCodeXTSE1660,
 		} {
 			_, err := e.CompileXSLT(t.Context(), []byte(sheet(version, body)), transform.XSLTOptions{})
 

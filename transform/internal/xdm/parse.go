@@ -114,7 +114,10 @@ func (o ParseOptions) wrapDocument(ctx context.Context, doc *tree.Document) (*Do
 }
 
 func (o ParseOptions) parserOptions() tree.ParseOptions {
-	options := tree.ParseOptions{Limits: o.limits(), AllowSingleByteEncodings: o.AllowSingleByteEncodings, AllowRelativeNamespaces: o.AllowRelativeNamespaces, AllowXML11: o.AllowXML11, AllowDTD: o.AllowDTD, BaseURI: o.BaseURI}
+	options := tree.ParseOptions{
+		Limits: o.limits(), AllowSingleByteEncodings: o.AllowSingleByteEncodings, AllowRelativeNamespaces: o.AllowRelativeNamespaces,
+		AllowXML11: o.AllowXML11, AllowDTD: o.AllowDTD, BaseURI: o.BaseURI, StripDTDElementWhitespace: o.AllowDTD,
+	}
 	// XSLT's resolver also accepts portable absolute file paths. Entity bases
 	// are absolute URIs, independently of that resolver's path spelling.
 	if uripath.IsAbsolutePath(options.BaseURI) {

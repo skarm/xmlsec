@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skarm/xmlsec/transform"
 )
 
 const (
@@ -837,6 +839,19 @@ func TestResidualFailureConditions(t *testing.T) {
 			t.Fatal("deadline and typed implementation limits must not depend on timing", code)
 		}
 	}
+
+	resource.Failures[0].DeadlineOnly = true
+	actual := suiteOutcome{Status: suiteFailed, Kind: suiteResourceLimit}
+	recordSuiteFailure(&actual, transform.ErrLimit, nil)
+
+	if residualFailureMatches(resource, selected, actual) || actual.TimedOut {
+		t.Fatal("a typed engine limit must not satisfy a wall-clock condition")
+	}
+
+	recordSuiteFailure(&actual, context.DeadlineExceeded, nil)
+	if !actual.TimedOut || !residualFailureMatches(resource, selected, actual) || !residualOnlyExpectDeadline(resource) {
+		t.Fatal("a typed deadline must satisfy the exact wall-clock condition")
+	}
 }
 
 func TestLanguageNormativeEvidence(t *testing.T) {
@@ -1023,11 +1038,16 @@ func TestLanguageResidualCoverage(t *testing.T) {
 		for setting, want := range map[string]any{
 			"current_time": suiteDefaultCurrentTime, "implicit_timezone": "UTC", "default_language": "en", "default_collation": "Unicode codepoint",
 			"network": false, "schema_aware": false, "w3c_streaming": false, "allow_single_byte_encodings": true, "set_pattern": ".*", "case_pattern": ".*",
+			"legacy_xslt_extensions": report.Suite == suiteXSLT,
 		} {
 			if settings[setting] != want {
 				t.Fatal("suite report has different proof context", file, setting, settings[setting], want)
 			}
 		}
+		if _, supplied := settings["resource_snapshots_sha256"]; supplied {
+			t.Fatal("baseline proof profiles require the pinned checkout without optional remote snapshots", file)
+		}
+
 		if !languageProofSetting(settings["limits"], suiteLimits(suiteOptions{limitsProfile: fmt.Sprint(settings["limits_profile"])})) {
 			t.Fatal("suite report has different resource bounds", file)
 		}
@@ -1076,7 +1096,7 @@ func TestLanguageResidualCoverage(t *testing.T) {
 		t.Error("required complete suite profile is missing", key)
 	}
 	for key, evidence := range entries {
-		if _, exists := failures[key]; !exists && evidence.Disposition != "fixed" {
+		if _, exists := failures[key]; !exists && evidence.Disposition != "fixed" && !residualOnlyExpectDeadline(evidence) {
 			t.Error("obsolete retained-failure disposition; verify and record its regression", key)
 		}
 	}
@@ -1424,8 +1444,16 @@ func residualFailureMatches(evidence residualEvidence, profile string, item suit
 		return false
 	}
 	return slices.ContainsFunc(evidence.Failures, func(condition residualFailureCondition) bool {
-		return condition.Profile == profile && condition.Kind == item.Kind && condition.Cause == item.FailureCause && condition.Signature == item.FailureSignature && slices.Contains(condition.ErrorCodes, item.ErrorCode)
+		return condition.Profile == profile && condition.Kind == item.Kind && condition.Cause == item.FailureCause &&
+			condition.Signature == item.FailureSignature && (!condition.DeadlineOnly || item.TimedOut) && slices.Contains(condition.ErrorCodes, item.ErrorCode)
 	})
+}
+
+// Wall-clock expiry may disappear on a faster host. Its causal regression
+// remains required even if every applicable case fits the report's deadline.
+func residualOnlyExpectDeadline(evidence residualEvidence) bool {
+	return evidence.Disposition == suiteResourceLimit && len(evidence.Failures) != 0 &&
+		!slices.ContainsFunc(evidence.Failures, func(condition residualFailureCondition) bool { return !condition.DeadlineOnly })
 }
 
 func languageProofSetting[T comparable](value any, want T) bool {

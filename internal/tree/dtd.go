@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -51,6 +52,7 @@ type dtdState struct {
 	entities     map[string]dtdEntity
 	parameters   map[string]dtdEntity
 	attributes   map[string]map[string]dtdAttribute
+	elementOnly  map[string]bool
 	defaults     map[string][]dtdAttribute
 	active       map[string]struct{}
 	work         int
@@ -743,6 +745,16 @@ func (m *dtdMetadata) visit(node *Node) error {
 		name := node.Name.Local
 		if node.Prefix != "" {
 			name = node.Prefix + ":" + name
+		}
+
+		if m.state.elementOnly[name] {
+			// XDM construction discards whitespace classified by the DTD as
+			// element-content whitespace, independent of XSLT strip rules.
+			node.Children = slices.DeleteFunc(node.Children, func(child *Node) bool {
+				return child.Kind == TextNode && strings.IndexFunc(child.Data, func(r rune) bool {
+					return !xmlchar.IsSpace(r)
+				}) < 0
+			})
 		}
 
 		for i := range node.Attrs {

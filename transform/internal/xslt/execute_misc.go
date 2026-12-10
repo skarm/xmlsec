@@ -466,7 +466,7 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 		return err
 	}
 
-	eval := ec.dynamicXPathEvaluator(vars, nsBindings)
+	eval := ec.dynamicXPathEvaluator(ctx, vars, nsBindings)
 	if declarations := ec.effectiveStylesheet().schemaDeclarations(); schemaAware && declarations != nil {
 		eval = eval.SchemaDeclarations(declarations)
 	}
@@ -736,14 +736,14 @@ func (ec *execContext) evaluateVariables(ctx context.Context, inst *evaluateInst
 	return vars, nil
 }
 
-func (ec *execContext) dynamicXPathEvaluator(vars map[string]xdm.Sequence, nsBindings map[string]string) xpath.Evaluator {
+func (ec *execContext) dynamicXPathEvaluator(ctx context.Context, vars map[string]xdm.Sequence, nsBindings map[string]string) xpath.Evaluator {
 	// XSLT 3.0 section 10.4 exposes the standard XPath library and visible
 	// public/final stylesheet functions, without XSLT-specific built-ins.
 	evalFns := ec.xsltEvaluateFunctions()
 
 	eval := xpath.NewEvaluator(xpath.EvalBorrowing).
 		Variables(vars).
-		Functions(evalFns, ec.xsltEvaluateFunctionsNS())
+		Functions(evalFns, ec.xsltEvaluateFunctionsNS(ctx))
 	if ec.stylesheet.processorLanguage() >= processorXSLT30 {
 		eval = eval.ResourceReads(ec)
 	}

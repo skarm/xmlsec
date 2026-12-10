@@ -170,12 +170,34 @@ func paramKeyToClark(key xdm.AtomicValue) (string, error) {
 	return xpath.AtomicToString(key)
 }
 
-func (ec *execContext) xsltFunctionsNS() map[xpath.QualifiedName]xpath.Function {
+func legacyNodeSetName() xpath.QualifiedName {
+	return xpath.QualifiedName{URI: "http://exslt.org/common", Name: "node-set"}
+}
+
+type legacyNodeSetFunction struct{}
+
+func (legacyNodeSetFunction) MinArity() int { return 1 }
+func (legacyNodeSetFunction) MaxArity() int { return 1 }
+
+func (legacyNodeSetFunction) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
+	// Modern XDM trees and sequences need no result-tree-fragment conversion.
+	return args[0], ctx.Err()
+}
+
+func (s *Stylesheet) addLegacyNodeSet(ctx context.Context, functions map[xpath.QualifiedName]xpath.Function) {
+	name := legacyNodeSetName()
+	if s.legacyExtensions && s.processorLanguage() >= processorXSLT20 && xpath.FunctionsFromContext(ctx)[name] == nil {
+		functions[name] = legacyNodeSetFunction{}
+	}
+}
+
+func (ec *execContext) xsltFunctionsNS(ctx context.Context) map[xpath.QualifiedName]xpath.Function {
 	if ec.cachedFnsNS != nil {
 		return ec.cachedFnsNS
 	}
 
 	ec.cachedFnsNS = make(map[xpath.QualifiedName]xpath.Function, len(ec.stylesheet.functions)+1)
+	ec.stylesheet.addLegacyNodeSet(ctx, ec.cachedFnsNS)
 
 	// Register XSLT document() in the fn: namespace so fn:document() works.
 	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameDocument}] = &xsltFunc{min: 1, max: 2, fn: ec.fnDocument}
@@ -263,10 +285,13 @@ func (ec *execContext) xsltFunctionsNS() map[xpath.QualifiedName]xpath.Function 
 // xsltEvaluateFunctionsNS returns the namespaced function map for use with
 // xsl:evaluate (XSLT 3.0 section 10.4). Filter each overload independently:
 // private/hidden functions are unavailable without hiding public siblings.
-func (ec *execContext) xsltEvaluateFunctionsNS() map[xpath.QualifiedName]xpath.Function {
+func (ec *execContext) xsltEvaluateFunctionsNS(ctx context.Context) map[xpath.QualifiedName]xpath.Function {
 	result := make(map[xpath.QualifiedName]xpath.Function)
 
-	for name, function := range ec.xsltFunctionsNS() {
+	for name, function := range ec.xsltFunctionsNS(ctx) {
+		if _, legacy := function.(legacyNodeSetFunction); legacy {
+			continue
+		}
 		if name.URI == xpath.NSFn && !xpath.StandardFunctionAcceptsArity(name.URI, name.Name, function.MinArity()) {
 			continue
 		}

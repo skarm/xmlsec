@@ -338,6 +338,15 @@ func evalQuantifiedBindings(evalFn exprEvaluator, ctx context.Context, ec *evalC
 }
 
 func evalIfExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e IfExpr) (xdm.Sequence, error) {
+	branch, err := selectIfBranch(evalFn, ctx, ec, e)
+	if err != nil {
+		return nil, err
+	}
+
+	return evalFn(ctx, ec, branch)
+}
+
+func selectIfBranch(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e IfExpr) (Expr, error) {
 	cond, err := evalFn(ctx, ec, e.Cond)
 	if err != nil {
 		return nil, err
@@ -349,10 +358,10 @@ func evalIfExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e If
 	}
 
 	if b {
-		return evalFn(ctx, ec, e.Then)
+		return e.Then, nil
 	}
 
-	return evalFn(ctx, ec, e.Else)
+	return e.Else, nil
 }
 
 func evalTryCatchExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e TryCatchExpr) (xdm.Sequence, error) {

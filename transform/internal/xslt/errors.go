@@ -183,6 +183,7 @@ const (
 	errCodeXTSE1295 = "XTSE1295" // zero-digit is not a Unicode digit-zero character
 	errCodeXTSE1300 = "XTSE1300" // decimal-format characters conflict (same char for two roles)
 	errCodeXTSE1430 = "XTSE1430" // unbound extension-element-prefixes token
+	errCodeXTSE1505 = "XTSE1505" // simultaneous validation and type attributes
 	errCodeXTSE1560 = "XTSE1560" // conflicting xsl:output declarations
 	errCodeXTSE1570 = "XTSE1570" // invalid output method
 	errCodeXTSE1580 = "XTSE1580" // duplicate character-map declaration with same name

@@ -1860,6 +1860,7 @@ func TestCompareSaxonPackageContracts(t *testing.T) {
 		{`__version="3.0"`, "", nameStart, errCodeXTSE0090},
 		{"", `<xsl:import-schema namespace="urn:unused" use-when="false()"/>`, nameStart, "ok"},
 		{"", `<xsl:expose component="template" names="missing" visibility="public"/>`, nameStart, errCodeXTSE3020},
+		{"", `<xsl:template name="h"/><xsl:expose component="template" names="h#0" visibility="public"/>`, nameStart, errCodeXTSE3020},
 		{"", `<xsl:param name="p"/><xsl:expose component="variable" names="p" visibility="private"/>`, nameStart, errCodeXTSE3020},
 		{"", `<xsl:template name="h"/><xsl:expose component="*" names="h" visibility="public"/>`, nameStart, "XTSE3022"},
 		{"", `<xsl:template name="h"/><xsl:expose component="template" names="h" visibility="hidden"/>`, nameStart, errCodeXTSE0020},

@@ -23,8 +23,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform"
+	"github.com/skarm/xmlsec/xsd"
 )
 
 const (
@@ -1015,6 +1017,129 @@ func TestSuiteResolvedLocalPaths(t *testing.T) {
 	cancel()
 	if _, err := resolver.Resolve(canceled, filepath.Join(root, "valid.xml")); !errors.Is(err, context.Canceled) {
 		t.Fatal("local path ignored cancellation", err)
+	}
+}
+
+func TestSuiteDirectoryURICollection(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := filepath.Join(root, "docs")
+	if err := os.Mkdir(files, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"test-2.xml", "test-1.xml", "other.xml"} {
+		writeFixture(t, files, name, "<r/>")
+	}
+
+	outside := t.TempDir()
+	writeFixture(t, outside, "test-3.xml", "<outside/>")
+	if err := os.Symlink(filepath.Join(outside, "test-3.xml"), filepath.Join(files, "test-3.xml")); err != nil {
+		t.Fatal(err)
+	}
+
+	query := "?select=test-*.xml"
+	uri := suiteFileURI(files) + query
+	resolver := &suiteResourceResolver{root: root}
+	if _, err := resolver.ResolveURICollection(t.Context(), uri); err == nil {
+		t.Fatal("directory collections require opt-in")
+	}
+	resolver.directoryCollections = true
+
+	got, err := resolver.ResolveURICollection(t.Context(), uri)
+	want := []string{suiteFileURI(filepath.Join(files, "test-1.xml")), suiteFileURI(filepath.Join(files, "test-2.xml"))}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("directory collection = %v, %v; want %v", got, err, want)
+	}
+
+	resolver.uriCollections = map[string][]string{uri: {"urn:declared"}}
+	declared, err := resolver.ResolveURICollection(t.Context(), uri)
+	if err != nil || !slices.Equal(declared, []string{"urn:declared"}) {
+		t.Fatalf("declared collection = %v, %v", declared, err)
+	}
+
+	for _, uri := range []string{
+		suiteFileURI(outside) + query,
+		"https://suite.invalid/docs/" + query,
+		suiteFileURI(files) + "?select=..%2F*.xml",
+		suiteFileURI(files) + query + "&recurse=yes",
+	} {
+		if _, err := resolver.ResolveURICollection(t.Context(), uri); err == nil {
+			t.Errorf("unsupported directory collection resolved %q", uri)
+		}
+	}
+}
+
+func TestSuiteResourceSnapshots(t *testing.T) {
+	root := t.TempDir()
+	const (
+		remote = "https://suite.invalid/original"
+		alias  = "urn:fixture"
+		body   = "verified snapshot"
+	)
+	writeFixture(t, root, "snapshot.txt", body)
+	digest := sha256.Sum256([]byte(body))
+	entry := suiteSnapshotEntry{URL: remote, File: "snapshot.txt", SHA256: hex.EncodeToString(digest[:])}
+	manifest := filepath.Join(root, "manifest.json")
+	writeManifest := func(entries ...suiteSnapshotEntry) {
+		t.Helper()
+		data, err := json.Marshal(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writeFixture(t, root, filepath.Base(manifest), string(data))
+	}
+
+	writeManifest(entry)
+	snapshots, err := loadSuiteResourceSnapshots(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := &suiteResourceResolver{root: root, snapshots: snapshots}
+	if _, err := resolver.Resolve(t.Context(), remote); err == nil {
+		t.Fatal("snapshot must require a catalog declaration")
+	}
+
+	node := &suiteNode{Attributes: []xml.Attr{{Name: xml.Name{Local: suiteURIAttribute}, Value: alias}}}
+	if _, err := registerSuiteRemoteResource(resolver, suiteFileURI(root)+"/", node, remote); err != nil {
+		t.Fatal(err)
+	}
+
+	reader, err := resolver.Resolve(t.Context(), alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := io.ReadAll(reader)
+	if err := errors.Join(err, reader.Close()); err != nil || string(got) != body {
+		t.Fatalf("declared snapshot content %q, error %v", got, err)
+	}
+
+	outside := t.TempDir()
+	writeFixture(t, outside, "outside.txt", body)
+	if err := os.Symlink(filepath.Join(outside, "outside.txt"), filepath.Join(root, "escape.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, invalid := range []suiteSnapshotEntry{
+		{URL: remote, File: entry.File, SHA256: strings.Repeat("0", sha256.Size*2)},
+		{URL: remote, File: filepath.Join(outside, "outside.txt"), SHA256: entry.SHA256},
+		{URL: remote, File: "escape.txt", SHA256: entry.SHA256},
+	} {
+		writeManifest(invalid)
+		if _, err := loadSuiteResourceSnapshots(manifest); err == nil {
+			t.Errorf("accepted invalid resource snapshot %+v", invalid)
+		}
+	}
+
+	writeManifest(entry, entry)
+	if _, err := loadSuiteResourceSnapshots(manifest); err == nil {
+		t.Fatal("accepted duplicate resource snapshots")
 	}
 }
 
@@ -2179,6 +2304,18 @@ func TestXSLTResidualCauses(t *testing.T) {
 		t.Fatal(err)
 	}
 	runXSLTResidualCompetingErrors(t, directory)
+	runXSLTSelectedSchemaCases(t, directory)
+	t.Run("expose-925", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/expose/_expose-test-set.xml", "expose-925")
+		options := suiteOptions{
+			kind: suiteXSLT, directory: directory, version: suiteVersion30,
+			xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+		}
+		result := evaluateResidualCase(t, options, item)
+		if result.AssertionError != nil || residualErrorCode(result.executionError()) != "XTSE3020" {
+			t.Fatal("original template exposure with a function selector", result.executionError(), result.AssertionError)
+		}
+	})
 	runXSLTResidualLimits(t, directory)
 	runXSLTResidualCalendarMonthWeek(t, directory)
 	runXSLTResidualMetadataControls(t, directory)
@@ -2948,6 +3085,9 @@ func evaluateXSLTResidualSourceEdit(t *testing.T, options suiteOptions, item sui
 
 func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 	t.Helper()
+	t.Run("Basic merge error precedence", func(t *testing.T) {
+		runXSLTBasicMergeErrorPrecedence(t, directory)
+	})
 	for _, test := range []struct {
 		name   string
 		file   string
@@ -2956,14 +3096,7 @@ func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 		after  string
 	}{
 		{"accumulator-038", "tests/decl/accumulator/_accumulator-test-set.xml", "XTDE0040", `name="main"`, `name="main" visibility="public"`},
-		{"expose-925", "tests/decl/expose/_expose-test-set.xml", "XTSE0020", `names="t1#0"`, `names="missing"`},
 		{"package-200", "tests/decl/package/_package-test-set.xml", "XTSE0020", `package-version="'1.0.0'"`, `package-version="1.0.0"`},
-		{"merge-049", "tests/insn/merge/_merge-test-set.xml", "XTSE1660", `validation="strict">`, `>`},
-		{"merge-050", "tests/insn/merge/_merge-test-set.xml", "XTSE1660", `validation="strict">`, `>`},
-		{"merge-052", "tests/insn/merge/_merge-test-set.xml", "XTSE1660", `type="BOOKLIST-type">`, `>`},
-		{"merge-053", "tests/insn/merge/_merge-test-set.xml", "XTSE1660", `type="BOOKLIST-type">`, `>`},
-		{"merge-054", "tests/insn/merge/_merge-test-set.xml", "XTSE1660", `type="BOOKLIST-type">`, `>`},
-		{"error-1535b", "tests/misc/error/_error-test-set.xml", "XTSE1660", ` type="Q{http://err1535.com/}c"`, ``},
 		{"key-092", "tests/fn/key/_key-test-set.xml", "XTSE1205", ` use=".//term"`, ``},
 		{"iterate-023", "tests/insn/iterate/_iterate-test-set.xml", "XTSE3120", `<xsl:next-iteration>`, `<xsl:next-iteration use-when="false()">`},
 		{"iterate-024", "tests/insn/iterate/_iterate-test-set.xml", "XTSE0090", ` export="yes"`, ``},
@@ -2996,6 +3129,115 @@ func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 					t.Fatal("removing the first forbidden construct must expose the unchanged expected error", controlled.executionError(), controlled.AssertionError)
 				}
 			})
+		})
+	}
+}
+
+func runXSLTBasicMergeErrorPrecedence(t *testing.T, directory string) {
+	t.Helper()
+	options := suiteOptions{
+		kind: suiteXSLT, directory: directory, version: suiteVersion30,
+		xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+	}
+	for _, name := range []string{"merge-049", "merge-050", "merge-052", "merge-053", "merge-054"} {
+		t.Run(name, func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/insn/merge/_merge-test-set.xml", name)
+			original := evaluateResidualCase(t, options, item)
+			if original.AssertionError != nil || residualErrorCode(original.executionError()) != "XTSE1650" {
+				t.Fatal("Basic processor must reject the source's schema import", original.executionError(), original.AssertionError)
+			}
+
+			withoutImport := evaluateXSLTResidualSourceVariant(t, options, item, `<xsl:import-schema schema-location="books.xsd"/>`, "")
+			if code := residualErrorCode(withoutImport.executionError()); code != "XTSE1660" {
+				t.Fatal("the Basic processor still disallows validation-dependent attributes", withoutImport.executionError())
+			}
+		})
+	}
+
+	t.Run("error-1535b", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/misc/error/_error-test-set.xml", "error-1535b")
+		original := evaluateResidualCase(t, options, item)
+		if original.AssertionError != nil || residualErrorCode(original.executionError()) != "XTSE1650" {
+			t.Fatal("Basic processor must reject the source's schema import", original.executionError(), original.AssertionError)
+		}
+
+		const start = `<xsl:import-schema namespace="http://err1535.com/"`
+		withoutImport := evaluateXSLTResidualSourceVariant(t, options, item, start, start+` use-when="false()"`)
+		if code := residualErrorCode(withoutImport.executionError()); code != "XTSE1660" {
+			t.Fatal("the Basic processor still disallows validation-dependent attributes", withoutImport.executionError())
+		}
+	})
+}
+
+// Exercise the exact stylesheets through the opt-in public schema API. The
+// full catalog profiles keep using the Basic processor.
+func runXSLTSelectedSchemaCases(t *testing.T, directory string) {
+	t.Helper()
+
+	const modeCatalog = "tests/attr/mode/_mode-test-set.xml"
+	const mergeCatalog = "tests/insn/merge/_merge-test-set.xml"
+	for _, test := range []struct {
+		name string
+		file string
+	}{
+		{"mode-1439", modeCatalog},
+		{"merge-049", mergeCatalog},
+		{"merge-050", mergeCatalog},
+		{"merge-052", mergeCatalog},
+		{"merge-053", mergeCatalog},
+		{"merge-054", mergeCatalog},
+	} {
+		t.Run(test.name+"/app-selected-schema", func(t *testing.T) {
+			ctx := t.Context()
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
+			options := suiteOptions{
+				kind: suiteXSLT, directory: directory, version: suiteVersion30,
+				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+			}
+			environment, err := prepareSuiteEnvironment(ctx, options, item)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The typed mode test supplies untyped XML and needs only a
+			// schema-aware processor. The merge tests name books.xsd.
+			raw := []byte(`<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>`)
+			var source string
+
+			if test.file == mergeCatalog {
+				raw, source, err = readSuiteFile(directory, item.base, "books.xsd")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			snapshot, err := document.Parse(ctx, raw, document.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			schemaOptions := xsd.CompileOptions{}
+			if source != "" {
+				schemaOptions.BaseURI = suiteFileURI(source)
+			}
+
+			schema, err := xsd.Compile(ctx, snapshot, schemaOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			environment.engine, err = transform.NewEngine(transform.Config{
+				Limits: suiteLimits(options), Schema: schema, XMLSchemaVersion: suiteXSDVersion(options),
+				Resolver: environment.resources, CollectionResolver: environment.resources, PackageResolver: environment.resources,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result := evaluateSuiteCase(ctx, options, item, environment)
+			if err := checkSuiteAssertion(ctx, result, item.node.child(suiteResultVariable)); err != nil {
+				t.Fatal("original assertion in an application-configured schema-aware processor", result.err, err)
+			}
 		})
 	}
 }
@@ -3036,6 +3278,11 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 			if strings.HasPrefix(test.name, "regex-syntax-xslt20-") {
 				options.version = suiteVersion20
 			}
+			if test.name == "function-0701" {
+				xsltRecursiveFunctionProof(t, options, item)
+				return
+			}
+
 			regexParameters := strings.HasPrefix(test.name, "regex-syntax-")
 			regexResultDocuments := test.name == "result-document-1501" || test.name == "result-document-1502"
 			namedRecursion := test.name == "call-template-1001" || test.name == "call-template-1002" || test.name == "call-template-1003"
@@ -3083,18 +3330,15 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 				return
 			}
 			t.Run("raised-finite-budget", func(t *testing.T) {
-				if !test.depth {
-					options.limitsProfile = suiteLanguage
-				}
+				options.limitsProfile = suiteStress
 				limits := suiteLimits(options)
 				if test.depth {
-					limits.MaxDepth = 512
-				} else {
-					limits.MaxNodes, limits.MaxOperations = 5_000_000, 200_000_000
-					limits.MaxResourceBytes, limits.MaxResources = 256<<20, 16_384
-					limits.MaxOutputBytes, limits.MaxDepth = 256<<20, 512
+					depth := limits.MaxDepth
+					options.limitsProfile = "default"
+					limits = suiteLimits(options)
+					limits.MaxDepth, limits.Timeout = depth, suiteStressTimeout
 				}
-				limits.Timeout = 30 * time.Second
+
 				ctx, cancel := context.WithTimeout(t.Context(), limits.Timeout)
 				defer cancel()
 				environment, err := prepareSuiteEnvironmentWithLimits(ctx, options, item, limits)
@@ -3107,6 +3351,79 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 				}
 			})
 		})
+	}
+}
+
+func xsltRecursiveFunctionProof(t *testing.T, options suiteOptions, item suiteCase) {
+	t.Helper()
+
+	// Keep the default size, work and depth budgets. A finite override to the
+	// deadline lets this proof isolate recursion from the host's scheduling.
+	options.timeout = suiteStressTimeout
+	limits := suiteLimits(options)
+	limits.Timeout = options.timeout
+	evaluate := func(t *testing.T, limits transform.Limits) residualCaseResult {
+		t.Helper()
+
+		ctx, cancel := context.WithTimeout(t.Context(), options.timeout)
+		defer cancel()
+
+		environment, err := prepareSuiteEnvironmentWithLimits(ctx, options, item, limits)
+		if err != nil {
+			t.Fatal("prepare the original recursive stylesheet", err)
+		}
+
+		result := evaluateSuiteCase(ctx, options, item, environment)
+
+		return residualCaseResult{
+			Evaluation: result, Environment: environment,
+			AssertionError: checkSuiteAssertion(ctx, result, item.node.child(suiteResultVariable)),
+		}
+	}
+
+	var original residualCaseResult
+	if !t.Run("original", func(t *testing.T) {
+		original = evaluate(t, limits)
+		if original.executionError() != nil || original.AssertionError != nil {
+			t.Fatal("the original assertion must pass with the default depth and work budget", original.executionError(), original.AssertionError)
+		}
+	}) {
+		return
+	}
+
+	t.Run("independent", func(t *testing.T) {
+		xsltRecursiveFunctionOracle(t, options, item, original)
+	})
+	t.Run("non-tail-depth", func(t *testing.T) {
+		limits.MaxDepth = 32
+
+		result := evaluate(t, limits)
+
+		err := result.executionError()
+		if !errors.Is(err, transform.ErrLimit) || !strings.Contains(err.Error(), "recursion limit exceeded") {
+			t.Fatal("the non-tail calls must still honor the bounded depth", err)
+		}
+	})
+}
+
+func xsltRecursiveFunctionOracle(t *testing.T, options suiteOptions, item suiteCase, original residualCaseResult) {
+	t.Helper()
+
+	raw, sourcePath := xsltResidualInputBytes(t, options, item)
+	oracle, _ := xsltResidualSaxonOriginal(t, options, item, original.Environment, raw, sourcePath)
+	parsed, err := original.Environment.query(t.Context(), `parse-xml($oracle)`, transform.Bindings{{Local: "oracle"}: transform.Values(transform.String(string(oracle)))})
+	if err != nil {
+		t.Fatal("parse the independent processor output", err)
+	}
+
+	const sameBoard = `let $ours := $actual//td ! xs:integer(.), $theirs := $reference//td ! xs:integer(.)
+		return count($ours) = 64 and deep-equal($ours, $theirs)`
+	value, err := original.Environment.query(t.Context(), sameBoard, transform.Bindings{
+		{Local: "actual"}:    original.Evaluation.sequence,
+		{Local: "reference"}: parsed,
+	})
+	if err != nil || residualSequenceText(t, value) != suiteTrue {
+		t.Fatal("independent processor must produce the same 64 squares in order", value, err)
 	}
 }
 
@@ -3431,13 +3748,24 @@ func runXSLTResidualRegexEditions(t *testing.T, directory string) {
 
 func runXSLTResidualExplicitResources(t *testing.T, directory string) {
 	t.Helper()
+	t.Run("merge-097", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/insn/merge/_merge-test-set.xml", "merge-097")
+		options := suiteOptions{
+			kind: suiteXSLT, directory: directory, version: suiteVersion30,
+			xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+		}
+		original := evaluateResidualCase(t, options, item)
+		if original.executionError() != nil || original.AssertionError != nil {
+			t.Fatal("offline directory URI collection must satisfy the unmodified publisher assertion", original.executionError(), original.AssertionError)
+		}
+	})
+
 	for _, test := range []struct {
 		name string
 		file string
 		code string
 	}{
 		{"merge-008", "tests/insn/merge/_merge-test-set.xml", "XTDE2210"},
-		{"merge-097", "tests/insn/merge/_merge-test-set.xml", "FODC0002"},
 		{"unparsed-text-2003", "tests/fn/unparsed-text/_unparsed-text-test-set.xml", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -3463,24 +3791,11 @@ func runXSLTResidualExplicitResources(t *testing.T, directory string) {
 					}
 					environment.resources.resources[requested] = filepath.Join(item.base, name)
 				}
-			case "merge-097":
-				requested, err := resolveSuiteURI(suiteFileURI(item.base)+"/", ".?select=merge-097-*.xml")
-				if err != nil {
-					t.Fatal(err)
-				}
-				files, err := filepath.Glob(filepath.Join(item.base, "merge-097-*.xml"))
-				if err != nil || len(files) != 2 {
-					t.Fatal("pinned declared collection members", files, err)
-				}
-				for _, file := range files {
-					environment.resources.uriCollections[requested] = append(environment.resources.uriCollections[requested], suiteFileURI(file))
-				}
 			case "unparsed-text-2003":
 				const uri = "http://www.w3.org/Consortium/mission.html"
-				delete(environment.resources.unavailable, uri)
-				// Availability is independent of the content. Supply known pinned
-				// UTF-8 bytes explicitly; this proof never fetches the remote URI.
-				environment.resources.resources[uri] = filepath.Join(item.base, "unparsed-text-2003.xsl")
+				// Availability does not depend on specific content. This control
+				// supplies readable bytes without making the real HTTP request.
+				environment.resources.snapshots = map[string]suiteResourceSnapshot{uri: {data: []byte("offline availability control")}}
 			}
 			controlled := evaluateSuiteCase(t.Context(), options, item, environment)
 
@@ -3574,9 +3889,12 @@ func xsltResidualSaxonOriginal(t *testing.T, options suiteOptions, item suiteCas
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	for _, argument := range extra {
-		if strings.HasPrefix(argument, "-xsl:") {
+		switch {
+		case strings.HasPrefix(argument, "-xsl:"):
 			arguments[3] = argument
-		} else {
+		case strings.HasPrefix(argument, "-strip:"):
+			arguments[5] = argument
+		default:
 			arguments = append(arguments, argument)
 		}
 	}
@@ -3676,11 +3994,16 @@ func runXSLTResidualWhitespace(t *testing.T, directory string) {
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			if original.executionError() != nil || original.AssertionError == nil {
-				t.Fatal("the original exact whitespace assertion must fail as a value comparison", original.executionError(), original.AssertionError)
+			dtdContent := test.name == "id-003" || test.name == "id-036" || test.name == "number-4501"
+			if original.executionError() != nil || (original.AssertionError == nil) != dtdContent {
+				t.Fatal("unexpected outcome of the exact whitespace assertion", original.executionError(), original.AssertionError)
 			}
 			raw, sourcePath := xsltResidualInputBytes(t, options, item)
-			oracle, _ := xsltResidualSaxonOriginal(t, options, item, original.Environment, raw, sourcePath)
+			var oracleOptions []string
+			if dtdContent {
+				oracleOptions = []string{"-strip:ignorable"}
+			}
+			oracle, _ := xsltResidualSaxonOriginal(t, options, item, original.Environment, raw, sourcePath, oracleOptions...)
 			actual, err := original.Evaluation.assertionValue(t.Context(), `serialize($result,map{'method':'xml','omit-xml-declaration':true(),'indent':false()})`, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -3688,6 +4011,9 @@ func runXSLTResidualWhitespace(t *testing.T, directory string) {
 			actualXML := []byte(residualSequenceText(t, actual))
 			if !slices.Equal(xsltResidualXMLTokens(t, actualXML, false, true), xsltResidualXMLTokens(t, oracle, false, true)) {
 				t.Fatal("independent engine must preserve the same original result whitespace", string(actualXML), string(oracle))
+			}
+			if dtdContent {
+				return
 			}
 			if !test.inputLayout {
 				expected, err := suiteExpectedBytes(original.Evaluation, item.node.child(suiteResultVariable).child("assert-xml"))
@@ -3828,43 +4154,10 @@ func runXSLTResidualOptionalLibraries(t *testing.T, directory string) {
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			want := ""
-			if name == "docbook-001" {
-				want = "XTDE1425"
+			if original.executionError() != nil || original.AssertionError != nil {
+				t.Fatal("the configured legacy extension providers must satisfy the unmodified publisher assertion", original.executionError(), original.AssertionError)
 			}
-			if residualErrorCode(original.executionError()) != want || original.AssertionError == nil {
-				t.Fatal("original unavailable optional EXSLT profile", original.executionError(), original.AssertionError)
-			}
-			environment, err := prepareSuiteEnvironment(t.Context(), options, item)
-			if err != nil {
-				t.Fatal(err)
-			}
-			calls := 0
-			functions := []transform.Function{{
-				Name: transform.Name{Space: "http://exslt.org/common", Local: "node-set"}, Arity: 1,
-				Call: func(ctx context.Context, arguments []transform.Sequence) (transform.Sequence, error) {
-					calls++
-					return arguments[0], ctx.Err()
-				},
-			}}
-			xsltResidualEngine(t, options, environment, environment.resources, environment.resources, functions)
-			controlled := evaluateSuiteCase(t.Context(), options, item, environment)
-			if name == "docbook-001" {
-				if residualErrorCode(controlled.err) != "XTMM9000" || !strings.Contains(controlled.err.Error(), "Can't make chunks") {
-					t.Fatal("after supplying node-set, the next absent optional feature must be the stylesheet's explicit chunk writer", controlled.err)
-				}
-				const before = "<xsl:message terminate=\"yes\">\n        <xsl:text>Can't make chunks with </xsl:text>\n        <xsl:value-of select=\"system-property('xsl:vendor')\"/>\n        <xsl:text>'s processor.</xsl:text>\n      </xsl:message>"
-				const after = `<xsl:result-document href="{$filename}" method="{$method}" encoding="{$encoding}"><xsl:copy-of select="$content"/></xsl:result-document>`
-				resolver := &xsltResidualModuleResolver{base: environment.resources, edits: map[string][]xsltResidualModuleEdit{"chunker.xsl": {{before, after}}}}
-				xsltResidualEngine(t, options, environment, resolver, resolver, functions)
-				controlled = evaluateSuiteCase(t.Context(), options, item, environment)
-			}
-			if err := checkSuiteAssertion(t.Context(), controlled, item.node.child(suiteResultVariable)); err != nil {
-				t.Fatal("supplying only the actual EXSLT node-set extension must satisfy the unchanged publisher assertion", controlled.err, err)
-			}
-			if calls == 0 {
-				t.Fatal("the supplied extension must be exercised")
-			}
+			environment := original.Environment
 			raw, sourcePath := xsltResidualInputBytes(t, options, item)
 			var oracle []byte
 			if name == "docbook-001" {
@@ -3887,6 +4180,16 @@ func runXSLTResidualOptionalLibraries(t *testing.T, directory string) {
 				if err != nil {
 					t.Fatal(err)
 				}
+
+				css, err := os.ReadFile(filepath.Join(directory, "docbook.css"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var actualCSS bytes.Buffer
+				_, err = original.Evaluation.result.WriteSecondary(t.Context(), suiteBaseOutputURI+"docbook.css", &actualCSS)
+				if err != nil || !bytes.Equal(actualCSS.Bytes(), css) {
+					t.Fatal("secondary CSS differs from the independent EXSLT result", err, actualCSS.Len(), len(css))
+				}
 			} else {
 				oracle, _ = xsltResidualSaxonOriginal(t, options, item, environment, raw, sourcePath)
 			}
@@ -3897,7 +4200,7 @@ func runXSLTResidualOptionalLibraries(t *testing.T, directory string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			oracleEvaluation := *controlled
+			oracleEvaluation := *original.Evaluation
 			oracleEvaluation.sequence = parsed
 			if err := checkSuiteAssertion(t.Context(), &oracleEvaluation, item.node.child(suiteResultVariable)); err != nil {
 				t.Fatal("the independent optional extension provider must satisfy the complete unchanged publisher contract", err)

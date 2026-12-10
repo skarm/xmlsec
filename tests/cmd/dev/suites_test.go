@@ -40,6 +40,24 @@ func TestParseSuiteOptionsKeepsExplicitProfile(t *testing.T) {
 	}
 }
 
+func TestSuiteStressLimits(t *testing.T) {
+	t.Parallel()
+
+	options, err := parseSuiteOptions([]string{"-dir", t.TempDir(), "-limits=stress", "-timeout=30s"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := suiteLimits(options)
+	language := suiteLimits(suiteOptions{limitsProfile: suiteLanguage})
+	if options.timeout != 30*time.Second || got.Timeout != 30*time.Second ||
+		got.MaxInputBytes != language.MaxInputBytes || got.MaxProgramBytes != language.MaxProgramBytes ||
+		got.MaxResources != 16_384 || got.MaxResourceBytes != 256<<20 || got.MaxOutputBytes != 256<<20 ||
+		got.MaxNodes != 5_000_000 || got.MaxOperations != 200_000_000 || got.MaxDepth != 512 {
+		t.Fatalf("stress timeout=%v, limits=%+v", options.timeout, got)
+	}
+}
+
 func TestParseSuiteOptionsRejectsIncompatibleSettings(t *testing.T) {
 	t.Parallel()
 

@@ -258,7 +258,7 @@ func (v *vm) evalOperand(ctx context.Context, ec *evalContext, expr Expr) (vmOpe
 // node list first, and the built-in fn:count, fn:exists, fn:empty,
 // fn:boolean, fn:not and fn:head compute their result from that list. Every
 // other function gets the node items evalFunctionCall would pass it.
-func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCall) (xdm.Sequence, error) {
+func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCall, tail deferStaticCall) (xdm.Sequence, error) {
 	if result, ok, err := v.callRangeConsumer(ctx, ec, e); ok {
 		return result, err
 	}
@@ -268,7 +268,7 @@ func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCa
 	}
 
 	if len(e.Args) != 1 {
-		return evalFunctionCall(v.evalExpr, ctx, ec, e)
+		return evalFunctionCall(v.evalExpr, ctx, ec, e, tail)
 	}
 
 	if seq, ok, err := v.callExistsFunction(ctx, ec, e); ok {
@@ -277,7 +277,7 @@ func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCa
 
 	nodes, ok, err := v.evalNodeListRef(ctx, ec, e.Args[0])
 	if !ok {
-		return evalFunctionCall(v.evalExpr, ctx, ec, e)
+		return evalFunctionCall(v.evalExpr, ctx, ec, e, tail)
 	}
 
 	if err != nil {
@@ -295,7 +295,7 @@ func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCa
 
 	args := []xdm.Sequence{enrichNodeItems(ctx, ec, nodeItemsFor(ctx, ec, nodes))}
 
-	return callResolvedFunction(ctx, ec, r, args, e.Args)
+	return callResolvedFunction(ctx, ec, r, args, e.Args, tail)
 }
 
 // callExistsFunction evaluates the one-argument call e when it calls the
