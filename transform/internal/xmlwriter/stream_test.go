@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	stream "github.com/skarm/xmlsec/transform/internal/xdm/xmlwriter"
+	stream "github.com/skarm/xmlsec/transform/internal/xmlwriter"
 )
 
 const rootNamespace = "urn:root"

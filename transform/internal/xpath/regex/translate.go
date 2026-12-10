@@ -7,6 +7,7 @@
 package xpathregex
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -52,13 +53,13 @@ const (
 	decimalRadix       = 10
 )
 
-// XML NameStartChar as a character class (for use outside [])
+// XML NameStartChar as a character class (for use outside []).
 const (
 	xmlNameStartCharClass    = `[a-zA-Z_:\x{C0}-\x{D6}\x{D8}-\x{F6}\x{F8}-\x{2FF}\x{370}-\x{37D}\x{37F}-\x{1FFF}\x{200C}-\x{200D}\x{2070}-\x{218F}\x{2C00}-\x{2FEF}\x{3001}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFFD}\x{10000}-\x{EFFFF}]`
 	xmlNameStartCharClassNeg = `[^a-zA-Z_:\x{C0}-\x{D6}\x{D8}-\x{F6}\x{F8}-\x{2FF}\x{370}-\x{37D}\x{37F}-\x{1FFF}\x{200C}-\x{200D}\x{2070}-\x{218F}\x{2C00}-\x{2FEF}\x{3001}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFFD}\x{10000}-\x{EFFFF}]`
 )
 
-// XML NameStartChar range (for use inside [])
+// XML NameStartChar range (for use inside []).
 const xmlNameStartCharRange = `a-zA-Z_:\x{C0}-\x{D6}\x{D8}-\x{F6}\x{F8}-\x{2FF}\x{370}-\x{37D}\x{37F}-\x{1FFF}\x{200C}-\x{200D}\x{2070}-\x{218F}\x{2C00}-\x{2FEF}\x{3001}-\x{D7FF}\x{F900}-\x{FDCF}\x{FDF0}-\x{FFFD}\x{10000}-\x{EFFFF}`
 
 // Exact complement of xmlNameStartCharRange over U+0000–U+10FFFF.
@@ -780,7 +781,7 @@ func validateXPathCharClassStructure(class string) error {
 	if first >= len(runes)-1 {
 		return &regexError{
 			Code:    lexicon.ErrFORX0002,
-			Message: fmt.Sprintf("invalid character class: %s", class),
+			Message: "invalid character class: " + class,
 		}
 	}
 
@@ -791,7 +792,7 @@ func validateXPathCharClassStructure(class string) error {
 			if i+1 >= len(runes)-1 {
 				return &regexError{
 					Code:    lexicon.ErrFORX0002,
-					Message: fmt.Sprintf("invalid character class: %s", class),
+					Message: "invalid character class: " + class,
 				}
 			}
 
@@ -804,14 +805,14 @@ func validateXPathCharClassStructure(class string) error {
 		if i == first && (runes[i] == ']' || runes[i] == '[') {
 			return &regexError{
 				Code:    lexicon.ErrFORX0002,
-				Message: fmt.Sprintf("invalid character class: %s", class),
+				Message: "invalid character class: " + class,
 			}
 		}
 
 		if runes[i] == '[' && prevRaw != '-' {
 			return &regexError{
 				Code:    lexicon.ErrFORX0002,
-				Message: fmt.Sprintf("invalid character class: %s", class),
+				Message: "invalid character class: " + class,
 			}
 		}
 		// An interior raw '-' denotes a range operator whose endpoints must be
@@ -834,7 +835,7 @@ func validateXPathCharClassStructure(class string) error {
 			if precededByHyphen || followedByHyphen {
 				return &regexError{
 					Code:    lexicon.ErrFORX0002,
-					Message: fmt.Sprintf("invalid character class: %s", class),
+					Message: "invalid character class: " + class,
 				}
 			}
 		}
@@ -866,7 +867,7 @@ func validateXPathCharClassSubtraction(class string) error {
 			if i == 1 || (i == 2 && runes[1] == '^') {
 				return &regexError{
 					Code:    lexicon.ErrFORX0002,
-					Message: fmt.Sprintf("invalid character class subtraction: %s", class),
+					Message: "invalid character class subtraction: " + class,
 				}
 			}
 		}
@@ -1079,7 +1080,7 @@ func parseClassRanges(spec string) ([]classRange, error) {
 
 func parseClassRune(runes []rune, start int) (int64, int, error) {
 	if start >= len(runes) {
-		return 0, start, fmt.Errorf("unexpected end of character class range")
+		return 0, start, errors.New("unexpected end of character class range")
 	}
 
 	if runes[start] != '\\' {
@@ -1087,7 +1088,7 @@ func parseClassRune(runes []rune, start int) (int64, int, error) {
 	}
 
 	if start+1 >= len(runes) {
-		return 0, start, fmt.Errorf("dangling escape in character class range")
+		return 0, start, errors.New("dangling escape in character class range")
 	}
 
 	if runes[start+1] != 'x' {
@@ -1095,7 +1096,7 @@ func parseClassRune(runes []rune, start int) (int64, int, error) {
 	}
 
 	if start+2 >= len(runes) || runes[start+2] != '{' {
-		return 0, start, fmt.Errorf("invalid hex escape in character class range")
+		return 0, start, errors.New("invalid hex escape in character class range")
 	}
 
 	end := -1
@@ -1108,7 +1109,7 @@ func parseClassRune(runes []rune, start int) (int64, int, error) {
 	}
 
 	if end < 0 {
-		return 0, start, fmt.Errorf("unterminated hex escape in character class range")
+		return 0, start, errors.New("unterminated hex escape in character class range")
 	}
 
 	value, err := strconv.ParseInt(string(runes[start+3:end]), hexadecimalRadix, codepointParseBits)
@@ -1153,14 +1154,14 @@ func translateUnicodeProperty(name string, neg bool) (string, error) {
 			return prefix + "{" + name + "}", nil
 		}
 
-		return "", &regexError{Code: lexicon.ErrFORX0002, Message: fmt.Sprintf("unknown Unicode block: Is%s", blockName)}
+		return "", &regexError{Code: lexicon.ErrFORX0002, Message: "unknown Unicode block: Is" + blockName}
 	}
 
 	if isGoSupportedProperty(name) {
 		return prefix + "{" + name + "}", nil
 	}
 
-	return "", &regexError{Code: lexicon.ErrFORX0002, Message: fmt.Sprintf("unknown Unicode property: %s", name)}
+	return "", &regexError{Code: lexicon.ErrFORX0002, Message: "unknown Unicode property: " + name}
 }
 
 func lookupUnicodeBlockRange(name string) (string, bool) {

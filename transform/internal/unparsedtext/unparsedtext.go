@@ -27,9 +27,9 @@ import (
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/transform/internal/encoding"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xdm/encoding"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
 
 	"golang.org/x/text/transform"
 )
@@ -279,20 +279,20 @@ func ResolveURI(_ context.Context, cfg *Config, href string) (string, error) {
 
 	parsed, err := parseURIReference(href)
 	if err != nil {
-		return "", &Error{Code: ErrCodeRetrieval, Message: fmt.Sprintf("invalid URI: %s", href)}
+		return "", &Error{Code: ErrCodeRetrieval, Message: "invalid URI: " + href}
 	}
 
 	if parsed.Scheme == "" && strings.HasPrefix(href, ":/") {
-		return "", &Error{Code: ErrCodeRetrieval, Message: fmt.Sprintf("invalid URI: %s", href)}
+		return "", &Error{Code: ErrCodeRetrieval, Message: "invalid URI: " + href}
 	}
 
 	if isWindowsDriveScheme(parsed) {
-		return "", &Error{Code: ErrCodeRetrieval, Message: fmt.Sprintf("unsupported URI scheme: %s", href)}
+		return "", &Error{Code: ErrCodeRetrieval, Message: "unsupported URI scheme: " + href}
 	}
 
 	if parsed.Scheme != "" {
 		if !isSupportedScheme(parsed.Scheme) && (cfg == nil || cfg.URIResolver == nil) {
-			return "", &Error{Code: ErrCodeRetrieval, Message: fmt.Sprintf("unsupported URI scheme: %s", parsed.Scheme)}
+			return "", &Error{Code: ErrCodeRetrieval, Message: "unsupported URI scheme: " + parsed.Scheme}
 		}
 
 		return href, nil
@@ -305,7 +305,7 @@ func ResolveURI(_ context.Context, cfg *Config, href string) (string, error) {
 		}
 	}
 
-	return "", &Error{Code: ErrCodeRetrieval, Message: fmt.Sprintf("cannot resolve relative URI without base URI: %s", href)}
+	return "", &Error{Code: ErrCodeRetrieval, Message: "cannot resolve relative URI without base URI: " + href}
 }
 
 // ReadURI returns the resource as a string without an intermediate byte slice.
@@ -931,7 +931,7 @@ func resolveEncoding(specified, detected string) string {
 // stateful decoder across chunks. XML declarations beyond 200 bytes are ignored.
 func decodedReader(src io.Reader, specified, contentType string) (io.Reader, error) {
 	if specified != "" && encoding.Load(specified) == nil {
-		return nil, &Error{Code: ErrCodeEncoding, Message: fmt.Sprintf("unsupported encoding: %s", specified)}
+		return nil, &Error{Code: ErrCodeEncoding, Message: "unsupported encoding: " + specified}
 	}
 
 	hint, xmlMediaType, err := textMediaType(contentType)
@@ -1051,7 +1051,7 @@ func encodingReader(src io.Reader, name string) (io.Reader, error) {
 
 	codec := encoding.Load(name)
 	if codec == nil {
-		return nil, &Error{Code: ErrCodeEncoding, Message: fmt.Sprintf("unsupported encoding: %s", name)}
+		return nil, &Error{Code: ErrCodeEncoding, Message: "unsupported encoding: " + name}
 	}
 
 	return transform.NewReader(src, codec.NewDecoder()), nil

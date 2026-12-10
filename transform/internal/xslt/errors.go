@@ -19,22 +19,22 @@ const (
 
 // Selected XSLT diagnostic conditions; call sites choose the reported code.
 const (
-	// FOXT — Functions and Operators: XSLT transformation
+	// FOXT — Functions and Operators: XSLT transformation.
 	errCodeFOXT0001 = "FOXT0001" // no suitable XSLT processor satisfies the request
 	errCodeFOXT0002 = "FOXT0002" // fn:transform missing required option or resolver
 	errCodeFOXT0003 = "FOXT0003" // fn:transform stylesheet/package/serialization failure
 	errCodeFOXT0004 = "FOXT0004" // fn:transform recursion depth exceeded
 	errCodeFOXT0006 = "FOXT0006" // fn:transform output contains unsupported XML 1.1 characters
 
-	// SEPM/SERE/SESU — Serialization errors
+	// SEPM/SERE/SESU — Serialization errors.
 	errCodeSEPM0004 = "SEPM0004" // version/standalone constraint violation
 	errCodeSERE0012 = "SERE0012" // invalid character in text
 	errCodeSESU0007 = "SESU0007" // unsupported output version
 
-	// XSLT — Generic
+	// XSLT — Generic.
 	errCodeXSLT0000 = "XSLT0000" // generic catch code for non-XSLT errors
 
-	// XTDE — Dynamic Errors
+	// XTDE — Dynamic Errors.
 	errCodeXTDE0030 = "XTDE0030" // invalid evaluated attribute value
 	errCodeXTDE0290 = "XTDE0290" // unbound prefix in evaluated QName
 	errCodeXTDE0040 = "XTDE0040" // initial template not public
@@ -109,11 +109,11 @@ const (
 	errCodeXTDE3630 = "XTDE3630" // source-document runtime error
 	errCodeXTDE3635 = "XTDE3635" // source-document URI resolution error
 
-	// XTMM — Message/Assert
+	// XTMM — Message/Assert.
 	errCodeXTMM9000 = "XTMM9000" // xsl:message terminate default error code
 	errCodeXTMM9001 = "XTMM9001" // xsl:assert default error code
 
-	// XTSE — Static Errors
+	// XTSE — Static Errors.
 	errCodeXTSE0010 = "XTSE0010" // invalid placement, attributes or content
 	errCodeXTSE0020 = "XTSE0020" // invalid fixed attribute value
 	errCodeXTSE0080 = "XTSE0080" // reserved namespace in component name
@@ -233,7 +233,7 @@ const (
 	errCodeXTSE3500 = "XTSE3500" // current-merge-key disallowed in pattern
 	errCodeXTSE3520 = "XTSE3520" // iterate param without default when type requires value
 
-	// XTTE — Type Errors
+	// XTTE — Type Errors.
 	errCodeXTTE0510 = "XTTE0510" // apply-templates default select without node context
 	errCodeXTTE0590 = "XTTE0590" // global context item type mismatch
 	errCodeXTTE0945 = "XTTE0945" // xsl:copy with no context item

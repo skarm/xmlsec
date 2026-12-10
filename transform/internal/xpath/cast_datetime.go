@@ -164,11 +164,11 @@ func splitXSDYear(s string) (int, string, error) {
 
 	digits := i - start
 	if digits < minimumYearDigits {
-		return 0, "", fmt.Errorf("year must have at least 4 digits")
+		return 0, "", errors.New("year must have at least 4 digits")
 	}
 	// Per XSD: years with more than 4 digits must not have leading zeros
 	if digits > minimumYearDigits && s[start] == '0' {
-		return 0, "", fmt.Errorf("year with leading zeros is not valid")
+		return 0, "", errors.New("year with leading zeros is not valid")
 	}
 
 	yearStr := s[start:i]
@@ -566,7 +566,7 @@ func validateTimezoneInString(s string) error {
 
 func parseXSDDuration(s string) (xdm.Duration, error) {
 	if len(s) == 0 {
-		return xdm.Duration{}, fmt.Errorf("empty duration")
+		return xdm.Duration{}, errors.New("empty duration")
 	}
 
 	parser := durationParser{lexical: s}

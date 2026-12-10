@@ -820,7 +820,7 @@ func fnPosition(ctx context.Context, _ []xdm.Sequence) (xdm.Sequence, error) {
 	return xdm.SingleInteger(int64(fc.position)), nil
 }
 
-// fnSort implements fn:sort($input [, $collation [, $key]])
+// fnSort implements fn:sort($input [, $collation [, $key]]).
 func fnSort(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 	input := args[0]
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 )
 
 func TestResolveSchemaURI(t *testing.T) {

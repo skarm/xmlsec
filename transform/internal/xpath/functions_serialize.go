@@ -17,8 +17,8 @@ import (
 	norm "github.com/skarm/xmlsec/internal/normalization"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/internal/xmloutput"
+	"github.com/skarm/xmlsec/transform/internal/encoding"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xdm/encoding"
 	"github.com/skarm/xmlsec/transform/internal/xdm/html"
 	"github.com/skarm/xmlsec/transform/internal/xdm/lexical"
 )
@@ -86,7 +86,6 @@ const (
 	serializeDefaultOmitDeclaration     = true
 	serializeSchemaExtractCharacterMaps = false
 	serializeSingleCharacterCount       = 1
-	serializedJSONValueCardinality      = 1
 )
 
 // HTML metadata uses a version threshold, MIME label, charset framing and root element name; it grants no resource access.
@@ -293,8 +292,7 @@ func ValidateHTMLItem(ctx context.Context, item xdm.XMLItem, html5 bool) error {
 }
 
 func lookupFunctionsSerialize(name string) (*builtinFunc, bool) {
-	switch name {
-	case fnNameSerialize:
+	if name == fnNameSerialize {
 		return &builtinFunc{name: name, min: builtinArityOne, max: builtinArityTwo, fn: fnSerialize}, true
 	}
 
@@ -319,7 +317,7 @@ func fnSerialize(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 	case lexicon.MethodAdaptive:
 		result, err = serializeAdaptiveSequence(args[0], opts)
 	case lexicon.MethodJSON:
-		result, err = serializeJSONSequence(args[0], opts)
+		result, err = serializeJSONSequence(args[0], opts, jsonSequenceCardinalityMessage)
 	case lexicon.MethodHTML:
 		validator := htmlSequenceValidator{ctx: ctx, html5: serializeHTMLIsVersion5(opts), separator: opts.itemSeparator}
 		if err = validator.sequence(args[0], 0); err == nil {
@@ -340,13 +338,10 @@ func fnSerialize(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 	// character maps still normalizes the concatenated string here. Mapped
 	// text and adaptive values normalize unmapped runs at their write sites.
 
-	switch opts.method {
-	case lexicon.MethodText:
-		if len(opts.charMap) == 0 {
-			result, err = applySerializeNormalization(result, opts)
-			if err != nil {
-				return nil, err
-			}
+	if opts.method == lexicon.MethodText && len(opts.charMap) == 0 {
+		result, err = applySerializeNormalization(result, opts)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -2450,20 +2445,23 @@ func serializeAdaptiveSequence(seq xdm.Sequence, opts serializeOptions) (string,
 	return buf.Result()
 }
 
-func serializeJSONSequence(seq xdm.Sequence, opts serializeOptions) (string, error) {
-	if xdm.SequenceLen(seq) > serializedJSONValueCardinality {
-		return "", &xdm.Error{Code: errCodeSERE0023, Message: "json serialization requires at most one top-level item"}
+const jsonSequenceCardinalityMessage = "json serialization requires at most one top-level item"
+
+func serializeJSONSequence(seq xdm.Sequence, opts serializeOptions, cardinalityMessage string) (string, error) {
+	item, empty, valid := JSONSequenceItem(seq)
+	if !valid {
+		return "", &xdm.Error{Code: errCodeSERE0023, Message: cardinalityMessage}
 	}
 
-	if xdm.SequenceLen(seq) == 0 {
-		return jsonKindNull, nil
+	if empty {
+		return JSONNull, nil
 	}
 
-	return serializeJSONItem(seq.Get(0), opts)
+	return serializeJSONItem(item, opts)
 }
 
 func serializeJSONItem(item xdm.Item, opts serializeOptions) (string, error) {
-	if err := opts.enterValue(); err != nil {
+	if err := ChargeJSONItem(opts.serializationContext(), opts.depth); err != nil {
 		return "", err
 	}
 
@@ -2488,7 +2486,7 @@ func serializeJSONItem(item xdm.Item, opts serializeOptions) (string, error) {
 func serializeJSONArray(v xdm.ArrayItem, opts serializeOptions) (string, error) {
 	parts := make([]string, 0, v.Size())
 	for _, member := range v.MembersView() {
-		text, err := serializeJSONSequence(member, opts)
+		text, err := serializeJSONSequence(member, opts, jsonSequenceCardinalityMessage)
 		if err != nil {
 			return "", err
 		}
@@ -2500,7 +2498,7 @@ func serializeJSONArray(v xdm.ArrayItem, opts serializeOptions) (string, error) 
 }
 
 func serializeJSONMap(v xdm.MapItem, opts serializeOptions) (string, error) {
-	seen := make(map[string]struct{}, v.Size())
+	seen := make(JSONNames, v.Size())
 	parts := make([]string, 0, v.Size())
 
 	err := v.ForEachView(func(key xdm.AtomicValue, value xdm.Sequence) error {
@@ -2509,22 +2507,14 @@ func serializeJSONMap(v xdm.MapItem, opts serializeOptions) (string, error) {
 			return &xdm.Error{Code: errCodeSERE0021, Message: "json serialization map keys must be stringifiable"}
 		}
 
-		if _, exists := seen[keyText]; exists && !opts.allowDuplicateNames {
+		if seen.Add(keyText) && !opts.allowDuplicateNames {
 			return &xdm.Error{Code: lexicon.ErrSERE0022, Message: fmt.Sprintf("json serialization duplicate key %q", keyText)}
 		}
 
-		seen[keyText] = struct{}{}
-
-		if xdm.SequenceLen(value) > serializedJSONValueCardinality {
-			return &xdm.Error{Code: errCodeSERE0023, Message: "json serialization map values must be singleton or empty"}
-		}
-
-		valText := jsonKindNull
-		if xdm.SequenceLen(value) == serializedJSONValueCardinality {
-			valText, err = serializeJSONItem(value.Get(0), opts)
-			if err != nil {
-				return err
-			}
+		// XPath serializes the value before expanding its key.
+		valText, err := serializeJSONSequence(value, opts, "json serialization map values must be singleton or empty")
+		if err != nil {
+			return err
 		}
 
 		encoded, err := encodeJSONStringForSerialization(keyText, opts)
@@ -2560,44 +2550,30 @@ func serializeJSONNode(v xdm.NodeItem, opts serializeOptions) (string, error) {
 }
 
 func serializeJSONAtomic(v xdm.AtomicValue, opts serializeOptions) (string, error) {
-	switch {
-	case v.TypeName == xdm.TypeBoolean:
-		if v.BooleanVal() {
-			return lexicon.ValueTrue, nil
-		}
+	if v.TypeName == xdm.TypeBoolean {
+		return formatAtomicBooleanValue(v.BooleanVal()), nil
+	}
 
-		return lexicon.ValueFalse, nil
-	case v.IsNumeric():
-		s, err := atomicToString(v)
-		if err != nil {
-			return "", err
-		}
+	text, quoted, err := JSONAtomicText(v)
+	if err != nil {
+		return "", err
+	}
 
-		if s == lexicon.FloatNaN || s == lexicon.FloatINF || s == lexicon.FloatNegINF {
+	if !quoted {
+		if IsNonFiniteJSONNumber(text) {
 			return "", &xdm.Error{Code: errCodeSERE0020, Message: "cannot serialize NaN or infinity as JSON"}
 		}
 
-		return s, nil
-	default:
-		s, err := atomicToString(v)
-		if err != nil {
-			return "", err
-		}
-		// use-character-maps (§9.1.11) and normalization-form (§9.1.9) ARE
-		// applicable to the json output method (Serialization 3.1; matching Saxon,
-		// e.g. a character map that maps "/"→"/" prevents JSON-escaping it as "\/").
-		// A mapped character is replaced by its verbatim replacement instead of
-		// being JSON-escaped; when normalization is also in force the encoder
-		// splits the content at each mapped rune and normalizes only the
-		// non-mapped runs, so a replacement is neither re-escaped nor normalized
-		// (§11).
-		encoded, err := encodeJSONStringForSerialization(s, opts)
-		if err != nil {
-			return "", err
-		}
-
-		return opts.join(`"`, []string{encoded}, "", `"`)
+		return text, nil
 	}
+
+	// Character maps and normalization apply to JSON string content.
+	encoded, err := encodeJSONStringForSerialization(text, opts)
+	if err != nil {
+		return "", err
+	}
+
+	return opts.join(`"`, []string{encoded}, "", `"`)
 }
 
 // serializeTextSequence implements the text output method (Serialization 3.1

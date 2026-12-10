@@ -138,7 +138,7 @@ func extractArrayInteger(seq xdm.Sequence, negativeOverflowCode string) (int, er
 	}
 
 	if !xdm.IsIntegerDerived(av.TypeName) {
-		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("array index must be xs:integer, got %s", av.TypeName)}
+		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "array index must be xs:integer, got " + av.TypeName}
 	}
 
 	iv, ok := av.Int64Val()
@@ -290,7 +290,7 @@ func fnArrayRemove(_ context.Context, args []xdm.Sequence) (xdm.Sequence, error)
 		}
 
 		if !xdm.IsIntegerDerived(av.TypeName) {
-			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("array:remove position must be xs:integer, got %s", av.TypeName)}
+			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "array:remove position must be xs:integer, got " + av.TypeName}
 		}
 
 		iv, ok := av.Int64Val()

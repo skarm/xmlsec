@@ -37,7 +37,7 @@ type sigKey struct {
 	Arity int
 }
 
-// seqType helpers for concise signature definitions
+// seqType helpers for concise signature definitions.
 func stAtomic(typeName string, occ xdm.Occurrence) xdm.SequenceType {
 	name := typeName
 	if _, n, ok := strings.Cut(typeName, ":"); ok {

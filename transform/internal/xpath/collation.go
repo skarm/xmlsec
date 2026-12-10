@@ -6,20 +6,18 @@ package xpath
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
-
-	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/internal/tree"
 )
 
 // UCA query selectors keep their defined case; locale extensions enable the
@@ -1070,6 +1068,6 @@ func resolveCollation(uri, baseURI string) (*collationImpl, error) {
 
 		return cl, nil
 	default:
-		return nil, &xdm.Error{Code: errCodeFOCH0002, Message: fmt.Sprintf("unsupported collation: %s", uri)}
+		return nil, &xdm.Error{Code: errCodeFOCH0002, Message: "unsupported collation: " + uri}
 	}
 }

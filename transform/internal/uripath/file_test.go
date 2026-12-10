@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 )
 
 func TestFileURIToPath(t *testing.T) {

@@ -521,7 +521,7 @@ func tryParseDirectNodeTestType(p *parseOptions, tok *Token) (returned0 xdm.Node
 		return nil, false, true
 	}
 
-	return
+	return returned0, returned1, matchedBranch
 }
 
 func isDirectPredicateOp(t TokenType) bool {

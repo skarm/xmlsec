@@ -15,6 +15,11 @@ APIs by format or protocol; `internal` packages provide shared implementation.
   `xdm`, `xpath`, `xslt` and `pattern` packages implement language processing;
   [source notices](engine-origin.md) record their origins.
 
+The private `encoding` and `uripath` packages serve language components directly.
+They handle character encodings and language resource URI/path rules without
+depending on the XDM model. The private `xmlwriter` package writes incremental
+XML for XSLT output and likewise operates independently of XDM.
+
 `transform/internal/unparsedtext` owns bounded resource reading and text decoding
 shared by XPath retrieval functions and XSLT text-error handling. It consumes
 resolver and optional media-type methods without importing the public filesystem
@@ -63,7 +68,11 @@ retained storage is described in [streaming](streaming.md).
 
 ## Commands and verification
 
-`cmd/xmlsec` and `examples` compose public APIs. Component tests stay beside
+`cmd/xmlsec` and `examples` compose public APIs. The command package keeps
+process wiring in `main.go`, command dispatch in `app.go` and shared flags and
+limits in `execution.go`. Bounded input, atomic output and strict JSON
+configuration live in `input.go`, `output.go` and `config.go`, respectively.
+Component tests stay beside
 implementation; cross-package tests live in `tests/integration`, and
 `tests/testdata/consumer` checks the public API from another module.
 See [testing](testing.md) for commands and [compatibility](compatibility.md) for scope.

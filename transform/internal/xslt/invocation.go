@@ -5,6 +5,7 @@ package xslt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -487,58 +488,58 @@ func (inv Invocation) validate() error {
 		// global-context-item use="absent", or an initial template.
 		// executeTransform will raise XTDE0040 if source is truly needed.
 		if c.matchSelection != nil {
-			return fmt.Errorf("xslt: Selection is not valid for Transform (use ApplyTemplates)")
+			return errors.New("xslt: Selection is not valid for Transform (use ApplyTemplates)")
 		}
 
 		if c.initialTemplateParams != nil {
-			return fmt.Errorf("xslt: SetInitialTemplateParameter is not valid for Transform (use CallTemplate)")
+			return errors.New("xslt: SetInitialTemplateParameter is not valid for Transform (use CallTemplate)")
 		}
 	case invocationApplyTemplates:
 		// nil source is allowed when a match selection is provided, or when
 		// the stylesheet does not require a source document.
 		// executeTransform will raise XTDE0040 if needed.
 		if c.initialTemplateParams != nil {
-			return fmt.Errorf("xslt: SetInitialTemplateParameter is not valid for ApplyTemplates (use CallTemplate)")
+			return errors.New("xslt: SetInitialTemplateParameter is not valid for ApplyTemplates (use CallTemplate)")
 		}
 	case invocationCallTemplate:
 		if c.initialTemplate == "" {
-			return fmt.Errorf("xslt: CallTemplate requires a template name")
+			return errors.New("xslt: CallTemplate requires a template name")
 		}
 
 		if c.mode != "" {
-			return fmt.Errorf("xslt: Mode is not valid for CallTemplate")
+			return errors.New("xslt: Mode is not valid for CallTemplate")
 		}
 
 		if c.matchSelection != nil {
-			return fmt.Errorf("xslt: Selection is not valid for CallTemplate")
+			return errors.New("xslt: Selection is not valid for CallTemplate")
 		}
 
 		if c.initialModeParams != nil {
-			return fmt.Errorf("xslt: SetInitialModeParameter is not valid for CallTemplate (use Transform or ApplyTemplates)")
+			return errors.New("xslt: SetInitialModeParameter is not valid for CallTemplate (use Transform or ApplyTemplates)")
 		}
 	case invocationCallFunction:
 		if c.initialFunction == "" {
-			return fmt.Errorf("xslt: CallFunction requires a function name")
+			return errors.New("xslt: CallFunction requires a function name")
 		}
 
 		if c.mode != "" {
-			return fmt.Errorf("xslt: Mode is not valid for CallFunction")
+			return errors.New("xslt: Mode is not valid for CallFunction")
 		}
 
 		if c.matchSelection != nil {
-			return fmt.Errorf("xslt: Selection is not valid for CallFunction")
+			return errors.New("xslt: Selection is not valid for CallFunction")
 		}
 
 		if c.initialTemplateParams != nil {
-			return fmt.Errorf("xslt: SetInitialTemplateParameter is not valid for CallFunction (use CallTemplate)")
+			return errors.New("xslt: SetInitialTemplateParameter is not valid for CallFunction (use CallTemplate)")
 		}
 
 		if c.initialModeParams != nil {
-			return fmt.Errorf("xslt: SetInitialModeParameter is not valid for CallFunction (use Transform or ApplyTemplates)")
+			return errors.New("xslt: SetInitialModeParameter is not valid for CallFunction (use Transform or ApplyTemplates)")
 		}
 
 		if c.tunnelParameters != nil {
-			return fmt.Errorf("xslt: TunnelParameters is not valid for CallFunction")
+			return errors.New("xslt: TunnelParameters is not valid for CallFunction")
 		}
 	default:
 		return fmt.Errorf("xslt: invalid invocation kind %d", c.kind)

@@ -449,7 +449,7 @@ func (d *htmlDumper) checkElementName(name string) {
 	}
 
 	if name == "" {
-		d.check(fmt.Errorf("invalid HTML element name: empty"))
+		d.check(errors.New("invalid HTML element name: empty"))
 		return
 	}
 	// Decode rune-by-rune. A range loop yields utf8.RuneError both for
@@ -580,7 +580,7 @@ func (d *htmlDumper) checkXMLMarkup(node xdm.Node) error {
 	return nil
 }
 
-// dumpDTD outputs <!DOCTYPE name PUBLIC "extID" "sysID">\n
+// dumpDTD writes the document type declaration followed by a newline.
 func (d *htmlDumper) dumpDTD(out io.Writer, dtd *xdm.Doctype) {
 	if d.err != nil {
 		return

@@ -1,6 +1,7 @@
 package xpath //nolint:testpackage // Runs serialization functions through both internal evaluation paths.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,43 @@ import (
 
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
+
+func TestJSONBufferedErrorOrderAndBudget(t *testing.T) {
+	t.Parallel()
+
+	one := xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(1)}
+	two := xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(2)}
+	inner := xdm.ItemSlice{xdm.NewArray([]xdm.Sequence{xdm.ItemSlice{one}})}
+	nested := xdm.ItemSlice{xdm.NewArray([]xdm.Sequence{inner})}
+	boundary := WithBudget(t.Context(), 9, 100, 8, 2)
+
+	got, err := serializeJSONSequence(nested, serializeOptions{ctx: boundary}, jsonSequenceCardinalityMessage)
+	if err != nil || got != "[[1]]" {
+		t.Fatalf("exact budget: wrote %q, got %v", got, err)
+	}
+
+	for _, ctx := range []context.Context{
+		WithBudget(t.Context(), 8, 100, 8, 2),
+		WithBudget(t.Context(), 9, 100, 7, 2),
+		WithBudget(t.Context(), 9, 100, 8, 1),
+	} {
+		got, err := serializeJSONSequence(nested, serializeOptions{ctx: ctx}, jsonSequenceCardinalityMessage)
+		if got != "" || !errors.Is(err, ErrBudget) {
+			t.Errorf("below budget: wrote %q, got %v", got, err)
+		}
+	}
+
+	key := xdm.AtomicValue{TypeName: xdm.TypeString, Value: "key"}
+	object := xdm.ItemSlice{xdm.SingleEntryMap(key, xdm.ItemSlice{one, two})}
+	// Only the map visit is affordable. A key expansion would exhaust the
+	// budget, but XPath encounters the invalid value before expanding its key.
+	ctx := WithBudget(t.Context(), 1, 100, 100, 2)
+	got, err = serializeJSONSequence(object, serializeOptions{ctx: ctx}, jsonSequenceCardinalityMessage)
+	if diagnostic, ok := errors.AsType[*xdm.Error](err); got != "" || !ok ||
+		diagnostic.Code != errCodeSERE0023 || diagnostic.Message != "json serialization map values must be singleton or empty" {
+		t.Fatalf("map value before key expansion: wrote %q, got %v", got, err)
+	}
+}
 
 func TestReadSerializationParametersPreservesSuppliedValues(t *testing.T) {
 	t.Parallel()

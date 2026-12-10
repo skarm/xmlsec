@@ -542,7 +542,7 @@ func matchSpaceExpandedName(nt nameTest, local, uri string) bool {
 }
 
 // nameTestPriority returns the priority of a nameTest for conflict resolution.
-// Specific names > prefix:* or *:NCName > *
+// Specific names > prefix:* or *:NCName > *.
 func nameTestPriority(nt nameTest) int {
 	const (
 		spaceRuleAnyName           = 0

@@ -547,7 +547,7 @@ func TestCollationCacheConcurrentEviction(t *testing.T) {
 
 func TestNumericMagnitudeAccounting(t *testing.T) {
 	for _, nbits := range []int{0, 1, 7, 8, 9, 63, 64, 65, 511, 512, 513} {
-		t.Run(fmt.Sprint(nbits), func(t *testing.T) {
+		t.Run(strconv.Itoa(nbits), func(t *testing.T) {
 			n := new(big.Int)
 			if nbits > 0 {
 				n.Lsh(big.NewInt(1), uint(nbits-1))
@@ -574,7 +574,7 @@ func TestNumericMagnitudeAccounting(t *testing.T) {
 
 func TestNumericDigitCountBounds(t *testing.T) {
 	for _, digits := range []int64{1, 19, 100, 22000} {
-		t.Run(fmt.Sprint(digits), func(t *testing.T) {
+		t.Run(strconv.FormatInt(digits, 10), func(t *testing.T) {
 			power := new(big.Int).Exp(big.NewInt(10), big.NewInt(digits), nil)
 			if got := intDigitCount(power); got != int(digits)+1 {
 				t.Fatalf("digits=%d, want %d", got, digits+1)

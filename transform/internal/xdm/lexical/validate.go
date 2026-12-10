@@ -5,6 +5,7 @@ package lexical
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -114,7 +115,7 @@ func ValidateBuiltin(value, builtinLocal string, version Version) error {
 		return nil
 	case lexicon.TypeError:
 		// xs:error has an empty value space: no literal is ever valid.
-		return fmt.Errorf("xs:error has an empty value space")
+		return errors.New("xs:error has an empty value space")
 	case lexicon.TypeGYear:
 		return validateGYear(value, version)
 	case lexicon.TypeGYearMonth:
@@ -162,7 +163,7 @@ func validateStringBuiltin(value, builtinLocal string, version Version) error {
 
 func validateDecimal(value string) error {
 	if !decimalLexical(value) {
-		return fmt.Errorf("invalid decimal")
+		return errors.New("invalid decimal")
 	}
 
 	return nil
@@ -172,7 +173,7 @@ func validateDecimal(value string) error {
 
 func validateInteger(value string) error {
 	if !digits(unsigned(value)) {
-		return fmt.Errorf("invalid integer")
+		return errors.New("invalid integer")
 	}
 
 	return nil
@@ -228,7 +229,7 @@ func validateIntegerWithRange(value, typeName string) error {
 
 	n, ok := new(big.Int).SetString(value, decimalRadix)
 	if !ok {
-		return fmt.Errorf("invalid integer")
+		return errors.New("invalid integer")
 	}
 
 	if r.min != nil && n.Cmp(r.min) < 0 {
@@ -247,7 +248,7 @@ func validateIntegerWithRange(value, typeName string) error {
 
 func validateHexBinary(value string) error {
 	if !hexLexical(value) {
-		return fmt.Errorf("invalid hexBinary")
+		return errors.New("invalid hexBinary")
 	}
 
 	return nil
@@ -257,7 +258,7 @@ func validateHexBinary(value string) error {
 
 func validateDate(value string, version Version) error {
 	if !calendarLexical(value, lexicon.TypeDate, timezoneOptional) {
-		return fmt.Errorf("invalid date")
+		return errors.New("invalid date")
 	}
 
 	if tz, ok := splitTimezone(value); ok {
@@ -273,7 +274,7 @@ func validateDate(value string, version Version) error {
 
 func validateLanguage(value string) error {
 	if !ValidLanguage(value) {
-		return fmt.Errorf("invalid language")
+		return errors.New("invalid language")
 	}
 
 	return nil
@@ -285,7 +286,7 @@ func validateBoolean(value string) error {
 		return nil
 	}
 
-	return fmt.Errorf("invalid boolean")
+	return errors.New("invalid boolean")
 }
 
 // Numeric scanning checks xs:float and xs:double under XSD 1.1. The optional sign
@@ -299,7 +300,7 @@ func validateBoolean(value string) error {
 
 func validateFloat(value string, version Version) error {
 	if !floatLexical(value, version) {
-		return fmt.Errorf("invalid float")
+		return errors.New("invalid float")
 	}
 
 	return nil
@@ -309,7 +310,7 @@ func validateFloat(value string, version Version) error {
 
 func validateDateTime(value string, version Version) error {
 	if !calendarLexical(value, lexicon.TypeDateTime, timezoneOptional) {
-		return fmt.Errorf("invalid dateTime")
+		return errors.New("invalid dateTime")
 	}
 
 	if err := validateDateComponents(value, version); err != nil {
@@ -318,7 +319,7 @@ func validateDateTime(value string, version Version) error {
 	// The time portion follows the 'T' separator.
 	_, timePart, found := strings.Cut(value, "T")
 	if !found {
-		return fmt.Errorf("invalid dateTime")
+		return errors.New("invalid dateTime")
 	}
 
 	return validateTimeComponents(timePart)
@@ -328,7 +329,7 @@ func validateDateTime(value string, version Version) error {
 
 func validateTime(value string) error {
 	if !calendarLexical(value, lexicon.TypeTime, timezoneOptional) {
-		return fmt.Errorf("invalid time")
+		return errors.New("invalid time")
 	}
 
 	return validateTimeComponents(value)
@@ -352,26 +353,26 @@ func validateTimeComponents(value string) error {
 	// timeOnly is HH:MM:SS or HH:MM:SS.fff (lexical shape guaranteed by lexical scanning).
 	hourStr, rest, found := strings.Cut(timeOnly, ":")
 	if !found {
-		return fmt.Errorf("invalid time")
+		return errors.New("invalid time")
 	}
 
 	minStr, secStr, found := strings.Cut(rest, ":")
 	if !found {
-		return fmt.Errorf("invalid time")
+		return errors.New("invalid time")
 	}
 
 	var hour, minute, sec int
 	if _, err := fmt.Sscanf(hourStr, decimalFieldScanFormat, &hour); err != nil {
-		return fmt.Errorf("invalid time")
+		return errors.New("invalid time")
 	}
 
 	if _, err := fmt.Sscanf(minStr, decimalFieldScanFormat, &minute); err != nil {
-		return fmt.Errorf("invalid time")
+		return errors.New("invalid time")
 	}
 
 	intSecStr, fracStr, _ := strings.Cut(secStr, ".")
 	if _, err := fmt.Sscanf(intSecStr, decimalFieldScanFormat, &sec); err != nil {
-		return fmt.Errorf("invalid time")
+		return errors.New("invalid time")
 	}
 
 	if minute < 0 || minute > minutesPerHour-1 {
@@ -388,7 +389,7 @@ func validateTimeComponents(value string) error {
 	// 24:00:00 (with zero minutes, seconds, and fractional seconds) is the only
 	// permitted use of hour 24; it denotes midnight at the end of the day.
 	if hour == hoursPerDay && (minute != 0 || sec != 0 || !isZeroFraction(fracStr)) {
-		return fmt.Errorf("invalid time: 24:00:00 is the only allowed value with hour 24")
+		return errors.New("invalid time: 24:00:00 is the only allowed value with hour 24")
 	}
 
 	return nil
@@ -436,16 +437,16 @@ func validateTimezone(tz string) error {
 
 	hourStr, minStr, found := strings.Cut(hhmm, ":")
 	if !found {
-		return fmt.Errorf("invalid timezone")
+		return errors.New("invalid timezone")
 	}
 
 	var hour, minute int
 	if _, err := fmt.Sscanf(hourStr, decimalFieldScanFormat, &hour); err != nil {
-		return fmt.Errorf("invalid timezone")
+		return errors.New("invalid timezone")
 	}
 
 	if _, err := fmt.Sscanf(minStr, decimalFieldScanFormat, &minute); err != nil {
-		return fmt.Errorf("invalid timezone")
+		return errors.New("invalid timezone")
 	}
 
 	if minute < 0 || minute > minutesPerHour-1 {
@@ -457,7 +458,7 @@ func validateTimezone(tz string) error {
 	}
 
 	if hour == maxTimezoneHours && minute != 0 {
-		return fmt.Errorf("invalid timezone: offset exceeds 14:00")
+		return errors.New("invalid timezone: offset exceeds 14:00")
 	}
 
 	return nil
@@ -481,20 +482,20 @@ func validateDateComponents(value string, version Version) error {
 	// Year is variable-length (4+ digits), so find second '-' after first.
 	yearStr, rest, found := strings.Cut(s, "-")
 	if !found {
-		return fmt.Errorf("invalid date")
+		return errors.New("invalid date")
 	}
 
 	if version == Version10 && yearForbiddenInXSD10(yearStr) {
-		return fmt.Errorf("invalid date: year 0000 is not valid in XSD 1.0")
+		return errors.New("invalid date: year 0000 is not valid in XSD 1.0")
 	}
 
 	monthStr, dayStr, found := strings.Cut(rest, "-")
 	if !found {
-		return fmt.Errorf("invalid date")
+		return errors.New("invalid date")
 	}
 	// dayStr may have trailing 'T...' or timezone; take first 2 chars.
 	if len(dayStr) < 2 {
-		return fmt.Errorf("invalid date")
+		return errors.New("invalid date")
 	}
 
 	dayStr = dayStr[:2]
@@ -504,11 +505,11 @@ func validateDateComponents(value string, version Version) error {
 	// int; leap-year status is computed from the digit string directly.
 	var month, day int
 	if _, err := fmt.Sscanf(monthStr, decimalFieldScanFormat, &month); err != nil {
-		return fmt.Errorf("invalid date")
+		return errors.New("invalid date")
 	}
 
 	if _, err := fmt.Sscanf(dayStr, decimalFieldScanFormat, &day); err != nil {
-		return fmt.Errorf("invalid date")
+		return errors.New("invalid date")
 	}
 
 	if month < calendarFirstMonth || month > monthsPerYear {
@@ -559,7 +560,7 @@ func isLeapYearStr(year string) bool {
 
 func validateDuration(value string) error {
 	if !durationLexical(value, lexicon.TypeDuration) {
-		return fmt.Errorf("invalid duration")
+		return errors.New("invalid duration")
 	}
 	// At least one component must be present after P.
 	s := value
@@ -569,12 +570,12 @@ func validateDuration(value string) error {
 
 	s = s[1:] // remove 'P'
 	if s == "" || s == "T" {
-		return fmt.Errorf("invalid duration")
+		return errors.New("invalid duration")
 	}
 	// A time designator 'T' must be followed by at least one H/M/S component.
 	if _, after, ok := strings.Cut(s, "T"); ok {
 		if !strings.ContainsAny(after, "HMS") {
-			return fmt.Errorf("invalid duration")
+			return errors.New("invalid duration")
 		}
 	}
 
@@ -589,7 +590,7 @@ func validateDuration(value string) error {
 // must carry a timezone. Year-0000 gating follows the dateTime rules.
 func validateDateTimeStamp(value string, version Version) error {
 	if !calendarLexical(value, lexicon.TypeDateTime, timezoneRequired) {
-		return fmt.Errorf("invalid dateTimeStamp")
+		return errors.New("invalid dateTimeStamp")
 	}
 
 	return validateDateTime(value, version)
@@ -601,7 +602,7 @@ func validateDateTimeStamp(value string, version Version) error {
 
 func validateDayTimeDuration(value string) error {
 	if !durationLexical(value, lexicon.TypeDayTimeDuration) {
-		return fmt.Errorf("invalid dayTimeDuration")
+		return errors.New("invalid dayTimeDuration")
 	}
 	// Reuse the shared duration body checks (at least one component, no dangling
 	// 'T'); they additionally reject "P"/"PT".
@@ -614,11 +615,11 @@ func validateDayTimeDuration(value string) error {
 
 func validateYearMonthDuration(value string) error {
 	if !durationLexical(value, lexicon.TypeYearMonthDuration) {
-		return fmt.Errorf("invalid yearMonthDuration")
+		return errors.New("invalid yearMonthDuration")
 	}
 	// "P" with no component is invalid.
 	if value == "P" || value == "-P" {
-		return fmt.Errorf("invalid yearMonthDuration")
+		return errors.New("invalid yearMonthDuration")
 	}
 
 	return validateDuration(value)
@@ -628,7 +629,7 @@ func validateYearMonthDuration(value string) error {
 
 func validateGYear(value string, version Version) error {
 	if !calendarLexical(value, lexicon.TypeGYear, timezoneOptional) {
-		return fmt.Errorf("invalid gYear")
+		return errors.New("invalid gYear")
 	}
 
 	body, err := stripAndCheckTimezone(value)
@@ -637,7 +638,7 @@ func validateGYear(value string, version Version) error {
 	}
 
 	if version == Version10 && yearForbiddenInXSD10(strings.TrimPrefix(body, "-")) {
-		return fmt.Errorf("invalid gYear: year 0000 is not valid in XSD 1.0")
+		return errors.New("invalid gYear: year 0000 is not valid in XSD 1.0")
 	}
 
 	return nil
@@ -689,7 +690,7 @@ func gDayRange(s, typeName string) error {
 
 func validateGYearMonth(value string, version Version) error {
 	if !calendarLexical(value, lexicon.TypeGYearMonth, timezoneOptional) {
-		return fmt.Errorf("invalid gYearMonth")
+		return errors.New("invalid gYearMonth")
 	}
 
 	body, err := stripAndCheckTimezone(value)
@@ -700,7 +701,7 @@ func validateGYearMonth(value string, version Version) error {
 	if version == Version10 {
 		yearStr, _, _ := strings.Cut(strings.TrimPrefix(body, "-"), "-")
 		if yearForbiddenInXSD10(yearStr) {
-			return fmt.Errorf("invalid gYearMonth: year 0000 is not valid in XSD 1.0")
+			return errors.New("invalid gYearMonth: year 0000 is not valid in XSD 1.0")
 		}
 	}
 	// the month is the last two characters.
@@ -711,7 +712,7 @@ func validateGYearMonth(value string, version Version) error {
 
 func validateGMonth(value string) error {
 	if !calendarLexical(value, lexicon.TypeGMonth, timezoneOptional) {
-		return fmt.Errorf("invalid gMonth")
+		return errors.New("invalid gMonth")
 	}
 
 	body, err := stripAndCheckTimezone(value)
@@ -726,7 +727,7 @@ func validateGMonth(value string) error {
 
 func validateGDay(value string) error {
 	if !calendarLexical(value, lexicon.TypeGDay, timezoneOptional) {
-		return fmt.Errorf("invalid gDay")
+		return errors.New("invalid gDay")
 	}
 
 	body, err := stripAndCheckTimezone(value)
@@ -741,7 +742,7 @@ func validateGDay(value string) error {
 
 func validateGMonthDay(value string) error {
 	if !calendarLexical(value, lexicon.TypeGMonthDay, timezoneOptional) {
-		return fmt.Errorf("invalid gMonthDay")
+		return errors.New("invalid gMonthDay")
 	}
 
 	body, err := stripAndCheckTimezone(value)
@@ -759,11 +760,11 @@ func validateGMonthDay(value string) error {
 	// Reject month/day combinations that never occur (e.g. --02-30, --04-31).
 	var month, day int
 	if _, err := fmt.Sscanf(body[2:4], decimalFieldScanFormat, &month); err != nil {
-		return fmt.Errorf("invalid gMonthDay")
+		return errors.New("invalid gMonthDay")
 	}
 
 	if _, err := fmt.Sscanf(body[5:7], decimalFieldScanFormat, &day); err != nil {
-		return fmt.Errorf("invalid gMonthDay")
+		return errors.New("invalid gMonthDay")
 	}
 	// gMonthDay is year-agnostic, so February permits its maximal length (29).
 	maxDays := [monthsPerYear + 1]int{0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
@@ -776,7 +777,7 @@ func validateGMonthDay(value string) error {
 
 func validateNCName(value string) error {
 	if !xmlchar.IsValidNCName(value) {
-		return fmt.Errorf("invalid NCName")
+		return errors.New("invalid NCName")
 	}
 
 	return nil
@@ -784,7 +785,7 @@ func validateNCName(value string) error {
 
 func validateName(value string) error {
 	if !xmlchar.IsValidName(value) {
-		return fmt.Errorf("invalid Name")
+		return errors.New("invalid Name")
 	}
 
 	return nil
@@ -814,7 +815,7 @@ func isNMTOKEN(value string) bool {
 
 func validateNMTOKEN(value string) error {
 	if !isNMTOKEN(value) {
-		return fmt.Errorf("invalid NMTOKEN")
+		return errors.New("invalid NMTOKEN")
 	}
 
 	return nil
@@ -822,7 +823,7 @@ func validateNMTOKEN(value string) error {
 
 func validateNormalizedString(value string) error {
 	if strings.ContainsAny(value, "\t\n\r") {
-		return fmt.Errorf("invalid normalizedString")
+		return errors.New("invalid normalizedString")
 	}
 
 	return nil
@@ -830,15 +831,15 @@ func validateNormalizedString(value string) error {
 
 func validateToken(value string) error {
 	if strings.ContainsAny(value, "\t\n\r") {
-		return fmt.Errorf("invalid token")
+		return errors.New("invalid token")
 	}
 
 	if value != trimXSDSpace(value) {
-		return fmt.Errorf("invalid token")
+		return errors.New("invalid token")
 	}
 
 	if strings.Contains(value, "  ") {
-		return fmt.Errorf("invalid token")
+		return errors.New("invalid token")
 	}
 
 	return nil
@@ -850,7 +851,7 @@ func validateAnyURI(value string, version Version) error {
 	}
 
 	if !utf8.ValidString(value) {
-		return fmt.Errorf("invalid anyURI")
+		return errors.New("invalid anyURI")
 	}
 
 	// XSD 1.0 §3.2.17 applies XLink escaping before RFC 2396/2732
@@ -861,7 +862,7 @@ func validateAnyURI(value string, version Version) error {
 		ch := value[i]
 		if ch == '%' {
 			if i+2 >= len(value) || !isHexDigit(value[i+1]) || !isHexDigit(value[i+2]) {
-				return fmt.Errorf("invalid anyURI")
+				return errors.New("invalid anyURI")
 			}
 
 			i += 2
@@ -870,7 +871,7 @@ func validateAnyURI(value string, version Version) error {
 
 	uri, fragment, _ := strings.Cut(value, "#")
 	if strings.Contains(fragment, "#") || !validXSD10URI(uri) {
-		return fmt.Errorf("invalid anyURI")
+		return errors.New("invalid anyURI")
 	}
 
 	return nil
@@ -1001,11 +1002,11 @@ func validateQName(value string) error {
 	}
 
 	if err := validateNCName(parts[0]); err != nil {
-		return fmt.Errorf("invalid QName")
+		return errors.New("invalid QName")
 	}
 
 	if err := validateNCName(parts[1]); err != nil {
-		return fmt.Errorf("invalid QName")
+		return errors.New("invalid QName")
 	}
 
 	return nil
@@ -1018,7 +1019,7 @@ func validateQName(value string) error {
 
 func validateBase64Binary(value string) error {
 	if !base64Characters(value) {
-		return fmt.Errorf("invalid base64Binary")
+		return errors.New("invalid base64Binary")
 	}
 	// xs:base64Binary has whiteSpace=collapse and permits whitespace between
 	// characters; strip all whitespace then enforce the grammar via a strict
@@ -1036,7 +1037,7 @@ func validateBase64Binary(value string) error {
 	// Strict() rejects padded forms whose unused trailing bits are non-zero
 	// (e.g. "TR==", "AAB="), which are not valid xs:base64Binary lexical forms.
 	if _, err := base64.StdEncoding.Strict().DecodeString(b.String()); err != nil {
-		return fmt.Errorf("invalid base64Binary")
+		return errors.New("invalid base64Binary")
 	}
 
 	return nil
@@ -1044,7 +1045,7 @@ func validateBase64Binary(value string) error {
 
 func validateSpaceSeparatedList(value string, validateItem func(string) error) error {
 	if value == "" {
-		return fmt.Errorf("empty list")
+		return errors.New("empty list")
 	}
 	// Split on XSD whitespace only (space, tab, CR, LF). strings.Fields would
 	// also split on NBSP and other Unicode whitespace, so a token containing
@@ -1052,7 +1053,7 @@ func validateSpaceSeparatedList(value string, validateItem func(string) error) e
 	// it as one token that per-item validation then rejects.
 	items := xsdFields(value)
 	if len(items) == 0 {
-		return fmt.Errorf("empty list")
+		return errors.New("empty list")
 	}
 
 	for _, item := range items {

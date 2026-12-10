@@ -11176,6 +11176,10 @@
       "implementation": [
         "cmd/xmlsec/app.go",
         "cmd/xmlsec/execution.go",
+        "cmd/xmlsec/xml_commands.go",
+        "cmd/xmlsec/config.go",
+        "cmd/xmlsec/input.go",
+        "cmd/xmlsec/output.go",
         "cmd/xmlsec/stdio_unix.go",
         "cmd/xmlsec/encryption.go",
         "cmd/xmlsec/keyinfo_verify.go"
@@ -451063,7 +451067,7 @@
           "transform/xpath.go",
           "transform/internal/xpath/function_signatures.go",
           "transform/internal/xpath/functions_uri.go",
-          "transform/internal/xdm/uri/resolve.go",
+          "transform/internal/uripath/resolve.go",
           "transform/internal/xpath/eval_funcall.go",
           "transform/internal/xpath/profile.go"
         ]
@@ -497609,7 +497613,7 @@
           "transform/internal/xpath/functions_array.go",
           "transform/internal/xpath/functions_misc.go",
           "transform/internal/xslt/compile.go",
-          "transform/internal/xdm/uri/resolve.go"
+          "transform/internal/uripath/resolve.go"
         ]
       },
       "tests": {
@@ -497749,7 +497753,7 @@
             "name": "TestXMLBaseURIReferences"
           },
           {
-            "file": "transform/internal/xdm/uri/resolve_test.go",
+            "file": "transform/internal/uripath/resolve_test.go",
             "name": "TestResolveSchemaURI"
           },
           {
@@ -500839,7 +500843,7 @@
           "transform/internal/xpath/functions_hof.go",
           "transform/internal/xpath/functions_misc.go",
           "transform/internal/xslt/compile.go",
-          "transform/internal/xdm/uri/resolve.go"
+          "transform/internal/uripath/resolve.go"
         ]
       },
       "tests": {
@@ -500947,7 +500951,7 @@
             "name": "TestXMLBaseURIReferences"
           },
           {
-            "file": "transform/internal/xdm/uri/resolve_test.go",
+            "file": "transform/internal/uripath/resolve_test.go",
             "name": "TestResolveSchemaURI"
           },
           {
@@ -501253,7 +501257,7 @@
           "transform/internal/xslt/compile_instructions.go",
           "transform/function.go",
           "transform/internal/xslt/compile.go",
-          "transform/internal/xdm/uri/resolve.go",
+          "transform/internal/uripath/resolve.go",
           "transform/internal/xdm/node.go",
           "transform/internal/xpath/functions.go"
         ]
@@ -501315,7 +501319,7 @@
             "name": "TestXMLBaseURIReferences"
           },
           {
-            "file": "transform/internal/xdm/uri/resolve_test.go",
+            "file": "transform/internal/uripath/resolve_test.go",
             "name": "TestResolveSchemaURI"
           }
         ],
@@ -547680,7 +547684,7 @@
           "transform/internal/xslt/compile.go",
           "transform/internal/xslt/execute_misc.go",
           "transform/internal/xslt/execute_resultdoc.go",
-          "transform/internal/xdm/uri/resolve.go",
+          "transform/internal/uripath/resolve.go",
           "transform/internal/xslt/functions.go",
           "transform/internal/xslt/execute.go"
         ]
@@ -602070,7 +602074,7 @@
           "transform/internal/xslt/compile.go",
           "transform/internal/xslt/execute_misc.go",
           "transform/internal/xslt/execute_resultdoc.go",
-          "transform/internal/xdm/uri/resolve.go",
+          "transform/internal/uripath/resolve.go",
           "transform/internal/xslt/functions.go",
           "transform/internal/xslt/execute.go"
         ]

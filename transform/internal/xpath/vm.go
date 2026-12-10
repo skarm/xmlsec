@@ -1255,7 +1255,7 @@ func (v *vm) evalInstruction(ctx context.Context, ec *evalContext, ref compiledE
 
 	switch inst.op {
 	case vmOpLiteral:
-		return vmEvalPayload(inst, func(e LiteralExpr) (xdm.Sequence, error) { return evalLiteral(e) })
+		return vmEvalPayload(inst, evalLiteral)
 	case vmOpVariable:
 		return vmEvalPayload(inst, func(e VariableExpr) (xdm.Sequence, error) { return evalVariable(ctx, ec, e) })
 	case vmOpRoot:

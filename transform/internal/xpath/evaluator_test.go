@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -457,9 +458,9 @@ func TestEvaluateReuseDocumentInvocationBoundaries(t *testing.T) {
 				if i == 0 {
 					wantReads = 1
 				}
-				want := fmt.Sprint(wantReads)
+				want := strconv.Itoa(wantReads)
 				if unavailable {
-					want = fmt.Sprint(i > 1)
+					want = strconv.FormatBool(i > 1)
 				}
 				got, err := expr.EvaluateReuse(ctx, state, nil)
 				if err != nil || got.StringValue() != want || reads != wantReads {

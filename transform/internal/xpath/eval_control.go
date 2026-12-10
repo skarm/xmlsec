@@ -50,7 +50,7 @@ func checkedArrayIndex(a xdm.AtomicValue) (int, error) {
 
 		return arrayIndexFromInt64(v.Int64())
 	default:
-		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("array lookup key must be xs:integer, got %s", a.TypeName)}
+		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "array lookup key must be xs:integer, got " + a.TypeName}
 	}
 }
 
@@ -521,14 +521,14 @@ func lookupItemArrayItem(ctx context.Context, all bool, v *xdm.ArrayItem, ec *ev
 		if ka.TypeName == xdm.TypeUntypedAtomic {
 			converted, err := CastAtomic(ka, xdm.TypeInteger)
 			if err != nil {
-				return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("array lookup key must be xs:integer, got %s", ka.TypeName), Cause: err}
+				return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "array lookup key must be xs:integer, got " + ka.TypeName, Cause: err}
 			}
 
 			ka = converted
 		}
 
 		if !xdm.IsIntegerDerived(ka.TypeName) {
-			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("array lookup key must be xs:integer, got %s", ka.TypeName)}
+			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "array lookup key must be xs:integer, got " + ka.TypeName}
 		}
 
 		idx, err := checkedArrayIndex(ka)

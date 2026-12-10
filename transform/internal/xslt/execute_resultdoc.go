@@ -12,8 +12,8 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/xmlchar"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
@@ -1555,7 +1555,7 @@ func validateJSONItems(items xdm.Sequence) error {
 // validateMapDuplicateKeys checks a map for keys that produce the same
 // string representation, which is a SERE0022 error in JSON serialization.
 func validateMapDuplicateKeys(m xdm.MapItem) error {
-	seenKeys := make(map[string]struct{})
+	seenKeys := make(xpath.JSONNames)
 
 	var dupErr error
 
@@ -1565,12 +1565,11 @@ func validateMapDuplicateKeys(m xdm.MapItem) error {
 		}
 
 		ks, _ := xpath.AtomicToString(k)
-		if _, dup := seenKeys[ks]; dup {
+		if seenKeys.Add(ks) {
 			dupErr = dynamicError(lexicon.ErrSERE0022, "duplicate key %q in JSON output", ks)
 			return dupErr
 		}
 
-		seenKeys[ks] = struct{}{}
 		// Recursively check nested maps/arrays.
 		if err := validateJSONItems(v); err != nil {
 			dupErr = err

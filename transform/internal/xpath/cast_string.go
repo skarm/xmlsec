@@ -334,7 +334,7 @@ func canonicalScientificFloat(s string) string {
 // formatXSDYear formats a year per XSD canonical rules:
 // - At least 4 digits, zero-padded
 // - Negative years get a leading '-'
-// - Years > 9999 use as many digits as needed
+// - Years > 9999 use as many digits as needed.
 func formatXSDYear(year int) string {
 	if year < 0 {
 		return fmt.Sprintf(negativeYearFormat, -year)

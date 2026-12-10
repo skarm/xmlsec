@@ -8,7 +8,7 @@ import (
 	"path"
 	"strings"
 
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 )
 
 // BuildURI resolves a relative system ID against a base URI.

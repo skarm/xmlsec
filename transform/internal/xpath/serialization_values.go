@@ -51,17 +51,6 @@ const (
 	invalidUTF8RuneBytes    = 1
 )
 
-// enterValue bounds recursive JSON/adaptive containers independently of the
-// evaluator's own call depth, including values received from an application.
-func (opts serializeOptions) enterValue() error {
-	ctx := opts.serializationContext()
-	if opts.depth > DepthLimit(ctx, defaultSerializedValueDepth) {
-		return ErrBudget
-	}
-
-	return Charge(ctx, serializedContainerVisitWork)
-}
-
 // join charges each copied part and delimiter before growing the result.
 func (opts serializeOptions) join(open string, parts []string, separator, closeBracket string) (string, error) {
 	var buf serializationBuffer

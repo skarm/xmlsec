@@ -1045,7 +1045,7 @@ func compareDurationValues(op TokenType, a, b xdm.AtomicValue) (bool, error) {
 
 func compareGregorianValues(op TokenType, a, b xdm.AtomicValue, implicitTZ *time.Location) (bool, error) {
 	if op != TokenEq && op != TokenNe {
-		return false, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("%s values are not orderable", a.TypeName)}
+		return false, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: a.TypeName + " values are not orderable"}
 	}
 
 	left, leftOK := parseGTypeToTime(a.TypeName, stringFromAtomic(a))

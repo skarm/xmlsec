@@ -16,8 +16,8 @@ import (
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/resource"
 	"github.com/skarm/xmlsec/transform/internal/schematypes"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )

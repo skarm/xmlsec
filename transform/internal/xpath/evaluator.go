@@ -6,7 +6,6 @@ package xpath
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"time"
@@ -571,7 +570,7 @@ func (e Evaluator) Evaluate(ctx context.Context, expr *Expression, node xdm.Node
 	}
 
 	if expr == nil {
-		return nil, fmt.Errorf("xpath: expression has no compiled program")
+		return nil, errors.New("xpath: expression has no compiled program")
 	}
 
 	// A bare context item needs no variable scopes, document caches or runtime
@@ -735,7 +734,7 @@ func (e Evaluator) EvaluateRangeOperands(ctx context.Context, expr *Expression, 
 	plan := machine.rangePlan(ec, compiledExprRef{index: program.root})
 
 	if plan == nil || plan.leaf == nil {
-		return fmt.Errorf("xpath: expression is not an integer range")
+		return errors.New("xpath: expression is not an integer range")
 	}
 
 	_, err = machine.evalRangePlan(ctx, ec, plan)

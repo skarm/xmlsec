@@ -188,7 +188,7 @@ func (p *parseOptions) parseAndExpr() (Expr, error) {
 
 // parseComparisonExpr parses → ConcatExpr ((GeneralComp | ValueComp) ConcatExpr)?.
 // General: = != < <= > >=
-// Value: eq ne lt le gt ge
+// Value: eq ne lt le gt ge.
 func (p *parseOptions) parseComparisonExpr() (Expr, error) {
 	left, err := p.parseConcatExpr()
 	if err != nil {
@@ -1838,7 +1838,7 @@ func (p *parseOptions) parseTryCatchExpr() (Expr, error) {
 }
 
 // parseCatchCode parses a single catch error code.
-// Supports: "*", "prefix:local", "prefix:*", "*:local", "Q{uri}local", "Q{uri}*"
+// Supports: "*", "prefix:local", "prefix:*", "*:local", "Q{uri}local", "Q{uri}*".
 func (p *parseOptions) parseCatchCode() (string, error) {
 	tok := p.lexer.Peek()
 
@@ -1912,7 +1912,7 @@ func (p *parseOptions) parseCatchCode() (string, error) {
 
 // parseFunctionKeyword handles nameFunction which could be:
 // - inline function: function($x) { ... }
-// - function test: function(*) in sequence types
+// - function test: function(*) in sequence types.
 func (p *parseOptions) parseFunctionKeyword() (Expr, error) {
 	p.lexer.Next() // consume 'function'
 

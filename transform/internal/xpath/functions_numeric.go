@@ -91,7 +91,7 @@ func fnFormatNumber(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, err
 		}
 
 		if !xdm.IsSubtypeOf(a.TypeName, xdm.TypeNumeric) {
-			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("format-number() first argument must be numeric, got %s", a.TypeName)}
+			return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "format-number() first argument must be numeric, got " + a.TypeName}
 		}
 	}
 
@@ -956,5 +956,5 @@ func roundImplTypeName(ctx context.Context, a *xdm.AtomicValue, precision *big.I
 		return xdm.SingleDecimal(ratRoundPrecision(r, p)), nil, true
 	}
 
-	return
+	return returned0, returned1, matchedBranch
 }

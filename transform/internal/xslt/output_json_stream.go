@@ -12,36 +12,27 @@ import (
 // JSON serialization does not normalize sequences into arrays (SER31 §9).
 // The same cardinality rules apply to the result and every map/array member.
 func writeJSONItems(ctx context.Context, w io.Writer, seq xdm.Sequence, out *OutputDef, depth int) error {
-	const (
-		jsonNullLiteral = "null"
-	)
+	const errCodeSERE0023 = "SERE0023"
 
-	const (
-		errCodeSERE0023 = "SERE0023"
-	)
-
-	switch xdm.SequenceLen(seq) {
-	case 0:
-		return writeFullString(w, jsonNullLiteral)
-	case 1:
-		return writeJSONItem(ctx, w, seq.Get(0), out, depth)
-	default:
+	item, empty, valid := xpath.JSONSequenceItem(seq)
+	if !valid {
 		return dynamicError(errCodeSERE0023, "JSON serialization requires at most one item")
 	}
+
+	if empty {
+		return writeFullString(w, xpath.JSONNull)
+	}
+
+	return writeJSONItem(ctx, w, item, out, depth)
 }
 
 func writeJSONItem(ctx context.Context, w io.Writer, item xdm.Item, out *OutputDef, depth int) error {
 	const (
-		jsonOutputDepthFallback = 128
-		errCodeSERE0020         = "SERE0020"
-		errCodeSERE0021         = "SERE0021"
+		errCodeSERE0020 = "SERE0020"
+		errCodeSERE0021 = "SERE0021"
 	)
 
-	if depth > xpath.DepthLimit(ctx, jsonOutputDepthFallback) {
-		return xpath.ErrBudget
-	}
-
-	if err := xpath.Charge(ctx, 1); err != nil {
+	if err := xpath.ChargeJSONItem(ctx, depth); err != nil {
 		return err
 	}
 
@@ -68,31 +59,23 @@ func writeJSONItem(ctx context.Context, w io.Writer, item xdm.Item, out *OutputD
 
 		return xpath.WriteJSONNode(ctx, w, v, method, charMap, form, canEncode)
 	case xdm.AtomicValue:
-		if !v.IsNumeric() && v.TypeName != xdm.TypeBoolean {
-			value, err := xpath.AtomicToString(v)
-			if err != nil {
-				return err
-			}
-
-			return writeJSONString(ctx, w, value, out)
+		text, quoted, err := xpath.JSONAtomicText(v)
+		if err != nil {
+			return err
 		}
-	}
 
-	value, ok := item.(xdm.AtomicValue)
-	if !ok {
+		if quoted {
+			return writeJSONString(ctx, w, text, out)
+		}
+
+		if xpath.IsNonFiniteJSONNumber(text) || text == lexicon.FloatPosINF {
+			return dynamicError(errCodeSERE0020, "cannot serialize NaN or infinity as JSON")
+		}
+
+		return writeFullString(w, text)
+	default:
 		return dynamicError(errCodeSERE0021, "cannot serialize %T as JSON", item)
 	}
-
-	text, err := xpath.AtomicToString(value)
-	if err != nil {
-		return err
-	}
-
-	if value.IsNumeric() && (text == lexicon.FloatNaN || text == lexicon.FloatINF || text == lexicon.FloatNegINF || text == lexicon.FloatPosINF) {
-		return dynamicError(errCodeSERE0020, "cannot serialize NaN or infinity as JSON")
-	}
-
-	return writeFullString(w, text)
 }
 
 func writeJSONString(ctx context.Context, w io.Writer, value string, out *OutputDef) error {
@@ -116,7 +99,7 @@ func writeJSONMap(ctx context.Context, w io.Writer, v xdm.MapItem, out *OutputDe
 	}
 
 	first := true
-	seen := make(map[string]struct{}, v.Size())
+	seen := make(xpath.JSONNames, v.Size())
 
 	err := v.ForEachView(func(key xdm.AtomicValue, value xdm.Sequence) error {
 		if !first {
@@ -132,11 +115,9 @@ func writeJSONMap(ctx context.Context, w io.Writer, v xdm.MapItem, out *OutputDe
 			return err
 		}
 
-		if _, exists := seen[text]; exists && (out == nil || !out.AllowDuplicateNames) {
+		if seen.Add(text) && (out == nil || !out.AllowDuplicateNames) {
 			return dynamicError(lexicon.ErrSERE0022, "duplicate key %q in JSON output", text)
 		}
-
-		seen[text] = struct{}{}
 
 		if err := writeJSONString(ctx, w, text, out); err != nil {
 			return err

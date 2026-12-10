@@ -495,7 +495,7 @@ func serializeJSONXMLContent(elem *xdm.Element, meta xmlJSONMeta, opts xmlToJSON
 
 		return jsonKindNull, nil
 	default:
-		return "", &xdm.Error{Code: errCodeFOJS0006, Message: fmt.Sprintf("xml-to-json: unsupported element %s", meta.kind)}
+		return "", &xdm.Error{Code: errCodeFOJS0006, Message: "xml-to-json: unsupported element " + meta.kind}
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/text/transform"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm/encoding"
+	"github.com/skarm/xmlsec/transform/internal/encoding"
 )
 
 func TestEncoderEmitsExactByteOrderAndSingleByteMappings(t *testing.T) {

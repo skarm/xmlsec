@@ -6,6 +6,7 @@
 package number
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -148,14 +149,14 @@ type ParsedPicture struct {
 func ParsePicture(pic string, df DecimalFormat) (ParsedPicture, error) {
 	mantissa, exponent, hasExponent := splitPictureExponent([]rune(pic), df)
 	if hasExponent && (strings.ContainsRune(pic, df.Percent) || strings.ContainsRune(pic, df.PerMille)) {
-		return ParsedPicture{}, fmt.Errorf("percent and per-mille are not allowed in exponent pictures")
+		return ParsedPicture{}, errors.New("percent and per-mille are not allowed in exponent pictures")
 	}
 
 	pp := ParsedPicture{HasExponent: hasExponent}
 
 	start, end := pictureNumericBounds(mantissa, df)
 	if start < 0 {
-		return ParsedPicture{}, fmt.Errorf("picture requires at least one digit")
+		return ParsedPicture{}, errors.New("picture requires at least one digit")
 	}
 
 	if err := parsePictureMultipliers(&pp, mantissa, df); err != nil {
@@ -607,7 +608,7 @@ func parseGroupedPart(part []rune, sep rune, df DecimalFormat) ([]int, int, int,
 		switch {
 		case r == sep:
 			if prevSep {
-				return nil, 0, 0, fmt.Errorf("invalid grouping separator placement")
+				return nil, 0, 0, errors.New("invalid grouping separator placement")
 			}
 
 			groups = append(groups, currentGroupSize)
@@ -715,15 +716,15 @@ func parsePictureMultipliers(pp *ParsedPicture, runes []rune, df DecimalFormat) 
 	}
 
 	if percent > maxPercentMarkers {
-		return fmt.Errorf("picture contains more than one percent sign")
+		return errors.New("picture contains more than one percent sign")
 	}
 
 	if perMille > maxPerMilleMarkers {
-		return fmt.Errorf("picture contains more than one per-mille sign")
+		return errors.New("picture contains more than one per-mille sign")
 	}
 
 	if percent > 0 && perMille > 0 {
-		return fmt.Errorf("picture contains both percent and per-mille signs")
+		return errors.New("picture contains both percent and per-mille signs")
 	}
 
 	pp.IsPercent = percent > 0
@@ -736,14 +737,14 @@ func parsePictureSuffix(pp *ParsedPicture, mantissaSuffix, exponent []rune, df D
 	if !pp.HasExponent {
 		pp.Suffix = string(mantissaSuffix)
 		if hasInvalidLiteralChars(mantissaSuffix, df) {
-			return fmt.Errorf("invalid active character in picture suffix")
+			return errors.New("invalid active character in picture suffix")
 		}
 
 		return nil
 	}
 
 	if len(mantissaSuffix) > 0 {
-		return fmt.Errorf("passive character between mantissa and exponent")
+		return errors.New("passive character between mantissa and exponent")
 	}
 
 	end := 0
@@ -757,7 +758,7 @@ func parsePictureSuffix(pp *ParsedPicture, mantissaSuffix, exponent []rune, df D
 	}
 
 	if end == 0 {
-		return fmt.Errorf("exponent requires at least one mandatory digit")
+		return errors.New("exponent requires at least one mandatory digit")
 	}
 
 	pp.MinExpDigits = end
@@ -766,7 +767,7 @@ func parsePictureSuffix(pp *ParsedPicture, mantissaSuffix, exponent []rune, df D
 
 	pp.Suffix = string(suffix)
 	if hasInvalidLiteralChars(suffix, df) {
-		return fmt.Errorf("invalid active character in picture suffix")
+		return errors.New("invalid active character in picture suffix")
 	}
 
 	return nil
@@ -792,7 +793,7 @@ func parsePictureDigits(pp *ParsedPicture, number []rune, df DecimalFormat) erro
 	}
 
 	if pp.MaxIntDigits+pp.MaxFracDigits == 0 {
-		return fmt.Errorf("picture requires at least one digit")
+		return errors.New("picture requires at least one digit")
 	}
 
 	return validateIntegerPictureOrder(integer, df)
@@ -820,7 +821,7 @@ func adjustPictureDigits(pp *ParsedPicture) {
 
 func parseIntegerPicture(pp *ParsedPicture, integer []rune, df DecimalFormat) error {
 	if len(integer) > 0 && integer[len(integer)-1] == df.GroupingSeparator {
-		return fmt.Errorf("invalid grouping separator placement")
+		return errors.New("invalid grouping separator placement")
 	}
 
 	groups, minDigits, maxDigits, err := parseGroupedPart(integer, df.GroupingSeparator, df)
@@ -849,7 +850,7 @@ func parseFractionPicture(pp *ParsedPicture, fraction []rune, df DecimalFormat) 
 	}
 
 	if len(fraction) > 0 && fraction[0] == df.GroupingSeparator {
-		return fmt.Errorf("invalid grouping separator placement")
+		return errors.New("invalid grouping separator placement")
 	}
 
 	optional := false
@@ -862,7 +863,7 @@ func parseFractionPicture(pp *ParsedPicture, fraction []rune, df DecimalFormat) 
 			optional = true
 		case isMandatoryDigit(r, df.ZeroDigit):
 			if optional {
-				return fmt.Errorf("mandatory fractional digit after optional digit")
+				return errors.New("mandatory fractional digit after optional digit")
 			}
 		}
 	}
@@ -888,7 +889,7 @@ func validateIntegerPictureOrder(integer []rune, df DecimalFormat) error {
 		if isMandatoryDigit(r, df.ZeroDigit) {
 			mandatory = true
 		} else if r == df.Digit && mandatory {
-			return fmt.Errorf("optional digit after mandatory digit in integer part")
+			return errors.New("optional digit after mandatory digit in integer part")
 		}
 	}
 

@@ -8,7 +8,7 @@ import (
 	"net/url"
 
 	"github.com/skarm/xmlsec/transform/internal/unparsedtext"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 )
 
 // ContextBaseURI exposes the calling XPath static base to host functions. The

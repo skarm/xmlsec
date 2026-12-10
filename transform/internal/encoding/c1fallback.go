@@ -107,7 +107,7 @@ func (t *c1DecoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 		if b < utf8.RuneSelf {
 			if nDst >= len(dst) {
 				err = transform.ErrShortDst
-				return
+				return nDst, nSrc, err
 			}
 
 			dst[nDst] = b
@@ -126,7 +126,7 @@ func (t *c1DecoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 		}
 	}
 
-	return
+	return nDst, nSrc, err
 }
 
 func (t *c1DecoderTransformer) decodeByte(dst, src []byte, atEOF bool) (int, int, error) {
@@ -148,7 +148,7 @@ func (t *c1DecoderTransformer) decodeByte(dst, src []byte, atEOF bool) (int, int
 	}
 
 	if fallback {
-		written = utf8.EncodeRune(decoded[:], rune(src[0]))
+		written = utf8.EncodeRune(decoded, rune(src[0]))
 
 		if consumed == 0 {
 			consumed = 1
@@ -183,7 +183,7 @@ func (t *c1EncoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 			// ASCII byte - pass through to base encoder
 			if nDst >= len(dst) {
 				err = transform.ErrShortDst
-				return
+				return nDst, nSrc, err
 			}
 
 			dst[nDst] = src[nSrc]
@@ -197,7 +197,7 @@ func (t *c1EncoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 		if r == utf8.RuneError && size <= malformedUTF8Width {
 			if !atEOF && !utf8.FullRune(src[nSrc:]) {
 				err = transform.ErrShortSrc
-				return
+				return nDst, nSrc, err
 			}
 			// Invalid UTF-8, pass through to base encoder to handle
 			nd, ns, eerr := t.base.Transform(dst[nDst:], src[nSrc:nSrc+1], atEOF && nSrc+1 == len(src))
@@ -206,7 +206,7 @@ func (t *c1EncoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 
 			if eerr != nil {
 				err = eerr
-				return
+				return nDst, nSrc, err
 			}
 
 			continue
@@ -218,7 +218,7 @@ func (t *c1EncoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 		if r >= c1ControlStart && r <= c1ControlEnd && t.charmap.DecodeByte(byte(r)) == utf8.RuneError {
 			if nDst >= len(dst) {
 				err = transform.ErrShortDst
-				return
+				return nDst, nSrc, err
 			}
 
 			dst[nDst] = byte(r)
@@ -235,9 +235,9 @@ func (t *c1EncoderTransformer) Transform(dst, src []byte, atEOF bool) (nDst, nSr
 
 		if eerr != nil {
 			err = eerr
-			return
+			return nDst, nSrc, err
 		}
 	}
 
-	return
+	return nDst, nSrc, err
 }

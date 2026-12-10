@@ -3,7 +3,7 @@ package uripath_test
 import (
 	"testing"
 
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 )
 
 func TestPortablePathAndSchemeBoundaries(t *testing.T) {

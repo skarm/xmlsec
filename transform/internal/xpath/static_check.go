@@ -4,7 +4,6 @@
 package xpath
 
 import (
-	"fmt"
 	"maps"
 	"strings"
 
@@ -113,7 +112,7 @@ func validateAtomicTypeRequirement(req atomicTypeRequirement, namespaces map[str
 		}
 	}
 
-	return &xdm.Error{Code: errCodeXPST0051, Message: fmt.Sprintf("unknown atomic or union type %s", lexical)}
+	return &xdm.Error{Code: errCodeXPST0051, Message: "unknown atomic or union type " + lexical}
 }
 
 // F&O 2.0 §5.3 requires literal QName constructors/casts to be evaluated

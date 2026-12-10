@@ -626,7 +626,7 @@ func coerceAtomizedString(ctx context.Context, seq xdm.Sequence) (value string, 
 			return s, false, nil
 		}
 
-		return "", false, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("expected xs:string?, got %s", first.TypeName)}
+		return "", false, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "expected xs:string?, got " + first.TypeName}
 	}
 }
 
@@ -661,7 +661,7 @@ func coerceArgToInteger(ctx context.Context, seq xdm.Sequence) (int64, error) {
 	}
 
 	if !xdm.IsSubtypeOf(a.TypeName, xdm.TypeInteger) {
-		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("expected xs:integer, got %s", a.TypeName)}
+		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "expected xs:integer, got " + a.TypeName}
 	}
 
 	switch v := a.Value.(type) {
@@ -712,7 +712,7 @@ func coerceArgToDoubleRequired(ctx context.Context, seq xdm.Sequence) (float64, 
 	}
 
 	if !a.IsNumeric() {
-		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("expected xs:double, got %s", a.TypeName)}
+		return 0, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "expected xs:double, got " + a.TypeName}
 	}
 
 	a = xdm.PromoteSchemaType(a)
@@ -751,7 +751,7 @@ func coerceToInteger(ctx context.Context, a xdm.AtomicValue) (xdm.AtomicValue, e
 	}
 
 	if !xdm.IsSubtypeOf(a.TypeName, xdm.TypeInteger) {
-		return xdm.AtomicValue{}, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("expected xs:integer, got %s", a.TypeName)}
+		return xdm.AtomicValue{}, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "expected xs:integer, got " + a.TypeName}
 	}
 
 	return a, nil

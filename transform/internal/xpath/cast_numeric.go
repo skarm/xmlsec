@@ -207,7 +207,7 @@ func castToBase64Binary(v xdm.AtomicValue) (xdm.AtomicValue, error) {
 
 // decodeXSDBase64 decodes a base64 string per XSD lexical rules:
 // - whitespace (space, tab, CR, LF) is stripped before decoding
-// - trailing non-zero bits before padding are rejected (strict mode)
+// - trailing non-zero bits before padding are rejected (strict mode).
 func decodeXSDBase64(s string) ([]byte, error) {
 	// Strip whitespace per XSD base64Binary lexical space (collapse)
 	var cleaned strings.Builder
@@ -236,8 +236,7 @@ func castToHexBinary(v xdm.AtomicValue) (xdm.AtomicValue, error) {
 // non-string cast helpers; targetType doubles as the error message literal
 // since the Type* constants are their own lexical names (e.g. "xs:integer").
 func castStringLikeOrFail(v xdm.AtomicValue, targetType string) (xdm.AtomicValue, error) {
-	switch {
-	case v.TypeName == xdm.TypeString || v.TypeName == xdm.TypeUntypedAtomic || xdm.IsStringDerived(v.TypeName):
+	if v.TypeName == xdm.TypeString || v.TypeName == xdm.TypeUntypedAtomic || xdm.IsStringDerived(v.TypeName) {
 		return CastFromString(v.StringVal(), targetType)
 	}
 

@@ -619,7 +619,7 @@ func fnNormalizeUnicode(ctx context.Context, args []xdm.Sequence) (xdm.Sequence,
 
 		return xdm.SingleString(result), nil
 	default:
-		return nil, &xdm.Error{Code: errCodeFOCH0003, Message: fmt.Sprintf("unsupported normalization form: %s", formName)}
+		return nil, &xdm.Error{Code: errCodeFOCH0003, Message: "unsupported normalization form: " + formName}
 	}
 
 	result, err := norm.String(ctx, nf, s)
@@ -1672,7 +1672,7 @@ func renderAnalyzeStringGroup(doc *xdm.Document, parent *xdm.Element, node *anal
 			return err
 		}
 
-		if err := groupElem.SetAttribute(analyzeStringGroupNumberAttribute, fmt.Sprintf("%d", child.nr)); err != nil {
+		if err := groupElem.SetAttribute(analyzeStringGroupNumberAttribute, strconv.Itoa(child.nr)); err != nil {
 			return err
 		}
 

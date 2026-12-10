@@ -14,7 +14,7 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/internal/xmloutput"
-	"github.com/skarm/xmlsec/transform/internal/xdm/encoding"
+	"github.com/skarm/xmlsec/transform/internal/encoding"
 )
 
 // Writer defaults and reserved XML syntax keep quote selection separate from PI
@@ -82,7 +82,7 @@ var errNilOutputWriter = errors.New("stream: output writer is nil")
 // interleaves their output and can overwrite scopes one of them still has
 // open.
 //
-// (libxml2: xmlTextWriter)
+// Corresponds to libxml2's xmlTextWriter.
 type Writer struct {
 	// out is the borrowed destination; the writer never closes it.
 	out    io.Writer
@@ -172,7 +172,7 @@ type nsEntry struct {
 
 // NewWriter creates a Writer that writes to w. Configure the Writer
 // with fluent methods (Indent, QuoteChar) before calling action methods.
-// (libxml2: xmlNewTextWriterMemory)
+// Corresponds to libxml2's xmlNewTextWriterMemory.
 func NewWriter(w io.Writer) Writer {
 	return Writer{
 		out:       w,

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	stream "github.com/skarm/xmlsec/transform/internal/xdm/xmlwriter"
+	stream "github.com/skarm/xmlsec/transform/internal/xmlwriter"
 )
 
 func TestCDATAConvenienceAndEveryChunkBoundary(t *testing.T) {

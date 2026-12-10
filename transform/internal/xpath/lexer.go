@@ -4,6 +4,7 @@
 package xpath
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -683,11 +684,11 @@ func validateLegacyPatternTokens(tokens []Token) error {
 			brackets--
 		case TokenLParen:
 			if brackets == 0 && (i == 0 || tokens[i-1].Type != TokenName) {
-				return fmt.Errorf("grouping parentheses require XSLT 3.0 patterns")
+				return errors.New("grouping parentheses require XSLT 3.0 patterns")
 			}
 		case TokenColonColon:
 			if brackets == 0 && (i == 0 || tokens[i-1].Value != "child" && tokens[i-1].Value != "attribute") {
-				return fmt.Errorf("axis is unavailable in XSLT 1.0/2.0 patterns")
+				return errors.New("axis is unavailable in XSLT 1.0/2.0 patterns")
 			}
 		}
 	}

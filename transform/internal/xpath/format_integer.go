@@ -148,7 +148,7 @@ func fnFormatInteger(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, er
 	}
 
 	if !xdm.IsSubtypeOf(valAtom.TypeName, xdm.TypeInteger) {
-		return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: fmt.Sprintf("format-integer: expected xs:integer, got %s", valAtom.TypeName)}
+		return nil, &xdm.Error{Code: lexicon.ErrXPTY0004, Message: "format-integer: expected xs:integer, got " + valAtom.TypeName}
 	}
 
 	var n *big.Int
@@ -373,7 +373,7 @@ func formatSequentialSymbol(n *big.Int, startCodepoint rune, maxVal int) string 
 	return string(startCodepoint + rune(n.Int64()-1)) // #nosec G115 -- The caller supplies a 20-symbol block; n is checked against that block above.
 }
 
-// CJK ideographic number formatting
+// CJK ideographic number formatting.
 func cjkDigits(index int64) string {
 	return [...]string{"〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"}[index]
 }

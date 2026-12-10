@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/text/transform"
 
+	"github.com/skarm/xmlsec/transform/internal/encoding"
 	"github.com/skarm/xmlsec/transform/internal/unparsedtext"
-	"github.com/skarm/xmlsec/transform/internal/xdm/encoding"
 )
 
 func TestLoadDecodesIncrementally(t *testing.T) {

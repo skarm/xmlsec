@@ -17,7 +17,7 @@ import (
 	"github.com/skarm/xmlsec/internal/xmloutput"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	htmlpkg "github.com/skarm/xmlsec/transform/internal/xdm/html"
-	stream "github.com/skarm/xmlsec/transform/internal/xdm/xmlwriter"
+	stream "github.com/skarm/xmlsec/transform/internal/xmlwriter"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 
 	"golang.org/x/text/unicode/norm"
@@ -468,7 +468,7 @@ func validateSerializationParams(ctx context.Context, outDef *OutputDef, doc *xd
 
 // isValidPublicID checks if a string is a valid public identifier.
 // Valid characters: [a-zA-Z0-9], space, newline, '-', '(', ')', '+', ',',
-// '.', '/', ':', '=', '?', ';', '!', '*', '#', '@', '$', '_', '%'
+// '.', '/', ':', '=', '?', ';', '!', '*', '#', '@', '$', '_', '%'.
 func isValidPublicID(s string) bool { return xmloutput.ValidPublicID(s) }
 
 // Validate the actual Unicode stream before octet encoding. This shares the

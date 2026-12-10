@@ -1835,16 +1835,10 @@ func castToQName(v xdm.AtomicValue, ec *evalContext) (xdm.AtomicValue, error) {
 				Message: fmt.Sprintf("no namespace binding for prefix %q", prefix),
 			}
 		}
-	} else {
-		// No prefix: check default namespace in context. Under XSD value-space
-		// semantics (qnameValueNoDefaultNS), an unprefixed QName/NOTATION VALUE has
-		// no namespace — the XPath default element namespace is NOT applied (opt-in;
-		// default xpath behavior is unchanged).
-		if ec != nil && ec.namespaces != nil && !ec.qnameValueNoDefaultNS {
-			if ns, ok := ec.namespaces[""]; ok {
-				uri = ns
-			}
-		}
+	} else if ec != nil && ec.namespaces != nil && !ec.qnameValueNoDefaultNS {
+		// For an unprefixed QName or NOTATION value, XSD value-space semantics
+		// skip the default element namespace when qnameValueNoDefaultNS is set.
+		uri = ec.namespaces[""]
 	}
 
 	return xdm.AtomicValue{

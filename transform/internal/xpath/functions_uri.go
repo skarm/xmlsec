@@ -5,14 +5,15 @@ package xpath
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 
 	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/transform/internal/unparsedtext"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
 )
 
 // URI helper dispatch and the absent-static-base error retain F&O spellings.
@@ -79,8 +80,7 @@ func fnEncodeForURI(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, err
 	return xdm.SingleString(encodeForURI(s)), nil
 }
 
-// encodeForURI percent-encodes all characters except unreserved characters
-// as defined by RFC 3986: A-Z a-z 0-9 - _ . ~
+// encodeForURI percent-encodes characters outside the RFC 3986 unreserved set.
 func encodeForURI(s string) string {
 	var b strings.Builder
 
@@ -220,14 +220,14 @@ func validateIRI(s string) error {
 	// private-use characters only in a query.
 	beforeFragment, fragment, _ := strings.Cut(s, "#")
 	if strings.ContainsRune(fragment, '#') {
-		return fmt.Errorf("invalid IRI: multiple '#' characters")
+		return errors.New("invalid IRI: multiple '#' characters")
 	}
 
 	beforeQuery, _, _ := strings.Cut(beforeFragment, "?")
 
 	isPrivateUse := func(r rune) bool { return unicode.Is(unicode.Co, r) }
 	if strings.ContainsFunc(beforeQuery, isPrivateUse) || strings.ContainsFunc(fragment, isPrivateUse) {
-		return fmt.Errorf("invalid IRI: private-use character outside the query")
+		return errors.New("invalid IRI: private-use character outside the query")
 	}
 
 	for _, r := range s {

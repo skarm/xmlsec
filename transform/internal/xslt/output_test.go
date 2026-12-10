@@ -11,6 +11,82 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
+func TestJSONStreamingErrorOrderAndBudget(t *testing.T) {
+	t.Parallel()
+
+	one := xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(1)}
+	two := xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(2)}
+	inner := xdm.ItemSlice{xdm.NewArray([]xdm.Sequence{xdm.ItemSlice{one}})}
+	nested := xdm.ItemSlice{xdm.NewArray([]xdm.Sequence{inner})}
+
+	for _, tc := range []struct {
+		work, depth int
+		prefix      string
+		wantErr     error
+	}{
+		{work: 3, depth: 2, prefix: "[[1]]"},
+		{work: 2, depth: 2, prefix: "[[", wantErr: xpath.ErrBudget},
+		{work: 3, depth: 1, prefix: "[[", wantErr: xpath.ErrBudget},
+	} {
+		var output strings.Builder
+		ctx := xpath.WithBudget(t.Context(), tc.work, 100, 1, tc.depth)
+		err := writeJSONItems(ctx, &output, nested, nil, 0)
+		if output.String() != tc.prefix || !errors.Is(err, tc.wantErr) {
+			t.Errorf("work %d, depth %d: wrote %q, got %v; want %q, %v", tc.work, tc.depth, output.String(), err, tc.prefix, tc.wantErr)
+		}
+	}
+
+	key := xdm.AtomicValue{TypeName: xdm.TypeString, Value: "key"}
+	object := xdm.ItemSlice{xdm.SingleEntryMap(key, xdm.ItemSlice{one, two})}
+	var output strings.Builder
+	ctx := xpath.WithBudget(t.Context(), 1, 100, 100, 2)
+	if err := writeJSONItems(ctx, &output, object, nil, 0); output.String() != `{"` || !errors.Is(err, xpath.ErrBudget) {
+		t.Fatalf("key expansion before map value: wrote %q, got %v", output.String(), err)
+	}
+
+	output.Reset()
+	err := writeJSONItems(t.Context(), &output, object, nil, 0)
+	if diagnostic, ok := errors.AsType[*XSLTError](err); output.String() != `{"key":` || !ok ||
+		diagnostic.Code != "SERE0023" || !errors.Is(err, ErrDynamicError) {
+		t.Fatalf("invalid value: wrote %q, got %v", output.String(), err)
+	}
+}
+
+func TestJSONStreamingWriterErrorPrecedesDuplicateName(t *testing.T) {
+	t.Parallel()
+
+	one := xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: int64(1)}
+	key := xdm.AtomicValue{TypeName: xdm.TypeString, Value: "1"}
+	items := xdm.ItemSlice{xdm.NewMap([]xdm.MapEntry{{Key: one}, {Key: key}})}
+
+	var output strings.Builder
+	err := writeJSONItems(t.Context(), &output, items, nil, 0)
+	if diagnostic, ok := errors.AsType[*XSLTError](err); output.String() != `{"1":null,` || !ok ||
+		diagnostic.Code != lexicon.ErrSERE0022 || !errors.Is(err, ErrDynamicError) {
+		t.Fatalf("duplicate name: wrote %q, got %v", output.String(), err)
+	}
+
+	destinationErr := errors.New("destination rejected comma")
+	writer := jsonSeparatorFailure{err: destinationErr}
+	err = writeJSONItems(t.Context(), &writer, items, nil, 0)
+	if writer.output.String() != `{"1":null` || !errors.Is(err, destinationErr) {
+		t.Fatalf("destination before duplicate check: wrote %q, got %v", writer.output.String(), err)
+	}
+}
+
+type jsonSeparatorFailure struct {
+	output strings.Builder
+	err    error
+}
+
+func (w *jsonSeparatorFailure) Write(data []byte) (int, error) {
+	if string(data) == "," {
+		return 0, w.err
+	}
+
+	return w.output.Write(data)
+}
+
 func TestSerializeResultValidatesOutputParametersBeforeWriting(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/tree"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 )
 
 // ParseOptions configures XML-to-XDM construction through internal/tree.

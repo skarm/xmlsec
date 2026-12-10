@@ -538,7 +538,7 @@ func startsAVTBracedURI(s string, index int) bool {
 }
 
 // isXPathCommentOnly checks if a string consists only of XPath comments.
-// E.g., "(: this is a comment :)" or "(: nested (: comment :) :)"
+// E.g., "(: this is a comment :)" or "(: nested (: comment :) :)".
 func isXPathCommentOnly(s string) bool {
 	i := 0
 	for i < len(s) {

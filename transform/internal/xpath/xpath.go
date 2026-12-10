@@ -5,6 +5,7 @@ package xpath
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -108,7 +109,7 @@ func (e *Expression) requireCompiledProgram() error {
 	}
 
 	if e == nil || e.program == nil {
-		return fmt.Errorf("xpath: expression has no compiled program")
+		return errors.New("xpath: expression has no compiled program")
 	}
 
 	return nil

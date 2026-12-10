@@ -13,8 +13,8 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/xmlchar"
+	"github.com/skarm/xmlsec/transform/internal/uripath"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
-	uripath "github.com/skarm/xmlsec/transform/internal/xdm/uri"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
@@ -705,8 +705,7 @@ func (c *compiler) checkQNamePrefix(_ context.Context, name, context string) err
 
 // resolveShadowAttributes processes shadow attributes on an XSLT element.
 // A shadow attribute _foo="avt" is evaluated at compile time and replaces
-// the regular foo attribute. Per XSLT 3.0 §3.5.2: "A shadow attribute
-// takes precedence over the corresponding regular attribute."
+// the corresponding regular foo attribute (XSLT 3.0 §3.5.2).
 func (c *compiler) resolveShadowAttributes(ctx context.Context, elem *xdm.Element) error {
 	attrs := elem.Attributes()
 	for _, attr := range attrs {

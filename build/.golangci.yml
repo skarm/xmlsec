@@ -74,13 +74,6 @@ linters:
   exclusions:
     generated: strict
     rules:
-      # Preserve adapted comment/return style and fmt calls in these packages.
-      - path: ^transform/internal/(xdm|xpath|xslt|unparsedtext)/
-        linters: [ godot, nakedret, perfsprint ]
-      # Keep gocritic's correctness checks active; exempt only these style hints.
-      - path: ^transform/internal/(xdm|xpath|xslt|unparsedtext)/
-        linters: [ gocritic ]
-        text: '^(unslice|singleCaseSwitch|elseif|unlambda):'
       # Test scenarios keep repeated fixtures and assertions together.
       - path: _test\.go$
         linters: [ dupl, gocognit, goconst, gocyclo, wsl_v5 ]

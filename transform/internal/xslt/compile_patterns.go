@@ -507,8 +507,7 @@ func rightPartUsesDescendantAxis(expr xpath.Expr) bool {
 			return false
 		}
 
-		switch lp := e.(type) {
-		case xpath.LocationPath:
+		if lp, ok := e.(xpath.LocationPath); ok {
 			for _, step := range lp.Steps {
 				if step.Axis == xpath.AxisDescendant || step.Axis == xpath.AxisDescendantOrSelf {
 					found = true
@@ -2164,7 +2163,7 @@ func validatePatternExprInner(expr xpath.Expr, _ bool, nsBindings map[string]str
 			return nil // (path)[pred]
 		}
 
-		return fmt.Errorf("filter expression not allowed in pattern")
+		return errors.New("filter expression not allowed in pattern")
 	case xpath.PathExpr:
 		// PathExpr: filter/step. Check the filter part is valid.
 		return validatePatternPathExpr(e, nsBindings)
@@ -2194,7 +2193,7 @@ func validatePatternExprInner(expr xpath.Expr, _ bool, nsBindings map[string]str
 		return validatePatternExprInner(e.Right, false, nsBindings)
 	case xpath.BinaryExpr:
 		// Binary expressions like "and union or" parse as operator expressions
-		return fmt.Errorf("binary operator not allowed in pattern")
+		return errors.New("binary operator not allowed in pattern")
 	default:
 		return fmt.Errorf("expression type %T not allowed in pattern", expr)
 	}
@@ -2306,7 +2305,7 @@ func validatePatternPathStepExpr(e xpath.PathStepExpr, nsBindings map[string]str
 			return fmt.Errorf("function call %s() not allowed in middle of pattern", fc.Name)
 		}
 	case xpath.ArrayConstructorExpr:
-		return fmt.Errorf("array constructor not allowed in pattern")
+		return errors.New("array constructor not allowed in pattern")
 	}
 
 	return nil

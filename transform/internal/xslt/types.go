@@ -5,6 +5,7 @@ package xslt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -232,7 +233,7 @@ func coerceItemWithContext(ctx context.Context, item xdm.Item, itemType string, 
 			return item, nil
 		}
 
-		return nil, fmt.Errorf("expected node(), got atomic value")
+		return nil, errors.New("expected node(), got atomic value")
 	case sequenceTypeMapStart + "*)":
 		if _, ok := item.(xdm.MapItem); ok {
 			return item, nil
@@ -783,7 +784,7 @@ func describeItem(item xdm.Item) string {
 			return "node"
 		}
 	case xdm.AtomicValue:
-		return fmt.Sprintf("atomic value of type %s", v.TypeName)
+		return "atomic value of type " + v.TypeName
 	case xdm.MapItem:
 		return "map"
 	default:

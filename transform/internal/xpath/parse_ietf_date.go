@@ -5,6 +5,7 @@ package xpath
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,8 +29,7 @@ const (
 const ietfFixedTimezoneName = ""
 
 func lookupParseIETFDate(name string) (*builtinFunc, bool) {
-	switch name {
-	case fnNameParseIETFDate:
+	if name == fnNameParseIETFDate {
 		return &builtinFunc{name: name, min: builtinArityOne, max: builtinArityOne, fn: fnParseIETFDate}, true
 	}
 
@@ -73,7 +73,7 @@ func fnParseIETFDate(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, er
 func parseIETFDate(s string) (time.Time, error) {
 	s = strings.Trim(s, lexicon.XMLWhitespace)
 	if s == "" {
-		return time.Time{}, fmt.Errorf("empty date string")
+		return time.Time{}, errors.New("empty date string")
 	}
 
 	p := &ietfDateParser{input: s, pos: 0}
@@ -98,7 +98,7 @@ func (p *ietfDateParser) parse() (time.Time, error) {
 		}
 
 		if p.pos >= len(p.input) || !xmlchar.IsSpace(rune(p.input[p.pos])) {
-			return time.Time{}, fmt.Errorf("expected whitespace after day name")
+			return time.Time{}, errors.New("expected whitespace after day name")
 		}
 
 		p.skipWS()
@@ -114,7 +114,7 @@ func (p *ietfDateParser) parse() (time.Time, error) {
 	return p.parseRFC()
 }
 
-// parseRFC parses: day [-] month [-] year time [timezone]
+// parseRFC parses: day [-] month [-] year time [timezone].
 func (p *ietfDateParser) parseRFC() (time.Time, error) {
 	day, err := p.readIntN(ietfMinimumComponentDigits)
 	if err != nil {
@@ -122,7 +122,7 @@ func (p *ietfDateParser) parseRFC() (time.Time, error) {
 	}
 
 	if !p.hasSep() {
-		return time.Time{}, fmt.Errorf("expected separator after day")
+		return time.Time{}, errors.New("expected separator after day")
 	}
 
 	p.skipSep()
@@ -138,7 +138,7 @@ func (p *ietfDateParser) parseRFC() (time.Time, error) {
 	}
 
 	if !p.hasSep() {
-		return time.Time{}, fmt.Errorf("expected separator after month")
+		return time.Time{}, errors.New("expected separator after month")
 	}
 
 	p.skipSep()
@@ -149,7 +149,7 @@ func (p *ietfDateParser) parseRFC() (time.Time, error) {
 	}
 
 	if !p.skipWS() {
-		return time.Time{}, fmt.Errorf("expected whitespace after year")
+		return time.Time{}, errors.New("expected whitespace after year")
 	}
 
 	hour, minute, sec, ns, err := p.parseTime()
@@ -167,7 +167,7 @@ func (p *ietfDateParser) parseRFC() (time.Time, error) {
 }
 
 // parseAsctime parses: month day time [timezone] year
-// Also handles: month[-]day time year
+// Also handles: month[-]day time year.
 func (p *ietfDateParser) parseAsctime() (time.Time, error) {
 	monthStr, err := p.readAlpha()
 	if err != nil {
@@ -180,7 +180,7 @@ func (p *ietfDateParser) parseAsctime() (time.Time, error) {
 	}
 	// Require at least one separator between month and day
 	if !p.hasSep() {
-		return time.Time{}, fmt.Errorf("expected separator after month")
+		return time.Time{}, errors.New("expected separator after month")
 	}
 
 	p.skipSep()
@@ -191,7 +191,7 @@ func (p *ietfDateParser) parseAsctime() (time.Time, error) {
 	}
 
 	if !p.skipWS() {
-		return time.Time{}, fmt.Errorf("expected whitespace after day")
+		return time.Time{}, errors.New("expected whitespace after day")
 	}
 
 	hour, minute, sec, ns, err := p.parseTime()
@@ -212,7 +212,7 @@ func (p *ietfDateParser) parseAsctime() (time.Time, error) {
 	}
 
 	if !separated {
-		return time.Time{}, fmt.Errorf("expected whitespace before year")
+		return time.Time{}, errors.New("expected whitespace before year")
 	}
 
 	year, err := p.readYear()
@@ -256,7 +256,7 @@ func (p *ietfDateParser) parseTime() (hour, minute, sec, ns int, err error) {
 	}
 
 	if p.pos >= len(p.input) || p.input[p.pos] != ':' {
-		return 0, 0, 0, 0, fmt.Errorf("expected ':' after hour")
+		return 0, 0, 0, 0, errors.New("expected ':' after hour")
 	}
 
 	p.pos++ // skip ':'
@@ -298,7 +298,7 @@ func (p *ietfDateParser) parseSecondFraction(hour int) (int, error) {
 	for p.pos < len(p.input) && p.input[p.pos] >= '0' && p.input[p.pos] <= '9' {
 		digit := int(p.input[p.pos] - '0')
 		if hour == ietfEndOfDayHour && digit != 0 {
-			return 0, fmt.Errorf("end of day requires zero fractional seconds")
+			return 0, errors.New("end of day requires zero fractional seconds")
 		}
 
 		// Truncate to time.Time precision without rounding into the next second.
@@ -310,7 +310,7 @@ func (p *ietfDateParser) parseSecondFraction(hour int) (int, error) {
 	}
 
 	if p.pos == start {
-		return 0, fmt.Errorf("expected digits after decimal point")
+		return 0, errors.New("expected digits after decimal point")
 	}
 
 	for digits := p.pos - start; digits < nanosecondDigits; digits++ {
@@ -366,7 +366,7 @@ func (p *ietfDateParser) skipComment() error {
 		// The suffix is a timezone name, not arbitrary comment text.
 		content := strings.Trim(p.input[contentStart:p.pos-1], lexicon.XMLWhitespace)
 		if _, ok := lookupIETFTimezone(strings.ToUpper(content)); !ok {
-			return fmt.Errorf("invalid timezone-name suffix")
+			return errors.New("invalid timezone-name suffix")
 		}
 	}
 
@@ -409,7 +409,7 @@ func (p *ietfDateParser) peekAlpha() bool {
 	return p.pos < len(p.input) && unicode.IsLetter(rune(p.input[p.pos]))
 }
 
-// peekTZ checks if the next token looks like a timezone (+/- offset or alpha tz name)
+// peekTZ checks if the next token looks like a timezone (+/- offset or alpha tz name).
 func (p *ietfDateParser) peekTZ() bool {
 	if p.pos >= len(p.input) {
 		return false
@@ -509,7 +509,7 @@ func (p *ietfDateParser) readYear() (int, error) {
 	}
 
 	if n != ietfShortYearDigits && n != ietfFullYearDigits {
-		return 0, fmt.Errorf("year must have 2 or 4 digits")
+		return 0, errors.New("year must have 2 or 4 digits")
 	}
 
 	year, err := strconv.Atoi(p.input[start:p.pos])
@@ -537,7 +537,7 @@ func (p *ietfDateParser) parseNamedTimezone() (*time.Location, error) {
 		// Named TZ must not be immediately followed by digits (e.g., "GMT2014")
 		if p.pos < len(p.input) && p.input[p.pos] >= '0' && p.input[p.pos] <= '9' {
 			p.pos = saved
-			return nil, fmt.Errorf("timezone name followed by digits without separator")
+			return nil, errors.New("timezone name followed by digits without separator")
 		}
 
 		return time.FixedZone(ietfFixedTimezoneName, offset), nil
@@ -578,7 +578,7 @@ func (p *ietfDateParser) parseNumericTimezone() (*time.Location, error) {
 
 	if hPart, mPart, ok := strings.Cut(offsetStr, ":"); ok {
 		if len(hPart) < ietfTimezoneHourMinDigits || len(hPart) > ietfTimezoneHourMaxDigits {
-			return nil, fmt.Errorf("invalid timezone offset hours")
+			return nil, errors.New("invalid timezone offset hours")
 		}
 
 		h, _ = strconv.Atoi(hPart)
@@ -586,7 +586,7 @@ func (p *ietfDateParser) parseNumericTimezone() (*time.Location, error) {
 		if mPart != "" {
 			minute, err := strconv.Atoi(mPart)
 			if err != nil || len(mPart) != ietfTimezoneMinuteDigits {
-				return nil, fmt.Errorf("timezone offset minutes must be 2 digits")
+				return nil, errors.New("timezone offset minutes must be 2 digits")
 			}
 
 			m = minute

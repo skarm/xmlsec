@@ -654,7 +654,7 @@ func atomizeConstructorArg(seq xdm.Sequence, typeName string) (xdm.AtomicValue, 
 	if count > constructorAtomCardinality {
 		return xdm.AtomicValue{}, false, &xdm.Error{
 			Code:    lexicon.ErrXPTY0004,
-			Message: fmt.Sprintf("%s constructor requires a singleton argument", typeName),
+			Message: typeName + " constructor requires a singleton argument",
 		}
 	}
 

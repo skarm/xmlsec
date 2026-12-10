@@ -11,7 +11,7 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	xdmencoding "github.com/skarm/xmlsec/transform/internal/xdm/encoding"
+	xdmencoding "github.com/skarm/xmlsec/transform/internal/encoding"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 
 	"golang.org/x/text/encoding"

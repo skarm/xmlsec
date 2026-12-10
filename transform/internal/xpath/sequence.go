@@ -129,7 +129,7 @@ func ebvAtomic(v xdm.AtomicValue) (bool, error) {
 
 	return false, &xdm.Error{
 		Code:    errCodeFORG0006,
-		Message: fmt.Sprintf("effective boolean value not defined for %s", v.TypeName),
+		Message: "effective boolean value not defined for " + v.TypeName,
 	}
 }
 

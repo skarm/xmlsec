@@ -521,7 +521,7 @@ func execLiteralResultElementNamespace(inst *literalResultElement, elem *xdm.Ele
 		}
 	}
 
-	return
+	return returned0, matchedBranch
 }
 
 func fixNamespacesAfterCopyURI(elem *xdm.Element) {

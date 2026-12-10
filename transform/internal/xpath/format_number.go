@@ -87,14 +87,14 @@ func resolveDecimalFormat(ctx context.Context, name string) (number.DecimalForma
 		}
 	}
 
-	return number.DecimalFormat{}, &xdm.Error{Code: errCodeFODF1280, Message: fmt.Sprintf("unknown decimal format: %s", name)}
+	return number.DecimalFormat{}, &xdm.Error{Code: errCodeFODF1280, Message: "unknown decimal format: " + name}
 }
 
 func resolveDecimalFormatName(ctx context.Context, name string) (QualifiedName, error) {
 	if strings.HasPrefix(name, lexicon.EQNamePrefix) {
 		end := strings.Index(name, "}")
 		if end < 0 || end == len(name)-1 {
-			return QualifiedName{}, &xdm.Error{Code: errCodeFODF1280, Message: fmt.Sprintf("unknown decimal format: %s", name)}
+			return QualifiedName{}, &xdm.Error{Code: errCodeFODF1280, Message: "unknown decimal format: " + name}
 		}
 
 		return QualifiedName{URI: name[2:end], Name: name[end+1:]}, nil
@@ -113,7 +113,7 @@ func resolveDecimalFormatName(ctx context.Context, name string) (QualifiedName, 
 		}
 
 		if uri == "" {
-			return QualifiedName{}, &xdm.Error{Code: errCodeFODF1280, Message: fmt.Sprintf("unknown decimal format: %s", name)}
+			return QualifiedName{}, &xdm.Error{Code: errCodeFODF1280, Message: "unknown decimal format: " + name}
 		}
 
 		return QualifiedName{URI: uri, Name: local}, nil

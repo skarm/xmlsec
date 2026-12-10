@@ -762,11 +762,9 @@ func applyDateGrouping(s, format string, formatRunes []rune, zeroDigit rune, has
 		r := v
 		if r == '#' || isDecimalDigitInRange(r, zeroDigit) {
 			digitCount++
-		} else {
-			if digitCount > 0 {
-				sepPositions = append(sepPositions, digitCount)
-				sepChars = append(sepChars, r)
-			}
+		} else if digitCount > 0 {
+			sepPositions = append(sepPositions, digitCount)
+			sepChars = append(sepChars, r)
 		}
 	}
 
@@ -993,10 +991,8 @@ func parseFractionalPicture(format string) fractionalPicture {
 		} else if r == '#' {
 			optionalDigits++
 			totalDigits++
-		} else {
-			if totalDigits > 0 {
-				groups = append(groups, fractionGroup{pos: totalDigits, sep: r})
-			}
+		} else if totalDigits > 0 {
+			groups = append(groups, fractionGroup{pos: totalDigits, sep: r})
 		}
 	}
 
@@ -1385,7 +1381,7 @@ func resolveCalendarName(ctx context.Context, calendar string) (string, error) {
 }
 
 func invalidCalendarName(calendar string) error {
-	return &xdm.Error{Code: errCodeFOFD1340, Message: fmt.Sprintf("format-dateTime: invalid calendar: %s", calendar)}
+	return &xdm.Error{Code: errCodeFOFD1340, Message: "format-dateTime: invalid calendar: " + calendar}
 }
 
 func isoWeekStart(t time.Time) time.Time {

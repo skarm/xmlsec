@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/transform/internal/encoding"
 	"github.com/skarm/xmlsec/transform/internal/unparsedtext"
-	"github.com/skarm/xmlsec/transform/internal/xdm/encoding"
 )
 
 const textUTF8 = "utf-8"

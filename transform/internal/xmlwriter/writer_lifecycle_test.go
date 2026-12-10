@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	stream "github.com/skarm/xmlsec/transform/internal/xdm/xmlwriter"
+	stream "github.com/skarm/xmlsec/transform/internal/xmlwriter"
 )
 
 func TestDocumentDeclarationAndAutomaticConstructClosing(t *testing.T) {

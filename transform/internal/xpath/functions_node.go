@@ -1761,7 +1761,7 @@ func resolveDocURI(ctx context.Context, uri string) (string, error) {
 
 	parsed, err := parseURIReference(uri)
 	if err != nil {
-		return "", &xdm.Error{Code: errCodeFODC0005, Message: fmt.Sprintf("fn:doc: invalid URI: %s", uri), Cause: err}
+		return "", &xdm.Error{Code: errCodeFODC0005, Message: "fn:doc: invalid URI: " + uri, Cause: err}
 	}
 
 	if parsed.Scheme != "" {

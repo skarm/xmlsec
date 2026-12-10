@@ -1,24 +1,15 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto"
-	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
-	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/skarm/xmlsec/document"
-	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/transform"
 	"github.com/skarm/xmlsec/xmldsig"
@@ -43,9 +34,6 @@ const (
 	cliDefaultMaxHMACKeyBytes     = 4096
 	cliMinHMACOutputBits          = 128
 	cliMaxHMACOutputBits          = 512
-	cliMaxConfigBytes             = 4 << 20
-	cliMaxConfigDepth             = 256
-	cliOutputBufferBytes          = 32 << 10
 )
 
 type executionFlags struct {
@@ -203,209 +191,6 @@ func (e *executionFlags) validateCryptoLimits() error {
 	return nil
 }
 
-func readInputContext(ctx context.Context, path string, stdin io.Reader, maximum int) (data []byte, err error) {
-	err = consumeInput(ctx, path, stdin, maximum, func(r io.Reader) error {
-		var readErr error
-
-		data, readErr = io.ReadAll(r)
-
-		return readErr
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return data, nil
-}
-
-// consumeInput owns local descriptors through parsing and completion. Consumers
-// must read to EOF on success so terminal errors and byte-limit probes are seen.
-func consumeInput(ctx context.Context, path string, stdin io.Reader, maximum int, consume func(io.Reader) error) (resultErr error) {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	if maximum < 1 || maximum > cliMaxBytes {
-		return usageError("input byte limit must be 1..67108864")
-	}
-
-	r := stdin
-
-	if path != stdioPath {
-		f, err := openRegular(path)
-		if err != nil {
-			return err
-		}
-		defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
-
-		r = f
-	}
-
-	if r == nil {
-		return usageError("stdin is unavailable")
-	}
-	// Enroll inherited streams in the runtime poller before installing cancellation.
-	if file, ok := r.(*os.File); ok {
-		stream, cleanup, err := prepareFileIO(file)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-
-		r = stream
-	}
-	// Cancel the actual descriptor/pipe, never leave a goroutine blocked in Read.
-	stop := interruptIO(ctx, r)
-	defer stop()
-
-	reader := &streamio.Reader{Context: ctx, Source: r, Limit: int64(maximum), LimitError: fmt.Errorf("input exceeds %d bytes", maximum)}
-
-	return withContextError(ctx, consume(reader))
-}
-
-func withContextError(ctx context.Context, err error) error {
-	canceled := ctx.Err()
-	if canceled == nil || errors.Is(err, canceled) {
-		return err
-	}
-
-	if err == nil {
-		return canceled
-	}
-
-	return errors.Join(err, canceled)
-}
-
-func openRegular(path string) (*os.File, error) {
-	stat, err := os.Stat(path) // #nosec G703 -- Only an explicit operator-selected local input is opened.
-	if err != nil {
-		return nil, err
-	}
-
-	if !stat.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: input must be a regular file; use stdin for streams", path)
-	}
-
-	f, err := openLocalFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	openedStat, statErr := f.Stat()
-	if statErr != nil || !openedStat.Mode().IsRegular() {
-		_ = f.Close()
-
-		if statErr == nil {
-			statErr = errors.New("input must be a regular file")
-		}
-
-		return nil, statErr
-	}
-
-	return f, nil
-}
-
-func interruptIO(ctx context.Context, v any) func() {
-	c, ok := v.(io.Closer)
-	if !ok {
-		return func() {}
-	}
-
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { _ = c.Close(); close(done) })
-
-	return func() {
-		if !stop() {
-			<-done
-		}
-	}
-}
-
-func readJSONFile(ctx context.Context, path string, target any) error {
-	if path == "" || path == stdioPath {
-		return usageError("configuration must be a trusted local JSON file")
-	}
-
-	raw, err := readInputContext(ctx, path, nil, cliMaxConfigBytes)
-	if err != nil {
-		return err
-	}
-
-	return decodeJSON(raw, target)
-}
-
-func decodeJSON(raw []byte, target any) error {
-	// Bound nesting and reject exact duplicates even inside custom JSON unmarshaling.
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if err := uniqueJSON(d, 0); err != nil {
-		return err
-	}
-
-	// The in-memory decoder must report its exact end-of-input sentinel.
-	if _, err := d.Token(); err != io.EOF {
-		return errors.New("configuration must contain exactly one JSON value")
-	}
-
-	// Keep legacy field matching while rejecting different names that map to
-	// the same struct field. Map keys still use their exact spelling.
-	return jsonv2.Unmarshal(raw, target, json.DefaultOptionsV1(), jsontext.AllowDuplicateNames(false), jsonv2.RejectUnknownMembers(true))
-}
-
-func uniqueJSON(d *json.Decoder, depth int) error {
-	if depth > cliMaxConfigDepth {
-		return errors.New("JSON nesting exceeds 256")
-	}
-
-	t, err := d.Token()
-	if err != nil {
-		return err
-	}
-
-	delim, ok := t.(json.Delim)
-	if !ok {
-		return nil
-	}
-
-	switch delim {
-	case '{':
-		seen := map[string]struct{}{}
-
-		for d.More() {
-			t, err := d.Token()
-			if err != nil {
-				return err
-			}
-
-			key, ok := t.(string)
-			if !ok {
-				return errors.New("invalid JSON key")
-			}
-
-			if _, exists := seen[key]; exists {
-				return fmt.Errorf("duplicate JSON key %q", key)
-			}
-
-			seen[key] = struct{}{}
-
-			if err := uniqueJSON(d, depth+1); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for d.More() {
-			if err := uniqueJSON(d, depth+1); err != nil {
-				return err
-			}
-		}
-	default:
-		return errors.New("unexpected JSON delimiter")
-	}
-
-	_, err = d.Token()
-
-	return err
-}
-
 func splitList(s string) []string {
 	parts := strings.Split(s, ",")
 	for i := range parts {
@@ -462,33 +247,6 @@ func execution(ctx context.Context) *executionFlags {
 	return &executionFlags{xml: document.DefaultLimits(), output: cliDefaultOutputBytes, references: cliDefaultReferences, canonical: cliDefaultCanonicalBytes, nodeVisits: cliDefaultNodeVisits, transforms: cliDefaultTransforms, policy: nameDefault}
 }
 
-func writeOutputContext(ctx context.Context, path string, w io.Writer, b []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	if len(b) > execution(ctx).output {
-		return fmt.Errorf("output exceeds %d bytes", execution(ctx).output)
-	}
-
-	if path == stdioPath {
-		if file, ok := w.(*os.File); ok {
-			stream, cleanup, err := prepareFileIO(file)
-			if err != nil {
-				return err
-			}
-			defer cleanup()
-
-			w = stream
-		}
-
-		stop := interruptIO(ctx, w)
-		defer stop()
-	}
-
-	return withContextError(ctx, writeAtomicOutput(ctx, path, w, b))
-}
-
 func parseFlags(fs *flag.FlagSet, args []string) (bool, error) {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -516,84 +274,4 @@ func parseHash(s string) (crypto.Hash, error) {
 	}
 
 	return 0, usageError("hash must be sha256, sha384 or sha512")
-}
-
-func readNonceFile(ctx context.Context, path string) ([]byte, error) {
-	nonce, err := readInputContext(ctx, path, nil, cliMaxNonceBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(nonce) == 0 {
-		return nil, usageError("-nonce-file must contain a nonempty nonce")
-	}
-
-	return nonce, nil
-}
-
-func jsonOutput(ctx context.Context, path string, w io.Writer, v any) error {
-	if path == stdioPath {
-		return produceOutput(ctx, path, w, func(dst io.Writer) error { return writeJSON(dst, v) })
-	}
-
-	// encoding/json already stages one complete value. Another disk buffer
-	// adds fixed storage without combining any of its writes.
-	limit := execution(ctx).output
-
-	err := writeAtomicOutputFunc(ctx, path, w, func(dst io.Writer) error {
-		return writeJSON(&streamio.Writer{Context: ctx, Target: dst, Limit: int64(limit), LimitError: fmt.Errorf("output exceeds %d bytes", limit)}, v)
-	})
-
-	return withContextError(ctx, err)
-}
-
-func readDocument(ctx context.Context, path string, stdin io.Reader) (doc *document.Document, err error) {
-	err = consumeInput(ctx, path, stdin, execution(ctx).xml.MaxBytes, func(r io.Reader) error {
-		var parseErr error
-
-		doc, parseErr = document.ParseReader(ctx, r, execution(ctx).xml)
-
-		return parseErr
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return doc, nil
-}
-
-// produceOutput streams local output to the same-directory temporary file.
-// Stdout is collected first so serialization errors cannot publish a prefix.
-func produceOutput(ctx context.Context, path string, w io.Writer, produce func(io.Writer) error) error {
-	limit := execution(ctx).output
-	limitErr := fmt.Errorf("output exceeds %d bytes", limit)
-
-	if path == stdioPath {
-		var output bytes.Buffer
-		if err := produce(&streamio.Writer{Context: ctx, Target: &output, Limit: int64(limit), LimitError: limitErr}); err != nil {
-			return withContextError(ctx, err)
-		}
-
-		return writeOutputContext(ctx, path, w, output.Bytes())
-	}
-
-	err := writeAtomicOutputFunc(ctx, path, w, func(target io.Writer) error {
-		// Serializers emit short markup and 4 KiB escaped text fragments. Batch
-		// disk writes without collecting the complete serialized document.
-		buffered := bufio.NewWriterSize(target, cliOutputBufferBytes)
-		if err := produce(&streamio.Writer{Context: ctx, Target: buffered, Limit: int64(limit), LimitError: limitErr}); err != nil {
-			return err
-		}
-
-		return buffered.Flush()
-	})
-
-	return withContextError(ctx, err)
-}
-
-func documentOutput(ctx context.Context, path string, w io.Writer, doc *document.Document) error {
-	return produceOutput(ctx, path, w, func(target io.Writer) error {
-		_, err := doc.WriteXML(ctx, target, execution(ctx).output)
-		return err
-	})
 }
