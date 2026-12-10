@@ -56,9 +56,19 @@ func newGraph(ctx context.Context, c Config, in Input, now time.Time) (*graph, e
 		return nil, ErrLimit
 	}
 
+	stamps, edges := len(in.Timestamps), 0
+	for _, proof := range in.ArchiveProofs {
+		stamps += len(proof.Tokens)
+		edges += len(proof.Covered)
+
+		if stamps > c.MaxTimestamps || edges > c.MaxEdges {
+			return nil, ErrLimit
+		}
+	}
+
 	g := &graph{objects: make(map[[sha256.Size]byte]Object, len(in.Objects)), now: now, maximum: c.MaxEdges}
 	g.constraints = slices.Clone(c.SignerHistory.CryptoConstraints)
-	remaining, edges := c.MaxBytes, 0
+	remaining := c.MaxBytes
 
 	for _, item := range in.Objects {
 		if err := ctx.Err(); err != nil {

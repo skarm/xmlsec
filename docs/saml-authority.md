@@ -6,8 +6,8 @@ separate from WebSSO: a query result never establishes a login. All three query
 types, assertion-ID retrieval, the HTTP URI binding and SOAP NameID Mapping have
 producer, consumer and application integration APIs.
 
-See [standards](standards.md) for the selected SAML editions. Custom BaseID
-schemas and automatic provider proxying are unsupported.
+Authority queries and mapping use NameID. The separate Web SSO APIs support
+registered BaseID types and explicit proxying. [SAML integration](saml.md)
 
 ## Requests and assertions
 

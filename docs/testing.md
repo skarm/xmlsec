@@ -145,6 +145,8 @@ OpenSAML checks HoK certificates, channel comparison, independently generated EC
 return messages, authority queries, assertion-ID requests and NameID Mapping.
 The JDK's JSR 105 implementation exchanges whole-SOAP RSA/ECDSA proofs across all
 six C14N forms. These checks cover components and messages, not a deployed HoK IdP.
+`TestUnsolicitedSAMLNativeSignatures` uses JSR 105 and OpenSSL to check an
+IdP-initiated login and signed responses with forbidden request correlation.
 
 Deployed-server tests use the production Go authority client and test-owned
 accounts, keys and loopback listeners. All are included by `-suite=all`:
@@ -243,6 +245,12 @@ The [script](../build/dss.sh) verifies the WAR, uses only the fixture CA and run
 DSS and Go inside an offline container. `XMLSEC_DSS_REPORT_DIR` selects saved
 reports. These checks compare the documented historical subset, not complete
 ETSI validation.
+
+`TestDERRecordBouncyCastleFixture` verifies independently generated DER ERS
+with a reduced hash tree and both renewal kinds. `TestXMLERSNativeRenewals`
+uses libxml2 and OpenSSL to verify canonicalized XMLERS inputs and timestamp
+imprints. The XAdES tests also cover local Manifest inputs, historical recovery
+of a serial predecessor and composition with nested countersignatures.
 
 Interop command failures save stdout/stderr in `t.ArtifactDir()`. Retain artifacts
 with `go test -artifacts -outputdir=/absolute/path`; `-json` includes suite metadata.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/evidence/ers"
 	"github.com/skarm/xmlsec/internal/historical"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/pki"
@@ -37,6 +38,13 @@ type HistoricalConfig struct {
 	TSAHistory pki.HistoricalOptions
 	// Baseline sets signature coverage, external resources and baseline property checks.
 	Baseline BaselineVerifyOptions
+	// CounterSignatures optionally requires validation of enclosed countersignatures.
+	CounterSignatures *HistoricalCounterSignaturePolicy
+	// SignerAttributes optionally verifies authenticated certified roles and signed assertions.
+	SignerAttributes *HistoricalSignerAttributePolicy
+	// EvidenceRecords enables historical validation of embedded XAdES sealing
+	// evidence records using the same offline timestamp trust policy.
+	EvidenceRecords *HistoricalEvidenceRecordPolicy
 	// MissingTSAAccuracy is an explicit TSA-policy assumption only when the
 	// token omits accuracy. Nil refuses to manufacture a precision for its PoE.
 	MissingTSAAccuracy *time.Duration
@@ -61,8 +69,11 @@ type HistoricalConfig struct {
 // HistoricalValidator retains immutable offline trust, coverage and time policy.
 // Concurrent operations use separate bounded evidence graphs.
 type HistoricalValidator struct {
-	workflow historical.Config
-	baseline BaselineVerifyOptions
+	workflow          historical.Config
+	baseline          BaselineVerifyOptions
+	counterSignatures *HistoricalCounterSignaturePolicy
+	signerAttributes  *historicalSignerAttributes
+	evidenceRecords   *HistoricalEvidenceRecordPolicy
 }
 
 // NewHistoricalValidator snapshots explicit policy; no system roots or network
@@ -89,7 +100,22 @@ func NewHistoricalValidator(config HistoricalConfig) (*HistoricalValidator, erro
 		return nil, err
 	}
 
-	return &HistoricalValidator{workflow: workflow, baseline: baseline}, nil
+	counters, err := snapshotHistoricalCounterPolicy(config.CounterSignatures)
+	if err != nil {
+		return nil, err
+	}
+
+	attributes, err := snapshotHistoricalAttributePolicy(config.SignerAttributes)
+	if err != nil {
+		return nil, err
+	}
+
+	sealing, err := snapshotHistoricalEvidenceRecordPolicy(config.EvidenceRecords)
+	if err != nil {
+		return nil, err
+	}
+
+	return &HistoricalValidator{workflow: workflow, baseline: baseline, counterSignatures: counters, signerAttributes: attributes, evidenceRecords: sealing}, nil
 }
 
 // Validate first authenticates the selected baseline XML signature and every
@@ -97,6 +123,19 @@ func NewHistoricalValidator(config HistoricalConfig) (*HistoricalValidator, erro
 // runs the independent historical workflow. A result is returned only on Passed;
 // every other outcome retains a diagnostic report and an error.
 func (v *HistoricalValidator) Validate(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence) (*HistoricalResult, *HistoricalReport, error) {
+	result, report, err := v.validateSignature(ctx, doc, selected, certificateDER, at, input, nil)
+	if err != nil {
+		return nil, report, err
+	}
+
+	if err := v.validateCounterSignatures(ctx, doc, at, result, input.CounterSignatures); err != nil {
+		return nil, report, report.constraintFailure(clauseHistoricalCounterSignatures, "countersignatures", err)
+	}
+
+	return result, report, nil
+}
+
+func (v *HistoricalValidator) validateSignature(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, enclosing *BasicResult) (*HistoricalResult, *HistoricalReport, error) {
 	report := &HistoricalReport{state: &historical.Report{At: at}}
 	if v == nil || ctx == nil || at.IsZero() {
 		report.state.Cause = ErrProfile
@@ -121,6 +160,12 @@ func (v *HistoricalValidator) Validate(ctx context.Context, doc *document.Docume
 		return nil, report, err
 	}
 
+	if enclosing != nil {
+		if err := bindHistoricalCounter(ctx, enclosing, baseline.Basic().Signature()); err != nil {
+			return nil, report, report.constraintFailure(clauseHistoricalCounterSignatures, "bind-countersignature", err)
+		}
+	}
+
 	if err := v.checkEvidenceLimits(ctx, input); err != nil {
 		report.state.Cause = err
 		if errors.Is(err, pki.ErrLimit) {
@@ -132,8 +177,17 @@ func (v *HistoricalValidator) Validate(ctx context.Context, doc *document.Docume
 		return nil, report, err
 	}
 
-	model, evidence, err := historicalInput(ctx, baseline, v.baseline, v.workflow, input)
+	var sealing *historicalSealingRun
+	if v.evidenceRecords != nil {
+		sealing = &historicalSealingRun{policy: *v.evidenceRecords, at: at}
+	}
+
+	model, evidence, err := historicalInputWithSeals(ctx, baseline, v.baseline, v.workflow, input, v.counterSignatures != nil || enclosing != nil, sealing)
 	if err != nil {
+		if errors.Is(err, ErrEvidenceRecord) {
+			return nil, report, report.constraintFailure(clauseSealingEvidence, "sealing-evidence", err)
+		}
+
 		report.state.Cause = err
 		report.state.SubIndication = codeFormatFailure
 
@@ -147,7 +201,24 @@ func (v *HistoricalValidator) Validate(ctx context.Context, doc *document.Docume
 		return nil, report, errors.Join(ErrHistorical, err)
 	}
 
-	return &HistoricalResult{baseline: baseline, report: report}, report, nil
+	result := &HistoricalResult{basic: baseline.Basic(), baseline: baseline, report: report}
+	if sealing != nil {
+		result.evidenceRecords = sealing.results
+		if len(sealing.results) > 0 {
+			report.recordConstraint(clauseSealingEvidence, "sealing-evidence", "")
+		}
+	}
+
+	if v.signerAttributes != nil {
+		result.attributes, err = v.signerAttributes.verify(ctx, result)
+		if err != nil {
+			return nil, report, report.constraintFailure(clauseHistoricalSignerAttributes, "signer-attributes", err)
+		}
+
+		report.recordConstraint(clauseHistoricalSignerAttributes, "signer-attributes", "")
+	}
+
+	return result, report, nil
 }
 
 func (v *HistoricalValidator) checkEvidenceLimits(ctx context.Context, input ValidationEvidence) error {
@@ -160,7 +231,10 @@ func (v *HistoricalValidator) checkEvidenceLimits(ctx context.Context, input Val
 
 // HistoricalReport records workflow diagnostics without granting acceptance.
 // After Validate returns, accessors copy their values and support concurrent use.
-type HistoricalReport struct{ state *historical.Report }
+type HistoricalReport struct {
+	state             *historical.Report
+	counterSignatures []HistoricalCounterSignatureReport
+}
 
 // Indication is Passed, Failed or Indeterminate. A nil/zero report is indeterminate.
 func (r *HistoricalReport) Indication() Indication {
@@ -334,8 +408,12 @@ type HistoricalTimestamp struct {
 // HistoricalResult records acceptance after every configured historical validation
 // requirement passes.
 type HistoricalResult struct {
-	baseline *BaselineResult
-	report   *HistoricalReport
+	basic             *BasicResult
+	baseline          *BaselineResult
+	report            *HistoricalReport
+	counterSignatures []*HistoricalResult
+	attributes        []HistoricalSignerAttribute
+	evidenceRecords   []*ers.Result
 }
 
 // Baseline returns the immutable authenticated XML signature and signed claims.

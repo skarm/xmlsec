@@ -95,6 +95,15 @@ func (a *AuthenticatedToken) SignatureAlgorithmOID() string {
 // signature. at is the explicit current time used for configured age/future
 // constraints. No certificate path, revocation check or time backdating occurs.
 func (v *Verifier) Authenticate(ctx context.Context, token *Token, want Expectation, at time.Time) (*AuthenticatedToken, error) {
+	return v.AuthenticateWithCertificates(ctx, token, want, at, nil)
+}
+
+// AuthenticateWithCertificates also searches bounded, caller-supplied untrusted
+// DER certificates for the exact CMS signer. The signer must match its CMS
+// identity, signed ESS binding, TSA constraints and signature. This operation
+// authenticates the token cryptographically, without granting path or
+// revocation trust to any supplied certificate.
+func (v *Verifier) AuthenticateWithCertificates(ctx context.Context, token *Token, want Expectation, at time.Time, candidates [][]byte) (*AuthenticatedToken, error) {
 	if v == nil || v.trust == nil || ctx == nil || token == nil || token.signed == nil || token.Size() == 0 || token.Size() > v.maxBytes || at.IsZero() || !validImprint(want.Imprint) {
 		return nil, ErrPolicy
 	}
@@ -107,7 +116,17 @@ func (v *Verifier) Authenticate(ctx context.Context, token *Token, want Expectat
 		return nil, ErrPolicy
 	}
 
-	chosen, err := v.selectTSASigner(token.signed, token.signed.Certificates())
+	lookup := token.signed.Certificates()
+
+	if len(candidates) != 0 {
+		if err := v.CheckEvidenceLimits(ctx, pki.Evidence{Intermediates: candidates}); err != nil {
+			return nil, err
+		}
+
+		lookup = mergeCertificateCandidates(lookup, candidates)
+	}
+
+	chosen, err := v.selectTSASigner(token.signed, lookup)
 	if err != nil {
 		return nil, err
 	}

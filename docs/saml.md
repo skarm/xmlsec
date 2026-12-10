@@ -10,8 +10,74 @@ account linking, HTTP routing, trusted metadata and authoritative session storag
 
 `sp.BeginOptions.Binding` selects Redirect, POST, Artifact or PAOS. The response
 binding defaults to POST; `ResponseBinding` can select Artifact. PAOS initiation
-selects a PAOS ACS and a SOAP IdP SSO endpoint. Browser/session binding is required
-for all response transports. Do not use RelayState as a redirect destination.
+selects a PAOS ACS and a SOAP IdP SSO endpoint. Solicited responses require
+browser/session binding on every transport. RelayState is opaque binding data.
+
+### IdP-initiated Web SSO
+
+Configure the exact partners in `idp.Config.UnsolicitedSPs` and
+`sp.Config.UnsolicitedIDPs`. After authenticating the subject, the IdP calls
+`IssueUnsolicited` and sends the signed response to the metadata-selected default
+ACS across POST and Artifact unless an explicit `Binding` or `ACSIndex` narrows
+the selection. `Issued.Binding()` gives the binding selected for delivery.
+For Artifact, resolve the response in an authenticated single-use
+exchange before passing it to `ConsumeUnsolicitedArtifact`. Strict FIPS mode
+requires the issuer and resolver to agree on an opaque artifact `SourceID`.
+
+The SP calls `ConsumeUnsolicitedPOST` or `ConsumeUnsolicitedArtifact` with the
+issuer and receiving ACS from trusted local routing. A signature must cover the
+bearer assertion. By default both the assertion and envelope require signatures.
+`AllowUnsignedAssertion` accepts a signed envelope alone where the SP metadata
+permits it. `AllowUnsignedResponse` accepts a signed assertion in an unsigned
+envelope. Its Destination can be omitted because the signed bearer Recipient
+must match the local ACS. The envelope's issuer is optional when the assertion
+is in plaintext.
+The Response and all bearer confirmations omit
+`InResponseTo`. The SP atomically consumes the assertion ID and any authenticated
+response ID. A separate `Authorize` callback can enforce browser or account policy
+and inspect opaque RelayState before consumption. Establish the application
+session and choose a local destination only after consumption succeeds.
+
+### Proxying through an IdP
+
+The proxy uses the same entity identifier for its IdP and SP roles. Configure
+`idp.Config.ProxyIDPs` for authorized upstream IdPs, `idp.Config.AllowScoping`
+where a directly authenticating IdP accepts scoped requests, and
+`sp.Config.AllowProxyRestriction` where signed assertion restrictions are expected.
+
+Call `proxy.Begin` with an authenticated downstream request and the selected
+upstream IdP. Keep the returned flow in application-owned browser state. The
+upstream request preserves ForceAuthn, IsPassive and the authentication context
+requirements, decrements ProxyCount, preserves the advisory IDPList and adds
+the requester to the RequesterID chain. If the original count is absent the
+new request allows zero further hops. A zero original count prohibits proxying.
+`GetComplete` and endpoint hints never select a transport or trigger retrieval.
+When direct authentication is unavailable and `proxy.Begin` reports
+`idp.ErrProxyCountExceeded`, use `IdentityProvider.Reject` with status `protocol.Responder`
+and optional subcode `idp.ProxyCountExceeded`.
+
+Accept the upstream result through the flow's `AcceptPOST` or `AcceptArtifact`.
+Use the authenticated assertion to map the local subject, attributes and session,
+then call `Issue` on the verified flow to sign and consume the original request.
+The new assertion carries the authentication-authority chain and is limited by
+the upstream expiry, proxy count and allowed audiences. The upstream and
+downstream exchanges each use their own replay protection.
+
+### Custom BaseID in Web SSO
+
+Register each supported concrete `xsi:type` with `protocol.NewBaseIDPolicy`,
+and set `BaseIDs` in the IdP and SP configurations. A registered validator
+receives the selected immutable element and checks the contents against the
+application's schema or rules. The IdP supplies that element as
+`idp.Authentication.BaseID`. The SP reads it with
+`VerifiedAssertion.BaseID()` after authentication. Signing must bind the
+prefix used by `xsi:type`. Inclusive canonicalization or an explicit inclusive
+prefix list where applicable preserves that binding. `EncryptNameID` can
+protect the custom subject in the existing EncryptedID profile. A request
+for an exact NameID format still requires that format. Authority requests,
+NameID Mapping, and Single Logout continue to use NameID.
+
+### Bearer ECP
 
 For ECP, advertise HTTP support with `ecp.Advertise`, check negotiation with
 `ecp.Negotiated`, and return `Outbound.PAOS` with `ecp.WriteChallenge`.
@@ -240,6 +306,5 @@ two-hour replay markers in Service and at most seven-day logout marks plus clock
 skew. The configured acceptance window and durable-store retention must stay consistent.
 The reference store retains one current identifier binding per local account/peer.
 Queries, assertion retrieval and SOAP NameID Mapping use the separate
-[authority APIs](saml-authority.md). Custom BaseID schema types, unsolicited SSO
-and proxying profiles remain outside these APIs. Full SAML role conformance is
-not claimed merely from the presence of these workflows.
+[authority APIs](saml-authority.md). Full role conformance remains outside the
+selected SAML profiles.

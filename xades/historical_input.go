@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"slices"
 	"strings"
@@ -387,20 +386,22 @@ func historicalContainedKind(node document.Element) historicalproof.Kind {
 }
 
 type historicalInputBuilder struct {
-	ctx      context.Context
-	baseline *BaselineResult
-	options  BaselineVerifyOptions
-	config   historical.Config
-	result   historical.Input
-	evidence ValidationEvidence
-	objects  *historicalObjects
-	sig      document.Element
-	value    document.Element
-	unsigned document.Element
-	entries  []document.Element
+	ctx                    context.Context
+	baseline               *BaselineResult
+	options                BaselineVerifyOptions
+	config                 historical.Config
+	result                 historical.Input
+	evidence               ValidationEvidence
+	objects                *historicalObjects
+	sig                    document.Element
+	value                  document.Element
+	unsigned               document.Element
+	entries                []document.Element
+	allowCounterSignatures bool
+	sealing                *historicalSealingRun
 }
 
-func (b *historicalInputBuilder) initializeSignature() error {
+func (b *historicalInputBuilder) initializeSignature(basic *BasicResult) error {
 	value, err := childNamed(b.sig, ds(historicalSignatureValueElement))
 	if err != nil {
 		return err
@@ -418,13 +419,14 @@ func (b *historicalInputBuilder) initializeSignature() error {
 		return err
 	}
 
-	basic, baseline := b.baseline.Basic(), b.baseline
 	b.result.Certificate = basic.CertificateDER()
-	b.result.ClaimedTime = basic.ClaimedSigningTime()
-	b.result.ClaimedTimeAfter = func(threshold time.Time) (bool, error) {
-		comparison, err := baseline.CompareSigningTime(threshold)
+	if baseline := b.baseline; baseline != nil {
+		b.result.ClaimedTime = basic.ClaimedSigningTime()
+		b.result.ClaimedTimeAfter = func(threshold time.Time) (bool, error) {
+			comparison, err := baseline.CompareSigningTime(threshold)
 
-		return comparison > 0, err
+			return comparison > 0, err
+		}
 	}
 
 	b.result.SignatureMethod, b.result.Hashes, err = historicalSignatureMethod(basic)
@@ -444,8 +446,8 @@ func (b *historicalInputBuilder) initializeSignature() error {
 
 // Record exact material/algorithm pairs even without an archive timestamp.
 // SignatureValue proof cannot stand in for proof of a referenced data object.
-func (b *historicalInputBuilder) recordReferences() error {
-	for _, ref := range historicalAllReferences(b.baseline.Basic()) {
+func (b *historicalInputBuilder) recordReferences(basic *BasicResult) error {
+	for _, ref := range historicalAllReferences(basic) {
 		raw, err := b.objects.write(func(dst io.Writer) error {
 			_, err := ref.WriteDigestInput(b.ctx, dst)
 
@@ -477,8 +479,8 @@ func (b *historicalInputBuilder) recordReferences() error {
 	return nil
 }
 
-func (b *historicalInputBuilder) recordSignedInfo() error {
-	if b.baseline.Basic().Signature().SignatureMethod() == xmldsig.Ed25519 {
+func (b *historicalInputBuilder) recordSignedInfo(basic *BasicResult) error {
+	if basic.Signature().SignatureMethod() == xmldsig.Ed25519 {
 		return nil
 	}
 
@@ -564,6 +566,18 @@ func (b *historicalInputBuilder) recordUnsignedMaterial() error {
 		case name141(nameTimeStampValidationData):
 			material, err = parseTSVD(b.ctx, entry)
 		case name(nameSignatureTimeStamp), name141(nameArchiveTimeStamp):
+			continue
+		case sealingName(sealingProperty):
+			if b.sealing == nil {
+				return fmt.Errorf("%w: evidence records are not enabled", ErrProfile)
+			}
+
+			continue
+		case name(nameCounterSignature):
+			if !b.allowCounterSignatures {
+				return fmt.Errorf("%w: unsupported historical unsigned property %s", ErrProfile, entry.Name().Local)
+			}
+
 			continue
 		default:
 			return fmt.Errorf("%w: unsupported historical unsigned property %s", ErrProfile, entry.Name().Local)
@@ -665,7 +679,11 @@ func (b *historicalInputBuilder) signatureTimestampInput(method string, hash cry
 	return timestamp.Imprint{Hash: hash, Digest: state.Sum(nil)}, [][sha256.Size]byte{key}, nil
 }
 
-func historicalInput(ctx context.Context, baseline *BaselineResult, baselineOptions BaselineVerifyOptions, config historical.Config, input ValidationEvidence) (historical.Input, ValidationEvidence, error) {
+func historicalInput(ctx context.Context, baseline *BaselineResult, baselineOptions BaselineVerifyOptions, config historical.Config, input ValidationEvidence, allowCounterSignatures bool) (historical.Input, ValidationEvidence, error) {
+	return historicalInputWithSeals(ctx, baseline, baselineOptions, config, input, allowCounterSignatures, nil)
+}
+
+func historicalInputWithSeals(ctx context.Context, baseline *BaselineResult, baselineOptions BaselineVerifyOptions, config historical.Config, input ValidationEvidence, allowCounterSignatures bool, sealing *historicalSealingRun) (historical.Input, ValidationEvidence, error) {
 	if baseline == nil || baseline.Basic() == nil {
 		return historical.Input{}, input, ErrProfile
 	}
@@ -676,17 +694,17 @@ func historicalInput(ctx context.Context, baseline *BaselineResult, baselineOpti
 	builder := historicalInputBuilder{
 		ctx: ctx, baseline: baseline, options: baselineOptions, config: config, evidence: input,
 		objects: &historicalObjects{ctx: ctx, maximum: config.MaxObjects, remaining: config.MaxBytes, index: make(map[[sha256.Size]byte]int)},
-		sig:     baseline.Basic().Signature().Signature(),
+		sig:     baseline.Basic().Signature().Signature(), allowCounterSignatures: allowCounterSignatures, sealing: sealing,
 	}
-	if err := builder.initializeSignature(); err != nil {
+	if err := builder.initializeSignature(baseline.Basic()); err != nil {
 		return builder.result, builder.evidence, err
 	}
 
-	if err := builder.recordReferences(); err != nil {
+	if err := builder.recordReferences(baseline.Basic()); err != nil {
 		return builder.result, builder.evidence, err
 	}
 
-	if err := builder.recordSignedInfo(); err != nil {
+	if err := builder.recordSignedInfo(baseline.Basic()); err != nil {
 		return builder.result, builder.evidence, err
 	}
 
@@ -716,6 +734,12 @@ func historicalInput(ctx context.Context, baseline *BaselineResult, baselineOpti
 
 	if err := builder.recordUnsignedTimestamps(); err != nil {
 		return builder.result, builder.evidence, err
+	}
+
+	if sealing != nil {
+		if err := builder.recordSealingEvidence(); err != nil {
+			return builder.result, builder.evidence, err
+		}
 	}
 
 	builder.result.Objects = builder.objects.objects
@@ -754,7 +778,8 @@ type historicalArchiveBuilder struct {
 	objects  *historicalObjects
 	baseline *BaselineResult
 	method   string
-	state    hash.Hash
+	prefixes []string
+	state    io.Writer
 	covered  [][sha256.Size]byte
 }
 
@@ -769,8 +794,18 @@ func (b *historicalArchiveBuilder) references() error {
 }
 
 func (b *historicalArchiveBuilder) reference(reference xmldsig.ReferenceResult, index int) error {
+	return b.recordReference(reference, index, false)
+}
+
+func (b *historicalArchiveBuilder) recordReference(reference xmldsig.ReferenceResult, index int, digestInput bool) error {
 	raw, err := b.objects.write(func(dst io.Writer) error {
-		_, err := reference.WriteCanonicalizedInput(b.ctx, dst, referencepkg.Transform{Algorithm: b.method})
+		if digestInput {
+			_, err := reference.WriteDigestInput(b.ctx, dst)
+
+			return err
+		}
+
+		_, err := reference.WriteCanonicalizedInput(b.ctx, dst, referencepkg.Transform{Algorithm: b.method, InclusivePrefixes: b.prefixes})
 
 		return err
 	})
@@ -789,7 +824,7 @@ func (b *historicalArchiveBuilder) reference(reference xmldsig.ReferenceResult, 
 	}
 
 	steps := reference.Steps()
-	if len(steps) > 0 && steps[len(steps)-1].Implicit {
+	if !digestInput && len(steps) > 0 && steps[len(steps)-1].Implicit {
 		if err := b.objects.linkCanonicalEncoding(key, b.objects.references[index], c14n.Options{Algorithm: c14n.Canonical10}); err != nil {
 			return err
 		}
@@ -840,7 +875,7 @@ func (b *historicalArchiveBuilder) signatureElements() error {
 			continue
 		}
 
-		options := c14n.Options{Algorithm: b.method, MaxOutputBytes: b.objects.outputLimit()}
+		options := c14n.Options{Algorithm: b.method, InclusivePrefixes: b.prefixes, MaxOutputBytes: b.objects.outputLimit()}
 
 		key, raw, err := b.objects.canonical(element, options)
 		if err != nil {
@@ -861,7 +896,7 @@ func (b *historicalArchiveBuilder) signatureElements() error {
 }
 
 func (b *historicalArchiveBuilder) appendCanonical(element document.Element) error {
-	key, raw, err := b.objects.canonical(element, c14n.Options{Algorithm: b.method, MaxOutputBytes: b.objects.outputLimit()})
+	key, raw, err := b.objects.canonical(element, c14n.Options{Algorithm: b.method, InclusivePrefixes: b.prefixes, MaxOutputBytes: b.objects.outputLimit()})
 	if err != nil {
 		return err
 	}
@@ -883,7 +918,11 @@ func (b *historicalArchiveBuilder) unsignedProperties(unsigned, before document.
 		}
 	}
 
-	return ErrProfile
+	if before.Valid() {
+		return ErrProfile
+	}
+
+	return nil
 }
 
 func (b *historicalArchiveBuilder) otherObjects() error {
@@ -907,7 +946,9 @@ func historicalArchiveInput(ctx context.Context, objects *historicalObjects, bas
 		return timestamp.Imprint{}, nil, ErrTimestamp
 	}
 
-	builder := historicalArchiveBuilder{ctx: ctx, objects: objects, baseline: baseline, method: method, state: hash.New()}
+	state := hash.New()
+
+	builder := historicalArchiveBuilder{ctx: ctx, objects: objects, baseline: baseline, method: method, state: state}
 	if err := builder.references(); err != nil {
 		return timestamp.Imprint{}, nil, err
 	}
@@ -924,7 +965,7 @@ func historicalArchiveInput(ctx context.Context, objects *historicalObjects, bas
 		return timestamp.Imprint{}, nil, err
 	}
 
-	return timestamp.Imprint{Hash: hash, Digest: builder.state.Sum(nil)}, builder.covered, nil
+	return timestamp.Imprint{Hash: hash, Digest: state.Sum(nil)}, builder.covered, nil
 }
 
 func historicalArchiveElement(signature document.Element, local string) (document.Element, error) {

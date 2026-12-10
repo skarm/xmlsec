@@ -235,6 +235,37 @@ historical constraints. Missing timestamp accuracy needs a trusted policy bound
 for old-time proof. Consume results only when the error is nil. Supported levels
 and remaining ETSI gaps are in [compatibility](compatibility.md).
 
+Select `HistoricalConfig.CounterSignatures` to verify every enclosed
+countersignature. Supply `HistoricalCounterSignatureEvidence` with the exact
+signature handle, certificate and offline signer/TSA material for each child.
+A separate historical validator sets the child trust rules. Failed children
+produce diagnostic reports and prevent acceptance of the enclosing result.
+
+Select `HistoricalConfig.SignerAttributes` to authenticate certified roles and
+signed assertions. Configure an explicit attribute authority, accepted RFC 5755
+attribute types, holder binding and offline revocation policy. Use the separate
+application verifier for signed assertions and other attribute certificate types.
+An authenticated claimed role remains a claim; local authorization stays explicit.
+
+Use `evidence/ers` to issue, verify and renew archive records over exact data.
+Pass the same archived objects to verification and hash-tree renewal, along with
+an explicit timestamp verifier, present time and offline revocation evidence.
+Select a TSA verifier that requires checked offline CRL or OCSP evidence.
+`Result.ProofTime` includes the permitted uncertainty in the initial timestamp.
+XMLERS can also bind selected elements from the caller's immutable XML snapshot.
+RFC 4998 hash-tree renewal defaults to its §5.2 step 4 ordering. The Figure 4
+ordering is a separate explicit selection. Use `RenewTimestampDERWithObjects`
+when the record already has multiple hash-tree chains.
+
+Set `HistoricalConfig.EvidenceRecords` to validate direct XAdES
+`SealingEvidenceRecords`. `HistoricalValidator.AddSealingEvidenceRecord`
+issues a new DER or XML seal and `AttachSealingEvidenceRecord` verifies an
+externally issued record before returning a new snapshot. The archive group is
+derived from the authenticated signature, including local Manifest references
+and covered unsigned properties. A later serial seal preserves the exact
+earlier property and its trusted chronology. Parallel records in the same
+property are independently validated.
+
 ## XML Encryption
 
 AES-GCM accepts a configured RSA-OAEP, AES Key Wrap, ECDH-ES or direct-key path.

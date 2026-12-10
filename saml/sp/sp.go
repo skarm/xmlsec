@@ -77,6 +77,14 @@ type Config struct {
 	// authenticated Response when the local SP metadata permits it. A present
 	// assertion signature must validate.
 	AllowUnsignedAssertion bool
+	// AllowProxyRestriction permits authenticated ProxyRestriction conditions.
+	AllowProxyRestriction bool
+	// BaseIDs permits the configured custom subject types when the request
+	// does not require a specific NameID format.
+	BaseIDs *protocol.BaseIDPolicy
+	// UnsolicitedIDPs opts in to Web Browser SSO started by these exact trusted
+	// identity providers. Empty disables unsolicited responses.
+	UnsolicitedIDPs []string
 	// Decryption selects explicit local RSA providers and exact algorithms.
 	// Only providers authorized by this SP's trusted encryption metadata are used.
 	Decryption *protocol.DecryptionOptions
@@ -106,6 +114,8 @@ type BeginOptions struct {
 	// RequestedContexts lists requested authentication context class URIs for exact
 	// comparison.
 	RequestedContexts []string
+	// Scoping carries SAML proxy context and restrictions to the selected IdP.
+	Scoping *protocol.Scoping
 	// ChannelBindings enables the negotiated ECP 2.0 channel binding option.
 	// Supply data from the actual client/SP TLS connection; PAOS is required.
 	ChannelBindings []protocol.ChannelBinding
@@ -128,12 +138,24 @@ type ConsumeOptions struct {
 	BrowserBinding []byte
 	// ClientAddress is the expected client address when validating subject confirmation.
 	ClientAddress string
-	proof         *proof.Verified
+	// ExpectedRequestID optionally binds consumption to a particular pending
+	// request even when multiple requests share the same browser session.
+	ExpectedRequestID string
+	proof             *proof.Verified
 }
 
 // ServiceProvider initiates solicited SAML login and validates and consumes correlated
 // responses.
 type ServiceProvider struct{ c Config }
+
+// EntityID returns the service provider's configured SAML entity identifier.
+func (s *ServiceProvider) EntityID() string {
+	if s == nil {
+		return ""
+	}
+
+	return s.c.EntityID
+}
 
 // NewServiceProvider validates and snapshots ServiceProvider policy and required trusted adapters.
 func NewServiceProvider(c Config) (*ServiceProvider, error) {
@@ -178,6 +200,11 @@ func NewServiceProvider(c Config) (*ServiceProvider, error) {
 	c.RedirectLimits.Policy = xmlsig.ClonePolicy(c.RedirectLimits.Policy)
 
 	var err error
+
+	c.UnsolicitedIDPs, err = profile.CloneEntityAllowlist(c.UnsolicitedIDPs)
+	if err != nil {
+		return nil, ErrPolicy
+	}
 
 	c.Decryption, err = protocol.CloneDecryption(c.Decryption)
 	if err != nil || c.RequireEncryption&^(protocol.EncryptAssertion|protocol.EncryptNameID|protocol.EncryptAttributes) != 0 || c.RequireEncryption != 0 && c.Decryption == nil {
@@ -279,6 +306,7 @@ func (s *ServiceProvider) Begin(ctx context.Context, o BeginOptions) (*Outbound,
 
 	spec := protocol.AuthnRequest{ID: requestID, Issuer: s.c.EntityID, Destination: destination, ACS: acs.Location, ResponseBinding: o.ResponseBinding, IssueInstant: o.At, NameIDFormat: o.NameIDFormat, RequestedContexts: append([]string(nil), o.RequestedContexts...), ForceAuthn: o.ForceAuthn, IsPassive: o.IsPassive, AllowCreateNameID: o.AllowCreateNameID}
 	spec.SOAPContext = o.Binding == metadata.HTTPArtifact
+	spec.Scoping = o.Scoping
 
 	spec.ChannelBindings = protocol.CloneChannelBindings(o.ChannelBindings)
 
@@ -489,9 +517,6 @@ func (s *ServiceProvider) ConsumeArtifact(ctx context.Context, message *document
 func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document.Document, relay, responseBinding string, o ConsumeOptions) (*protocol.VerifiedAssertion, error) {
 	const (
 		minimumRelayStateBytes = 16
-		scopeAssertionKind     = "assertion"
-		scopeRequestKind       = "request"
-		scopeResponseKind      = "response"
 	)
 
 	if s == nil || s.c.Requests == nil || ctx == nil || o.At.IsZero() || message == nil {
@@ -517,6 +542,10 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 	}
 
 	if pending.SP != s.c.EntityID || pending.RelayState != relay || !o.At.Before(pending.ExpiresAt) || pending.IssuedAt.After(o.At) || subtle.ConstantTimeCompare(pending.BrowserSHA256[:], browser[:]) != 1 {
+		return nil, ErrCorrelation
+	}
+
+	if o.ExpectedRequestID != "" && o.ExpectedRequestID != pending.RequestID {
 		return nil, ErrCorrelation
 	}
 
@@ -548,6 +577,8 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 
 	opt := protocol.ResponseOptions{Issuer: pending.IDP, Audience: s.c.EntityID, Destination: pending.ACS, ExpectedRequestID: pending.RequestID, At: o.At, RequestIssueInstant: pending.IssuedAt, ForceAuthn: pending.ForceAuthn, ExpectedAuthnContexts: append([]string(nil), pending.RequestedContexts...), ExpectedAddress: o.ClientAddress, Limits: s.c.Limits, Policy: s.c.VerificationPolicy, AllowUnsignedResponse: s.c.AllowUnsignedResponse}
 	opt.AllowUnsignedAssertion = s.c.AllowUnsignedAssertion
+	opt.AllowProxyRestriction = s.c.AllowProxyRestriction
+	opt.BaseIDs = s.c.BaseIDs
 	opt.ExpectedChannelBindings = protocol.CloneChannelBindings(pending.ChannelBindings)
 	opt.Proof = o.proof
 	opt.RequireHolderOfKey = pending.RequireHolderOfKey
@@ -570,22 +601,7 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 		return nil, protocol.ErrProfile
 	}
 
-	age, _, skew, e := protocol.AcceptanceWindow(s.c.Limits)
-	if e != nil {
-		return nil, e
-	}
-	// Retain all replay identities through every configured acceptance window.
-	expires := result.NotOnOrAfter().Add(skew)
-	if pending.ExpiresAt.After(expires) {
-		expires = pending.ExpiresAt
-	}
-
-	if o.At.Add(age + skew).After(expires) {
-		expires = o.At.Add(age + skew)
-	}
-
-	entries := []replay.Entry{{Scope: scope(scopeRequestKind, s.c.EntityID, pending.IDP), ID: pending.RequestID, ExpiresAt: expires}, {Scope: scope(scopeAssertionKind, s.c.EntityID, pending.IDP), ID: result.AssertionID(), ExpiresAt: expires}, {Scope: scope(scopeResponseKind, s.c.EntityID, pending.IDP), ID: result.ResponseID(), ExpiresAt: expires}}
-	if e = s.c.Replay.Consume(ctx, entries, o.At); e != nil {
+	if e = s.consumeReplay(ctx, result, pending.IDP, o.At, pending.RequestID, pending.ExpiresAt); e != nil {
 		return nil, e
 	}
 
@@ -853,6 +869,7 @@ func responseMetadataPolicy(nameIDFormat string, own *metadata.Role, options *pr
 		options.AllowedNameIDFormats = own.NameIDFormats()
 	} else if nameIDFormat != "" && nameIDFormat != protocol.NameIDUnspecified {
 		options.AllowedNameIDFormats = []string{nameIDFormat}
+		options.BaseIDs = nil
 	} else {
 		options.AllowedNameIDFormats = own.NameIDFormats()
 	}

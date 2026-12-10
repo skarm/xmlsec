@@ -24,8 +24,10 @@
 //
 // Metadata resolvers and stores must honor context. In-memory state and replay
 // stores support one process; multiple service instances need shared storage with
-// atomic consumption. The package implements the documented solicited profile,
-// not unsolicited login or a general SAML server. Begin also supports Artifact
+// atomic consumption. [ServiceProvider.ConsumeUnsolicitedPOST] and
+// [ServiceProvider.ConsumeUnsolicitedArtifact] authenticate IdP-initiated
+// responses under separate trusted expectations and consume replay identifiers.
+// Begin also supports Artifact
 // and bearer or X.509 holder-of-key ECP/PAOS. ConsumeArtifact and ConsumePAOS
 // retain the same browser, metadata, assertion and replay checks. ConsumeECP
 // additionally requires proof bound to the exact HoK SOAP snapshot.

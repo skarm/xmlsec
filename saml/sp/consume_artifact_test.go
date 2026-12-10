@@ -3,6 +3,7 @@ package sp_test
 import (
 	"bytes"
 	"crypto"
+	"crypto/fips140"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -35,6 +36,15 @@ func TestArtifactWebSSOBothRoles(t *testing.T) {
 	idpStore, _ := artifact.NewMemoryStore(10)
 	spIssuer := artifact.Issuer{EntityID: spID, ReturnEndpoint: sso, Signing: spKey, Store: spStore}
 	idpIssuer := artifact.Issuer{EntityID: idpID, ReturnEndpoint: acs, Signing: idpKey, Store: idpStore}
+	if fips140.Enforced() {
+		if _, err := binding.NewArtifact(idpID, 0); err == nil {
+			t.Fatal("strict FIPS accepted default SHA-1 routing")
+		}
+
+		spIssuer.SourceID = &[20]byte{1}
+		idpIssuer.SourceID = &[20]byte{2}
+	}
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		issuer, peer, keys := idpIssuer, spID, []crypto.PublicKey{c.LeafKey.Public()}
 		if r.URL.Path == "/sp-ars" {
@@ -100,11 +110,11 @@ func TestArtifactWebSSOBothRoles(t *testing.T) {
 	// The POST form budget is deliberately too small for XML form delivery.
 	// Neither side of the Artifact exchange uses that binding.
 	postLimits := binding.POSTLimits{MaxFormBytes: 1}
-	service, err := sp.NewServiceProvider(sp.Config{EntityID: spID, Metadata: partners, Signing: spKey, Requests: requests, Replay: spReplay, POSTLimits: postLimits})
+	service, err := sp.NewServiceProvider(sp.Config{EntityID: spID, Metadata: partners, Signing: spKey, Requests: requests, Replay: spReplay, POSTLimits: postLimits, UnsolicitedIDPs: []string{idpID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := idp.NewIdentityProvider(idp.Config{EntityID: idpID, Metadata: partners, Signing: idpKey, Replay: idpReplay, POSTLimits: postLimits})
+	identity, err := idp.NewIdentityProvider(idp.Config{EntityID: idpID, Metadata: partners, Signing: idpKey, Replay: idpReplay, POSTLimits: postLimits, UnsolicitedSPs: []string{spID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +128,8 @@ func TestArtifactWebSSOBothRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolve := artifact.Resolver{EntityID: idpID, PeerEntityID: spID, ReturnEndpoint: sso, Signing: idpKey, Keys: []crypto.PublicKey{c.LeafKey.Public()}, Endpoints: []metadata.Endpoint{{Binding: metadata.SOAP, Location: spIssuer.Endpoint, Indexed: true}}, SOAP: binding.SOAPClient{AllowHTTP: true}}
+	resolve.SourceID = spIssuer.SourceID
+
 	requestDoc, err := resolve.Resolve(t.Context(), a, at)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +148,8 @@ func TestArtifactWebSSOBothRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolve = artifact.Resolver{EntityID: spID, PeerEntityID: idpID, ReturnEndpoint: acs, Signing: spKey, Keys: []crypto.PublicKey{c.TSAKey.Public()}, Endpoints: []metadata.Endpoint{{Binding: metadata.SOAP, Location: idpIssuer.Endpoint, Indexed: true}}, SOAP: binding.SOAPClient{AllowHTTP: true}}
+	resolve.SourceID = idpIssuer.SourceID
+
 	responseDoc, err := resolve.Resolve(t.Context(), responseArtifact, at)
 	if err != nil {
 		t.Fatal(err)
@@ -147,4 +161,35 @@ func TestArtifactWebSSOBothRoles(t *testing.T) {
 	if _, err := service.ConsumeArtifact(t.Context(), responseDoc, relay, sp.ConsumeOptions{At: at, BrowserBinding: browser}); err == nil {
 		t.Fatal("nested response replay accepted")
 	}
+
+	t.Run("unsolicited", func(t *testing.T) {
+		issued, err := identity.IssueUnsolicited(t.Context(), idp.UnsolicitedOptions{SP: spID, At: at}, idp.Authentication{NameID: "bob", AuthnInstant: at, AuthnContext: "urn:test:password"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if issued.Binding() != metadata.HTTPArtifact || issued.Destination() != acs {
+			t.Fatalf("metadata selected %q at %q", issued.Binding(), issued.Destination())
+		}
+
+		responseArtifact, err := issued.IssueArtifact(t.Context(), idpIssuer, at, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		message, err := resolve.Resolve(t.Context(), responseArtifact, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		opt := sp.UnsolicitedOptions{Issuer: idpID, Destination: acs, At: at}
+		result, err := service.ConsumeUnsolicitedArtifact(t.Context(), message, nil, opt)
+		if err != nil || result.NameID() != "bob" || result.InResponseTo() != "" {
+			t.Fatalf("unsolicited artifact response = %v, %v", result, err)
+		}
+
+		if second, err := service.ConsumeUnsolicitedArtifact(t.Context(), message, nil, opt); second != nil || err == nil {
+			t.Fatal("accepted unsolicited response replay after artifact resolution")
+		}
+	})
 }

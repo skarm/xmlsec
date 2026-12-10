@@ -136,12 +136,16 @@ type Endpoint struct {
 // A nil index uses IndexedEndpointType's isDefault rules: first true, then first
 // unspecified, then first endpoint. Selection alone does not establish trust.
 func SelectACS(endpoints []Endpoint, binding string, index *uint16) (Endpoint, error) {
+	return selectACS(endpoints, index, func(endpoint Endpoint) bool { return endpoint.Binding == binding })
+}
+
+func selectACS(endpoints []Endpoint, index *uint16, accepts func(Endpoint) bool) (Endpoint, error) {
 	var first, unspecified Endpoint
 
 	haveFirst, haveUnspecified := false, false
 
 	for _, endpoint := range endpoints {
-		if endpoint.Binding != binding || index != nil && endpoint.Index != *index {
+		if !accepts(endpoint) || index != nil && endpoint.Index != *index {
 			continue
 		}
 
@@ -288,6 +292,18 @@ func (r *Role) ACS(binding string, index *uint16) (Endpoint, error) {
 	}
 
 	return SelectACS(r.endpoints[AssertionConsumerService], binding, index)
+}
+
+// BrowserACS selects a POST or Artifact endpoint, applying metadata default
+// order across both bindings when binding is empty.
+func (r *Role) BrowserACS(binding string, index *uint16) (Endpoint, error) {
+	if r == nil || r.kind != ServiceProvider {
+		return Endpoint{}, ErrMetadata
+	}
+
+	return selectACS(r.endpoints[AssertionConsumerService], index, func(endpoint Endpoint) bool {
+		return (binding == "" || endpoint.Binding == binding) && (endpoint.Binding == HTTPPost || endpoint.Binding == HTTPArtifact)
+	})
 }
 
 // Entity retains immutable metadata for one entity, its supported roles and effective

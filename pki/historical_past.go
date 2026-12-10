@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/internal/historicalproof"
+	"github.com/skarm/xmlsec/internal/pkipast"
 )
 
 const (
@@ -48,13 +49,14 @@ type historicalStatus struct {
 }
 
 type pastEvaluation struct {
-	session *HistoricalSession
-	proofs  *historicalproof.Set
-	archive bool
-	active  map[[sha256.Size]byte]struct{}
-	steps   []TimeTransition
-	used    []*VerifiedEvidence
-	work    int
+	session               *HistoricalSession
+	proofs                *historicalproof.Set
+	archive               bool
+	allowExternalEvidence bool
+	active                map[[sha256.Size]byte]struct{}
+	steps                 []TimeTransition
+	used                  []*VerifiedEvidence
+	work                  int
 }
 
 func (e *pastEvaluation) slide(ctx context.Context, path *HistoricalPath, control time.Time, skipLeaf, authorizationLeaf bool) (time.Time, error) {
@@ -106,7 +108,7 @@ func (e *pastEvaluation) slideCertificate(ctx context.Context, path *HistoricalP
 		return time.Time{}, ErrCertificate
 	}
 
-	if !historicalProofAt(e.proofs, sha256.Sum256(certificate.Raw), historicalproof.Certificate, control) {
+	if !e.allowExternalEvidence && !historicalProofAt(e.proofs, sha256.Sum256(certificate.Raw), historicalproof.Certificate, control) {
 		return time.Time{}, ErrUnavailable
 	}
 
@@ -114,7 +116,12 @@ func (e *pastEvaluation) slideCertificate(ctx context.Context, path *HistoricalP
 		return e.slideExemptCertificate(certificate, path.chain[index+1], control)
 	}
 
-	selected, err := e.session.selectHistoricalStatusFor(ctx, certificate, claims, e.proofs, control, historicalStatusMode(e.session.verifier.revocation, authorizationLeaf && index == 0))
+	proofs := e.proofs
+	if e.allowExternalEvidence {
+		proofs = nil
+	}
+
+	selected, err := e.session.selectHistoricalStatusAt(ctx, certificate, claims, proofs, control, historicalStatusMode(e.session.verifier.revocation, authorizationLeaf && index == 0), e.archive)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -360,7 +367,7 @@ func (e *pastEvaluation) cryptoBound(certificate *x509.Certificate, status histo
 	return control
 }
 
-func (s *HistoricalSession) validatePast(ctx context.Context, targetDER []byte, proofs *historicalproof.Set, at time.Time) (*PastCertificateResult, *PastCertificateReport, error) {
+func (s *HistoricalSession) validatePast(ctx context.Context, targetDER []byte, proofs *historicalproof.Set, archive pkipast.ArchiveOptions) (*PastCertificateResult, *PastCertificateReport, error) {
 	report := &PastCertificateReport{subIndication: codeNoCertificateChainFound}
 
 	target, err := s.historicalTarget(ctx, targetDER)
@@ -378,7 +385,7 @@ func (s *HistoricalSession) validatePast(ctx context.Context, targetDER []byte, 
 	}
 
 	for _, path := range paths {
-		result, candidate, err := s.validatePastPath(ctx, path, proofs, at)
+		result, candidate, err := s.validatePastPath(ctx, path, proofs, archive)
 
 		report = candidate
 		if err == nil {
@@ -397,7 +404,7 @@ func (s *HistoricalSession) validatePast(ctx context.Context, targetDER []byte, 
 	return nil, report, report.cause
 }
 
-func (s *HistoricalSession) validatePastPath(ctx context.Context, path *HistoricalPath, proofs *historicalproof.Set, targetTime time.Time) (*PastCertificateResult, *PastCertificateReport, error) {
+func (s *HistoricalSession) validatePastPath(ctx context.Context, path *HistoricalPath, proofs *historicalproof.Set, archiveOptions pkipast.ArchiveOptions) (*PastCertificateResult, *PastCertificateReport, error) {
 	report := &PastCertificateReport{path: path}
 
 	reject := func(sub string, err error) (*PastCertificateResult, *PastCertificateReport, error) {
@@ -414,11 +421,12 @@ func (s *HistoricalSession) validatePastPath(ctx context.Context, path *Historic
 		return reject(historicalPathFailure(err), err)
 	}
 
+	targetTime := archiveOptions.Time
 	archive := !targetTime.IsZero()
 	bound := s.now
 
 	if archive {
-		if !targetTime.Before(s.now) {
+		if targetTime.After(s.now) || targetTime.Equal(s.now) && !archiveOptions.AllowObservationTime {
 			return reject(codeNoPoe, ErrPolicy)
 		}
 
@@ -429,12 +437,12 @@ func (s *HistoricalSession) validatePastPath(ctx context.Context, path *Historic
 			return reject(historicalPathFailure(ErrCertificate), ErrCertificate)
 		}
 
-		if !historicalProofAt(proofs, sha256.Sum256(leaf.Raw), historicalproof.Certificate, bound) {
+		if !archiveOptions.AllowExternalEvidence && !historicalProofAt(proofs, sha256.Sum256(leaf.Raw), historicalproof.Certificate, bound) {
 			return reject(codeNoPoe, ErrUnavailable)
 		}
 	}
 
-	evaluator := &pastEvaluation{session: s, proofs: proofs, archive: archive, active: make(map[[sha256.Size]byte]struct{})}
+	evaluator := &pastEvaluation{session: s, proofs: proofs, archive: archive, allowExternalEvidence: archive && archiveOptions.AllowExternalEvidence, active: make(map[[sha256.Size]byte]struct{})}
 
 	anchor := sha256.Sum256(path.chain[len(path.chain)-1].Raw)
 	if sunset, found := s.options.TrustAnchorSunsets[hex.EncodeToString(anchor[:])]; !archive && found && sunset.Before(bound) {
@@ -462,7 +470,11 @@ func (s *HistoricalSession) validatePastPath(ctx context.Context, path *Historic
 }
 
 func (s *HistoricalSession) selectHistoricalStatusFor(ctx context.Context, certificate *x509.Certificate, claims []historicalClaim, proofs *historicalproof.Set, control time.Time, mode RevocationMode) (historicalStatus, error) {
-	eligible, err := eligibleHistoricalClaims(ctx, certificate, claims, proofs, control)
+	return s.selectHistoricalStatusAt(ctx, certificate, claims, proofs, control, mode, false)
+}
+
+func (s *HistoricalSession) selectHistoricalStatusAt(ctx context.Context, certificate *x509.Certificate, claims []historicalClaim, proofs *historicalproof.Set, control time.Time, mode RevocationMode, exact bool) (historicalStatus, error) {
+	eligible, err := eligibleHistoricalClaims(ctx, certificate, claims, proofs, control, exact)
 	if err != nil {
 		return historicalStatus{}, err
 	}
@@ -537,15 +549,21 @@ func historicalStatusMode(main RevocationMode, authorizationLeaf bool) Revocatio
 	return main
 }
 
-func eligibleHistoricalClaims(ctx context.Context, certificate *x509.Certificate, claims []historicalClaim, proofs *historicalproof.Set, control time.Time) ([]historicalClaim, error) {
+func eligibleHistoricalClaims(ctx context.Context, certificate *x509.Certificate, claims []historicalClaim, proofs *historicalproof.Set, control time.Time, exact bool) ([]historicalClaim, error) {
 	var eligible []historicalClaim
+
+	includeBoundary := exact || proofs == nil
 
 	for _, claim := range claims {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 
-		if !bytes.Equal(claim.target.Raw, certificate.Raw) || proofs != nil && !claim.fact.this.Before(control) || proofs == nil && claim.fact.this.After(control) {
+		if !bytes.Equal(claim.target.Raw, certificate.Raw) || claim.fact.this.After(control) || !includeBoundary && claim.fact.this.Equal(control) {
+			continue
+		}
+
+		if exact && claim.fact.issued.After(control) {
 			continue
 		}
 		// Authentic late not-listed assertions cannot silently claim that the issuer

@@ -1,0 +1,177 @@
+// Package ers verifies and renews evidence records that bind exact data
+// encodings to a sequence of archive timestamps. Trust and revocation material
+// are provided by the caller. The package performs no implicit I/O.
+package ers
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/skarm/xmlsec/internal/historical"
+	"github.com/skarm/xmlsec/pki"
+	"github.com/skarm/xmlsec/timestamp"
+)
+
+var (
+	// ErrFormat reports malformed evidence record syntax.
+	ErrFormat = errors.New("invalid evidence record")
+	// ErrPolicy reports unsupported evidence record options or algorithms.
+	ErrPolicy = errors.New("evidence record policy violation")
+	// ErrBinding reports an incorrect data object, hash tree or renewal binding.
+	ErrBinding = errors.New("evidence record data or renewal binding failed")
+	// ErrLimit reports an exhausted record or verification resource budget.
+	ErrLimit = errors.New("evidence record resource limit exceeded")
+	// ErrTrust reports failed archive timestamp authentication or temporal policy.
+	ErrTrust = errors.New("evidence record timestamp validation failed")
+)
+
+// TokenIssuer returns a complete RFC 3161 TimeStampToken ContentInfo (DER) for
+// the supplied imprint. The caller implements any TSA transport and must honor
+// context cancellation. The record operation independently verifies the token.
+type TokenIssuer interface {
+	Issue(context.Context, timestamp.Imprint) ([]byte, error)
+}
+
+// TokenIssuerFunc adapts an application timestamp issuance function.
+type TokenIssuerFunc func(context.Context, timestamp.Imprint) ([]byte, error)
+
+// Issue calls the configured issuance function.
+func (f TokenIssuerFunc) Issue(ctx context.Context, imprint timestamp.Imprint) ([]byte, error) {
+	return f(ctx, imprint)
+}
+
+// VerifyOptions selects TSA trust and an explicit present validation time.
+type VerifyOptions struct {
+	Verifier *timestamp.Verifier
+	Now      time.Time
+	Evidence pki.Evidence
+	History  pki.HistoricalOptions
+	// DERHashRenewalOrder selects the digest pair order for RFC 4998 hash-tree
+	// renewal. Zero uses data before the previous sequence, per §5.2 step 4.
+	// This setting has no effect on XMLERS.
+	DERHashRenewalOrder DERHashRenewalOrder
+	// MissingAccuracy supplies the TSA's known uncertainty when its token omits
+	// Accuracy. Nil requires signed accuracy to derive a proof upper bound.
+	MissingAccuracy *time.Duration
+	// MaxTimestamps limits timestamp authentication work. Zero uses the record
+	// format's maximum. A positive value must be at most 64.
+	MaxTimestamps int
+	protection    *historical.ArchiveProtection
+}
+
+// WithArchiveProtection selects the independently verified covering record and
+// exact evidence identified by an internal signature-format adapter.
+func (o VerifyOptions) WithArchiveProtection(protection historical.ArchiveProtection) VerifyOptions {
+	o.protection = &protection
+
+	return o
+}
+
+// Result records the authenticated times of a successfully verified record.
+// A zero value has no authenticated times.
+type Result struct {
+	first        time.Time
+	proof        time.Time
+	last         time.Time
+	initialToken [sha256.Size]byte
+	tokens       [][sha256.Size]byte
+}
+
+// FirstTime returns the initial timestamp's authenticated generation time.
+func (r *Result) FirstTime() time.Time {
+	if r == nil {
+		return time.Time{}
+	}
+
+	return r.first
+}
+
+// ProofTime returns the upper bound on the initial timestamp's generation time,
+// including the selected TSA accuracy. This is the data's proof-of-existence time.
+func (r *Result) ProofTime() time.Time {
+	if r == nil {
+		return time.Time{}
+	}
+
+	return r.proof
+}
+
+// LastTime returns the last renewal's authenticated generation time.
+func (r *Result) LastTime() time.Time {
+	if r == nil {
+		return time.Time{}
+	}
+
+	return r.last
+}
+
+// InitialTokenSHA256 identifies the exact authenticated initial token DER.
+func (r *Result) InitialTokenSHA256() [sha256.Size]byte {
+	if r == nil {
+		return [sha256.Size]byte{}
+	}
+
+	return r.initialToken
+}
+
+// TokensSHA256 returns the exact authenticated token identities in record order.
+func (r *Result) TokensSHA256() [][sha256.Size]byte {
+	if r == nil {
+		return nil
+	}
+
+	return slices.Clone(r.tokens)
+}
+
+type archiveBinding struct {
+	token           *timestamp.Token
+	imprint         timestamp.Imprint
+	evidence        pki.Evidence
+	chainStart      bool
+	protectEvidence bool
+}
+
+func verifyArchiveTimestamps(ctx context.Context, stamps []archiveBinding, options VerifyOptions) (*Result, error) {
+	if ctx == nil || options.Verifier == nil || options.Now.IsZero() || options.MaxTimestamps < 0 || options.MaxTimestamps > maximumDERStamps {
+		return nil, ErrPolicy
+	}
+
+	if options.MaxTimestamps != 0 && len(stamps) > options.MaxTimestamps {
+		return nil, ErrLimit
+	}
+
+	candidates := make([]historical.ArchiveToken, len(stamps))
+	for i, stamp := range stamps {
+		candidates[i] = historical.ArchiveToken{
+			Token: stamp.token, Imprint: stamp.imprint, ChainStart: stamp.chainStart,
+			Evidence: stamp.evidence, ProtectEvidence: stamp.protectEvidence,
+		}
+	}
+
+	first, last, err := historical.VerifyArchiveTokens(ctx, options.Verifier, options.Now, options.Evidence, options.History, options.MissingAccuracy, candidates, options.protection)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		if errors.Is(err, historical.ErrLimit) || errors.Is(err, pki.ErrLimit) {
+			return nil, errors.Join(ErrLimit, err)
+		}
+
+		if errors.Is(err, historical.ErrInput) || errors.Is(err, pki.ErrPolicy) {
+			return nil, errors.Join(ErrPolicy, err)
+		}
+
+		return nil, errors.Join(ErrTrust, err)
+	}
+
+	tokens := make([][sha256.Size]byte, 0, len(stamps))
+	for _, stamp := range stamps {
+		tokens = append(tokens, sha256.Sum256(stamp.token.DER()))
+	}
+
+	return &Result{first: first.Generation, proof: first.Upper, last: last.Generation, initialToken: first.Token, tokens: tokens}, nil
+}

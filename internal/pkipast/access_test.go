@@ -46,8 +46,9 @@ func TestValidateCertificateDelegation(t *testing.T) {
 			const wantResult, wantReport = "certificate result", "certificate report"
 			calls := 0
 			session := pastValidationSession{pkipast.NewAccess(
-				func(gotCtx context.Context, gotDER []byte, gotProofs *historicalproof.Set, gotAt time.Time) (string, string, error) {
+				func(gotCtx context.Context, gotDER []byte, gotProofs *historicalproof.Set, options pkipast.ArchiveOptions) (string, string, error) {
 					calls++
+					gotAt := options.Time
 					if gotCtx != ctx || !bytes.Equal(gotDER, []byte(targetDER)) || gotProofs != proofs || !gotAt.Equal(tc.at) {
 						t.Errorf("certificate callback received context=%p, DER=%x, proofs=%p, time=%v; want %p, %x, %p, %v",
 							gotCtx, gotDER, gotProofs, gotAt, ctx, targetDER, proofs, tc.at)
@@ -78,7 +79,7 @@ func TestValidatePathDelegation(t *testing.T) {
 	validationFailure := errors.New("path validation failed")
 	calls := 0
 	session := pastValidationSession{pkipast.NewAccess(
-		func(context.Context, []byte, *historicalproof.Set, time.Time) (string, string, error) {
+		func(context.Context, []byte, *historicalproof.Set, pkipast.ArchiveOptions) (string, string, error) {
 			t.Error("path validation invoked the certificate callback")
 			return "", "", nil
 		},

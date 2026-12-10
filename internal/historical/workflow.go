@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -458,8 +459,49 @@ func (w *validationWorkflow) prepareGraph() error {
 
 	w.graph = g
 	w.prepared, err = orderStamps(w.ctx, g, w.prepared)
+	if err != nil {
+		return err
+	}
 
-	return err
+	return w.admitArchiveProofs()
+}
+
+func (w *validationWorkflow) admitArchiveProofs() error {
+	sources := make(map[[sha256.Size]byte]bool)
+
+	for _, proof := range w.input.ArchiveProofs {
+		if len(proof.Tokens) == 0 || len(proof.Covered) == 0 || proof.Upper.IsZero() || proof.Upper.After(w.now) {
+			return ErrInput
+		}
+
+		source := proof.Tokens[0]
+		if source == ([sha256.Size]byte{}) || sources[source] {
+			return ErrInput
+		}
+
+		sources[source] = true
+		candidate := Candidate{Covered: proof.Covered}
+
+		covered, err := w.graph.covered(w.ctx, candidate)
+		if err != nil {
+			return err
+		}
+
+		for _, stamp := range w.prepared {
+			if _, present := covered[stamp.assertion.TokenSHA256()]; present {
+				generation := stamp.assertion.Info().GenTime()
+				if generation.Add(-stamp.upper.Sub(generation)).After(proof.Upper) {
+					return fmt.Errorf("%w: evidence record predates protected token", ErrValidation)
+				}
+			}
+		}
+
+		if err := w.graph.extract(w.ctx, candidate, source, proof.Upper); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (w *validationWorkflow) updateProofs() error {
@@ -807,6 +849,12 @@ func removeTimestampSources(input Input, groups ...pki.Evidence) (pki.Evidence, 
 	for _, candidate := range input.Timestamps {
 		if candidate.Token != nil {
 			allowed[sha256.Sum256(candidate.Token.DER())] = struct{}{}
+		}
+	}
+
+	for _, proof := range input.ArchiveProofs {
+		for _, token := range proof.Tokens {
+			allowed[token] = struct{}{}
 		}
 	}
 

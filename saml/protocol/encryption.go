@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -37,7 +38,8 @@ type EncryptionTargets uint8
 const (
 	// EncryptAssertion encrypts the complete assertion after its signature.
 	EncryptAssertion EncryptionTargets = 1 << iota
-	// EncryptNameID encrypts NameID before the containing assertion is signed.
+	// EncryptNameID encrypts the subject identifier before the containing
+	// assertion is signed. It also covers a registered custom BaseID in Web SSO.
 	EncryptNameID
 	// EncryptAttributes encrypts each Attribute before the assertion is signed.
 	EncryptAttributes
@@ -245,7 +247,7 @@ func (s *decryptionState) decryptSAML(ctx context.Context, d *document.Document,
 	return s.decryptSAMLName(ctx, d, wrapper, xmlutil.Name(AssertionNamespace, expected), authenticated)
 }
 
-func (s *decryptionState) decryptSAMLName(ctx context.Context, d *document.Document, wrapper document.Element, expected document.Name, authenticated bool) (*document.Document, error) {
+func (s *decryptionState) decryptSAMLName(ctx context.Context, d *document.Document, wrapper document.Element, expected document.Name, authenticated bool, alternatives ...document.Name) (*document.Document, error) {
 	if s == nil || (cbcCipher(s.options.Data.DataAlgorithm) || s.options.Data.KeyTransportAlgorithm == xmlenc.RSA15) && !authenticated || xmlutil.Attrs(wrapper, nil, nil) != nil {
 		return nil, ErrEncryption
 	}
@@ -277,17 +279,30 @@ func (s *decryptionState) decryptSAMLName(ctx context.Context, d *document.Docum
 				continue
 			}
 
-			if plain.Name() != expected {
+			if plain.Name() != expected && !slices.Contains(alternatives, plain.Name()) {
 				return nil, ErrEncryption
 			}
 
-			_, node := tree.Unwrap(plain)
-
-			return replaceSAML(ctx, d, wrapper, tree.ExtractSubtree(node))
+			return replaceDecryptedSAML(ctx, d, wrapper, plain)
 		}
 	}
 
 	return nil, ErrEncryption
+}
+
+func replaceDecryptedSAML(ctx context.Context, d *document.Document, wrapper, plain document.Element) (*document.Document, error) {
+	_, node := tree.Unwrap(plain)
+	if isBaseID(plain) {
+		// BaseID is interpreted only within its authenticated plaintext. Do
+		// not materialize namespace declarations from an EncryptedID wrapper
+		// or its ancestors on the identifier before schema admission.
+		local := *node
+		local.Parent = nil
+
+		return replaceSAML(ctx, d, wrapper, &local)
+	}
+
+	return replaceSAML(ctx, d, wrapper, tree.ExtractSubtree(node))
 }
 
 func encryptedSAMLRecipients(wrapper document.Element) (document.Element, []document.Element, error) {
@@ -599,12 +614,12 @@ func encryptAssertionContents(ctx context.Context, d *document.Document, o *Encr
 			return nil, err
 		}
 
-		name, err := xmlutil.Direct(subject, xmlutil.Name(AssertionNamespace, xmlNameNameID))
-		if err != nil {
-			return nil, err
+		identifiers := subject.Children()
+		if len(identifiers) == 0 || !isBaseID(identifiers[0]) && identifiers[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameNameID) {
+			return nil, ErrProfile
 		}
 
-		d, err = encryptSAML(ctx, d, name, xmlNameEncryptedID, o)
+		d, err = encryptSAML(ctx, d, identifiers[0], xmlNameEncryptedID, o)
 		if err != nil {
 			return nil, err
 		}
@@ -661,9 +676,7 @@ func optionalAttributeStatement(d *document.Document) (document.Element, error) 
 	return found, nil
 }
 
-func decryptAssertionContents(ctx context.Context, d *document.Document, state *decryptionState, require EncryptionTargets, authenticated bool, limits Limits) (*document.Document, EncryptionTargets, error) {
-	var targets EncryptionTargets
-
+func decryptAssertionContents(ctx context.Context, d *document.Document, state *decryptionState, require EncryptionTargets, authenticated bool, limits Limits, baseID bool) (*document.Document, EncryptionTargets, error) {
 	subject, err := assertionChild(d, xmlNameSubject)
 	if err != nil {
 		return nil, 0, err
@@ -674,15 +687,9 @@ func decryptAssertionContents(ctx context.Context, d *document.Document, state *
 		return nil, 0, ErrProfile
 	}
 
-	if children[0].Name() == xmlutil.Name(AssertionNamespace, xmlNameEncryptedID) {
-		d, err = state.decryptSAML(ctx, d, children[0], xmlNameNameID, authenticated)
-		if err != nil {
-			return nil, 0, err
-		}
-
-		targets |= EncryptNameID
-	} else if require&EncryptNameID != 0 {
-		return nil, 0, ErrEncryption
+	d, targets, err := state.decryptWebIdentifier(ctx, d, children[0], require&EncryptNameID != 0, authenticated, baseID)
+	if err != nil {
+		return nil, 0, err
 	}
 	// Inspect all attribute positions before replacing any handles. Reacquire
 	// the statement after each immutable snapshot replacement.
@@ -736,4 +743,26 @@ func decryptAssertionContents(ctx context.Context, d *document.Document, state *
 	}
 
 	return d, targets, nil
+}
+
+func (s *decryptionState) decryptWebIdentifier(ctx context.Context, d *document.Document, id document.Element, required, authenticated, baseID bool) (*document.Document, EncryptionTargets, error) {
+	if id.Name() != xmlutil.Name(AssertionNamespace, xmlNameEncryptedID) {
+		if required {
+			return nil, 0, ErrEncryption
+		}
+
+		return d, 0, nil
+	}
+
+	var alternatives []document.Name
+	if baseID {
+		alternatives = []document.Name{xmlutil.Name(AssertionNamespace, xmlNameBaseID)}
+	}
+
+	decrypted, err := s.decryptSAMLName(ctx, d, id, xmlutil.Name(AssertionNamespace, xmlNameNameID), authenticated, alternatives...)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return decrypted, EncryptNameID, nil
 }

@@ -46,7 +46,14 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
 - [RFC 3161](https://www.rfc-editor.org/rfc/rfc3161.html) and [RFC 5816](https://www.rfc-editor.org/rfc/rfc5816.html):
   timestamp tokens, verification and an application-backed HTTP TSA
 - [ETSI EN 319 132-1 V1.3.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31913201/01.03.01_60/en_31913201v010301p.pdf): XAdES properties
+- [ETSI TS 119 132-3 V1.1.1](https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf)
+  specifies the selected direct XAdES sealing evidence record property.
 - [ETSI EN 319 102-1 V1.4.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf): bounded historical-validation workflow; complete EN processing remains unsupported
+- [RFC 4998](https://www.rfc-editor.org/rfc/rfc4998.html) and
+  [RFC 6283](https://www.rfc-editor.org/rfc/rfc6283.html) specify the supported
+  DER and XML archive evidence record formats and their renewal modes.
+- [RFC 5755](https://www.rfc-editor.org/rfc/rfc5755.html) specifies the selected
+  X.509 attribute certificate format used in historical XAdES verification.
 
 ## Protocols and encryption
 

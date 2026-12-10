@@ -1235,6 +1235,43 @@
       }
     },
     {
+      "id": "RFC4998",
+      "title": "Evidence Record Syntax (ERS)",
+      "edition": "RFC 4998",
+      "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
+      "errata": {
+        "sources": [
+          "https://www.rfc-editor.org/info/rfc4998/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "notes": "Publisher errata inventory reviewed for this document.",
+        "items": [
+          {
+            "id": "eid7411",
+            "disposition": "proposed",
+            "clause": "5.2",
+            "reason": "Reported correction about hash ordering. The default uses step 4 and Figure 4 is supported explicitly."
+          }
+        ]
+      }
+    },
+    {
+      "id": "RFC6283",
+      "title": "XML Evidence Record Syntax (XMLERS)",
+      "edition": "RFC 6283",
+      "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
+      "errata": {
+        "sources": [
+          "https://www.rfc-editor.org/info/rfc6283/"
+        ],
+        "review": "reviewed",
+        "reviewed_on": "2026-12-10",
+        "notes": "Publisher errata inventory reviewed for this document.",
+        "items": []
+      }
+    },
+    {
       "id": "RFC3986",
       "title": "URI Generic Syntax",
       "edition": "RFC 3986",
@@ -2736,6 +2773,21 @@
         "review": "reviewed",
         "notes": "Pinned published PDF and publisher version directory checked on 2026-10-22. The directory lists published V1.3.1 (2024-07) as its latest published edition, separately from preceding draft directories. No draft is substituted for the published baseline; applicability/implementation gaps stay in the role matrix.",
         "reviewed_on": "2026-10-22",
+        "items": []
+      }
+    },
+    {
+      "id": "XADES1323",
+      "title": "Incorporation of Evidence Record Syntax mechanisms in XAdES",
+      "edition": "ETSI TS 119 132-3 V1.1.1 (2021-01)",
+      "source": "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf",
+      "errata": {
+        "sources": [
+          "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/"
+        ],
+        "review": "reviewed",
+        "notes": "The ETSI publication directory lists V1.1.1. The registry pins this edition and the selected direct-incorporation clauses.",
+        "reviewed_on": "2026-12-10",
         "items": []
       }
     },
@@ -7609,7 +7661,9 @@
         "XADES-SIGNATURE-TIMESTAMP",
         "XADES-MATERIAL-ARCHIVE-CURRENT",
         "XADES-WITH-TIME-BT",
-        "XADES-BASELINE-FORMAT"
+        "XADES-BASELINE-FORMAT",
+        "XADES-HISTORICAL-COUNTERSIGNATURES",
+        "XADES-HISTORICAL-SIGNER-ATTRIBUTES"
       ],
       "package_docs": [
         "xades/doc.go"
@@ -7979,6 +8033,69 @@
       ]
     },
     {
+      "id": "ers",
+      "title": "Bounded DER and XML archive evidence records",
+      "role": "evidence record implementation",
+      "modes": [
+        "generate",
+        "verify",
+        "renew"
+      ],
+      "documents": [
+        "RFC4998",
+        "RFC6283"
+      ],
+      "scope_ids": [
+        "ERS-DER",
+        "ERS-XML"
+      ],
+      "package_docs": [
+        "evidence/ers/common.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "The selected direct data binding and renewal profiles cover RFC 3161 tokens and explicit offline trust. Encryption reconstruction and alternate token mechanisms are outside the profile.",
+      "closure": "Extend clause traceability and independent controls for additional optional mechanisms if selected.",
+      "matrix": [
+        {
+          "document": "RFC4998",
+          "modes": [
+            "generate",
+            "verify",
+            "renew"
+          ],
+          "requirements": [
+            "N-ERS-DER-CREATE",
+            "N-ERS-DER-VERIFY",
+            "N-ERS-DER-RENEW"
+          ],
+          "unmapped_clauses": [
+            "6; Appendix A"
+          ],
+          "reason": "Selected profile binds direct archive inputs and checks timestamp and hash renewal. Optional encryption and alternate token syntax are separate.",
+          "closure": "Extend the matrix if the additional encryption, transport or token profiles are selected."
+        },
+        {
+          "document": "RFC6283",
+          "modes": [
+            "generate",
+            "verify",
+            "renew"
+          ],
+          "requirements": [
+            "N-ERS-XML-CREATE",
+            "N-ERS-XML-VERIFY",
+            "N-ERS-XML-RENEW"
+          ],
+          "unmapped_clauses": [
+            "Alternate timestamp types and encrypted-data processing"
+          ],
+          "reason": "Selected profile binds direct archive inputs and checks timestamp and hash renewal. Optional encryption and alternate token syntax are separate.",
+          "closure": "Extend the matrix if the additional encryption, transport or token profiles are selected."
+        }
+      ]
+    },
+    {
       "id": "historical-ades",
       "title": "Historical AdES workflow",
       "role": "historical validator",
@@ -7989,14 +8106,17 @@
         "ADES1021"
       ],
       "scope_ids": [
-        "XADES-HISTORICAL-BOUNDED"
+        "XADES-HISTORICAL-BOUNDED",
+        "XADES-DIRECT-SEALING-EVIDENCE-RECORDS",
+        "XADES-HISTORICAL-COUNTERSIGNATURES",
+        "XADES-HISTORICAL-SIGNER-ATTRIBUTES"
       ],
       "package_docs": [
         "xades/doc.go"
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "A bounded offline exact-object workflow now covers shell/chain past PKI, scoped authenticated revocation, per-material temporal crypto constraints, archive dependencies, accuracy and expired TSA recovery. It is not the complete EN process: general evidence records, historical counter/attribute-authority and wider preservation workflows, remaining current indications/CA assurances and full independent branch agreement remain open.",
+      "gap": "The bounded offline workflow covers exact-object proof, authenticated PKI and revocation, per-material temporal crypto constraints, archive and sealing records, and selected countersignature and signer-attribute trust. Wider preservation and qualifying property incorporation, remaining indication and CA assurance branches and full independent policy agreement remain open.",
       "closure": "Close every linked applicable implementation/evidence gap before expanding the conformance claim; a complete inventory does not imply full standards implementation.",
       "matrix": [
         {
@@ -8059,8 +8179,54 @@
       ]
     },
     {
+      "id": "xades-sealing-ers",
+      "title": "Direct XAdES sealing evidence records",
+      "role": "XAdES sealing evidence record implementation",
+      "modes": [
+        "generate",
+        "historical"
+      ],
+      "documents": [
+        "XADES1323"
+      ],
+      "scope_ids": [
+        "XADES-DIRECT-SEALING-EVIDENCE-RECORDS",
+        "ERS-DER",
+        "ERS-XML"
+      ],
+      "package_docs": [
+        "xades/doc.go",
+        "evidence/ers/common.go"
+      ],
+      "claim": "restricted",
+      "inventory": "partial",
+      "gap": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services.",
+      "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim.",
+      "matrix": [
+        {
+          "document": "XADES1323",
+          "modes": [
+            "generate",
+            "historical"
+          ],
+          "requirements": [
+            "N-XADES-SEALING-ERS-GENERATE",
+            "N-XADES-SEALING-ERS-SYNTAX",
+            "N-XADES-SEALING-ERS-COVERAGE"
+          ],
+          "unmapped_clauses": [
+            "4.3; 5.1.2 validation material incorporation and life-cycle services",
+            "5.2.2.3 indirect incorporation",
+            "6 complete XAdES-E-ERS signature level"
+          ],
+          "reason": "Evaluate direct sealing syntax, exact protected objects and historical evidence use, with standalone RFC 4998 and RFC 6283 traced separately.",
+          "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim."
+        }
+      ]
+    },
+    {
       "id": "saml-sp",
-      "title": "Solicited WebSSO SAML SP",
+      "title": "Solicited and optional IdP-initiated SAML WebSSO SP",
       "role": "SAML SP",
       "modes": [
         "websso",
@@ -8085,7 +8251,10 @@
         "SAML-SOLICITED-WEBSSO",
         "SAML-METADATA",
         "SAML-REDIRECT",
-        "SAML-REPLAY"
+        "SAML-REPLAY",
+        "SAML-UNSOLICITED-WEBSSO",
+        "SAML-BOUNDED-WEBSSO-PROXY",
+        "SAML-WEBSSO-CUSTOM-BASEID"
       ],
       "package_docs": [
         "saml/sp/doc.go",
@@ -8705,7 +8874,7 @@
     },
     {
       "id": "saml-idp",
-      "title": "Solicited WebSSO SAML IdP",
+      "title": "Solicited and optional IdP-initiated SAML WebSSO IdP",
       "role": "SAML IdP",
       "modes": [
         "websso",
@@ -8730,7 +8899,10 @@
         "SAML-SOLICITED-WEBSSO",
         "SAML-METADATA",
         "SAML-REDIRECT",
-        "SAML-REPLAY"
+        "SAML-REPLAY",
+        "SAML-UNSOLICITED-WEBSSO",
+        "SAML-BOUNDED-WEBSSO-PROXY",
+        "SAML-WEBSSO-CUSTOM-BASEID"
       ],
       "package_docs": [
         "saml/idp/doc.go",
@@ -10151,7 +10323,7 @@
         "saml/idp",
         "saml/state"
       ],
-      "limitations": "Unsolicited SSO, arbitrary BaseID and automatic proxying are outside this WebSSO profile. SLO, Artifact/ECP and authority/mapping workflows have separate APIs. RSA encryption recipients must be metadata-authorized; protocol-level HMAC uses separately provisioned secrets.",
+      "limitations": "The separately selected capabilities cover unsolicited bearer SSO and WebSSO proxying. SLO, Artifact/ECP and authority/mapping have separate APIs. RSA encryption recipients must be metadata-authorized. Protocol HMAC uses separately provisioned secrets.",
       "standards": [
         "SAML2 Core",
         "SAML2 Bindings",
@@ -10167,6 +10339,69 @@
         "tests/interop/saml_encryption_test.go"
       ],
       "title": "Solicited SAML WebSSO"
+    },
+    {
+      "id": "SAML-UNSOLICITED-WEBSSO",
+      "title": "Opt-in IdP-initiated WebSSO over POST and Artifact",
+      "source": "https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf",
+      "status": "implemented-restricted",
+      "implementation": [
+        "saml/protocol/unsolicited.go",
+        "saml/protocol/response.go",
+        "saml/idp/unsolicited.go",
+        "saml/sp/unsolicited.go",
+        "saml/metadata/metadata.go",
+        "saml/sp/sp.go",
+        "saml/artifact/artifact.go",
+        "saml/binding/artifact.go"
+      ],
+      "tests": [
+        "saml/protocol/unsolicited_test.go",
+        "saml/sp/unsolicited_test.go",
+        "saml/sp/consume_artifact_test.go",
+        "saml/metadata/metadata_test.go",
+        "saml/sp/unsolicited_replay_test.go",
+        "tests/interop/saml_unsolicited_test.go"
+      ],
+      "notes": "Explicit partner opt-in enables the bounded one-assertion bearer profile over HTTP-POST and HTTP-Artifact. The IdP selects the default metadata ACS across supported bindings unless an explicit binding or index narrows selection. The SP requires trusted routing, absent InResponseTo, an authenticated assertion under the selected signature policy and replay protection. RelayState is opaque to the protocol. Strict FIPS Artifact uses an explicitly configured SourceID."
+    },
+    {
+      "id": "SAML-BOUNDED-WEBSSO-PROXY",
+      "title": "Application-routed WebSSO proxying through an IdP",
+      "source": "https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf",
+      "status": "implemented-restricted",
+      "implementation": [
+        "saml/protocol/scoping.go",
+        "saml/protocol/proxy_restriction.go",
+        "saml/idp/proxy.go",
+        "saml/sp/sp.go",
+        "saml/proxy/proxy.go",
+        "saml/internal/proxyissue/access.go"
+      ],
+      "tests": [
+        "saml/proxy/proxy_test.go"
+      ],
+      "notes": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile."
+    },
+    {
+      "id": "SAML-WEBSSO-CUSTOM-BASEID",
+      "title": "Explicit custom BaseID types in Web SSO assertion subjects",
+      "source": "https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf",
+      "status": "implemented-restricted",
+      "implementation": [
+        "saml/protocol/base_id.go",
+        "saml/protocol/create_response.go",
+        "saml/protocol/response.go",
+        "saml/protocol/encryption.go",
+        "saml/idp/base_id.go",
+        "saml/idp/idp.go",
+        "saml/sp/sp.go"
+      ],
+      "tests": [
+        "saml/protocol/base_id_test.go",
+        "saml/sp/base_id_test.go"
+      ],
+      "notes": "Web SSO assertion subjects accept caller-registered concrete BaseID types under explicit schema policy. Selected forms include plaintext and authenticated encrypted identifiers with explicit namespace binding and qualifier policy. Standalone XSD loading, identifier management, AuthnRequest subjects, SAML Authority and Single Logout are outside this BaseID profile."
     },
     {
       "id": "PSS-PARAMETERS",
@@ -10764,7 +10999,97 @@
         "tests/interop/evidence_test.go",
         "tests/interop/dss_historical_validation_test.go"
       ],
-      "limitations": "Full EN processing, evidence records, historical countersignature/attribute-authority and wider preservation workflows, remaining current-process indication branches and complete policy-equivalent independent agreement remain open. Explicit TSA accuracy assumption is needed when absent; acquisition/signing times never mint PoE."
+      "limitations": "Selected direct sealing, countersignatures and signer-attribute trust have separately traced capabilities. The full EN process, distributed preservation forms, unimplemented indication and CA assurance branches and complete independent policy agreement remain open. Explicit TSA accuracy assumption applies when absent. Acquisition and claimed signing times confer no proof of existence."
+    },
+    {
+      "id": "XADES-DIRECT-SEALING-EVIDENCE-RECORDS",
+      "title": "Direct XAdES sealing with DER and XML evidence records",
+      "source": "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xades/historical_evidence_record.go",
+        "xades/historical_evidence_record_issue.go",
+        "xades/historical_input.go",
+        "internal/historical/workflow.go",
+        "evidence/ers/der_verify.go",
+        "evidence/ers/xml_verify.go"
+      ],
+      "tests": [
+        "xades/historical_evidence_record_test.go",
+        "xades/historical_evidence_record_counter_test.go",
+        "evidence/ers/der_test.go",
+        "evidence/ers/xml_test.go"
+      ],
+      "notes": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services."
+    },
+    {
+      "id": "XADES-HISTORICAL-COUNTERSIGNATURES",
+      "title": "Bounded historical XAdES countersignatures",
+      "source": "https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=56",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xades/historical_counter.go",
+        "xades/historical_plain_counter.go",
+        "xades/historical.go"
+      ],
+      "tests": [
+        "xades/historical_counter_test.go"
+      ],
+      "notes": "Verify bounded enclosed XAdES and plain XMLDSig countersignatures against the exact parent SignatureValue with separate explicitly pinned child signer and TSA policy."
+    },
+    {
+      "id": "XADES-HISTORICAL-SIGNER-ATTRIBUTES",
+      "title": "Bounded historical XAdES signer attribute trust",
+      "source": "https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=56",
+      "status": "implemented-restricted",
+      "implementation": [
+        "xades/historical_attributes.go",
+        "xades/historical_attribute_certificate.go",
+        "xades/historical.go"
+      ],
+      "tests": [
+        "xades/historical_attributes_test.go"
+      ],
+      "notes": "Native RFC 5755 attribute certificates require exact holder binding, pinned authorities and historical validation time. Other attribute-certificate and signed-assertion formats require application-supplied offline verifiers."
+    },
+    {
+      "id": "ERS-DER",
+      "title": "Evidence Record Syntax (ERS)",
+      "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
+      "status": "implemented-restricted",
+      "implementation": [
+        "evidence/ers/der_wire.go",
+        "evidence/ers/der_verify.go",
+        "evidence/ers/der_issue.go",
+        "internal/historical/archive_tokens.go",
+        "pki/historical_past.go"
+      ],
+      "tests": [
+        "evidence/ers/der_test.go",
+        "internal/historical/archive_tokens_test.go"
+      ],
+      "notes": "The bounded RFC 3161 profile uses exact archived octets, a matching SHA-2 imprint and DER hash-tree digest and checks each predecessor at its immediate successor's trusted time. A timestamp renewal after a hash-tree renewal requires the original archived objects. RFC 4998 §5.2 step 4 and Bouncy Castle determine the default digest pair order. Figure 4 order is explicit. EncryptionInfo reconstruction and alternate timestamp formats are outside this profile."
+    },
+    {
+      "id": "ERS-XML",
+      "title": "XML Evidence Record Syntax (XMLERS)",
+      "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
+      "status": "implemented-restricted",
+      "implementation": [
+        "evidence/ers/xml_wire.go",
+        "evidence/ers/xml_verify.go",
+        "evidence/ers/xml_issue.go",
+        "internal/historical/archive_tokens.go",
+        "pki/historical_past.go",
+        "timestamp/authenticate.go"
+      ],
+      "tests": [
+        "evidence/ers/xml_test.go",
+        "tests/interop/xmlers_test.go",
+        "internal/historical/archive_tokens_test.go",
+        "timestamp/external_signer_test.go"
+      ],
+      "notes": "The bounded RFC 3161 profile covers raw octets or caller-pinned XML elements, reduced n-ary paths, timestamp and hash-tree renewal, and selected offline validation attachments. A certificate attached to the record can be a signer candidate for certReq=false. SupportingInformationList certificates and revocation material support current trust without backdating proof. EncryptionInformation reconstruction, alternate timestamp formats and automatic discovery are outside this profile."
     },
     {
       "id": "SAML-QUERY-MAPPING",
@@ -14889,12 +15214,14 @@
           "internal/historical/past.go",
           "internal/historical/crypto.go",
           "internal/historicalproof/proof.go",
-          "timestamp/authenticate.go"
+          "timestamp/authenticate.go",
+          "xades/historical_evidence_record.go",
+          "internal/historical/archive_tokens.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "Finite exact-object, expired signer/TSA, graph order, uncertainty, source scope, per-material cutoff and content timestamp controls cover the bounded workflow. Remaining standard processes and indication branches stay applicable gaps.",
+        "reason": "Controls cover existing exact-object proof and direct sealing support, including preserved serial TSA trust and invalid seal coverage.",
         "positive": [
           {
             "file": "xades/with_time_test.go",
@@ -14907,6 +15234,18 @@
           {
             "file": "xades/timestamp_test.go",
             "name": "TestHistoricalSignedContentTimestampRequired"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceManifestGroup"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSerialSealingRetainsExpiredPredecessorTrust"
           }
         ],
         "negative": [
@@ -14921,6 +15260,18 @@
           {
             "file": "xades/timestamp_test.go",
             "name": "TestHistoricalSignedContentTimestampRequired"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalAttachIndependentRecordBindsSelectedSignature"
+          },
+          {
+            "file": "internal/historical/archive_tokens_test.go",
+            "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
           }
         ]
       },
@@ -14949,8 +15300,266 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
+    },
+    {
+      "id": "N-XADES-SEALING-ERS-GENERATE",
+      "statement": "Issue or attach a new direct SealingEvidenceRecords property over the exact selected XAdES data group.",
+      "norm": {
+        "document": "XADES1323",
+        "clause": "5.1.1; 5.2.1; 5.2.2.1; 5.2.2.2",
+        "level": "normative",
+        "source": "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf#page=10",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xades-sealing-ers",
+        "role": "XAdES sealing evidence record implementation",
+        "mode": "generate",
+        "status": "applicable",
+        "reason": "The explicit sealing policy selects direct incorporation for the XAdES signature."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xades.HistoricalValidator.AddSealingEvidenceRecord",
+          "xades.HistoricalValidator.AttachSealingEvidenceRecord",
+          "xades.HistoricalEvidenceRecordPolicy",
+          "xades.HistoricalValidator.Validate",
+          "xades.HistoricalResult.EvidenceRecords"
+        ],
+        "code": [
+          "xades/historical_evidence_record.go",
+          "xades/historical_evidence_record_issue.go",
+          "xades/historical_input.go",
+          "internal/historical/workflow.go",
+          "evidence/ers/der_verify.go",
+          "evidence/ers/xml_verify.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Tests check direct sealed objects, incompatible records and selected signature/TSA dependencies.",
+        "positive": [
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceManifestGroup"
+          },
+          {
+            "file": "xades/historical_evidence_record_counter_test.go",
+            "name": "TestHistoricalSealingPreservesCountersignatureEvidenceHandles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingRejectsFormatAndBudgetBeforeRequester"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalAttachIndependentRecordBindsSelectedSignature"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceManifestGroup"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Standalone ERS interoperates with independent peers. Independent ETSI XAdES SealingEvidenceRecords exchange remains pending."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Set HistoricalConfig.EvidenceRecords and explicit signer and TSA history policy for the selected signature."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation uses explicit trust and input policy."
+        }
+      },
+      "gap": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services.",
+      "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim."
+    },
+    {
+      "id": "N-XADES-SEALING-ERS-SYNTAX",
+      "statement": "Process the unsigned property, bounded parallel records and homogeneous EvidenceRecord representation across a signature.",
+      "norm": {
+        "document": "XADES1323",
+        "clause": "5.1.1; 5.2.1",
+        "level": "normative",
+        "source": "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf#page=10",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xades-sealing-ers",
+        "role": "XAdES sealing evidence record implementation",
+        "mode": "historical",
+        "status": "applicable",
+        "reason": "The explicit sealing policy selects direct incorporation for the XAdES signature."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xades.HistoricalEvidenceRecordPolicy",
+          "xades.HistoricalValidator.Validate",
+          "xades.HistoricalResult.EvidenceRecords"
+        ],
+        "code": [
+          "xades/historical_evidence_record.go",
+          "xades/historical_evidence_record_issue.go",
+          "xades/historical_input.go",
+          "internal/historical/workflow.go",
+          "evidence/ers/der_verify.go",
+          "evidence/ers/xml_verify.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Tests check direct sealed objects, incompatible records and selected signature/TSA dependencies.",
+        "positive": [
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalParallelSealingRecords"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalParallelSealingRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingRejectsFormatAndBudgetBeforeRequester"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Standalone ERS interoperates with independent peers. Independent ETSI XAdES SealingEvidenceRecords exchange remains pending."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Set HistoricalConfig.EvidenceRecords and explicit signer and TSA history policy for the selected signature."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation uses explicit trust and input policy."
+        }
+      },
+      "gap": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services.",
+      "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim."
+    },
+    {
+      "id": "N-XADES-SEALING-ERS-COVERAGE",
+      "statement": "Verify exact direct reference and qualifying-property coverage, including signed Manifest leaves and previously incorporated sealing properties.",
+      "norm": {
+        "document": "XADES1323",
+        "clause": "5.2.2.1; 5.2.2.2",
+        "level": "normative",
+        "source": "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf#page=11",
+        "errata": []
+      },
+      "applies": {
+        "profile": "xades-sealing-ers",
+        "role": "XAdES sealing evidence record implementation",
+        "mode": "historical",
+        "status": "applicable",
+        "reason": "The explicit sealing policy selects direct incorporation for the XAdES signature."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "xades.HistoricalEvidenceRecordPolicy",
+          "xades.HistoricalValidator.Validate",
+          "xades.HistoricalResult.EvidenceRecords"
+        ],
+        "code": [
+          "xades/historical_evidence_record.go",
+          "xades/historical_evidence_record_issue.go",
+          "xades/historical_input.go",
+          "internal/historical/workflow.go",
+          "evidence/ers/der_verify.go",
+          "evidence/ers/xml_verify.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Tests check direct sealed objects, incompatible records and selected signature/TSA dependencies.",
+        "positive": [
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceManifestGroup"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSerialSealingRetainsExpiredPredecessorTrust"
+          },
+          {
+            "file": "xades/historical_evidence_record_counter_test.go",
+            "name": "TestHistoricalSealingPreservesCountersignatureEvidenceHandles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceManifestGroup"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalAttachIndependentRecordBindsSelectedSignature"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSerialSealingRetainsExpiredPredecessorTrust"
+          }
+        ]
+      },
+      "interop": {
+        "status": "pending",
+        "tests": [],
+        "fixtures": [],
+        "reason": "Standalone ERS interoperates with independent peers. Independent ETSI XAdES SealingEvidenceRecords exchange remains pending."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Set HistoricalConfig.EvidenceRecords and explicit signer and TSA history policy for the selected signature."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected operation uses explicit trust and input policy."
+        }
+      },
+      "gap": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services.",
+      "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim."
     },
     {
       "id": "N-SAML-SP-ENCRYPTED",
@@ -77225,6 +77834,587 @@
         }
       },
       "gap": "Both XML and binary modes require an exact transform permission and an application-owned decryptor. XML mode replaces Element/Content, handles bounded super-encryption and reports derived coverage. Exceptions select bounded XPointer child paths or IDs. Recursive non-barename resolution and arbitrary XPath are outside the profile. The provided symmetric adapter supports inline AES-GCM.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-ERS-DER-CREATE",
+      "statement": "Bind the archived object or object group to the initial authenticated archive timestamp.",
+      "norm": {
+        "document": "RFC4998",
+        "clause": "3.2; 4.2",
+        "level": "normative",
+        "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
+        "errata": []
+      },
+      "applies": {
+        "profile": "ers",
+        "role": "evidence record implementation",
+        "mode": "generate",
+        "status": "applicable",
+        "reason": "The caller explicitly selects the record format and operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "evidence/ers.IssueDER",
+          "evidence/ers.VerifyDER",
+          "evidence/ers.RenewTimestampDER",
+          "evidence/ers.RenewHashTreeDER"
+        ],
+        "code": [
+          "evidence/ers/der_wire.go",
+          "evidence/ers/der_verify.go",
+          "evidence/ers/der_issue.go",
+          "internal/historical/archive_tokens.go",
+          "pki/historical_past.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordIssueVerifyAndRenew"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordProofPathAndWire"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERHashRenewalUsesWholeEncodedSequence"
+          }
+        ],
+        "negative": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordRejectsInvalidIssuanceAndChronology"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordHistoricalTrustNeedsProtectingRenewal"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordBouncyCastleFixture"
+          }
+        ],
+        "fixtures": [
+          "evidence/ers/testdata/bouncycastle-ers.der",
+          "evidence/ers/testdata/GenerateBouncyCastleERS.java"
+        ],
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
+        }
+      },
+      "gap": "The bounded RFC 3161 profile uses exact archived octets, a matching SHA-2 imprint and DER hash-tree digest and checks each predecessor at its immediate successor's trusted time. A timestamp renewal after a hash-tree renewal requires the original archived objects. RFC 4998 §5.2 step 4 and Bouncy Castle determine the default digest pair order. Figure 4 order is explicit. EncryptionInfo reconstruction and alternate timestamp formats are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-ERS-DER-VERIFY",
+      "statement": "Verify the exact archive proof path, archive timestamp chain, chronology and caller-selected TSA trust.",
+      "norm": {
+        "document": "RFC4998",
+        "clause": "3.3; 4.3; 5.3",
+        "level": "normative",
+        "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
+        "errata": []
+      },
+      "applies": {
+        "profile": "ers",
+        "role": "evidence record implementation",
+        "mode": "verify",
+        "status": "applicable",
+        "reason": "The caller explicitly selects the record format and operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "evidence/ers.IssueDER",
+          "evidence/ers.VerifyDER",
+          "evidence/ers.RenewTimestampDER",
+          "evidence/ers.RenewHashTreeDER"
+        ],
+        "code": [
+          "evidence/ers/der_wire.go",
+          "evidence/ers/der_verify.go",
+          "evidence/ers/der_issue.go",
+          "internal/historical/archive_tokens.go",
+          "pki/historical_past.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordIssueVerifyAndRenew"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordProofPathAndWire"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERHashRenewalUsesWholeEncodedSequence"
+          }
+        ],
+        "negative": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordRejectsInvalidIssuanceAndChronology"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordHistoricalTrustNeedsProtectingRenewal"
+          },
+          {
+            "file": "internal/historical/archive_tokens_test.go",
+            "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordBouncyCastleFixture"
+          }
+        ],
+        "fixtures": [
+          "evidence/ers/testdata/bouncycastle-ers.der",
+          "evidence/ers/testdata/GenerateBouncyCastleERS.java"
+        ],
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
+        }
+      },
+      "gap": "The bounded RFC 3161 profile uses exact archived octets, a matching SHA-2 imprint and DER hash-tree digest and checks each predecessor at its immediate successor's trusted time. A timestamp renewal after a hash-tree renewal requires the original archived objects. RFC 4998 §5.2 step 4 and Bouncy Castle determine the default digest pair order. Figure 4 order is explicit. EncryptionInfo reconstruction and alternate timestamp formats are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-ERS-DER-RENEW",
+      "statement": "Renew timestamp or hash-tree protection using the corresponding exact encoding of the previous history.",
+      "norm": {
+        "document": "RFC4998",
+        "clause": "5.2",
+        "level": "normative",
+        "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
+        "errata": []
+      },
+      "applies": {
+        "profile": "ers",
+        "role": "evidence record implementation",
+        "mode": "renew",
+        "status": "applicable",
+        "reason": "The caller explicitly selects the record format and operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "evidence/ers.IssueDER",
+          "evidence/ers.VerifyDER",
+          "evidence/ers.RenewTimestampDER",
+          "evidence/ers.RenewHashTreeDER",
+          "evidence/ers.RenewTimestampDERWithObjects"
+        ],
+        "code": [
+          "evidence/ers/der_wire.go",
+          "evidence/ers/der_verify.go",
+          "evidence/ers/der_issue.go",
+          "internal/historical/archive_tokens.go",
+          "pki/historical_past.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordIssueVerifyAndRenew"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordProofPathAndWire"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERHashRenewalUsesWholeEncodedSequence"
+          }
+        ],
+        "negative": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordRejectsInvalidIssuanceAndChronology"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordHistoricalTrustNeedsProtectingRenewal"
+          },
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordIssueVerifyAndRenew"
+          },
+          {
+            "file": "internal/historical/archive_tokens_test.go",
+            "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "evidence/ers/der_test.go",
+            "name": "TestDERRecordBouncyCastleFixture"
+          }
+        ],
+        "fixtures": [
+          "evidence/ers/testdata/bouncycastle-ers.der",
+          "evidence/ers/testdata/GenerateBouncyCastleERS.java"
+        ],
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
+        }
+      },
+      "gap": "The bounded RFC 3161 profile uses exact archived octets, a matching SHA-2 imprint and DER hash-tree digest and checks each predecessor at its immediate successor's trusted time. A timestamp renewal after a hash-tree renewal requires the original archived objects. RFC 4998 §5.2 step 4 and Bouncy Castle determine the default digest pair order. Figure 4 order is explicit. EncryptionInfo reconstruction and alternate timestamp formats are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-ERS-XML-CREATE",
+      "statement": "Bind the archived object or object group to the initial authenticated archive timestamp.",
+      "norm": {
+        "document": "RFC6283",
+        "clause": "3.2; 4.1",
+        "level": "normative",
+        "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
+        "errata": []
+      },
+      "applies": {
+        "profile": "ers",
+        "role": "evidence record implementation",
+        "mode": "generate",
+        "status": "applicable",
+        "reason": "The caller explicitly selects the record format and operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "evidence/ers.IssueXML",
+          "evidence/ers.VerifyXML",
+          "evidence/ers.VerifyXMLElement",
+          "evidence/ers.RenewXML"
+        ],
+        "code": [
+          "evidence/ers/xml_wire.go",
+          "evidence/ers/xml_verify.go",
+          "evidence/ers/xml_issue.go",
+          "internal/historical/archive_tokens.go",
+          "pki/historical_past.go",
+          "timestamp/authenticate.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSIssueRenewAndVerify"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSReducedProof"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSEmbeddedAndEvidence"
+          }
+        ],
+        "negative": [
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSMalformedAndPolicy"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSLimitsAndIssuerValidation"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/xmlers_test.go",
+            "name": "TestXMLERSNativeRenewals"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/xmlers_test.go"
+        ],
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
+        }
+      },
+      "gap": "The bounded RFC 3161 profile covers raw octets or caller-pinned XML elements, reduced n-ary paths, timestamp and hash-tree renewal, and selected offline validation attachments. A certificate attached to the record can be a signer candidate for certReq=false. SupportingInformationList certificates and revocation material support current trust without backdating proof. EncryptionInformation reconstruction, alternate timestamp formats and automatic discovery are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-ERS-XML-VERIFY",
+      "statement": "Verify the exact archive proof path, archive timestamp chain, chronology and caller-selected TSA trust.",
+      "norm": {
+        "document": "RFC6283",
+        "clause": "3.3; 4.3",
+        "level": "normative",
+        "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
+        "errata": []
+      },
+      "applies": {
+        "profile": "ers",
+        "role": "evidence record implementation",
+        "mode": "verify",
+        "status": "applicable",
+        "reason": "The caller explicitly selects the record format and operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "evidence/ers.IssueXML",
+          "evidence/ers.VerifyXML",
+          "evidence/ers.VerifyXMLElement",
+          "evidence/ers.RenewXML"
+        ],
+        "code": [
+          "evidence/ers/xml_wire.go",
+          "evidence/ers/xml_verify.go",
+          "evidence/ers/xml_issue.go",
+          "internal/historical/archive_tokens.go",
+          "pki/historical_past.go",
+          "timestamp/authenticate.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSIssueRenewAndVerify"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSReducedProof"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSEmbeddedAndEvidence"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSSupportingInformationForCurrentTrust"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSCertReqFalseUsesAttachedSignerCertificate"
+          }
+        ],
+        "negative": [
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSMalformedAndPolicy"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSLimitsAndIssuerValidation"
+          },
+          {
+            "file": "internal/historical/archive_tokens_test.go",
+            "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSSupportingInformationDoesNotBackdateRevocation"
+          },
+          {
+            "file": "timestamp/external_signer_test.go",
+            "name": "TestAuthenticateWithCertificatesUntrustedSignerCandidates"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/xmlers_test.go",
+            "name": "TestXMLERSNativeRenewals"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/xmlers_test.go"
+        ],
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
+        }
+      },
+      "gap": "The bounded RFC 3161 profile covers raw octets or caller-pinned XML elements, reduced n-ary paths, timestamp and hash-tree renewal, and selected offline validation attachments. A certificate attached to the record can be a signer candidate for certReq=false. SupportingInformationList certificates and revocation material support current trust without backdating proof. EncryptionInformation reconstruction, alternate timestamp formats and automatic discovery are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
+    },
+    {
+      "id": "N-ERS-XML-RENEW",
+      "statement": "Renew timestamp or hash-tree protection using the corresponding exact encoding of the previous history.",
+      "norm": {
+        "document": "RFC6283",
+        "clause": "4.2.1; 4.2.2",
+        "level": "normative",
+        "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
+        "errata": []
+      },
+      "applies": {
+        "profile": "ers",
+        "role": "evidence record implementation",
+        "mode": "renew",
+        "status": "applicable",
+        "reason": "The caller explicitly selects the record format and operation."
+      },
+      "implementation": {
+        "status": "limited",
+        "apis": [
+          "evidence/ers.IssueXML",
+          "evidence/ers.VerifyXML",
+          "evidence/ers.VerifyXMLElement",
+          "evidence/ers.RenewXML"
+        ],
+        "code": [
+          "evidence/ers/xml_wire.go",
+          "evidence/ers/xml_verify.go",
+          "evidence/ers/xml_issue.go",
+          "internal/historical/archive_tokens.go",
+          "pki/historical_past.go",
+          "timestamp/authenticate.go"
+        ]
+      },
+      "tests": {
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSIssueRenewAndVerify"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSReducedProof"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSEmbeddedAndEvidence"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSSupportingInformationForCurrentTrust"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSCertReqFalseUsesAttachedSignerCertificate"
+          }
+        ],
+        "negative": [
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSMalformedAndPolicy"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSLimitsAndIssuerValidation"
+          },
+          {
+            "file": "internal/historical/archive_tokens_test.go",
+            "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
+          },
+          {
+            "file": "evidence/ers/xml_test.go",
+            "name": "TestXMLERSSupportingInformationDoesNotBackdateRevocation"
+          },
+          {
+            "file": "timestamp/external_signer_test.go",
+            "name": "TestAuthenticateWithCertificatesUntrustedSignerCandidates"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/xmlers_test.go",
+            "name": "TestXMLERSNativeRenewals"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/xmlers_test.go"
+        ],
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
+        }
+      },
+      "gap": "The bounded RFC 3161 profile covers raw octets or caller-pinned XML elements, reduced n-ary paths, timestamp and hash-tree renewal, and selected offline validation attachments. A certificate attached to the record can be a signer candidate for certReq=false. SupportingInformationList certificates and revocation material support current trust without backdating proof. EncryptionInformation reconstruction, alternate timestamp formats and automatic discovery are outside this profile.",
       "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
@@ -791888,7 +793078,7 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
     },
     {
@@ -792909,34 +794099,51 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xades.HistoricalValidator.Validate",
+          "xades.HistoricalCounterSignaturePolicy"
+        ],
+        "code": [
+          "xades/historical_counter.go",
+          "xades/historical_plain_counter.go",
+          "xades/historical.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "xades/historical_counter_test.go",
+            "name": "TestHistoricalCounterSignatureGraph"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xades/historical_counter_test.go",
+            "name": "TestHistoricalCounterSignatureBindingAndLimits"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "The complete countersignatures process contract is unimplemented; closed XAdES and with-time B-T checks do not supply it.",
-      "closure": "Implement and test the complete inputs, outputs, ordered processing branches and indicated outcomes of this clause. Supply independent sufficient/insufficient evidence pairs, including expired signer/TSA and missing or unauthenticated proof; preserve exact byte/object/time bindings."
+      "gap": "Verify bounded enclosed XAdES and plain XMLDSig countersignatures against the exact parent SignatureValue with separate explicitly pinned child signer and TSA policy.",
+      "closure": "Complete independent peer coverage of the historical countersignature graph."
     },
     {
       "id": "N-ADES-PROCESS-SIGNER-ATTRIBUTES-HISTORICAL",
@@ -792956,34 +794163,66 @@
         "reason": "Applies to the selected standard role and operation. Missing mandatory behavior stays applicable; conditions on optional formats/algorithms do not turn required selected-role duties into policy exemptions."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "xades.HistoricalValidator.Validate",
+          "xades.HistoricalSignerAttributePolicy"
+        ],
+        "code": [
+          "xades/historical_attributes.go",
+          "xades/historical_attribute_certificate.go",
+          "xades/historical.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "xades/historical_attributes_test.go",
+            "name": "TestHistoricalSignerAttributeAuthorities"
+          },
+          {
+            "file": "xades/historical_attributes_test.go",
+            "name": "TestHistoricalSignerAttributeOfflineStatusAndApplicationTypes"
+          },
+          {
+            "file": "xades/historical_attributes_test.go",
+            "name": "TestHistoricalSignerAttributeUsesProvenValidationTime"
+          }
+        ],
+        "negative": [
+          {
+            "file": "xades/historical_attributes_test.go",
+            "name": "TestHistoricalSignerAttributeRejections"
+          }
+        ]
       },
       "interop": {
-        "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "status": "covered",
+        "tests": [
+          {
+            "file": "xades/historical_attributes_test.go",
+            "name": "TestHistoricalSignerAttributeBouncyCastle"
+          }
+        ],
+        "fixtures": [
+          "xades/testdata/bouncycastle-attribute-certificate.json"
+        ],
+        "reason": "A Bouncy Castle attribute certificate independently exercises the selected RFC 5755 syntax and holder/signature checks."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "The complete signer attributes process contract is unimplemented; closed XAdES and with-time B-T checks do not supply it.",
-      "closure": "Implement and test the complete inputs, outputs, ordered processing branches and indicated outcomes of this clause. Supply independent sufficient/insufficient evidence pairs, including expired signer/TSA and missing or unauthenticated proof; preserve exact byte/object/time bindings."
+      "gap": "Native RFC 5755 attribute certificates require exact holder binding, pinned authorities and historical validation time. Other attribute-certificate and signed-assertion formats require application-supplied offline verifiers.",
+      "closure": "Extend independent controls for optional attribute certificate and assertion formats."
     },
     {
       "id": "N-ADES-PROCESS-PRESENTATION-HISTORICAL",
@@ -793226,7 +794465,7 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
     },
     {
@@ -793324,7 +794563,7 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
     },
     {
@@ -793630,12 +794869,14 @@
           "internal/historical/past.go",
           "internal/historical/crypto.go",
           "internal/historicalproof/proof.go",
-          "timestamp/authenticate.go"
+          "timestamp/authenticate.go",
+          "xades/historical_evidence_record.go",
+          "internal/historical/archive_tokens.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "Finite exact-object, expired signer/TSA, graph order, uncertainty, source scope, per-material cutoff and content timestamp controls cover the bounded workflow. Remaining standard processes and indication branches stay applicable gaps.",
+        "reason": "Controls cover existing exact-object proof and direct sealing support, including preserved serial TSA trust and invalid seal coverage.",
         "positive": [
           {
             "file": "xades/with_time_test.go",
@@ -793648,6 +794889,18 @@
           {
             "file": "xades/timestamp_test.go",
             "name": "TestHistoricalSignedContentTimestampRequired"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceManifestGroup"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSerialSealingRetainsExpiredPredecessorTrust"
           }
         ],
         "negative": [
@@ -793662,6 +794915,18 @@
           {
             "file": "xades/timestamp_test.go",
             "name": "TestHistoricalSignedContentTimestampRequired"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestHistoricalAttachIndependentRecordBindsSelectedSignature"
+          },
+          {
+            "file": "internal/historical/archive_tokens_test.go",
+            "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
           }
         ]
       },
@@ -793690,7 +794955,7 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
     },
     {
@@ -793788,7 +795053,7 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
     },
     {
@@ -793886,7 +795151,7 @@
           "reason": "No compatibility switch manufactures proof, restores unsupported crypto or supplies missing process branches."
         }
       },
-      "gap": "The bounded exact-object workflow is implemented and independently exercised; full EN319102-1 remains incomplete: evidence-record processing, broader historical counter/attribute-authority and preservation workflows, all current-process indication branches/CA assurances and complete policy-equivalent independent branch evidence remain open.",
+      "gap": "The bounded exact-object workflow includes direct sealing evidence and explicitly selected countersignature and signer-attribute trust. Wider preservation and qualifying property forms, remaining current-process indication and CA assurance branches and independent agreement for all EN 319 102-1 policy branches remain open.",
       "closure": "Complete the remaining applicable process/policy branches with causal positive/negative tests and matching independent fixtures; retain the exact subset/outcome distinctions and never relabel current-time backdating or outer oracle success as complete historical recovery."
     },
     {
@@ -797813,34 +799078,56 @@
         "reason": "Applies to this selected SAML SP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "The ordinary SP/IdP role does not select Extended operation; the optional extension and its required proxy processing are unimplemented.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-SP-FEATURE-EXTENDED-MAPPING",
@@ -799754,34 +801041,75 @@
         "reason": "Applies to this selected SAML SP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/protocol.NewBaseIDPolicy",
+          "saml/protocol.BaseIDType",
+          "saml/protocol.VerifyResponse",
+          "saml/protocol.VerifyUnsolicitedResponse",
+          "saml/protocol.VerifiedAssertion.BaseID",
+          "saml/sp.Config.BaseIDs"
+        ],
+        "code": [
+          "saml/protocol/base_id.go",
+          "saml/protocol/create_response.go",
+          "saml/protocol/response.go",
+          "saml/protocol/encryption.go",
+          "saml/idp/base_id.go",
+          "saml/idp/idp.go",
+          "saml/sp/sp.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Tests exercise a registered concrete type, an encrypted identifier, authenticated namespace bindings, and role policy.",
+        "positive": [
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOCustomBaseID"
+          },
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOBaseIDEncryptedIdentifier"
+          },
+          {
+            "file": "saml/sp/base_id_test.go",
+            "name": "TestWebSSOBaseIDBothRoles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOBaseIDFailClosed"
+          },
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOBaseIDNeedsAuthenticatedNamespaceBindings"
+          },
+          {
+            "file": "saml/sp/base_id_test.go",
+            "name": "TestWebSSOBaseIDBothRoles"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage of the selected custom BaseID schema remains pending."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "An explicitly configured BaseID type and validator are required."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation uses explicit trust and input policy."
         }
       },
-      "gap": "This assertion extension, encrypted representation or general content/processing form is unimplemented in the selected SAML API.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Web SSO assertion subjects accept caller-registered concrete BaseID types under explicit schema policy. Selected forms include plaintext and authenticated encrypted identifiers with explicit namespace binding and qualifier policy. Standalone XSD loading, identifier management, AuthnRequest subjects, SAML Authority and Single Logout are outside this BaseID profile.",
+      "closure": "Extend independent exchange coverage for registered BaseID types in the selected Web SSO profile."
     },
     {
       "id": "N-SAML-SP-SAMLCORE-2-2-2",
@@ -800733,34 +802061,56 @@
         "reason": "Applies to this selected SAML SP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "This assertion extension, encrypted representation or general content/processing form is unimplemented in the selected SAML API.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-SP-SAMLCORE-2-6-1",
@@ -802033,34 +803383,56 @@
         "reason": "Applies to this selected SAML SP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "Scoping/proxying and Extended SP/IdP processing are unimplemented.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-SP-SAMLCORE-3-4-1-3-1",
@@ -802184,34 +803556,56 @@
         "reason": "Applies to this selected SAML SP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "Scoping/proxying and Extended SP/IdP processing are unimplemented.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-SP-SAMLCORE-3-5-1",
@@ -810112,34 +811506,89 @@
         "reason": "Applies to this selected SAML SP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/protocol.VerifyUnsolicitedResponse",
+          "saml/sp.ServiceProvider.ConsumeUnsolicitedPOST",
+          "saml/sp.ServiceProvider.ConsumeUnsolicitedArtifact"
+        ],
+        "code": [
+          "saml/protocol/unsolicited.go",
+          "saml/protocol/response.go",
+          "saml/idp/unsolicited.go",
+          "saml/sp/unsolicited.go",
+          "saml/metadata/metadata.go",
+          "saml/sp/sp.go",
+          "saml/artifact/artifact.go",
+          "saml/binding/artifact.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Role tests cover the selected binding, signature, ACS and replay behavior.",
+        "positive": [
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          },
+          {
+            "file": "saml/sp/consume_artifact_test.go",
+            "name": "TestArtifactWebSSOBothRoles"
+          },
+          {
+            "file": "saml/protocol/unsolicited_test.go",
+            "name": "TestUnsolicitedSignaturePolicies"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/protocol/unsolicited_test.go",
+            "name": "TestUnsolicitedResponseCorrelation"
+          },
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          },
+          {
+            "file": "saml/protocol/unsolicited_test.go",
+            "name": "TestUnsolicitedSignaturePolicies"
+          },
+          {
+            "file": "saml/protocol/unsolicited_test.go",
+            "name": "TestUnsolicitedEncryptedAssertionRequiresEnvelopeIssuer"
+          },
+          {
+            "file": "saml/sp/unsolicited_replay_test.go",
+            "name": "TestUnsolicitedReplayCoversAlternateConfirmation"
+          }
+        ]
       },
       "interop": {
-        "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/saml_unsolicited_test.go",
+            "name": "TestUnsolicitedSAMLNativeSignatures"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/testdata/CoreOracle.java",
+          "tests/interop/saml_unsolicited_test.go"
+        ],
+        "reason": "The portable Java JSR 105 fixture independently signs the Response and assertion; OpenSSL verifies the canonical signatures. The Go verifier accepts absent correlation and rejects otherwise correctly signed envelope and bearer correlation variants."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "Holder-of-key/sender-vouches, Artifact processing or optional unsolicited SSO is not implemented by the closed bearer/solicited profile.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicit partner opt-in enables the bounded one-assertion bearer profile over HTTP-POST and HTTP-Artifact. The IdP selects the default metadata ACS across supported bindings unless an explicit binding or index narrows selection. The SP requires trusted routing, absent InResponseTo, an authenticated assertion under the selected signature policy and replay protection. RelayState is opaque to the protocol. Strict FIPS Artifact uses an explicitly configured SourceID.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-SP-SAMLPROF-4-1-6",
@@ -821926,7 +823375,7 @@
     },
     {
       "id": "N-SAML-SP-ERRATUM-SAMLPROF-E90",
-      "statement": "Apply Approved Errata 05 E90 to the affected base-document contract: RelayState sanitization Security analysis of SAML implementations in [Sec2011] suggests that guidance is needed to advise implementers how to avoid enabling a class of attacks invo.",
+      "statement": "Preserve and sanitize RelayState as appropriate before using it or any URL derived from it in Web SSO.",
       "norm": {
         "document": "SAMLPROF",
         "clause": "4.1.5",
@@ -821946,38 +823395,59 @@
       "implementation": {
         "status": "limited",
         "apis": [
-          "saml/sp.NewServiceProvider",
-          "saml/sp.ServiceProvider.Begin",
-          "saml/sp.ServiceProvider.ConsumePOST"
+          "saml/protocol.VerifyUnsolicitedResponse",
+          "saml/sp.ServiceProvider.ConsumeUnsolicitedPOST",
+          "saml/sp.ServiceProvider.ConsumeUnsolicitedArtifact"
         ],
         "code": [
-          "saml/sp/sp.go"
+          "saml/protocol/unsolicited.go",
+          "saml/protocol/response.go",
+          "saml/idp/unsolicited.go",
+          "saml/sp/unsolicited.go",
+          "saml/metadata/metadata.go",
+          "saml/sp/sp.go",
+          "saml/artifact/artifact.go",
+          "saml/binding/artifact.go"
         ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The role tests exercise opaque RelayState delivery, its limits and application policy.",
+        "positive": [
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          },
+          {
+            "file": "saml/sp/consume_artifact_test.go",
+            "name": "TestArtifactWebSSOBothRoles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent testing of binding-specific RelayState policy remains pending."
       },
       "policy": {
         "default": {
-          "status": "enabled",
-          "reason": "Available within the explicitly documented bounded API and its algorithm/resource/trust settings."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
           "status": "not-applicable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "The correction is selected for this base document and role, but complete corrected-clause implementation and independent evidence remain open.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The role APIs preserve opaque RelayState within the binding limit and select destinations through trusted metadata or local routing. The optional SP authorization callback receives the authenticated assertion and RelayState. Applications decide how to use RelayState, including local allowlisting for any derived URL.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-SP-ERRATUM-SAMLPROF-E93",
@@ -825882,34 +827352,58 @@
         "reason": "Applies to this selected SAML IdP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue",
+          "saml/idp.IdentityProvider.PlanProxy",
+          "saml/idp.IdentityProvider.Reject"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "The ordinary SP/IdP role does not select Extended operation; the optional extension and its required proxy processing are unimplemented.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-IDP-FEATURE-EXTENDED-MAPPING",
@@ -827823,34 +829317,75 @@
         "reason": "Applies to this selected SAML IdP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/protocol.NewBaseIDPolicy",
+          "saml/protocol.BaseIDType",
+          "saml/protocol.SignResponse",
+          "saml/protocol.SignUnsolicitedResponse",
+          "saml/idp.Authentication.BaseID",
+          "saml/idp.Config.BaseIDs"
+        ],
+        "code": [
+          "saml/protocol/base_id.go",
+          "saml/protocol/create_response.go",
+          "saml/protocol/response.go",
+          "saml/protocol/encryption.go",
+          "saml/idp/base_id.go",
+          "saml/idp/idp.go",
+          "saml/sp/sp.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Tests exercise a registered concrete type, an encrypted identifier, authenticated namespace bindings, and role policy.",
+        "positive": [
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOCustomBaseID"
+          },
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOBaseIDEncryptedIdentifier"
+          },
+          {
+            "file": "saml/sp/base_id_test.go",
+            "name": "TestWebSSOBaseIDBothRoles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOBaseIDFailClosed"
+          },
+          {
+            "file": "saml/protocol/base_id_test.go",
+            "name": "TestWebSSOBaseIDNeedsAuthenticatedNamespaceBindings"
+          },
+          {
+            "file": "saml/sp/base_id_test.go",
+            "name": "TestWebSSOBaseIDBothRoles"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage of the selected custom BaseID schema remains pending."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "An explicitly configured BaseID type and validator are required."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected operation uses explicit trust and input policy."
         }
       },
-      "gap": "This assertion extension, encrypted representation or general content/processing form is unimplemented in the selected SAML API.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Web SSO assertion subjects accept caller-registered concrete BaseID types under explicit schema policy. Selected forms include plaintext and authenticated encrypted identifiers with explicit namespace binding and qualifier policy. Standalone XSD loading, identifier management, AuthnRequest subjects, SAML Authority and Single Logout are outside this BaseID profile.",
+      "closure": "Extend independent exchange coverage for registered BaseID types in the selected Web SSO profile."
     },
     {
       "id": "N-SAML-IDP-SAMLCORE-2-2-2",
@@ -828802,34 +830337,58 @@
         "reason": "Applies to this selected SAML IdP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue",
+          "saml/idp.IdentityProvider.PlanProxy",
+          "saml/idp.IdentityProvider.Reject"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "This assertion extension, encrypted representation or general content/processing form is unimplemented in the selected SAML API.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-IDP-SAMLCORE-2-6-1",
@@ -830102,34 +831661,58 @@
         "reason": "Applies to this selected SAML IdP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue",
+          "saml/idp.IdentityProvider.PlanProxy",
+          "saml/idp.IdentityProvider.Reject"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "Scoping/proxying and Extended SP/IdP processing are unimplemented.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-IDP-SAMLCORE-3-4-1-3-1",
@@ -830263,34 +831846,58 @@
         "reason": "Applies to this selected SAML IdP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/proxy.Begin",
+          "saml/proxy.Flow.AcceptPOST",
+          "saml/proxy.Flow.AcceptArtifact",
+          "saml/proxy.Verified.Issue",
+          "saml/idp.IdentityProvider.PlanProxy",
+          "saml/idp.IdentityProvider.Reject"
+        ],
+        "code": [
+          "saml/protocol/scoping.go",
+          "saml/protocol/proxy_restriction.go",
+          "saml/idp/proxy.go",
+          "saml/sp/sp.go",
+          "saml/proxy/proxy.go",
+          "saml/internal/proxyissue/access.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Mapped positive and negative controls cover the selected profile.",
+        "positive": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/proxy/proxy_test.go",
+            "name": "TestWebSSOProxy"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent peer coverage remains open for this condition."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "Scoping/proxying and Extended SP/IdP processing are unimplemented.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicitly selected upstream IdP and bearer Web Browser SSO. Preserve authentication constraints, IDPList and requester order, reduce the hop count, and bind issuance to the exact accepted upstream exchange. The new assertion respects the authenticated expiry and proxy count and audience restrictions. Metadata authorizes transport endpoints. IDPList retrieval and non-SAML upstream authentication are outside this profile.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-IDP-SAMLCORE-3-5-1",
@@ -838191,34 +839798,78 @@
         "reason": "Applies to this selected SAML IdP operation, including the role-specific producer/consumer duties and explicitly stated feature conditions. A peer role's independent duties are not transferred to this role. Missing mandatory workflows remain applicable."
       },
       "implementation": {
-        "status": "unimplemented",
-        "apis": [],
-        "code": []
+        "status": "limited",
+        "apis": [
+          "saml/protocol.SignUnsolicitedResponse",
+          "saml/idp.IdentityProvider.IssueUnsolicited",
+          "saml/metadata.Role.BrowserACS",
+          "saml/idp.Issued.Binding"
+        ],
+        "code": [
+          "saml/protocol/unsolicited.go",
+          "saml/protocol/response.go",
+          "saml/idp/unsolicited.go",
+          "saml/sp/unsolicited.go",
+          "saml/metadata/metadata.go",
+          "saml/sp/sp.go",
+          "saml/artifact/artifact.go",
+          "saml/binding/artifact.go"
+        ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "Role tests cover the selected binding, signature, ACS and replay behavior.",
+        "positive": [
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          },
+          {
+            "file": "saml/sp/consume_artifact_test.go",
+            "name": "TestArtifactWebSSOBothRoles"
+          },
+          {
+            "file": "saml/metadata/metadata_test.go",
+            "name": "TestBrowserACSUsesMetadataDefaultAcrossBindings"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/protocol/unsolicited_test.go",
+            "name": "TestUnsolicitedResponseCorrelation"
+          },
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
-        "tests": [],
-        "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "tests": [
+          {
+            "file": "tests/interop/saml_unsolicited_test.go",
+            "name": "TestUnsolicitedSAMLNativeSignatures"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/testdata/CoreOracle.java",
+          "tests/interop/saml_unsolicited_test.go"
+        ],
+        "reason": "Independent Java and OpenSSL fixtures cover wire signature and correlation expectations on the consumer side. Independent acceptance of the IdP-issued exchange remains pending."
       },
       "policy": {
         "default": {
-          "status": "unavailable",
-          "reason": "The implementation is absent; policy cannot enable it."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
-          "status": "unavailable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "status": "not-applicable",
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "Holder-of-key/sender-vouches, Artifact processing or optional unsolicited SSO is not implemented by the closed bearer/solicited profile.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "Explicit partner opt-in enables the bounded one-assertion bearer profile over HTTP-POST and HTTP-Artifact. The IdP selects the default metadata ACS across supported bindings unless an explicit binding or index narrows selection. The SP requires trusted routing, absent InResponseTo, an authenticated assertion under the selected signature policy and replay protection. RelayState is opaque to the protocol. Strict FIPS Artifact uses an explicitly configured SourceID.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-IDP-SAMLPROF-4-1-6",
@@ -850005,7 +851656,7 @@
     },
     {
       "id": "N-SAML-IDP-ERRATUM-SAMLPROF-E90",
-      "statement": "Apply Approved Errata 05 E90 to the affected base-document contract: RelayState sanitization Security analysis of SAML implementations in [Sec2011] suggests that guidance is needed to advise implementers how to avoid enabling a class of attacks invo.",
+      "statement": "Preserve and sanitize RelayState as appropriate before using it or any URL derived from it in Web SSO.",
       "norm": {
         "document": "SAMLPROF",
         "clause": "4.1.5",
@@ -850025,38 +851676,60 @@
       "implementation": {
         "status": "limited",
         "apis": [
-          "saml/idp.NewIdentityProvider",
-          "saml/idp.IdentityProvider.AcceptRedirect",
-          "saml/idp.IdentityProvider.Issue"
+          "saml/protocol.SignUnsolicitedResponse",
+          "saml/idp.IdentityProvider.IssueUnsolicited",
+          "saml/metadata.Role.BrowserACS",
+          "saml/idp.Issued.Binding"
         ],
         "code": [
-          "saml/idp/idp.go"
+          "saml/protocol/unsolicited.go",
+          "saml/protocol/response.go",
+          "saml/idp/unsolicited.go",
+          "saml/sp/unsolicited.go",
+          "saml/metadata/metadata.go",
+          "saml/sp/sp.go",
+          "saml/artifact/artifact.go",
+          "saml/binding/artifact.go"
         ]
       },
       "tests": {
-        "status": "pending",
-        "reason": "Obligation-specific positive/negative tests have not yet been mapped; no local coverage is claimed.",
-        "positive": [],
-        "negative": []
+        "status": "partial",
+        "reason": "The role tests exercise opaque RelayState delivery, its limits and application policy.",
+        "positive": [
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          },
+          {
+            "file": "saml/sp/consume_artifact_test.go",
+            "name": "TestArtifactWebSSOBothRoles"
+          }
+        ],
+        "negative": [
+          {
+            "file": "saml/sp/unsolicited_test.go",
+            "name": "TestUnsolicitedPOSTBothRoles"
+          }
+        ]
       },
       "interop": {
         "status": "pending",
         "tests": [],
         "fixtures": [],
-        "reason": "Complete independent obligation-specific positive/negative evidence remains pending. Existing component interoperability does not establish every clause case."
+        "reason": "Independent testing of binding-specific RelayState policy remains pending."
       },
       "policy": {
         "default": {
-          "status": "enabled",
-          "reason": "Available within the explicitly documented bounded API and its algorithm/resource/trust settings."
+          "status": "opt-in",
+          "reason": "The applicable entry points or policy explicitly select this operation."
         },
         "compatibility": {
           "status": "not-applicable",
-          "reason": "No general compatibility switch supplies missing normative behavior."
+          "reason": "The selected protocol and explicit operation policy apply."
         }
       },
-      "gap": "The correction is selected for this base document and role, but complete corrected-clause implementation and independent evidence remain open.",
-      "closure": "Close the stated implementation/input and evidence boundaries with exact positive/negative cases and independent fixtures or exchanges where applicable, preserving explicit policy, cancellation and work/byte limits."
+      "gap": "The role APIs preserve opaque RelayState within the binding limit and select destinations through trusted metadata or local routing. The optional SP authorization callback receives the authenticated assertion and RelayState. Applications decide how to use RelayState, including local allowlisting for any derived URL.",
+      "closure": "Extend independent coverage for remaining cases within the documented processing profile."
     },
     {
       "id": "N-SAML-IDP-ERRATUM-SAMLPROF-E93",

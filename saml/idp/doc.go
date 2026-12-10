@@ -1,4 +1,4 @@
-// Package idp orchestrates solicited SAML Web Browser SSO response issuance for
+// Package idp orchestrates SAML Web Browser SSO response issuance for
 // an identity provider. It validates requests using trusted SP metadata and issues
 // signed responses from application-supplied authentication decisions.
 //
@@ -21,13 +21,15 @@
 // certificate. AcceptArtifact validates resolved requests.
 // Reject returns an authenticated error response. Publishing SingleLogoutService
 // requires an application-assigned SessionIndex in Authentication.
+// [IdentityProvider.IssueUnsolicited] selects an explicitly enabled SP for
+// IdP-initiated bearer login over POST or Artifact. [IdentityProvider.PlanProxy]
+// retains a downstream authenticated request for composition with saml/proxy.
 //
 // # Application integration
 //
 // The package provides no passwords, MFA, user database, HTTP handlers, cookies or
 // sessions. It relies on authenticated metadata and application-owned adapters.
 // A multi-instance deployment needs shared atomic replay storage; callbacks must
-// honor context. The supported flow is solicited WebSSO, not a general SAML
-// protocol server. SLO and managed identifiers are composed with
+// honor context. SLO and managed identifiers are composed with
 // github.com/skarm/xmlsec/saml/session and application-owned sessions/bindings.
 package idp

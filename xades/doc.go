@@ -75,10 +75,18 @@
 // assumption to produce an old-time proof. Source acquisition time and signer
 // SigningTime never become PoE. Each reference/hash material needs its own proof.
 //
-// This workflow is a tested implementation subset, not the complete EN process.
-// General evidence records, historical countersignature/attribute-authority
-// workflows, broader preservation properties and all current-process indication
-// branches remain outside it. Unsupported unsigned properties fail explicitly.
+// [HistoricalCounterSignaturePolicy] verifies a bounded tree of enclosed
+// countersignatures under a separate trust policy and requires exact coverage of
+// the parent SignatureValue. [HistoricalSignerAttributePolicy] authenticates
+// configured RFC 5755 attribute certificates and calls explicitly selected
+// authorities for other signed attribute formats. Claimed roles remain signed
+// claims. [HistoricalEvidenceRecordPolicy] selects direct ETSI TS 119 132-3
+// DER and XML sealing evidence records over exact archive groups. The validator
+// accepts an independently verified parallel set or serial protection of
+// preceding seals. Use [HistoricalValidator.AddSealingEvidenceRecord] to issue
+// a new seal and [HistoricalValidator.AttachSealingEvidenceRecord] to validate
+// and attach an externally issued record. The selected direct property does
+// not establish full E-ERS creation and validation level conformance.
 // [HistoricalReport] explains partial diagnostics; only a nonnil successful
 // [HistoricalResult] accepts the selected signature under its configured policy.
 //

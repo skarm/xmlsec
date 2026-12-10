@@ -253,6 +253,62 @@ func TestACSDefaultSelectionUsesDocumentOrder(t *testing.T) {
 	}
 }
 
+func TestBrowserACSUsesMetadataDefaultAcrossBindings(t *testing.T) {
+	t.Parallel()
+
+	const entityID = "urn:test:browser-sp"
+	at := testcert.Now()
+	spec := metadata.EntityDescriptor{
+		EntityID: entityID, ValidUntil: at.Add(time.Hour), SP: &metadata.RoleDescriptor{
+			Keys: []metadata.KeyDescriptor{{CertificateDER: testcert.New(t).Leaf.Raw}},
+			Endpoints: map[string][]metadata.Endpoint{metadata.AssertionConsumerService: {
+				{Binding: metadata.HTTPPost, Location: "https://sp.test/post", Index: 3},
+				{Binding: metadata.HTTPArtifact, Location: "https://sp.test/artifact", Index: 9, DefaultSet: true, Default: true},
+			}},
+		},
+	}
+
+	doc, err := metadata.Build(t.Context(), spec, at, metadata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wire, err := doc.XML(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := metadata.ParseTrusted(t.Context(), wire, at, metadata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entity, err := snapshot.Find(entityID, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	role, err := entity.Role(metadata.ServiceProvider, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, selection := range []struct {
+		binding string
+		index   *uint16
+		want    string
+	}{
+		{"", nil, metadata.HTTPArtifact},
+		{metadata.HTTPPost, nil, metadata.HTTPPost},
+		{"", new(uint16(3)), metadata.HTTPPost},
+	} {
+		got, err := role.BrowserACS(selection.binding, selection.index)
+		if err != nil || got.Binding != selection.want {
+			t.Fatalf("BrowserACS(%q,%v) = %q, %v; want %q", selection.binding, selection.index, got.Binding, err, selection.want)
+		}
+	}
+}
+
 func FuzzMetadata(f *testing.F) {
 	f.Add([]byte(`<md:EntitiesDescriptor xmlns:md="` + metadata.Namespace + `"/>`))
 	f.Fuzz(func(t *testing.T, b []byte) {

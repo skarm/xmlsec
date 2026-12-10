@@ -83,6 +83,14 @@ type Candidate struct {
 	Content bool
 }
 
+// ArchiveProof is supplied only by an adapter that independently authenticated
+// every token and checked the exact data group in an evidence record.
+type ArchiveProof struct {
+	Tokens  [][sha256.Size]byte
+	Covered [][sha256.Size]byte
+	Upper   time.Time
+}
+
 // Input has already passed signature, reference and format-binding checks.
 // The workflow independently checks all timestamp bindings and certificate paths.
 type Input struct {
@@ -109,6 +117,8 @@ type Input struct {
 	// Timestamps contains timestamp candidates whose bindings and trust must still
 	// be checked.
 	Timestamps []Candidate
+	// ArchiveProofs contains independently validated evidence records.
+	ArchiveProofs []ArchiveProof
 }
 
 // Config is immutable after construction of a public format validator.

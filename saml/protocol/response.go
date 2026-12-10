@@ -43,6 +43,8 @@ type ResponseOptions struct {
 	// envelope has been authenticated. A present assertion signature is always
 	// checked. The default continues to require both signatures.
 	AllowUnsignedAssertion bool
+	// AllowProxyRestriction permits bounded, authenticated proxy conditions.
+	AllowProxyRestriction bool
 	// Decryption supplies the explicit recipient key ring and exact cipher policy.
 	Decryption *DecryptionOptions
 	// RequireEncryption rejects plaintext at the selected positions. Attributes
@@ -51,6 +53,9 @@ type ResponseOptions struct {
 	// AllowedNameIDFormats restricts subject identifier formats to exact URIs. Empty
 	// disables this membership check.
 	AllowedNameIDFormats []string
+	// BaseIDs explicitly allows registered custom identifiers as alternatives to
+	// NameID. AllowedNameIDFormats still governs every NameID that is returned.
+	BaseIDs *BaseIDPolicy
 	// ExpectedAuthnContexts restricts authentication contexts to exact URIs. Empty
 	// disables this membership check.
 	ExpectedAuthnContexts []string
@@ -70,6 +75,7 @@ type ResponseOptions struct {
 	// RequireHolderOfKey rejects a bearer downgrade when HoK was requested.
 	RequireHolderOfKey  bool
 	producedCertificate []byte
+	unsolicited         bool
 }
 
 // Attribute is a SAML attribute and its string values.
@@ -89,28 +95,31 @@ type Attribute struct {
 // saml/sp atomically consumes request, assertion and response identifiers after
 // protocol and browser-correlation checks.
 type VerifiedAssertion struct {
-	assertion      document.Element
-	responseID     string
-	assertionID    string
-	issuer         string
-	audience       string
-	recipient      string
-	requestID      string
-	nameID         string
-	nameIDFormat   string
-	identifier     NameIdentifier
-	sessionIndex   string
-	contextClass   string
-	instant        time.Time
-	authnInstant   time.Time
-	expires        time.Time
-	sessionExpires time.Time
-	attributes     []Attribute
-	responseSigned bool
-	encryption     EncryptionTargets
-	channels       []ChannelBinding
-	confirmation   string
-	hokCertificate []byte
+	assertion                 document.Element
+	responseID                string
+	assertionID               string
+	issuer                    string
+	audience                  string
+	recipient                 string
+	requestID                 string
+	nameID                    string
+	baseID                    *BaseIdentifier
+	nameIDFormat              string
+	identifier                NameIdentifier
+	sessionIndex              string
+	contextClass              string
+	instant                   time.Time
+	authnInstant              time.Time
+	expires                   time.Time
+	sessionExpires            time.Time
+	attributes                []Attribute
+	responseSigned            bool
+	encryption                EncryptionTargets
+	channels                  []ChannelBinding
+	confirmation              string
+	hokCertificate            []byte
+	proxyRestriction          *ProxyRestriction
+	authenticatingAuthorities []string
 }
 
 // VerifyResponse authenticates and validates a solicited response and its signed assertion
@@ -147,7 +156,17 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 	}
 
 	root := d.Root()
-	if xmlutil.Attrs(root, []string{lexicon.SAMLAttrID, nameVersion, nameIssueInstant, nameDestination, nameInResponseTo}, nil) != nil {
+	required := []string{lexicon.SAMLAttrID, nameVersion, nameIssueInstant}
+
+	var optional []string
+
+	if o.unsolicited && o.AllowUnsignedResponse {
+		optional = append(optional, nameDestination)
+	} else {
+		required = append(required, nameDestination)
+	}
+
+	if responseCorrelationAttrs(root, o.unsolicited, required, optional) != nil {
 		return nil, ErrProfile
 	}
 
@@ -156,19 +175,36 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 		return nil, e
 	}
 
-	if xmlutil.Attr(root, nameDestination) != o.Destination || xmlutil.Attr(root, nameInResponseTo) != o.ExpectedRequestID {
+	destination, hasDestination := root.Attribute(document.Name{Local: nameDestination})
+	if hasDestination && destination != o.Destination || !o.matchesCorrelation(root) {
 		return nil, ErrCorrelation
 	}
 
 	children, e := xmlutil.Children(root)
-	if e != nil || len(children) < minimumWebResponseChildren || issuer(children[0], o.Issuer) != nil {
+	if e != nil || len(children) < minimumWebResponseChildren {
 		return nil, ErrProfile
 	}
 
-	pos := 1
+	pos := 0
+
+	hasIssuer := children[0].Name() == xmlutil.Name(AssertionNamespace, xmlNameIssuer)
+	if hasIssuer {
+		if issuer(children[0], o.Issuer) != nil {
+			return nil, ErrProfile
+		}
+
+		pos++
+	} else if !o.unsolicited || !o.AllowUnsignedResponse {
+		return nil, ErrProfile
+	}
+
 	responseSigned := false
 
 	if children[pos].Name() == xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignature) {
+		if !hasIssuer || !hasDestination {
+			return nil, ErrProfile
+		}
+
 		if e = targetSignature(ctx, d, root, keys, o.Policy); e != nil {
 			return nil, e
 		}
@@ -199,7 +235,7 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 		return nil, &StatusError{Code: parsedStatus.Code, Subcodes: parsedStatus.Subcodes, Message: parsedStatus.Message}
 	}
 
-	if pos+1 != len(children) {
+	if pos+1 != len(children) || !hasIssuer && children[pos].Name() == xmlutil.Name(AssertionNamespace, xmlNameEncryptedAssertion) {
 		return nil, ErrProfile
 	}
 
@@ -259,8 +295,13 @@ func verifyAssertionPayload(ctx context.Context, d *document.Document, payload d
 	}
 
 	signedAssertion := assertion
+	if o.BaseIDs != nil && !(responseSigned && encrypted&EncryptAssertion != 0) {
+		if e := requireBaseIDNamespaceCoverage(assertion, assertionSigned, d.Root(), responseSigned && encrypted&EncryptAssertion == 0); e != nil {
+			return nil, e
+		}
+	}
 
-	d, innerEncryption, e := decryptAssertionContents(ctx, d, decryption, o.RequireEncryption, assertionSigned || responseSigned, l)
+	d, innerEncryption, e := decryptAssertionContents(ctx, d, decryption, o.RequireEncryption, assertionSigned || responseSigned, l, o.BaseIDs != nil)
 	if e != nil {
 		return nil, e
 	}
@@ -272,7 +313,7 @@ func verifyAssertionPayload(ctx context.Context, d *document.Document, payload d
 		return nil, e
 	}
 
-	result, e := parseAssertion(assertion, o, l)
+	result, e := parseAssertion(ctx, assertion, o, l)
 	if e != nil {
 		return nil, e
 	}
@@ -375,6 +416,15 @@ func (r *VerifiedAssertion) NameIDFormat() string {
 // and current SPProvidedID. Retain this value for logout and name management.
 func (r *VerifiedAssertion) Identifier() NameIdentifier { return r.identifier }
 
+// BaseID returns the accepted typed identifier, if the subject used BaseID.
+func (r *VerifiedAssertion) BaseID() *BaseIdentifier {
+	if r == nil {
+		return nil
+	}
+
+	return r.baseID
+}
+
 // SessionIndex returns the authenticated session identifier.
 func (r *VerifiedAssertion) SessionIndex() string {
 	if r == nil {
@@ -476,14 +526,14 @@ func validateResponseOptions(ctx context.Context, d *document.Document, o Respon
 		maximumExpectedAuthnContexts = 16
 	)
 
-	if ctx == nil || d == nil || o.At.IsZero() || !profile.URI(o.Issuer) || !profile.URI(o.Audience) || !profile.Endpoint(o.Destination, true) || !profile.ID(o.ExpectedRequestID) || len(o.AllowedNameIDFormats) > maximumAllowedNameIDFormats || len(o.ExpectedAuthnContexts) > maximumExpectedAuthnContexts || o.ForceAuthn && o.RequestIssueInstant.IsZero() {
+	if ctx == nil || d == nil || o.At.IsZero() || !profile.URI(o.Issuer) || !profile.URI(o.Audience) || !profile.Endpoint(o.Destination, true) || !validResponseCorrelation(o.ExpectedRequestID, o.unsolicited) || len(o.AllowedNameIDFormats) > maximumAllowedNameIDFormats || len(o.ExpectedAuthnContexts) > maximumExpectedAuthnContexts || o.ForceAuthn && o.RequestIssueInstant.IsZero() {
 		return ErrProfile
 	}
 
 	return nil
 }
 
-func parseAssertion(a document.Element, o ResponseOptions, l Limits) (*VerifiedAssertion, error) {
+func parseAssertion(ctx context.Context, a document.Element, o ResponseOptions, l Limits) (*VerifiedAssertion, error) {
 	const (
 		maximumWebAssertionChildren         = 7
 		minimumWebAssertionChildren         = 4
@@ -516,11 +566,11 @@ func parseAssertion(a document.Element, o ResponseOptions, l Limits) (*VerifiedA
 	}
 
 	r := &VerifiedAssertion{assertion: a, assertionID: xmlutil.Attr(a, lexicon.SAMLAttrID), issuer: o.Issuer, audience: o.Audience, recipient: o.Destination, requestID: o.ExpectedRequestID, instant: instant}
-	if e = parseSubject(cs[pos], o, l, r); e != nil {
+	if e = parseSubject(ctx, cs[pos], o, l, r); e != nil {
 		return nil, e
 	}
 
-	expiry, e := parseConditions(cs[pos+1], o, l)
+	expiry, e := parseConditions(cs[pos+1], o, l, r)
 	if e != nil {
 		return nil, e
 	}
@@ -561,26 +611,34 @@ func parseAssertion(a document.Element, o ResponseOptions, l Limits) (*VerifiedA
 		}
 	}
 
+	if e := o.BaseIDs.validateIdentifier(ctx, r.baseID); e != nil {
+		return nil, e
+	}
+
 	return r, nil
 }
 
-func parseSubject(s document.Element, o ResponseOptions, l Limits, r *VerifiedAssertion) error {
+func parseSubject(ctx context.Context, s document.Element, o ResponseOptions, l Limits, r *VerifiedAssertion) error {
 	if xmlutil.Attrs(s, nil, nil) != nil {
 		return ErrProfile
 	}
 
 	cs, e := xmlutil.Children(s)
-	if e != nil || len(cs) < minimumSubjectChildren || len(cs) > maximumSubjectChildren || cs[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameNameID) {
+	if e != nil || len(cs) < minimumSubjectChildren || len(cs) > maximumSubjectChildren {
 		return ErrProfile
 	}
 
-	if e := parseSubjectNameID(cs[0], o, l, r); e != nil {
+	if e := parseSubjectIdentifier(ctx, cs[0], o, l, r); e != nil {
 		return e
 	}
 
 	for _, conf := range cs[1:] {
 		if conf.Name() != xmlutil.Name(AssertionNamespace, xmlNameSubjectConfirmation) || xmlutil.Attrs(conf, []string{nameMethod}, nil) != nil {
 			return ErrProfile
+		}
+
+		if o.unsolicited && xmlutil.Attr(conf, nameMethod) == Bearer && bearerHasCorrelation(conf) {
+			return ErrCorrelation
 		}
 	}
 
@@ -661,11 +719,11 @@ func parseBearerConfirmation(c document.Element, o ResponseOptions, l Limits, r 
 
 	data := ds[0]
 	// Web Browser SSO bearer confirmation MUST NOT contain NotBefore.
-	if xmlutil.Attrs(data, []string{nameRecipient, nameInResponseTo, nameNotOnOrAfter}, []string{nameAddress}) != nil || !xmlutil.EmptyContent(data) {
+	if responseCorrelationAttrs(data, o.unsolicited, []string{nameRecipient, nameNotOnOrAfter}, []string{nameAddress}) != nil || !xmlutil.EmptyContent(data) {
 		return ErrProfile
 	}
 
-	if xmlutil.Attr(data, nameRecipient) != o.Destination || xmlutil.Attr(data, nameInResponseTo) != o.ExpectedRequestID {
+	if xmlutil.Attr(data, nameRecipient) != o.Destination || !o.matchesCorrelation(data) {
 		return ErrCorrelation
 	}
 
@@ -688,7 +746,7 @@ func parseBearerConfirmation(c document.Element, o ResponseOptions, l Limits, r 
 	return nil
 }
 
-func parseConditions(c document.Element, o ResponseOptions, l Limits) (time.Time, error) {
+func parseConditions(c document.Element, o ResponseOptions, l Limits, r *VerifiedAssertion) (time.Time, error) {
 	const (
 		maximumWebConditionsChildren = 17
 	)
@@ -716,23 +774,32 @@ func parseConditions(c document.Element, o ResponseOptions, l Limits) (time.Time
 	once := false
 
 	for _, child := range cs {
-		if xmlutil.Attrs(child, nil, nil) != nil {
-			return time.Time{}, ErrProfile
-		}
-
 		switch child.Name() {
 		case xmlutil.Name(AssertionNamespace, xmlNameAudienceRestriction):
+			if xmlutil.Attrs(child, nil, nil) != nil {
+				return time.Time{}, ErrProfile
+			}
+
 			if e := validateAudienceRestriction(child, o.Audience); e != nil {
 				return time.Time{}, e
 			}
 
 			groups++
 		case xmlutil.Name(AssertionNamespace, xmlNameOneTimeUse):
-			if once || !xmlutil.EmptyContent(child) {
+			if once || xmlutil.Attrs(child, nil, nil) != nil || !xmlutil.EmptyContent(child) {
 				return time.Time{}, ErrProfile
 			}
 
 			once = true
+		case xmlutil.Name(AssertionNamespace, nameWebProxyRestriction):
+			if !o.AllowProxyRestriction || r.proxyRestriction != nil {
+				return time.Time{}, ErrProfile
+			}
+
+			r.proxyRestriction, e = readProxyRestriction(child)
+			if e != nil {
+				return time.Time{}, e
+			}
 		default:
 			return time.Time{}, ErrProfile
 		}
@@ -841,6 +908,8 @@ func parseAuthn(a document.Element, o ResponseOptions, l Limits, r *VerifiedAsse
 		if e != nil || !profile.URI(s) {
 			return ErrProfile
 		}
+
+		r.authenticatingAuthorities = append(r.authenticatingAuthorities, s)
 	}
 
 	return nil

@@ -452,6 +452,19 @@ func unsignedDraft(ctx context.Context, doc *document.Document, signature docume
 	}
 
 	if unsigned.Valid() {
+		return unsignedDraftAt(ctx, doc, document.Element{}, unsigned)
+	}
+
+	properties, err := qualifying(signature)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return unsignedDraftAt(ctx, doc, properties, unsigned)
+}
+
+func unsignedDraftAt(ctx context.Context, doc *document.Document, qualifying, unsigned document.Element) (*document.Document, *tree.Node, error) {
+	if unsigned.Valid() {
 		_, original := tree.Unwrap(unsigned)
 		owned := *original
 		owned.Children = append([]*tree.Node(nil), original.Children...)
@@ -460,12 +473,7 @@ func unsignedDraft(ctx context.Context, doc *document.Document, signature docume
 		return draft, &owned, err
 	}
 
-	properties, err := qualifying(signature)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	_, original := tree.Unwrap(properties)
+	_, original := tree.Unwrap(qualifying)
 	owned := *original
 	owned.Children = append([]*tree.Node(nil), original.Children...)
 	container := xnode(nameUnsignedProperties)

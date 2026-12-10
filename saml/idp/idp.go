@@ -57,6 +57,17 @@ type Config struct {
 	// AssertionLifetime defaults to five minutes and must be at least one second
 	// and no greater than Limits.MaxAssertionLifetime.
 	AssertionLifetime time.Duration
+	// UnsolicitedSPs opts in to issuing Web Browser SSO responses without an
+	// AuthnRequest for these exact service providers. Empty disables issuance.
+	UnsolicitedSPs []string
+	// AllowScoping accepts authenticated Scoping on incoming AuthnRequest.
+	AllowScoping bool
+	// BaseIDs permits the registered custom BaseID types supplied by the
+	// application's authenticated identity.
+	BaseIDs *protocol.BaseIDPolicy
+	// ProxyIDPs lists trusted upstream IdPs to which authentication can be
+	// forwarded. Empty disables forwarding.
+	ProxyIDPs []string
 	// Encryption selects targets and exact ciphers. A nil Recipient selects
 	// the first supported RSA key from trusted SP encryption metadata. An
 	// explicit Recipient must occur in that metadata. Nil disables encryption
@@ -67,7 +78,10 @@ type Config struct {
 
 // IdentityProvider issues solicited SAML responses for identities authenticated by the
 // application.
-type IdentityProvider struct{ c Config }
+type IdentityProvider struct {
+	proxyIssuance
+	c Config
+}
 
 // NewIdentityProvider validates and snapshots IdentityProvider policy and required trusted adapters.
 func NewIdentityProvider(c Config) (*IdentityProvider, error) {
@@ -98,12 +112,25 @@ func NewIdentityProvider(c Config) (*IdentityProvider, error) {
 	c.VerificationPolicy = xmlsig.ClonePolicy(c.VerificationPolicy)
 	c.RedirectLimits.Policy = xmlsig.ClonePolicy(c.RedirectLimits.Policy)
 
+	c.UnsolicitedSPs, e = profile.CloneEntityAllowlist(c.UnsolicitedSPs)
+	if e != nil {
+		return nil, ErrPolicy
+	}
+
+	c.ProxyIDPs, e = profile.CloneEntityAllowlist(c.ProxyIDPs)
+	if e != nil {
+		return nil, ErrPolicy
+	}
+
 	c.Encryption, e = protocol.CloneEncryption(c.Encryption)
 	if e != nil {
 		return nil, ErrPolicy
 	}
 
-	return &IdentityProvider{c: c}, nil
+	identity := &IdentityProvider{c: c}
+	identity.proxyIssuance = proxyAccess(identity)
+
+	return identity, nil
 }
 
 // AcceptPOST requires a known SP entity and the metadata-selected endpoint at
@@ -160,6 +187,10 @@ func (i *IdentityProvider) AcceptRedirect(ctx context.Context, rawQuery, sp, des
 // AuthnRequest before releasing it. A Request from another IdP instance cannot
 // be substituted, even if it was validated under a weaker/different trust policy.
 func (i *IdentityProvider) Issue(ctx context.Context, request *Request, a Authentication, at time.Time) (*Issued, error) {
+	return i.issue(ctx, request, a, at, nil)
+}
+
+func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authentication, at time.Time, forwarded *proxiedAuthentication) (*Issued, error) {
 	if !i.acceptsIssueRequest(ctx, request, at) || request.channelErr != nil {
 		return nil, ErrPolicy
 	}
@@ -204,33 +235,28 @@ func (i *IdentityProvider) Issue(ctx context.Context, request *Request, a Authen
 		return nil, ErrPolicy
 	}
 
-	if a.NameIDFormat == "" {
-		a.NameIDFormat = protocol.NameIDUnspecified
-	}
-
-	if !nameIDPolicyAllows(r.NameIDFormat(), a.NameIDFormat) || len(own.NameIDFormats()) > 0 && !contains(own.NameIDFormats(), a.NameIDFormat) || len(other.NameIDFormats()) > 0 && !contains(other.NameIDFormats(), a.NameIDFormat) {
+	if !i.issueIdentifierAllowed(&a, r.NameIDFormat(), own, other) {
 		return nil, ErrPolicy
 	}
 
-	assertionID, e := profile.NewID()
-	if e != nil {
-		return nil, e
-	}
-
-	responseID, e := profile.NewID()
-	if e != nil {
-		return nil, e
-	}
-
 	end := i.assertionExpiry(own, other, at)
+	if forwarded != nil && forwarded.expiry.Before(end) {
+		end = forwarded.expiry
+	}
 
-	spec := protocol.Response{Limits: i.c.Limits, ID: responseID, Issuer: i.c.EntityID, Audience: r.Issuer(), Destination: r.ACS(), InResponseTo: r.ID(), IssueInstant: at, Assertion: protocol.AssertionData{ID: assertionID, NameID: a.NameID, NameIDFormat: a.NameIDFormat, NotBefore: at, NotOnOrAfter: end, AuthnInstant: a.AuthnInstant, AuthnContext: a.AuthnContext, SessionIndex: a.SessionIndex, SessionNotOnOrAfter: a.SessionNotOnOrAfter, Attributes: a.Attributes}}
+	spec, e := i.responseSpec(a, r.Issuer(), r.ACS(), at, end)
+	if e != nil {
+		return nil, e
+	}
+
+	spec.InResponseTo = r.ID()
 	spec.SOAPContext = r.ResponseBinding() == metadata.PAOS || r.ResponseBinding() == metadata.HTTPArtifact
-	spec.Assertion.NameQualifier = a.NameQualifier
-	spec.Assertion.SPNameQualifier = a.SPNameQualifier
-	spec.Assertion.SPProvidedID = a.SPProvidedID
 	spec.Assertion.ChannelBindings = protocol.CloneChannelBindings(request.channels)
 	spec.Assertion.HolderOfKeyCertificate = bytes.Clone(a.HolderOfKeyCertificate)
+	if forwarded != nil {
+		spec.Assertion.AuthenticatingAuthorities = forwarded.authorities
+		spec.Assertion.ProxyRestriction = forwarded.restriction
+	}
 
 	spec.Encryption, e = i.encryptionFor(other, r.NameIDFormat() == protocol.NameIDEncrypted)
 	if e != nil {
@@ -381,7 +407,7 @@ func (i *IdentityProvider) requestPolicyWithProof(ctx context.Context, sp, desti
 		return protocol.RequestOptions{}, nil, ErrPolicy
 	}
 
-	opt := protocol.RequestOptions{Issuer: sp, Destination: destination, ACS: other.Endpoints(metadata.AssertionConsumerService), At: at, Limits: i.c.Limits, Policy: i.c.VerificationPolicy}
+	opt := protocol.RequestOptions{Issuer: sp, Destination: destination, ACS: other.Endpoints(metadata.AssertionConsumerService), At: at, Limits: i.c.Limits, Policy: i.c.VerificationPolicy, AllowScoping: i.c.AllowScoping || len(i.c.ProxyIDPs) != 0}
 
 	opt.TransportBinding = bindingURI
 
@@ -654,6 +680,8 @@ type Authentication struct {
 	NameID string
 	// NameIDFormat identifies the subject identifier format to issue.
 	NameIDFormat string
+	// BaseID supplies a locally authenticated typed identifier instead of NameID.
+	BaseID document.Element
 	// NameQualifier, SPNameQualifier and SPProvidedID retain the application's
 	// current managed identifier, including the SP's alias.
 	NameQualifier, SPNameQualifier, SPProvidedID string
@@ -669,6 +697,9 @@ type Authentication struct {
 	// Attributes contains the subject attributes authorized for release to the service
 	// provider.
 	Attributes []protocol.Attribute
+	// ProxyRestriction limits the relying party's use of this assertion to
+	// issue further assertions. A proxied issue derives it from upstream policy.
+	ProxyRestriction *protocol.ProxyRestriction
 	// FreshAuthentication reports fresh application authentication and is required
 	// for a ForceAuthn request. The library does not infer this fact.
 	FreshAuthentication bool
@@ -753,6 +784,15 @@ func (r *Issued) Destination() string {
 	}
 
 	return r.destination
+}
+
+// Binding returns the response binding selected for the destination.
+func (r *Issued) Binding() string {
+	if r == nil {
+		return ""
+	}
+
+	return r.responseBinding
 }
 
 func (r *Issued) relayState() *string {

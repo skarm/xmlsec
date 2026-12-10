@@ -205,7 +205,7 @@ func (s *HistoricalSession) VerifyCurrent(ctx context.Context, targetDER []byte)
 
 // validatePastCertificate executes past certificate validation and time sliding
 // using proofs produced by the historical validation workflow.
-func (s *HistoricalSession) validatePastCertificate(ctx context.Context, targetDER []byte, proofs *historicalproof.Set, at time.Time) (*PastCertificateResult, *PastCertificateReport, error) {
+func (s *HistoricalSession) validatePastCertificate(ctx context.Context, targetDER []byte, proofs *historicalproof.Set, archive pkipast.ArchiveOptions) (*PastCertificateResult, *PastCertificateReport, error) {
 	if err := s.request(ctx); err != nil {
 		return nil, &PastCertificateReport{cause: err}, err
 	}
@@ -213,7 +213,7 @@ func (s *HistoricalSession) validatePastCertificate(ctx context.Context, targetD
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.validatePast(ctx, targetDER, proofs, at)
+	return s.validatePast(ctx, targetDER, proofs, archive)
 }
 
 // validatePastCertificatePath evaluates one path selected by the historical
@@ -226,7 +226,7 @@ func (s *HistoricalSession) validatePastCertificatePath(ctx context.Context, pat
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.validatePastPath(ctx, path, proofs, time.Time{})
+	return s.validatePastPath(ctx, path, proofs, pkipast.ArchiveOptions{})
 }
 
 func (s *HistoricalSession) request(ctx context.Context) error {

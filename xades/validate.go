@@ -190,6 +190,9 @@ type ValidationEvidence struct {
 	Signer pki.Evidence
 	// TSA supplies untrusted intermediates and revocation data for timestamp authorities.
 	TSA pki.Evidence
+	// CounterSignatures supplies exact nested signature credentials to the optional
+	// HistoricalValidator countersignature policy. Other validation modes do not use it.
+	CounterSignatures []HistoricalCounterSignatureEvidence
 }
 
 // ValidationResult retains an immutable accepted XAdES signature, its achieved level,

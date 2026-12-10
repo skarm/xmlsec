@@ -55,6 +55,8 @@ type RequestOptions struct {
 	// AllowHolderOfKeyACS permits HoK metadata endpoints for the requested
 	// transport. The caller must independently establish ECP proof of possession.
 	AllowHolderOfKeyACS bool
+	// AllowScoping parses authenticated proxy context as defined in SAML Core.
+	AllowScoping bool
 	// At is the explicit trusted time used by this operation.
 	At time.Time
 	// Limits bounds request age and supported protocol values.
@@ -82,6 +84,7 @@ type VerifiedRequest struct {
 	allowCreate     bool
 	hasRelay        bool
 	channels        []ChannelBinding
+	scoping         *Scoping
 }
 
 // VerifyAuthnRequest requires an XML signature. There is deliberately no public
@@ -191,6 +194,15 @@ func (r *VerifiedRequest) RequestedContexts() []string {
 	return append([]string(nil), r.contexts...)
 }
 
+// Scoping returns independently owned authenticated proxy context, if present.
+func (r *VerifiedRequest) Scoping() *Scoping {
+	if r == nil {
+		return nil
+	}
+
+	return CloneScoping(r.scoping)
+}
+
 // RelayState returns the opaque relay state, with a separate presence flag where
 // applicable.
 func (r *VerifiedRequest) RelayState() (string, bool) {
@@ -221,6 +233,8 @@ type AuthnRequest struct {
 	NameIDFormat string
 	// RequestedContexts lists authentication context class URIs for exact comparison.
 	RequestedContexts []string
+	// Scoping supplies optional proxy context and restrictions.
+	Scoping *Scoping
 	// ChannelBindings binds a signed ECP request to its client/SP transport.
 	ChannelBindings []ChannelBinding
 	// ForceAuthn requests fresh authentication.
@@ -314,6 +328,10 @@ func BuildAuthnRequest(ctx context.Context, s AuthnRequest) (*document.Document,
 		xmlutil.Add(n, p)
 	}
 
+	if err := appendScoping(n, s.Scoping); err != nil {
+		return nil, err
+	}
+
 	return xmlutil.Document(ctx, n)
 }
 
@@ -339,7 +357,7 @@ func SignAuthnRequest(ctx context.Context, s AuthnRequest, key SigningKey) (*doc
 		responseBinding = metadata.HTTPPost
 	}
 
-	_, e = VerifyAuthnRequest(ctx, out, []crypto.PublicKey{verificationKey(key)}, RequestOptions{Issuer: s.Issuer, Destination: s.Destination, At: s.IssueInstant, ACS: []metadata.Endpoint{{Binding: responseBinding, Location: s.ACS}}, Policy: key.Policy})
+	_, e = VerifyAuthnRequest(ctx, out, []crypto.PublicKey{verificationKey(key)}, RequestOptions{Issuer: s.Issuer, Destination: s.Destination, At: s.IssueInstant, ACS: []metadata.Endpoint{{Binding: responseBinding, Location: s.ACS}}, Policy: key.Policy, AllowScoping: s.Scoping != nil})
 	if e != nil {
 		return nil, e
 	}
@@ -379,7 +397,7 @@ func verifyRequest(ctx context.Context, d *document.Document, keys []crypto.Publ
 		return nil, err
 	}
 
-	if err := readAuthnRequestChildren(children, position, o.Issuer, request); err != nil {
+	if err := readAuthnRequestChildren(children, position, o, request); err != nil {
 		return nil, err
 	}
 
@@ -571,7 +589,7 @@ func readAuthnRequestFlags(root document.Element, request *VerifiedRequest) erro
 	return nil
 }
 
-func readAuthnRequestChildren(children []document.Element, position int, expectedIssuer string, request *VerifiedRequest) error {
+func readAuthnRequestChildren(children []document.Element, position int, options RequestOptions, request *VerifiedRequest) error {
 	if position < len(children) && children[position].Name() == xmlutil.Name(ProtocolNamespace, xmlNameExtensions) {
 		if request.ResponseBinding() != metadata.PAOS {
 			return ErrProfile
@@ -588,7 +606,7 @@ func readAuthnRequestChildren(children []document.Element, position int, expecte
 	}
 
 	if position < len(children) && children[position].Name() == xmlutil.Name(ProtocolNamespace, xmlNameNameIDPolicy) {
-		if err := readRequestNameIDPolicy(children[position], expectedIssuer, request); err != nil {
+		if err := readRequestNameIDPolicy(children[position], options.Issuer, request); err != nil {
 			return err
 		}
 
@@ -600,6 +618,16 @@ func readAuthnRequestChildren(children []document.Element, position int, expecte
 			return err
 		}
 
+		position++
+	}
+
+	if options.AllowScoping && position < len(children) && children[position].Name() == xmlutil.Name(ProtocolNamespace, nameScoping) {
+		scoping, err := readScoping(children[position])
+		if err != nil {
+			return err
+		}
+
+		request.scoping = scoping
 		position++
 	}
 

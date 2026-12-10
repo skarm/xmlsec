@@ -1,6 +1,7 @@
 package binding
 
 import (
+	"crypto/fips140"
 	"crypto/rand"
 	"crypto/sha1" // #nosec G505 -- SHA-1 is the SAML type 0x0004 source identifier, not a signature.
 	"encoding/base64"
@@ -43,11 +44,17 @@ type Artifact struct {
 // NewArtifact generates an unpredictable handle and the recommended SHA-1 source
 // identifier from the issuing provider's entityID.
 func NewArtifact(entityID string, index uint16) (Artifact, error) {
-	if !profile.URI(entityID) {
+	if !profile.URI(entityID) || fips140.Enforced() {
 		return Artifact{}, ErrBinding
 	}
 
-	a := Artifact{EndpointIndex: index, SourceID: ArtifactSource(entityID)}
+	return NewArtifactForSource(ArtifactSource(entityID), index)
+}
+
+// NewArtifactForSource generates a handle with an opaque source identifier
+// already agreed with the peer.
+func NewArtifactForSource(source [artifactIdentifierBytes]byte, index uint16) (Artifact, error) {
+	a := Artifact{EndpointIndex: index, SourceID: source}
 	_, err := rand.Read(a.MessageHandle[:])
 
 	return a, err
@@ -55,6 +62,7 @@ func NewArtifact(entityID string, index uint16) (Artifact, error) {
 
 // ArtifactSource computes the source identifier mandated by the selected
 // entityID-based artifact profile. SHA-1 here is a routing identifier only.
+// Use a configured opaque source identifier in FIPS enforcement mode.
 func ArtifactSource(entityID string) [artifactIdentifierBytes]byte { return sha1.Sum([]byte(entityID)) } // #nosec G401 -- Interoperable SAML artifact routing identifier.
 
 // String returns the standard Base64 representation, including padding.

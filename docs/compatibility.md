@@ -90,9 +90,15 @@ rejected. The supported profiles below define the scope of interoperability.
   the latter uses direct complete signer CRLs without historical recovery.
   Baseline-format APIs cover additional topologies/properties without granting
   trust or a validation level. `NewHistoricalValidator` implements a bounded
-  EN 319 102-1 V1.4.1 workflow, not full historical validation. Evidence records,
-  historical countersignature/attribute-authority workflows and remaining
-  indication branches are outside that subset. Unknown unsigned properties fail.
+  EN 319 102-1 V1.4.1 workflow. Optional historical policies verify bounded
+  countersignature trees and signer attributes under separate authority trust,
+  and direct DER/XML `SealingEvidenceRecords` over the authenticated archive
+  group. A serial seal can preserve an older record across TSA expiration.
+  Other preservation properties and indication branches remain outside that subset.
+- `evidence/ers` issues, verifies and renews selected RFC 4998 DER and RFC 6283
+  XML evidence records over exact bounded objects. Both formats use RFC 3161
+  timestamps under explicit offline trust. Encryption reconstruction and
+  alternate timestamp mechanisms remain outside the selected profiles.
 - Signed SAML metadata and solicited WebSSO over POST/Redirect/Artifact or PAOS,
   with encrypted assertions, NameIDs and attributes. SLO and NameID management
   use application-owned atomic session state; type 0x0004 artifacts are
@@ -102,8 +108,11 @@ rejected. The supported profiles below define the scope of interoperability.
   CS01-compatibility APIs; full CS01 conformance remains unresolved. See
   [SAML integration](saml.md) for metadata, key, transport and state contracts.
   Authentication/attribute/authorization queries, assertion-ID/URI retrieval and
-  NameID Mapping use separate [authority APIs](saml-authority.md). Custom BaseID
-  schemas, proxying and unsolicited SSO are unsupported. Independent test coverage
+  NameID Mapping use separate [authority APIs](saml-authority.md). IdP-initiated
+  bearer SSO over POST or Artifact uses explicit partner allowlists. Web SSO
+  proxying binds both exchanges and enforces signed proxy and audience limits.
+  Web SSO can select concrete BaseID schemas through application policy.
+  Independent test coverage
   and peer limitations are in [testing](testing.md#saml-interoperability).
   Protocol-level HMAC requires separately provisioned `SharedSecret` credentials;
   SP/IdP metadata helpers use public keys.

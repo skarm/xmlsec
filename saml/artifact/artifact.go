@@ -5,6 +5,7 @@ package artifact
 import (
 	"context"
 	"crypto"
+	"crypto/fips140"
 	"errors"
 	"sync"
 	"time"
@@ -274,13 +275,14 @@ func (s Issuer) Issue(ctx context.Context, message *document.Document, recipient
 		return binding.Artifact{}, ErrArtifact
 	}
 
-	a, err := binding.NewArtifact(s.EntityID, s.EndpointIndex)
+	source, err := sourceIdentifier(s.SourceID, s.EntityID)
 	if err != nil {
-		return a, err
+		return binding.Artifact{}, err
 	}
 
-	if s.SourceID != nil {
-		a.SourceID = *s.SourceID
+	a, err := binding.NewArtifactForSource(source, s.EndpointIndex)
+	if err != nil {
+		return a, err
 	}
 
 	err = s.Store.Put(ctx, Entry{Artifact: a, Recipient: recipient, Message: message, ExpiresAt: at.Add(lifetime)}, at)
@@ -312,9 +314,9 @@ func (s Issuer) Respond(ctx context.Context, r *protocol.VerifiedArtifactResolve
 		return reply(nil)
 	}
 
-	source := binding.ArtifactSource(s.EntityID)
-	if s.SourceID != nil {
-		source = *s.SourceID
+	source, err := sourceIdentifier(s.SourceID, s.EntityID)
+	if err != nil {
+		return nil, err
 	}
 
 	if a.SourceID != source || a.EndpointIndex != s.EndpointIndex {
@@ -358,9 +360,9 @@ func (r Resolver) Resolve(ctx context.Context, a binding.Artifact, at time.Time)
 
 	started := time.Now()
 
-	source := binding.ArtifactSource(r.PeerEntityID)
-	if r.SourceID != nil {
-		source = *r.SourceID
+	source, err := sourceIdentifier(r.SourceID, r.PeerEntityID)
+	if err != nil {
+		return nil, err
 	}
 
 	if at.IsZero() || a.SourceID != source || len(r.Endpoints) > maximumResolverEndpoints {
@@ -437,4 +439,20 @@ func (r Resolver) Resolve(ctx context.Context, a binding.Artifact, at time.Time)
 	}
 
 	return verified.Message(), nil
+}
+
+func sourceIdentifier(configured *[artifactSourceBytes]byte, entity string) ([artifactSourceBytes]byte, error) {
+	if !profile.URI(entity) {
+		return [artifactSourceBytes]byte{}, ErrArtifact
+	}
+
+	if configured != nil {
+		return *configured, nil
+	}
+
+	if fips140.Enforced() {
+		return [artifactSourceBytes]byte{}, ErrArtifact
+	}
+
+	return binding.ArtifactSource(entity), nil
 }

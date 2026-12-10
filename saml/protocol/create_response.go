@@ -24,6 +24,9 @@ type AssertionData struct {
 	NameID string
 	// NameIDFormat is the identifier format URI. Empty selects NameIDUnspecified.
 	NameIDFormat string
+	// BaseID selects an application-provided XML identifier with a registered
+	// concrete schema type. It is mutually exclusive with NameID and its fields.
+	BaseID document.Element
 	// NameQualifier, SPNameQualifier and SPProvidedID retain the identifier
 	// established by name identifier management, including the SP's current alias.
 	NameQualifier, SPNameQualifier, SPProvidedID string
@@ -35,6 +38,10 @@ type AssertionData struct {
 	AuthnInstant time.Time
 	// AuthnContext is the required authentication context class URI.
 	AuthnContext string
+	// AuthenticatingAuthorities retains the ordered authenticating IdP chain.
+	AuthenticatingAuthorities []string
+	// ProxyRestriction limits the use of this assertion to issue another one.
+	ProxyRestriction *ProxyRestriction
 	// SessionIndex is an optional identifier for the authenticated session.
 	SessionIndex string
 	// SessionNotOnOrAfter is the optional exclusive end of session validity. Zero omits it.
@@ -49,8 +56,7 @@ type AssertionData struct {
 	HolderOfKeyCertificate []byte
 }
 
-// Response supplies the envelope and assertion for a successful solicited SAML
-// response.
+// Response supplies the envelope and assertion for a successful SAML response.
 type Response struct {
 	// ID is the required response XML ID.
 	ID string
@@ -66,6 +72,8 @@ type Response struct {
 	IssueInstant time.Time
 	// Assertion supplies the authenticated identity claims to sign.
 	Assertion AssertionData
+	// BaseIDs selects the exact custom BaseID types permitted for issuance.
+	BaseIDs *BaseIDPolicy
 	// Limits bounds assertion times and attributes during creation and self-verification.
 	Limits Limits
 	// Encryption selects encrypted assertion, identifier and/or attributes.
@@ -75,6 +83,7 @@ type Response struct {
 	// Set this before signing when the response will be carried by SOAP/PAOS,
 	// especially for Inclusive C14N. It does not itself wrap the response.
 	SOAPContext bool
+	unsolicited bool
 }
 
 // SignResponse signs the Assertion, then the enclosing Response, and verifies
@@ -85,7 +94,7 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		return nil, e
 	}
 
-	if ctx == nil || !profile.ID(s.ID) || !profile.ID(s.Assertion.ID) || s.ID == s.Assertion.ID || !profile.ID(s.InResponseTo) || !profile.URI(s.Issuer) || !profile.URI(s.Audience) || !profile.Endpoint(s.Destination, true) || s.IssueInstant.IsZero() {
+	if ctx == nil || !profile.ID(s.ID) || !profile.ID(s.Assertion.ID) || s.ID == s.Assertion.ID || !validResponseCorrelation(s.InResponseTo, s.unsolicited) || !profile.URI(s.Issuer) || !profile.URI(s.Audience) || !profile.Endpoint(s.Destination, true) || s.IssueInstant.IsZero() {
 		return nil, ErrProfile
 	}
 
@@ -96,8 +105,12 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		root.NS = append(root.NS, tree.Namespace{Prefix: prefixSOAP, URI: binding.SOAPNamespace})
 	}
 
-	for _, v := range [][2]string{{lexicon.SAMLAttrID, s.ID}, {nameVersion, version20}, {nameIssueInstant, profile.Time(s.IssueInstant)}, {nameDestination, s.Destination}, {nameInResponseTo, s.InResponseTo}} {
+	for _, v := range [][2]string{{lexicon.SAMLAttrID, s.ID}, {nameVersion, version20}, {nameIssueInstant, profile.Time(s.IssueInstant)}, {nameDestination, s.Destination}} {
 		xmlutil.Set(root, v[0], v[1])
+	}
+
+	if !s.unsolicited {
+		xmlutil.Set(root, nameInResponseTo, s.InResponseTo)
 	}
 
 	issue := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameIssuer)
@@ -110,7 +123,7 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 	xmlutil.Add(status, code)
 	xmlutil.Add(root, status)
 
-	a, e := assertionNode(s)
+	a, e := assertionNode(ctx, s)
 	if e != nil {
 		return nil, e
 	}
@@ -128,7 +141,7 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 	}
 	// Check the same semantic rules before encryption makes fields opaque to
 	// the producer. Signature generation independently self-verifies its bytes.
-	if e := validateProducedAssertion(d, s); e != nil {
+	if e := validateProducedAssertion(ctx, d, s); e != nil {
 		return nil, e
 	}
 
@@ -144,6 +157,9 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		return nil, e
 	}
 
+	if s.Assertion.BaseID.Valid() {
+		k.InclusivePrefixes = namespaceSigningKey(target, key).InclusivePrefixes
+	}
 	d, e = xmlsig.Sign(ctx, d, target, k, true)
 	if e != nil {
 		return nil, e
@@ -161,13 +177,16 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		}
 	}
 
+	if s.Assertion.BaseID.Valid() {
+		k.InclusivePrefixes = namespaceSigningKey(d.Root(), key).InclusivePrefixes
+	}
 	d, e = xmlsig.Sign(ctx, d, d.Root(), k, true)
 	if e != nil {
 		return nil, e
 	}
 
 	if encryption == nil {
-		_, e = VerifyResponse(ctx, d, []crypto.PublicKey{verificationKey(key)}, ResponseOptions{Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, Limits: s.Limits, Policy: key.Policy, producedCertificate: s.Assertion.HolderOfKeyCertificate})
+		_, e = VerifyResponse(ctx, d, []crypto.PublicKey{verificationKey(key)}, ResponseOptions{Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, Limits: s.Limits, Policy: key.Policy, producedCertificate: s.Assertion.HolderOfKeyCertificate, unsolicited: s.unsolicited, AllowProxyRestriction: s.Assertion.ProxyRestriction != nil, BaseIDs: s.BaseIDs})
 		if e != nil {
 			return nil, e
 		}
@@ -176,7 +195,7 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 	return d, nil
 }
 
-func assertionNode(s Response) (*tree.Node, error) {
+func assertionNode(ctx context.Context, s Response) (*tree.Node, error) {
 	a := s.Assertion
 
 	l, err := normalize(s.Limits)
@@ -184,19 +203,12 @@ func assertionNode(s Response) (*tree.Node, error) {
 		return nil, err
 	}
 
-	if len(a.NameID) == 0 || len(a.NameID) > l.MaxValueBytes || a.NotBefore.IsZero() || a.NotOnOrAfter.IsZero() || a.AuthnInstant.IsZero() || !profile.URI(a.AuthnContext) || timeWindow(a.NotBefore, a.NotOnOrAfter, s.IssueInstant, l) != nil || len(a.Attributes) > l.MaxAttributes {
+	if a.NotBefore.IsZero() || a.NotOnOrAfter.IsZero() || a.AuthnInstant.IsZero() || !profile.URI(a.AuthnContext) || timeWindow(a.NotBefore, a.NotOnOrAfter, s.IssueInstant, l) != nil || len(a.Attributes) > l.MaxAttributes {
 		return nil, ErrProfile
 	}
 
-	if a.NameIDFormat == "" {
-		a.NameIDFormat = NameIDUnspecified
-	}
-
-	if !profile.URI(a.NameIDFormat) {
-		return nil, ErrProfile
-	}
-
-	if err := (NameIdentifier{Value: a.NameID, Format: a.NameIDFormat, NameQualifier: a.NameQualifier, SPNameQualifier: a.SPNameQualifier, SPProvidedID: a.SPProvidedID}).Validate(); err != nil {
+	id, err := assertionIdentifierNode(ctx, s, l.MaxValueBytes)
+	if err != nil {
 		return nil, err
 	}
 
@@ -210,12 +222,7 @@ func assertionNode(s Response) (*tree.Node, error) {
 	xmlutil.Add(node, issuer)
 
 	subject := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameSubject)
-	name := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameNameID)
-	xmlutil.Set(name, nameFormat, a.NameIDFormat)
-
-	appendNameQualifiers(name, a)
-	xmlutil.Text(name, a.NameID)
-	xmlutil.Add(subject, name)
+	xmlutil.Add(subject, id)
 
 	conf, err := confirmationNode(s)
 	if err != nil {
@@ -234,6 +241,11 @@ func assertionNode(s Response) (*tree.Node, error) {
 	xmlutil.Text(audience, s.Audience)
 	xmlutil.Add(restriction, audience)
 	xmlutil.Add(conditions, restriction)
+
+	if err := appendProxyRestriction(conditions, a.ProxyRestriction); err != nil {
+		return nil, err
+	}
+
 	xmlutil.Add(node, conditions)
 
 	if err := appendChannelContainer(node, xmlNameAdvice, a.ChannelBindings, true); err != nil {
@@ -255,6 +267,11 @@ func assertionNode(s Response) (*tree.Node, error) {
 	ref := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAuthnContextClassRef)
 	xmlutil.Text(ref, a.AuthnContext)
 	xmlutil.Add(ac, ref)
+
+	for _, authority := range a.AuthenticatingAuthorities {
+		appendProxyText(ac, prefixAssertion, AssertionNamespace, xmlNameAuthenticatingAuthority, authority)
+	}
+
 	xmlutil.Add(auth, ac)
 	xmlutil.Add(node, auth)
 
@@ -300,7 +317,7 @@ func assertionNode(s Response) (*tree.Node, error) {
 	return node, nil
 }
 
-func validateProducedAssertion(d *document.Document, s Response) error {
+func validateProducedAssertion(ctx context.Context, d *document.Document, s Response) error {
 	plain, e := xmlutil.Direct(d.Root(), xmlutil.Name(AssertionNamespace, nameAssertion))
 	if e != nil {
 		return e
@@ -311,7 +328,7 @@ func validateProducedAssertion(d *document.Document, s Response) error {
 		return e
 	}
 
-	if _, e = parseAssertion(plain, ResponseOptions{Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, AllowUnsignedAssertion: true, producedCertificate: s.Assertion.HolderOfKeyCertificate}, l); e != nil {
+	if _, e = parseAssertion(ctx, plain, ResponseOptions{Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, AllowUnsignedAssertion: true, producedCertificate: s.Assertion.HolderOfKeyCertificate, unsolicited: s.unsolicited, AllowProxyRestriction: s.Assertion.ProxyRestriction != nil, BaseIDs: s.BaseIDs}, l); e != nil {
 		return e
 	}
 

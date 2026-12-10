@@ -72,7 +72,10 @@ func confirmationNode(s Response) (*tree.Node, error) {
 
 	xmlutil.Set(conf, nameMethod, method)
 	xmlutil.Set(data, nameRecipient, s.Destination)
-	xmlutil.Set(data, nameInResponseTo, s.InResponseTo)
+
+	if !s.unsolicited {
+		xmlutil.Set(data, nameInResponseTo, s.InResponseTo)
+	}
 
 	if method == Bearer {
 		xmlutil.Set(data, nameNotOnOrAfter, profile.Time(s.Assertion.NotOnOrAfter))

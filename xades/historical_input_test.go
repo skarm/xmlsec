@@ -77,7 +77,7 @@ func TestHistoricalArchivesShareCertificateReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, _, err := historicalInput(ctx, baseline, options, historical.Config{MaxBytes: 1 << 20, MaxObjects: 64, MaxTimestamps: 3}, ValidationEvidence{})
+	model, _, err := historicalInput(ctx, baseline, options, historical.Config{MaxBytes: 1 << 20, MaxObjects: 64, MaxTimestamps: 3}, ValidationEvidence{}, false)
 	if err != nil || len(model.Timestamps) != 3 || !model.Timestamps[1].Archive || !model.Timestamps[2].Archive {
 		t.Fatalf("historicalInput: timestamps=%d, err=%v; want one signature timestamp and two archives", len(model.Timestamps), err)
 	}
@@ -118,7 +118,7 @@ func TestHistoricalArchivesShareCertificateReference(t *testing.T) {
 			t.Run(test.name, func(t *testing.T) {
 				t.Parallel()
 
-				got, _, err := historicalInput(t.Context(), baseline, options, historical.Config{MaxBytes: test.max, MaxObjects: 64, MaxTimestamps: 3}, ValidationEvidence{})
+				got, _, err := historicalInput(t.Context(), baseline, options, historical.Config{MaxBytes: test.max, MaxObjects: 64, MaxTimestamps: 3}, ValidationEvidence{}, false)
 				if !errors.Is(err, test.want) {
 					t.Fatalf("historicalInput with limit %d, graph bytes %d: %v, want %v", test.max, total, err, test.want)
 				}

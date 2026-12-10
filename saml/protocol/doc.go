@@ -50,6 +50,8 @@
 // issuance must reflect decisions actually made by the application.
 // Logout, NameID management and artifact messages have separate authenticated
 // request/response types. Their stateful processing is in saml/session and
-// saml/artifact. SOAP/PAOS routing is in saml/binding and saml/ecp. Unsolicited
-// SSO and custom BaseID extensions are outside this profile.
+// saml/artifact. SOAP/PAOS routing is in saml/binding and saml/ecp.
+// [SignUnsolicitedResponse] and [VerifyUnsolicitedResponse] implement the distinct
+// IdP-initiated bearer message rules. Proxy context and restrictions use [Scoping]
+// and [ProxyRestriction] under explicit configuration.
 package protocol
