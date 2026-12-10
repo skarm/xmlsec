@@ -179,11 +179,15 @@ func (f tupleConsumerFunc) ConsumeTuple(scope *variableScope) error {
 }
 
 func evalFLWOR(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e FLWORExpr) (xdm.Sequence, error) {
+	return evalFLWORReturn(evalFn, evalFn, ctx, ec, e)
+}
+
+func evalFLWORReturn(evalFn, evalReturn exprEvaluator, ctx context.Context, ec *evalContext, e FLWORExpr) (xdm.Sequence, error) {
 	var result xdm.ItemSlice
 
 	consumer := tupleConsumerFunc(func(scope *variableScope) error {
 		oldScope := ec.pushScope(scope)
-		r, err := evalFn(ctx, ec, e.Return)
+		r, err := evalReturn(ctx, ec, e.Return)
 		ec.restoreScope(oldScope)
 
 		if err != nil {

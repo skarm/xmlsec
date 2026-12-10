@@ -872273,7 +872273,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-002",
       "disposition": "resource-limit",
-      "reason": "The original traversal uses 234 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
+      "reason": "The original transformation loads 234 distinct test-set documents during execution. The default load count is exhausted after 128 distinct resolver calls. Raising only the load cap to 234 is sufficient with the standard size, work and depth budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872334,7 +872334,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-003",
       "disposition": "resource-limit",
-      "reason": "The original traversal uses 234 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
+      "reason": "The original transformation loads 234 distinct test-set documents during execution. The default load count is exhausted after 128 distinct resolver calls. Raising only the load cap to 234 is sufficient with the standard size, work and depth budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872395,7 +872395,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-006b",
       "disposition": "resource-limit",
-      "reason": "The original traversal uses 6577 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
+      "reason": "The original transformation exhausts the default load count after 128 distinct resolver calls. With explicit finite higher budgets, it makes 6579 execution resolver calls for 6576 distinct URIs and satisfies the unchanged publisher assertion.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872447,7 +872447,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-007",
       "disposition": "resource-limit",
-      "reason": "The original traversal uses 6829 distinct external resources. The default invocation exhausts its 128 external loads before any URI repeats. The unchanged case passes with the explicit finite stress profile.",
+      "reason": "The original transformation exhausts the default load count after 128 distinct resolver calls. With explicit finite higher budgets, it makes 6832 execution resolver calls for 6829 distinct URIs and satisfies the unchanged publisher assertion.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873738,8 +873738,8 @@
       "suite": "xslt30",
       "file": "tests/expr/higher-order-functions/_higher-order-functions-test-set.xml",
       "name": "higher-order-functions-068",
-      "disposition": "resource-limit",
-      "reason": "The original continuation-passing recursion exceeds the default function depth. The explicit finite stress profile passes the unchanged publisher assertion with the standard depth still enforced in ordinary invocations.",
+      "disposition": "fixed",
+      "reason": "The evaluator transfers compatible static user-function calls in the return position of XPath let bindings. This lets the continuation-passing Fibonacci stylesheet pass its unchanged publisher assertion at the default depth. Closures retain their captured bindings, and deferred result processing stays subject to the size, work and numeric budgets.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -873747,44 +873747,7 @@
           "case": "higher-order-functions-068"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

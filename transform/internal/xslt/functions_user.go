@@ -96,26 +96,43 @@ type xslUserFunc struct {
 var errFunctionTailCall = errors.New("xslt: function tail call deferred")
 
 type functionTailCall struct {
-	caller   *xslFunction
-	owner    *execContext
-	target   *xslUserFunc
-	args     []xdm.Sequence
-	carriers int
+	caller        *xslFunction
+	owner         *execContext
+	target        *xslUserFunc
+	args          []xdm.Sequence
+	cost          xpath.TailResultCost
+	priorLetLimit int
+	hasPriorLet   bool
 }
 
-func (call *functionTailCall) accept(target xpath.Function, args []xdm.Sequence, carriers int) bool {
+func (call *functionTailCall) accept(target xpath.Function, args []xdm.Sequence, cost xpath.TailResultCost) bool {
 	if overload, ok := target.(*xslMultiArityFunc); ok {
 		target = overload.findVariant(len(args))
 	}
 
 	fn, ok := target.(*xslUserFunc)
-	if !ok || fn == nil || fn.ec != call.owner || fn.def.tailSequence == nil || *fn.def.returnType != *call.caller.returnType {
+	if !ok || fn == nil || fn.ec != call.owner || fn.def.tailSequence == nil || !sameTailReturnType(fn.def.returnType, call.caller.returnType) {
 		return false
 	}
 
-	call.target, call.args, call.carriers = fn, args, carriers
+	// All lets in one deferred chain must share their item cap so that an
+	// oversized return fails first at the innermost let. A different cap
+	// keeps the call's normal evaluation and unwind.
+	if cost.LetScans != 0 && call.hasPriorLet && cost.LetLimit != call.priorLetLimit {
+		return false
+	}
+
+	call.target, call.args, call.cost = fn, args, cost
 
 	return true
+}
+
+func sameTailReturnType(a, b *xdm.SequenceType) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	return *a == *b
 }
 
 func (f *xslUserFunc) MinArity() int { return len(f.def.Params) }
@@ -226,35 +243,51 @@ func (f *xslUserFunc) runFunctionBody(ctx context.Context, ec *execContext, args
 	defer func() { ec.functionTail = previous }()
 
 	var (
-		tail                     functionTailCall
-		returnScans, occurrences int
+		tail            functionTailCall
+		returnScans     int
+		scansThroughLet int
+		cost            xpath.TailResultCost
 	)
 
 	for {
 		ec.functionTail = nil
 		if f.def.tailSequence != nil {
-			tail = functionTailCall{caller: f.def, owner: ec}
+			tail = functionTailCall{
+				caller: f.def, owner: ec, priorLetLimit: cost.LetLimit, hasPriorLet: cost.LetScans != 0,
+			}
 			ec.functionTail = &tail
 		}
 
 		result, err := f.executeFunctionBody(ctx, args, ec)
 		if !errors.Is(err, errFunctionTailCall) {
-			if err == nil && returnScans != 0 {
-				err = xpath.ChargeDeferredTailResult(ctx, result, returnScans, occurrences)
+			if err == nil && cost.Carriers != 0 {
+				err = xpath.ChargeDeferredTailResult(ctx, result, returnScans, returnScans-scansThroughLet, cost)
 			}
 
 			return result, err
 		}
 
-		// Both callers declare the same atomic result. The ordinary result
-		// conversion at the end applies to every call. Preserve their budget
-		// charges separately, without retaining the scopes of the callers.
-		if tail.carriers > math.MaxInt-occurrences {
+		// Both functions have the same declaration: either no conversion or
+		// the same atomic conversion. Preserve their result charges without
+		// retaining the scopes of the callers.
+		if tail.cost.Carriers > math.MaxInt-cost.Carriers || tail.cost.LetScans > math.MaxInt-cost.LetScans {
 			return nil, xpath.ErrBudget
 		}
 
-		returnScans++
-		occurrences += tail.carriers
+		if f.def.returnType != nil {
+			returnScans++
+		}
+
+		cost.Carriers += tail.cost.Carriers
+		cost.LetScans += tail.cost.LetScans
+
+		if tail.cost.LetScans != 0 {
+			// This call's let accumulates before the caller's own result type
+			// scan. Only deeper scans are reached if the let overflows.
+			scansThroughLet = returnScans
+			cost.LetLimit = tail.cost.LetLimit
+		}
+
 		f, args = tail.target, tail.args
 	}
 }
@@ -934,13 +967,15 @@ func (c *compiler) prepareCompiledFunction(ctx context.Context, fn *xslFunction,
 }
 
 func (fn *xslFunction) staticTailSequence() *xslSequenceInst {
-	if fn.OwnerPackage != nil || fn.IsOverride || fn.Visibility == visAbstract || fn.Cache || fn.NewEachTime != "" || fn.scalarMemo != nil || fn.projectNames || fn.returnType == nil || len(fn.Body) == 0 {
+	if fn.OwnerPackage != nil || fn.IsOverride || fn.Visibility == visAbstract || fn.Cache || fn.NewEachTime != "" || fn.scalarMemo != nil || fn.projectNames || len(fn.Body) == 0 {
 		return nil
 	}
 
-	atomic, ok := fn.returnType.ItemTest.(xdm.AtomicOrUnionType)
-	if !ok || !strings.HasPrefix(atomic.Name, lexicon.EQNamePrefix+lexicon.NamespaceXSD+"}") {
-		return nil
+	if fn.returnType != nil {
+		atomic, ok := fn.returnType.ItemTest.(xdm.AtomicOrUnionType)
+		if !ok || !strings.HasPrefix(atomic.Name, lexicon.EQNamePrefix+lexicon.NamespaceXSD+"}") {
+			return nil
+		}
 	}
 
 	last := len(fn.Body) - 1

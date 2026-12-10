@@ -1417,6 +1417,35 @@ func TestWhitespaceNormalizationPreservesValues(t *testing.T) {
 	}
 }
 
+func TestDeferredTailLetBudget(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name              string
+		items, operations int
+		want              error
+	}{
+		{name: "bounded", items: 5, operations: 10},
+		{name: "item limit", items: 4, operations: 10, want: ErrNodeSetLimit},
+		{name: "accumulation work", items: 5, operations: 9, want: ErrBudget},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := WithBudget(t.Context(), test.operations, test.items, 1024, 16)
+			cost := TailResultCost{Carriers: 4, LetScans: 2, LetLimit: test.items}
+			err := ChargeDeferredTailResult(ctx, xdm.NewRangeSequence(1, 5), 0, 0, cost)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("budget result = %v, want %v", err, test.want)
+			}
+
+			if test.want == nil && !errors.Is(Charge(ctx, 1), ErrBudget) {
+				t.Fatal("two let returns must consume both scans")
+			}
+		})
+	}
+}
+
 func TestFunctionConversionBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

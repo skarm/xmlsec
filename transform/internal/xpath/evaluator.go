@@ -18,9 +18,16 @@ import (
 var errTailCall = errors.New("xpath: function tail call deferred to host")
 
 // TailCallHandler may accept a static function call in tail position after
-// ordinary argument evaluation, function resolution and conversion. Carriers
-// counts the terminal call and enclosing conditional result expressions.
-type TailCallHandler func(function Function, args []xdm.Sequence, carriers int) bool
+// ordinary argument evaluation, function resolution and conversion.
+type TailCallHandler func(function Function, args []xdm.Sequence, cost TailResultCost) bool
+
+// TailResultCost records the result processing a terminal call defers.
+// Carriers counts the call and its enclosing XPath result expressions.
+// LetScans counts the let expressions that would accumulate the result, and
+// LetLimit is the collection limit they share.
+type TailResultCost struct {
+	Carriers, LetScans, LetLimit int
+}
 
 type deferStaticCall func(Function, []xdm.Sequence) bool
 
@@ -664,7 +671,7 @@ func (e Evaluator) EvaluateTailCall(ctx context.Context, expr *Expression, node 
 
 	machine := vm{program: expr.program}
 
-	seq, err = machine.evalTailExpr(ctx, ec, compiledExprRef{index: expr.program.root}, tail, 1)
+	seq, err = machine.evalTailExpr(ctx, ec, compiledExprRef{index: expr.program.root}, tail, TailResultCost{Carriers: 1})
 	if errors.Is(err, errTailCall) {
 		return nil, true, nil
 	}

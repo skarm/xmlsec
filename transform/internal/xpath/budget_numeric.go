@@ -91,26 +91,43 @@ func ChargeNumber(ctx context.Context, value xdm.AtomicValue) error {
 
 // ChargeDeferredTailResult accounts for function return type scans and numeric
 // occurrences in the XPath expressions that would have propagated the result.
-// All of the skipped return declarations must be identical concrete types.
-func ChargeDeferredTailResult(ctx context.Context, result xdm.Sequence, returns, carriers int) error {
+// The let scans preserve sequence limits as well as result accumulation work.
+// On overflow only the return scans inside the innermost let are reached.
+func ChargeDeferredTailResult(ctx context.Context, result xdm.Sequence, returns, returnsBeforeLet int, cost TailResultCost) error {
 	length := xdm.SequenceLen(result)
-	if length != 0 && returns > math.MaxInt/length {
+	if cost.LetLimit > disabledSequenceLimit && length > cost.LetLimit {
+		if returnsBeforeLet > math.MaxInt/length {
+			return ErrBudget
+		}
+
+		if err := Charge(ctx, length*returnsBeforeLet); err != nil {
+			return err
+		}
+
+		if err := Charge(ctx, cost.LetLimit+1); err != nil {
+			return err
+		}
+
+		return ErrNodeSetLimit
+	}
+
+	if returns > math.MaxInt-cost.LetScans || length != 0 && returns+cost.LetScans > math.MaxInt/length {
 		return ErrBudget
 	}
 
-	work := length * returns
+	work := length * (returns + cost.LetScans)
 	bytes := 0
 
 	if length == singleExpressionResult {
 		if value, atomic := result.Get(0).(xdm.AtomicValue); atomic {
 			if size, numeric := NumericSize(value); numeric {
 				each := max(minimumNumericWork, size/numericChargeBytes)
-				if carriers > (math.MaxInt-work)/each || carriers > math.MaxInt/size {
+				if cost.Carriers > (math.MaxInt-work)/each || cost.Carriers > math.MaxInt/size {
 					return ErrBudget
 				}
 
-				work += carriers * each
-				bytes = carriers * size
+				work += cost.Carriers * each
+				bytes = cost.Carriers * size
 			}
 		}
 	}

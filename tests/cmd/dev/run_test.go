@@ -3244,30 +3244,27 @@ func runXSLTSelectedSchemaCases(t *testing.T, directory string) {
 
 func runXSLTResidualLimits(t *testing.T, directory string) {
 	t.Helper()
+	runXSLTResidualCatalogLoads(t, directory)
+
 	for _, test := range []struct {
-		name  string
-		file  string
-		depth bool
+		name string
+		file string
 	}{
-		{"call-template-1001", "tests/insn/call-template/_call-template-test-set.xml", true},
-		{"call-template-1002", "tests/insn/call-template/_call-template-test-set.xml", true},
-		{"call-template-1003", "tests/insn/call-template/_call-template-test-set.xml", true},
-		{"higher-order-functions-068", "tests/expr/higher-order-functions/_higher-order-functions-test-set.xml", true},
-		{"date-020", "tests/type/date/_date-test-set.xml", false},
-		{"regex-syntax-0986", "tests/misc/regex-syntax/_regex-syntax-test-set.xml", false},
-		{"regex-syntax-0987", "tests/misc/regex-syntax/_regex-syntax-test-set.xml", false},
-		{"regex-syntax-xslt20-0986", "tests/misc/regex-syntax-xslt20/_regex-syntax-xslt20-test-set.xml", false},
-		{"regex-syntax-xslt20-0987", "tests/misc/regex-syntax-xslt20/_regex-syntax-xslt20-test-set.xml", false},
-		{"bug-6301", "tests/misc/bug/_bug-test-set.xml", false},
-		{"catalog-002", "tests/misc/catalog/_catalog-test-set.xml", false},
-		{"catalog-003", "tests/misc/catalog/_catalog-test-set.xml", false},
-		{"catalog-006b", "tests/misc/catalog/_catalog-test-set.xml", false},
-		{"catalog-007", "tests/misc/catalog/_catalog-test-set.xml", false},
-		{"function-0701", "tests/decl/function/_function-test-set.xml", false},
-		{"normalize-unicode-008", "tests/fn/normalize-unicode/_normalize-unicode-test-set.xml", false},
-		{"result-document-1501", "tests/insn/result-document/_result-document-test-set.xml", false},
-		{"result-document-1502", "tests/insn/result-document/_result-document-test-set.xml", false},
-		{"variable-0108", "tests/decl/variable/_variable-test-set.xml", false},
+		{"call-template-1001", "tests/insn/call-template/_call-template-test-set.xml"},
+		{"call-template-1002", "tests/insn/call-template/_call-template-test-set.xml"},
+		{"call-template-1003", "tests/insn/call-template/_call-template-test-set.xml"},
+		{"higher-order-functions-068", "tests/expr/higher-order-functions/_higher-order-functions-test-set.xml"},
+		{"date-020", "tests/type/date/_date-test-set.xml"},
+		{"regex-syntax-0986", "tests/misc/regex-syntax/_regex-syntax-test-set.xml"},
+		{"regex-syntax-0987", "tests/misc/regex-syntax/_regex-syntax-test-set.xml"},
+		{"regex-syntax-xslt20-0986", "tests/misc/regex-syntax-xslt20/_regex-syntax-xslt20-test-set.xml"},
+		{"regex-syntax-xslt20-0987", "tests/misc/regex-syntax-xslt20/_regex-syntax-xslt20-test-set.xml"},
+		{"bug-6301", "tests/misc/bug/_bug-test-set.xml"},
+		{"function-0701", "tests/decl/function/_function-test-set.xml"},
+		{"normalize-unicode-008", "tests/fn/normalize-unicode/_normalize-unicode-test-set.xml"},
+		{"result-document-1501", "tests/insn/result-document/_result-document-test-set.xml"},
+		{"result-document-1502", "tests/insn/result-document/_result-document-test-set.xml"},
+		{"variable-0108", "tests/decl/variable/_variable-test-set.xml"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
@@ -3283,75 +3280,160 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 				return
 			}
 
-			regexParameters := strings.HasPrefix(test.name, "regex-syntax-")
 			regexResultDocuments := test.name == "result-document-1501" || test.name == "result-document-1502"
-			namedRecursion := test.name == "call-template-1001" || test.name == "call-template-1002" || test.name == "call-template-1003"
-			resolved := regexParameters || regexResultDocuments || test.name == "bug-6301" || test.name == "date-020" ||
-				test.name == "normalize-unicode-008" || test.name == "variable-0108"
+			namedRecursion := strings.HasPrefix(test.name, "call-template-")
 			var original residualCaseResult
 
-			t.Run("original", func(t *testing.T) {
+			if !t.Run("original", func(t *testing.T) {
 				original = evaluateResidualCase(t, options, item)
-				if resolved || namedRecursion {
-					executionOK := original.executionError() == nil
-					if test.name == "result-document-1502" {
-						executionOK = residualErrorCode(original.executionError()) == "FOAR0001"
-					}
-
-					if original.PrepareError != nil || !executionOK || original.AssertionError != nil {
-						t.Fatal("the unchanged assertion must pass under default limits", original.executionError(), original.AssertionError)
-					}
-
-					return
+				executionOK := original.executionError() == nil
+				if test.name == "result-document-1502" {
+					executionOK = residualErrorCode(original.executionError()) == "FOAR0001"
 				}
 
-				if !errors.Is(original.executionError(), transform.ErrLimit) && !errors.Is(original.executionError(), context.DeadlineExceeded) {
-					t.Fatal("original must retain the typed resource cause", original.executionError())
+				if original.PrepareError != nil || !executionOK || original.AssertionError != nil {
+					t.Fatal("the unchanged assertion must pass under default limits", original.executionError(), original.AssertionError)
 				}
-			})
+			}) {
+				return
+			}
+
 			if regexResultDocuments {
 				t.Run("independent", func(t *testing.T) {
 					xsltResidualRegexResultDocuments(t, options, item, test.name)
 				})
 			}
-			if test.name == "normalize-unicode-008" || test.name == "variable-0108" {
+			if test.name == "normalize-unicode-008" || test.name == "variable-0108" || test.name == "higher-order-functions-068" {
 				t.Run("independent", func(t *testing.T) {
 					xsltResidualPureFunctionOracle(t, options, item, original.Environment)
 				})
-			}
-			if resolved {
-				return
 			}
 			if namedRecursion {
 				t.Run("bounded-variant", func(t *testing.T) {
 					xsltResidualBoundedRecursion(t, options, item, test.name)
 				})
-
-				return
 			}
+		})
+	}
+}
+
+func runXSLTResidualCatalogLoads(t *testing.T, directory string) {
+	t.Helper()
+
+	const testSet = "tests/misc/catalog/_catalog-test-set.xml"
+	const testSetCount = 234
+
+	for _, test := range []struct {
+		name          string
+		onlyLoadLimit bool
+	}{
+		{"catalog-002", true},
+		{"catalog-003", true},
+		{"catalog-006b", false},
+		{"catalog-007", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, testSet, test.name)
+			options := suiteOptions{
+				kind: suiteXSLT, directory: directory, version: suiteVersion30,
+				xsdVersion: suiteVersion10, timeout: suiteDefaultTimeout, limitsProfile: "default",
+				xsltAssertions: true, currentTime: suiteDynamicContext(time.Time{}).CurrentTime,
+			}
+			limits := suiteLimits(options)
+
+			t.Run("original", func(t *testing.T) {
+				loads, distinct, err := evaluateCatalogLoads(t, options, item, limits)
+				if !errors.Is(err, transform.ErrLimit) || loads != limits.MaxResources || distinct != loads {
+					t.Fatal("the first charged loads must be distinct and exhaust the default resource count", loads, distinct, err)
+				}
+			})
+
 			t.Run("raised-finite-budget", func(t *testing.T) {
-				options.limitsProfile = suiteStress
-				limits := suiteLimits(options)
-				if test.depth {
-					depth := limits.MaxDepth
-					options.limitsProfile = "default"
-					limits = suiteLimits(options)
-					limits.MaxDepth, limits.Timeout = depth, suiteStressTimeout
+				raisedOptions, raisedLimits := options, limits
+				if test.onlyLoadLimit {
+					raisedLimits.MaxResources = testSetCount
+				} else {
+					raisedOptions.limitsProfile = suiteStress
+					raisedOptions.timeout = suiteStressTimeout
+					raisedLimits = suiteLimits(raisedOptions)
 				}
 
-				ctx, cancel := context.WithTimeout(t.Context(), limits.Timeout)
-				defer cancel()
-				environment, err := prepareSuiteEnvironmentWithLimits(ctx, options, item, limits)
+				loads, distinct, err := evaluateCatalogLoads(t, raisedOptions, item, raisedLimits)
 				if err != nil {
-					t.Fatal("prepare with explicit raised finite limits", err)
+					t.Fatal("the exact publisher assertion must pass with the selected finite limits", err)
 				}
-				controlled := evaluateSuiteCase(ctx, options, item, environment)
-				if err := checkSuiteAssertion(ctx, controlled, item.node.child(suiteResultVariable)); err != nil {
-					t.Fatal("the unchanged publisher assertion must pass under the explicit raised finite limits", controlled.err, err)
+				if distinct < testSetCount {
+					t.Fatalf("stylesheet requested %d distinct URIs, want at least %d", distinct, testSetCount)
 				}
+
+				t.Logf("stylesheet requested %d distinct URIs in %d calls", distinct, loads)
 			})
 		})
 	}
+}
+
+func evaluateCatalogLoads(t *testing.T, options suiteOptions, item suiteCase, limits transform.Limits) (int, int, error) {
+	t.Helper()
+
+	if status, reason := suiteApplicability(options, item); status != "" {
+		t.Fatal(status, reason)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), options.timeout)
+	defer cancel()
+
+	environment, err := prepareSuiteEnvironmentWithLimits(ctx, options, item, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loads := 0
+	uris := make(map[string]struct{})
+	config := suiteEngineConfig(options, limits, environment.resources)
+	config.Resolver = transform.ResolverFunc(func(ctx context.Context, uri string) (io.ReadCloser, error) {
+		loads++
+		uris[uri] = struct{}{}
+
+		return environment.resources.Resolve(ctx, uri)
+	})
+	environment.engine, err = transform.NewEngine(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	test := item.node.child("test")
+	if err := prepareSuiteInvocation(ctx, options, item, test, environment); err != nil {
+		t.Fatal(err)
+	}
+
+	compiled, err := compileSuiteStylesheet(ctx, options, environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Input preparation and stylesheet compilation use separate invocations.
+	// Count only the calls made while running the original stylesheet.
+	loads = 0
+	clear(uris)
+
+	result, err := evaluateCompiledXSLTSuite(ctx, item, environment, compiled, nil)
+	distinct := len(uris)
+	executionLoads := loads
+
+	if deadline := suiteDeadlineFailure(ctx, err); deadline != nil {
+		t.Fatal("measuring catalog resolver loads", deadline)
+	}
+	if err != nil {
+		return executionLoads, distinct, err
+	}
+
+	evaluation := &suiteEvaluation{environment: environment, options: options, item: item, result: result, sequence: result.Primary()}
+	assertionErr := checkSuiteAssertion(ctx, evaluation, item.node.child(suiteResultVariable))
+	if deadline := suiteDeadlineFailure(ctx, assertionErr); deadline != nil {
+		t.Fatal("checking the catalog assertion", deadline)
+	}
+
+	return executionLoads, distinct, assertionErr
 }
 
 func xsltRecursiveFunctionProof(t *testing.T, options suiteOptions, item suiteCase) {
@@ -3445,7 +3527,11 @@ func xsltResidualPureFunctionOracle(t *testing.T, options suiteOptions, item sui
 		t.Fatal("original stylesheet environment is unavailable")
 	}
 
-	raw, sourcePath := xsltResidualInputBytes(t, options, item)
+	raw, sourcePath := []byte("<dummy/>"), ""
+	if environment.document != nil {
+		raw, sourcePath = xsltResidualInputBytes(t, options, item)
+	}
+
 	oracle, _ := xsltResidualSaxonOriginal(t, options, item, environment, raw, sourcePath)
 	value, err := environment.query(t.Context(), `parse-xml($oracle)`, transform.Bindings{{Local: "oracle"}: transform.Values(transform.String(string(oracle)))})
 	if err != nil {

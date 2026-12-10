@@ -140,6 +140,122 @@ func TestXSLTTailFunctionEffects(t *testing.T) {
 	}
 }
 
+func TestXSLTLetTailFunctions(t *testing.T) {
+	t.Parallel()
+
+	const body = `
+		<xsl:template name="start">
+		  <xsl:value-of select="Q{urn:tail}walk(200, function() { -1 })"/>
+		</xsl:template>
+		<xsl:function name="Q{urn:tail}walk">
+		  <xsl:param name="n"/>
+		  <xsl:param name="read"/>
+		  <xsl:sequence select="if ($n = 0) then $read()
+		    else let $next := $n - 1, $capture := function() { $next }
+		         return Q{urn:tail}walk($next, $capture)"/>
+		</xsl:function>`
+
+	for _, test := range []struct {
+		name        string
+		body        string
+		limits      transform.Limits
+		observedCap string
+	}{
+		{name: "lexical capture", body: body},
+		{
+			name:        "call in binding remains pending",
+			body:        strings.Replace(body, "return Q{urn:tail}walk($next, $capture)", ", $result := Q{urn:tail}walk($next, $capture) return $result", 1),
+			observedCap: "recursion limit",
+		},
+		{
+			name:        "numeric result propagation",
+			body:        strings.Replace(body, "then $read()", "then "+strings.Repeat("9", 80), 1),
+			limits:      transform.Limits{MaxOutputBytes: 4000},
+			observedCap: "XML execution resource limit exceeded",
+		},
+		{
+			name:        "let result accumulation",
+			body:        strings.Replace(body, "then $read()", "then 1 to 512", 1),
+			limits:      transform.Limits{MaxOperations: 20_000},
+			observedCap: "XML execution resource limit exceeded",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			limits := test.limits
+			limits.MaxDepth = 24
+			e := engine(t, transform.Config{Limits: limits})
+			style := stylesheet(t, e, sheet("3.0", test.body))
+
+			got, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			if test.observedCap != "" {
+				if got != nil || !errors.Is(err, transform.ErrLimit) || !strings.Contains(err.Error(), test.observedCap) {
+					t.Fatalf("expected %s; got %v, %v", test.observedCap, got, err)
+				}
+
+				return
+			}
+
+			if err != nil || got == nil || string(got.Primary) != "0" {
+				t.Fatalf("tail let closure = %v, %v; want 0", got, err)
+			}
+		})
+	}
+}
+
+func TestXSLTLetTailResourceFailureOrder(t *testing.T) {
+	t.Parallel()
+
+	const body = `
+		<xsl:template name="start">
+		  <xsl:value-of select="count(f:a())"/>
+		</xsl:template>
+		<xsl:function name="f:a" as="xs:integer*">
+		  %s
+		  <xsl:sequence select="let $unused := 0 return f:b()"/>
+		</xsl:function>
+		<xsl:function name="f:b" as="xs:integer*">
+		  %s
+		  <xsl:sequence select="f:c()"/>
+		</xsl:function>
+		<xsl:function name="f:c" as="xs:integer*">
+		  <xsl:sequence select="f:d()"/>
+		</xsl:function>
+		<xsl:function name="f:d" as="xs:integer*">
+		  <xsl:sequence select="1 to 90"/>
+		  <xsl:sequence select="1 to 90"/>
+		</xsl:function>`
+
+	for _, test := range []struct {
+		name       string
+		operations int
+		want       string
+	}{
+		{"return type scan exhausts work", 530, "XML execution resource limit exceeded"},
+		{"let accumulation exhausts work", 620, "XML execution resource limit exceeded"},
+		{"let reaches its item limit", 670, "xpath: node-set length limit exceeded"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 100, MaxOperations: test.operations}})
+			for _, prefix := range []string{
+				`<xsl:variable name="unused" select="false()"/>`,
+				`<xsl:if test="false()"><xsl:sequence select="()"/></xsl:if>`,
+			} {
+				source := strings.Replace(sheet("3.0", fmt.Sprintf(body, prefix, prefix)), `version="3.0"`, `version="3.0" xmlns:f="urn:tail"`, 1)
+				style := stylesheet(t, e, source)
+
+				got, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+				if got != nil || !errors.Is(err, transform.ErrLimit) || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("with %s, expected %s; got %v, %v", prefix, test.want, got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestXSLTNamedTailCalls(t *testing.T) {
 	t.Parallel()
 

@@ -728,6 +728,14 @@ func prepareSuiteEnvironment(ctx context.Context, options suiteOptions, item sui
 	return prepareSuiteEnvironmentWithLimits(ctx, options, item, suiteLimits(options))
 }
 
+func suiteEngineConfig(options suiteOptions, limits transform.Limits, resources *suiteResourceResolver) transform.Config {
+	return transform.Config{
+		Limits: limits, XMLSchemaVersion: suiteXSDVersion(options), EnableXSLTAssertions: options.xsltAssertions,
+		AllowSingleByteEncodings: true, Resolver: resources, CollectionResolver: resources, PackageResolver: resources,
+		EnableXSLTLegacyExtensions: options.kind == suiteXSLT,
+	}
+}
+
 // prepareSuiteEnvironmentWithLimits keeps fixture construction and all resource
 // policies identical when reproducing a case with explicit finite host budgets.
 func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions, item suiteCase, limits transform.Limits) (*preparedSuiteEnvironment, error) {
@@ -739,13 +747,7 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 		resources.fileLimit = limits.MaxInputBytes
 	}
 
-	config := transform.Config{
-		Limits: limits, XMLSchemaVersion: suiteXSDVersion(options), EnableXSLTAssertions: options.xsltAssertions,
-		AllowSingleByteEncodings: true, Resolver: resources, CollectionResolver: resources, PackageResolver: resources,
-		EnableXSLTLegacyExtensions: options.kind == suiteXSLT,
-	}
-
-	engine, err := transform.NewEngine(config)
+	engine, err := transform.NewEngine(suiteEngineConfig(options, limits, resources))
 	if err != nil {
 		return nil, err
 	}

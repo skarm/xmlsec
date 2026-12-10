@@ -1149,18 +1149,40 @@ func (v *vm) hasStaticTailCall(expr Expr) bool {
 		return v.hasStaticTailCall(conditional.Then) || v.hasStaticTailCall(conditional.Else)
 	}
 
+	if let, ok := v.tailLetExpr(expr); ok {
+		return v.hasStaticTailCall(let.Return)
+	}
+
 	_, ok := instructionExpr[FunctionCall](v, expr)
 
 	return ok
+}
+
+// A chain of let bindings produces exactly one tuple. A for clause would
+// concatenate results and therefore cannot hand off a single return value.
+func (v *vm) tailLetExpr(expr Expr) (FLWORExpr, bool) {
+	flwor, ok := instructionExpr[FLWORExpr](v, expr)
+	if !ok {
+		return FLWORExpr{}, false
+	}
+
+	for _, clause := range flwor.Clauses {
+		if _, ok := clause.(LetClause); !ok {
+			return FLWORExpr{}, false
+		}
+	}
+
+	return flwor, true
 }
 
 func (v *vm) evalExpr(ctx context.Context, ec *evalContext, expr Expr) (xdm.Sequence, error) {
 	return evalWith(v.evalExprBody, ctx, ec, expr)
 }
 
-// Only direct function calls and branches returned by a conditional can hand
-// control back to the host. Arguments and conditions always use normal evaluation.
-func (v *vm) evalTailExpr(ctx context.Context, ec *evalContext, expr Expr, tail TailCallHandler, carriers int) (xdm.Sequence, error) {
+// Only direct function calls and the selected results of conditionals and
+// let expressions can hand control back to the host. Other operands and let
+// bindings always use normal evaluation.
+func (v *vm) evalTailExpr(ctx context.Context, ec *evalContext, expr Expr, tail TailCallHandler, cost TailResultCost) (xdm.Sequence, error) {
 	return evalWith(func(ctx context.Context, ec *evalContext, expr Expr) (xdm.Sequence, error) {
 		if conditional, ok := instructionExpr[IfExpr](v, expr); ok {
 			branch, err := selectIfBranch(v.evalExpr, ctx, ec, conditional)
@@ -1168,12 +1190,26 @@ func (v *vm) evalTailExpr(ctx context.Context, ec *evalContext, expr Expr, tail 
 				return nil, err
 			}
 
-			return v.evalTailExpr(ctx, ec, branch, tail, carriers+1)
+			cost.Carriers++
+
+			return v.evalTailExpr(ctx, ec, branch, tail, cost)
+		}
+
+		if let, ok := v.tailLetExpr(expr); ok {
+			cost.Carriers++
+			cost.LetScans++
+			cost.LetLimit = ec.maxNodes
+
+			evaluateReturn := func(ctx context.Context, ec *evalContext, result Expr) (xdm.Sequence, error) {
+				return v.evalTailExpr(ctx, ec, result, tail, cost)
+			}
+
+			return evalFLWORReturn(v.evalExpr, evaluateReturn, ctx, ec, let)
 		}
 
 		if call, ok := instructionExpr[FunctionCall](v, expr); ok && tail != nil {
 			return v.evalFunctionCall(ctx, ec, call, func(fn Function, args []xdm.Sequence) bool {
-				return tail(fn, args, carriers)
+				return tail(fn, args, cost)
 			})
 		}
 
