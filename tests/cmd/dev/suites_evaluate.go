@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 
@@ -207,6 +208,10 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 		}
 	}
 
+	if uri := environment.streamedPrincipalURI(); uri != "" {
+		return executeStreamedSuitePrincipal(ctx, compiled, environment, test, uri, invocation)
+	}
+
 	if environment.contextSpecified {
 		invocation.ContextItem = &environment.contextItem
 	}
@@ -228,12 +233,7 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 	}
 
 	if initial := test.child("initial-mode"); initial != nil {
-		if err := suiteInitialParameters(ctx, environment, initial, &invocation); err != nil {
-			return nil, err
-		}
-
-		invocation.Mode, err = suiteQName(initial.attr(lexicon.AttrName), suiteScopedNamespaces(environment, initial))
-		if err != nil {
+		if err := suiteInitialMode(ctx, environment, initial, &invocation); err != nil {
 			return nil, err
 		}
 
@@ -269,6 +269,42 @@ func evaluateCompiledXSLTSuite(ctx context.Context, item suiteCase, environment 
 	}
 
 	return compiled.Execute(ctx, environment.document, invocation)
+}
+
+func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Stylesheet, environment *preparedSuiteEnvironment, test *suiteNode, uri string, invocation transform.XSLTContext) (*transform.Result, error) {
+	if environment.contextSpecified || test.child("initial-template") != nil || test.child("initial-function") != nil {
+		return nil, transform.ErrSourceStreamingUnavailable
+	}
+
+	if initial := test.child("initial-mode"); initial != nil {
+		if initial.attr(lexicon.AttrSelect) != "" {
+			return nil, transform.ErrSourceStreamingUnavailable
+		}
+
+		if err := suiteInitialMode(ctx, environment, initial, &invocation); err != nil {
+			return nil, err
+		}
+	}
+
+	reader, err := environment.resources.openStreamedPrincipal(ctx)
+	if err != nil {
+		return nil, suiteHarness("open streamed principal input: %w", err)
+	}
+
+	result, err := compiled.ExecuteStream(ctx, reader, uri, invocation)
+
+	return result, errors.Join(err, reader.Close())
+}
+
+func suiteInitialMode(ctx context.Context, environment *preparedSuiteEnvironment, initial *suiteNode, invocation *transform.XSLTContext) error {
+	if err := suiteInitialParameters(ctx, environment, initial, invocation); err != nil {
+		return err
+	}
+
+	mode, err := suiteQName(initial.attr(lexicon.AttrName), suiteScopedNamespaces(environment, initial))
+	invocation.Mode = mode
+
+	return err
 }
 
 func suiteFunctionInvocation(ctx context.Context, compiled *transform.Stylesheet, environment *preparedSuiteEnvironment, initial *suiteNode, invocation transform.XSLTContext) (*transform.Result, error) {

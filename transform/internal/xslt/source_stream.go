@@ -289,7 +289,7 @@ func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
 		return &sourceStreamPlan{path: path, aggregate: name, textNodes: true}
 	}
 
-	if path, predicates, ok := selectExpr.StreamingFilteredChildPath(call.Args[0]); ok {
+	if path, predicates, ok := selectExpr.StreamingFilteredCountPath(call.Args[0]); ok {
 		return &sourceStreamPlan{path: path, predicates: predicates, aggregate: name}
 	}
 

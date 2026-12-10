@@ -32,10 +32,14 @@ type RecordOptions struct {
 	// OmitAncestorContext is for consumers that only inspect element names,
 	// attributes or string values. It skips inherited base and namespaces.
 	OmitAncestorContext bool
+	// ResolveXMLBase optionally resolves each ancestor's xml:base reference
+	// against its inherited base for records with exact attributes.
+	ResolveXMLBase func(reference, base string) string
 }
 
 // RecordStep matches an expanded child name. A nonzero Position selects one
 // matching child of each parent and is only supported on the final step.
+// A descendant start-tag count may filter attributes on its first step.
 type RecordStep struct {
 	Name
 	MatchAttributes func([]Attribute) (bool, error)
@@ -181,7 +185,7 @@ func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, op
 	records := recordState{
 		parser: &p, steps: steps, maxRecords: options.MaxRecords, emit: emit,
 		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, hooks: hooks, shallow: shallow,
-		omitAncestorContext: options.OmitAncestorContext,
+		omitAncestorContext: options.OmitAncestorContext, resolveXMLBase: options.ResolveXMLBase,
 	}
 	if slices.ContainsFunc(steps, func(step RecordStep) bool { return step.MatchAttributes != nil }) {
 		records.attributeMatches = make([]recordAttributeMatch, len(steps))
@@ -231,7 +235,11 @@ func validRecordSteps(steps []RecordStep, emits, countsText bool) bool {
 			return false
 		}
 
-		if step.Descendants && (i != 0 || emits && len(steps) != 1) || steps[0].Descendants && step.MatchAttributes != nil {
+		if step.Descendants && (i != 0 || emits && len(steps) != 1) {
+			return false
+		}
+
+		if steps[0].Descendants && step.MatchAttributes != nil && (i != 0 || emits || countsText) {
 			return false
 		}
 	}
@@ -254,6 +262,7 @@ type recordState struct {
 	selected            *Node
 	parent              *Node
 	textFilter          func(Name, bool, bool) bool
+	resolveXMLBase      func(reference, base string) string
 	baseURI             string
 	steps               []RecordStep
 	attributeMatches    []recordAttributeMatch
@@ -285,8 +294,8 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 		return err
 	}
 
-	if _, start := token.(*xml.StartElement); start && len(p.stack) <= len(r.attributeMatches) {
-		r.attributeMatches[len(p.stack)-1] = recordAttributeUnchecked
+	if _, start := token.(*xml.StartElement); start {
+		r.resetAttributeMatch(len(p.stack))
 	}
 
 	if err := r.observeRoot(token); err != nil {
@@ -320,6 +329,19 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 	}
 
 	return nil
+}
+
+func (r *recordState) resetAttributeMatch(depth int) {
+	if len(r.attributeMatches) == 0 {
+		return
+	}
+
+	if depth <= len(r.attributeMatches) {
+		r.attributeMatches[depth-1] = recordAttributeUnchecked
+	} else if r.steps[0].Descendants {
+		// Adjacent start tags increase the depth one level at a time.
+		r.attributeMatches = append(r.attributeMatches, recordAttributeUnchecked)
+	}
 }
 
 func (r *recordState) flushBeforeToken(token xml.Token) error {
@@ -572,11 +594,34 @@ func (r *recordState) emitRecord(size int) error {
 
 func (r *recordState) inheritRecordContext(node *Node) (string, error) {
 	node.NS = inheritedRecordNamespaces(node)
+
 	if r.exactAttributes {
+		if r.resolveXMLBase != nil {
+			return resolveRecordParentBase(node.Parent, r.baseURI, r.resolveXMLBase), nil
+		}
+
 		return selectedRecordParentBase(r.baseURI, node.Parent)
 	}
 
 	return r.baseURI, inheritRecordAttributes(node)
+}
+
+func resolveRecordParentBase(parent *Node, base string, resolve func(string, string) string) string {
+	var ancestors []*Node
+	for node := parent; node != nil; node = node.Parent {
+		ancestors = append(ancestors, node)
+	}
+
+	for _, node := range slices.Backward(ancestors) {
+		for _, attr := range node.Attrs {
+			if attr.Name == (Name{Space: XMLNamespace, Local: lexicon.AttrBase}) {
+				base = resolve(attr.Value, base)
+				break
+			}
+		}
+	}
+
+	return base
 }
 
 func selectedRecordParentBase(retrieval string, parent *Node) (string, error) {
@@ -611,13 +656,10 @@ func (r *recordState) matches() (bool, error) {
 		if !step.AnyLocal && step.Local != name.Local || !step.AnyNamespace && step.Space != name.Space {
 			return false, nil
 		}
+	}
 
-		if step.MatchAttributes != nil {
-			match, err := r.matchesAttributes(i, step, frame.node.Attrs)
-			if err != nil || !match {
-				return false, err
-			}
-		}
+	if match, err := r.matchesRecordAttributes(depth); err != nil || !match {
+		return false, err
 	}
 
 	if position := r.steps[len(r.steps)-1].Position; position > 0 {
@@ -633,6 +675,27 @@ func (r *recordState) matches() (bool, error) {
 		r.position++
 
 		return r.position == position, nil
+	}
+
+	return true, nil
+}
+
+func (r *recordState) matchesRecordAttributes(depth int) (bool, error) {
+	if len(r.attributeMatches) == 0 {
+		return true, nil
+	}
+
+	for i, step := range r.steps {
+		if step.MatchAttributes == nil {
+			continue
+		}
+
+		index := depth + i
+		match, err := r.matchesAttributes(index, step, r.parser.stack[index].node.Attrs)
+
+		if err != nil || !match {
+			return false, err
+		}
 	}
 
 	return true, nil

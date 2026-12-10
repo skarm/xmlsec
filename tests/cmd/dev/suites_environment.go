@@ -23,6 +23,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/packageversion"
+	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform"
 )
@@ -70,7 +71,7 @@ func suiteApplicabilityDetails(options suiteOptions, item suiteCase) (string, st
 		compatibilityDeclared bool
 	)
 
-	probeSourceDocuments := options.streamingSourceDocuments && item.setNode.attr("name") == suiteSourceDocumentSet
+	probeSourceDocuments := suiteProbesSourceDocuments(options, item)
 	for _, source := range []struct {
 		node  *suiteNode
 		scope string
@@ -174,6 +175,10 @@ func requiresSuiteStreaming(kind, value, satisfied string) bool {
 	return kind == suiteDependencyFeature && value == suiteStreamingFeature && satisfied != suiteFalse && satisfied != "0"
 }
 
+func suiteProbesSourceDocuments(options suiteOptions, item suiteCase) bool {
+	return options.kind == suiteXSLT && options.streamingSourceDocuments && item.setNode.attr("name") == suiteSourceDocumentSet
+}
+
 func suiteRequiresStreamedDocuments(item suiteCase) bool {
 	if item.setNode.attr("name") != suiteSourceDocumentSet ||
 		strings.HasPrefix(item.node.attr(lexicon.AttrName), "non-stream-") {
@@ -227,12 +232,15 @@ func suiteEnvironmentIssues(options suiteOptions, item suiteCase) []suiteApplica
 	}
 
 	sources := ref.node.children(suiteSourceTag)
+	environmentSources := len(sources)
+
 	for _, collection := range ref.node.children("collection") {
 		sources = append(sources, collection.children(suiteSourceTag)...)
 	}
 
-	for _, source := range sources {
-		issues = append(issues, suiteSourceIssues(source, allowXML11)...)
+	probePrincipal := suiteProbesSourceDocuments(options, item) && suiteRequiresStreamedDocuments(item)
+	for i, source := range sources {
+		issues = append(issues, suiteSourceIssues(source, allowXML11, probePrincipal && i < environmentSources)...)
 
 		if issue := suiteSourceValidationIssue(source, options.schemaAware); issue.Status != "" {
 			issues = append(issues, issue)
@@ -280,14 +288,28 @@ func suiteSourceValidationIssue(source *suiteNode, schemaAware bool) suiteApplic
 }
 
 func suiteSourceRequirements(source *suiteNode, allowXML11 bool) (string, string) {
-	if issues := suiteSourceIssues(source, allowXML11); len(issues) != 0 {
+	if issues := suiteSourceIssues(source, allowXML11, false); len(issues) != 0 {
 		return issues[0].Status, issues[0].Reason
 	}
 
 	return "", ""
 }
 
-func suiteSourceIssues(source *suiteNode, allowXML11 bool) []suiteApplicabilityIssue {
+func streamedPrincipalRequested(source *suiteNode) bool {
+	value := strings.Trim(source.attr(suiteStreamingFeature), " \t\r\n")
+
+	return source.attr(suiteRoleAttribute) == "." && (value == suiteTrue || value == "1")
+}
+
+func supportedStreamedPrincipal(source *suiteNode) bool {
+	file, uri, validation := source.attr(suiteFile), source.attr(suiteURIAttribute), source.attr("validation")
+
+	return file != "" && !strings.Contains(file, "#") && !strings.Contains(uri, "#") &&
+		source.attr(lexicon.AttrSelect) == "" && source.child("content") == nil &&
+		(validation == "" || validation == suiteSkipValidation)
+}
+
+func suiteSourceIssues(source *suiteNode, allowXML11, allowPrincipalStream bool) []suiteApplicabilityIssue {
 	var issues []suiteApplicabilityIssue
 
 	for _, name := range []string{"xinclude", suiteStreamingFeature, "defines-stylesheet"} {
@@ -299,6 +321,11 @@ func suiteSourceIssues(source *suiteNode, allowXML11 bool) []suiteApplicabilityI
 		issue := suiteApplicabilityIssue{Scope: suiteSourceTag, Kind: name, Value: value}
 		if value != suiteTrue && value != "1" {
 			issue.Status, issue.Reason = suiteFailed, fmt.Sprintf("invalid source %s=%q", name, value)
+		} else if name == suiteStreamingFeature && allowPrincipalStream && streamedPrincipalRequested(source) {
+			if !supportedStreamedPrincipal(source) {
+				issue.Status = suiteNotApplicable
+				issue.Reason = "the streamed principal input requires a complete XML file without source validation"
+			}
 		} else if name == "xinclude" || source.attr(suiteRoleAttribute) == "." {
 			issue.Status = suiteNotApplicable
 			issue.Reason = fmt.Sprintf("source %s=%q requires optional preprocessing outside the selected language profile", name, value)
@@ -600,6 +627,14 @@ func (e *preparedSuiteEnvironment) dynamicContext() transform.DynamicContext {
 	return suiteDynamicContext(e.currentTime, e.language)
 }
 
+func (e *preparedSuiteEnvironment) streamedPrincipalURI() string {
+	if e.resources == nil {
+		return ""
+	}
+
+	return e.resources.streamedPrincipalURI
+}
+
 type suitePackage struct {
 	name    string
 	version string
@@ -629,6 +664,7 @@ type suiteResourceResolver struct {
 	mediaTypes           map[string]string
 	documentValidation   map[string]transform.DocumentValidationMode
 	root                 string
+	streamedPrincipalURI string
 	packages             []suitePackage
 	fileLimit            int
 	directoryCollections bool
@@ -674,12 +710,69 @@ func (r *suiteResourceResolver) ResolvePackage(ctx context.Context, name, constr
 }
 
 func (r *suiteResourceResolver) Resolve(ctx context.Context, uri string) (io.ReadCloser, error) {
+	if r.streamedPrincipalURI != "" && uri == r.streamedPrincipalURI {
+		return r.openStreamedPrincipal(ctx)
+	}
+
 	reader, err := r.resolveAtMost(ctx, uri, 0)
 	if err != nil {
 		return nil, err
 	}
 
 	return reader, nil
+}
+
+// openStreamedPrincipal opens a fresh reader for the initial source and each
+// xsl:source-document that retrieves the same resource.
+func (r *suiteResourceResolver) openStreamedPrincipal(ctx context.Context) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	path := r.resources[r.streamedPrincipalURI]
+
+	relative, err := filepath.Rel(r.root, path)
+	if err != nil {
+		return nil, err
+	}
+
+	checkout, err := os.OpenRoot(r.root)
+	if err != nil {
+		return nil, err
+	}
+
+	file, openErr := checkout.Open(relative)
+	if err := errors.Join(openErr, checkout.Close()); err != nil {
+		if file != nil {
+			err = errors.Join(err, file.Close())
+		}
+
+		return nil, err
+	}
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, errors.Join(suiteHarness("a streamed source must be a regular file"), file.Close())
+	}
+
+	maximum := r.fileLimit
+	if maximum == 0 {
+		maximum = suiteMaxFileBytes
+	}
+
+	reader := struct {
+		io.Reader
+		io.Closer
+	}{
+		Reader: &streamio.Reader{Context: ctx, Source: file, Limit: int64(maximum), LimitError: transform.ErrLimit},
+		Closer: file,
+	}
+
+	return &suiteMediaReader{ReadCloser: reader, mediaType: r.mediaTypes[r.streamedPrincipalURI]}, nil
 }
 
 func (r *suiteResourceResolver) resolveAtMost(ctx context.Context, uri string, limit int) (*suiteMediaReader, error) {
@@ -1029,7 +1122,7 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 	}
 
 	environment := &preparedSuiteEnvironment{xmlVersion: suiteXMLVersionName(options), schemaAware: options.schemaAware, hasSchema: schema != nil, currentTime: options.currentTime, engine: engine, namespaces: make(map[string]string), variables: make(transform.Bindings), staticParameters: make(transform.Bindings), baseURI: suiteFileURI(item.base) + "/", resources: resources, baseOutputURI: suiteBaseOutputURI}
-	environment.requireStreamedDocuments = options.streamingSourceDocuments && suiteRequiresStreamedDocuments(item)
+	environment.requireStreamedDocuments = suiteProbesSourceDocuments(options, item) && suiteRequiresStreamedDocuments(item)
 	suiteNamespaceDeclarations(item.setNode, environment.namespaces)
 	suiteNamespaceDeclarations(item.node, environment.namespaces)
 
@@ -1425,8 +1518,24 @@ func suiteParameterStringLiteral(expression string) (string, bool) {
 }
 
 func loadSuiteSource(ctx context.Context, root, base string, resources *suiteResourceResolver, environment *preparedSuiteEnvironment, node *suiteNode) error {
-	if status, reason := suiteSourceRequirements(node, environment.xmlVersion == suiteVersion11); status != "" {
-		return suiteHarness("%s", reason)
+	streamPrincipal := environment.requireStreamedDocuments && streamedPrincipalRequested(node)
+	if issues := suiteSourceIssues(node, environment.xmlVersion == suiteVersion11, streamPrincipal); len(issues) != 0 {
+		return suiteHarness("%s", issues[0].Reason)
+	}
+
+	if node.attr(suiteRoleAttribute) == "." && (resources.streamedPrincipalURI != "" || streamPrincipal && environment.document != nil) {
+		return suiteHarness("a streamed principal input cannot be combined with another principal source")
+	}
+
+	if streamPrincipal {
+		uri, err := registerSuiteResource(root, base, resources, environment.baseURI, node)
+		if err != nil {
+			return err
+		}
+
+		resources.streamedPrincipalURI = uri
+
+		return nil
 	}
 	// Sources without a role only declare retrievable resources. Defer their
 	// XML parse to doc()/document(), where the test can assert loading errors.
@@ -1448,6 +1557,10 @@ func loadSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 		return err
 	}
 
+	return bindSuiteSource(ctx, environment, doc, uri, node)
+}
+
+func bindSuiteSource(ctx context.Context, environment *preparedSuiteEnvironment, doc *transform.Document, uri string, node *suiteNode) error {
 	value, fragment, err := suiteSourceValue(ctx, environment, doc, uri, node)
 	if err != nil {
 		return err

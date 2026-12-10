@@ -98,7 +98,7 @@ type XSLTContext struct {
 }
 
 // ErrSourceStreamingUnavailable indicates that the invocation could not use
-// the bounded source-document reader as requested.
+// the bounded reader for a requested principal input or xsl:source-document.
 var ErrSourceStreamingUnavailable = xslt.ErrSourceStreamingUnavailable
 
 // Message retains xsl:message output without publishing it to a global stream.

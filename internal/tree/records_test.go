@@ -71,6 +71,32 @@ func TestReadRecordsPreservesInheritedContext(t *testing.T) {
 	}
 }
 
+func TestCountDescendantRecordsCachesAttributeFilterPerOpenParent(t *testing.T) {
+	t.Parallel()
+
+	const source = `<root><part id="keep"><measure/><part id="skip"><measure/></part><measure/></part>
+		<part id="skip"><measure/></part><wrapper><part id="keep"><measure/></part></wrapper>
+		<part id="skip"><other/></part></root>`
+	var checks []string
+	steps := []tree.RecordStep{
+		{Name: tree.Name{Local: "part"}, Descendants: true, MatchAttributes: func(attrs []tree.Attribute) (bool, error) {
+			checks = append(checks, attrs[0].Value)
+
+			return attrs[0].Value == "keep", nil
+		}},
+		{Name: tree.Name{Local: "measure"}},
+	}
+
+	count, err := (tree.ParseOptions{}).ReadSelectedRecords(t.Context(), strings.NewReader(source), tree.RecordOptions{}, steps, false, nil)
+	if err != nil || count != 3 {
+		t.Fatalf("count = %d, error = %v, want 3 and no error", count, err)
+	}
+
+	if want := []string{"keep", "skip", "skip", "keep"}; !slices.Equal(checks, want) {
+		t.Errorf("checked parents = %q, want %q", checks, want)
+	}
+}
+
 func TestReadRecordsReplacesLocalBaseAfterRelativeJoin(t *testing.T) {
 	t.Parallel()
 

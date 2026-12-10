@@ -559,7 +559,7 @@ func fnDocumentURI(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, erro
 	}
 
 	if doc, ok := n.(*xdm.Document); ok {
-		if doc.HasProperty(xdm.DocInternal) {
+		if doc.HasProperty(xdm.DocInternal) && !doc.HasProperty(xdm.DocStreamedPrincipal) {
 			return nil, nil
 		}
 

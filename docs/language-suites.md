@@ -79,6 +79,10 @@ ordinary evaluation for the test set's `non-stream-*` controls. Cases that
 require a broader streaming implementation remain inapplicable.
 The `streamed_source_document` field identifies successful invocations that
 completed bounded reading. An expected language error can pass independently.
+In this probe a principal source declared with `streaming="true"` is opened
+directly as a stream when it is a complete, unvalidated XML file. The
+`streamed_principal_source` field records successful execution through that
+entry point. A separate `xsl:source-document` can reopen the same URI.
 Unicode dependencies require an exact edition. A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
 

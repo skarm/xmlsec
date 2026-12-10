@@ -258,24 +258,19 @@ func (ec *execContext) executeStreamConstructor(ctx context.Context, inst *sourc
 }
 
 func (ec *execContext) executeStreamNestedLoop(ctx context.Context, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, records tree.RecordOptions, original string) error {
-	var processingErr error
-
-	position := 0
-
-	count, err := options.ReadSelectedRecords(ctx, input, records, plan.path, true, func(snapshot *tree.Document) error {
-		position++
-		processingErr = ec.executeStreamNestedRecord(ctx, plan.constructor.loop, options, snapshot, position)
-
-		return processingErr
-	})
-
-	err = errors.Join(err, reader.Close(), ctx.Err())
-	if processingErr != nil {
-		return err
-	}
+	count, err := ec.readStreamLoop(ctx, plan.constructor.loop, plan.path, options, input, records, true, original)
+	closeErr := errors.Join(reader.Close(), ctx.Err())
 
 	if err != nil {
-		return documentParsingError(original, err)
+		return errors.Join(err, closeErr)
+	}
+
+	if closeErr != nil {
+		if failure := preserveControlFailure(ctx, closeErr); failure != nil {
+			return failure
+		}
+
+		return documentParsingError(original, closeErr)
 	}
 
 	if err := xpath.Charge(ctx, count); err != nil {
@@ -287,7 +282,34 @@ func (ec *execContext) executeStreamNestedLoop(ctx context.Context, plan *source
 	return nil
 }
 
-func (ec *execContext) executeStreamNestedRecord(ctx context.Context, loop *forEachInst, options xdm.ParseOptions, snapshot *tree.Document, position int) error {
+func (ec *execContext) readStreamLoop(ctx context.Context, loop *forEachInst, path []tree.RecordStep, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, shallow bool, original string) (int, error) {
+	var processingErr error
+
+	position := 0
+
+	count, err := options.ReadSelectedRecords(ctx, input, records, path, shallow, func(snapshot *tree.Document) error {
+		position++
+		processingErr = ec.executeStreamLoopRecord(ctx, loop, options, snapshot, position)
+
+		return processingErr
+	})
+
+	if processingErr != nil {
+		return 0, err
+	}
+
+	if err != nil {
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return 0, failure
+		}
+
+		return 0, documentParsingError(original, err)
+	}
+
+	return count, nil
+}
+
+func (ec *execContext) executeStreamLoopRecord(ctx context.Context, loop *forEachInst, options xdm.ParseOptions, snapshot *tree.Document, position int) error {
 	if options.BeforeWrap != nil {
 		if err := options.BeforeWrap(ctx, snapshot); err != nil {
 			return err
@@ -297,6 +319,13 @@ func (ec *execContext) executeStreamNestedRecord(ctx context.Context, loop *forE
 	doc, err := xdm.WrapDocument(ctx, snapshot)
 	if err != nil {
 		return err
+	}
+
+	node := doc.DocumentElement()
+	if len(ec.effectiveStripSpace()) != 0 {
+		preserve := childXMLSpacePreserve(node, tree.RecordParentPreservesSpace(snapshot))
+
+		ec.stripWhitespaceWithSpace(node, preserve, nil)
 	}
 
 	focus := ec.captureExecutionFocus()
@@ -315,7 +344,7 @@ func (ec *execContext) executeStreamNestedRecord(ctx context.Context, loop *forE
 
 	defer func() { ec.docOrderCache = orderCache }()
 
-	ec.setIterateContext(xdm.NodeItem{Node: doc.DocumentElement()}, position)
+	ec.setIterateContext(xdm.NodeItem{Node: node}, position)
 
 	// The admitted instructions never inspect the size of the population.
 	ec.size = 1

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform"
@@ -53,6 +55,117 @@ func TestSuiteSourceDocumentControlUsesOrdinaryExecution(t *testing.T) {
 	}
 	if suiteRequiresStreamedDocuments(item) {
 		t.Fatal("control requires streamed execution")
+	}
+}
+
+func TestSuiteStreamedPrincipalSourceIsDeferredAndReopenable(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const raw = "<r bad=unquoted/>"
+	const mediaType = "application/xml; charset=UTF-8"
+	writeFixture(t, root, "source.xml", raw)
+
+	const setXML = `<test-set name="source-document">
+		<dependency type="feature" value="streaming"/>
+		<test-case name="test"><environment>
+			<source role="." file="source.xml" streaming="true"/>
+			<resource file="source.xml" uri="source.xml" media-type="` + mediaType + `"/>
+		</environment></test-case>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(setXML), filepath.Join(root, "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	item := suiteCase{base: root, setNode: set, node: set.child("test-case")}
+	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30}
+	if status, _ := suiteApplicability(options, item); status != suiteNotApplicable {
+		t.Fatalf("ordinary profile returned %q", status)
+	}
+
+	options.streamingSourceDocuments = true
+	if status, reason := suiteApplicability(options, item); status != "" {
+		t.Fatalf("stream probe is excluded: %s (%s)", status, reason)
+	}
+
+	environment, err := prepareSuiteEnvironment(t.Context(), options, item)
+	if err != nil {
+		t.Fatalf("source was read before execution: %v", err)
+	}
+
+	uri := suiteFileURI(filepath.Join(root, "source.xml"))
+	if environment.document != nil || environment.contextSpecified || environment.streamedPrincipalURI() != uri {
+		t.Fatalf("streamed principal source %q was materialized or registered incorrectly", environment.streamedPrincipalURI())
+	}
+
+	for range 2 {
+		reader, err := environment.resources.Resolve(t.Context(), uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data, err := io.ReadAll(reader)
+		if err := errors.Join(err, reader.Close()); err != nil {
+			t.Fatal(err)
+		}
+
+		if string(data) != raw {
+			t.Fatalf("streamed resource %q, want %q", data, raw)
+		}
+
+		media, ok := reader.(interface{ MediaType() string })
+		if !ok || media.MediaType() != mediaType {
+			t.Fatalf("streamed resource reader %T lost the declared media type %q", reader, mediaType)
+		}
+	}
+}
+
+func TestSuiteExecutesStreamedPrincipalAndSecondarySource(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, "source.xml", `<r><group id="one"/><group id="two"/></r>`)
+	writeFixture(t, root, "style.xsl", `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="/">
+			<out>
+				<xsl:for-each select="/r/group">
+					<xsl:variable name="id" select="string(@id)"/>
+					<xsl:source-document href="source.xml" streamable="yes">
+						<item id="{$id}" n="{count(/r/group[@id=$id])}"/>
+					</xsl:source-document>
+				</xsl:for-each>
+			</out>
+		</xsl:template>
+	</xsl:stylesheet>`)
+
+	const setXML = `<test-set name="source-document">
+		<dependency type="feature" value="streaming"/>
+		<test-case name="test">
+			<environment><source role="." file="source.xml" streaming="true"/></environment>
+			<test><stylesheet file="style.xsl"/></test>
+			<result><assert-xml><![CDATA[<out><item id="one" n="1"/><item id="two" n="1"/></out>]]></assert-xml></result>
+		</test-case>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(setXML), filepath.Join(root, "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: 5 * time.Second, streamingSourceDocuments: true}
+	item := suiteCase{base: root, setNode: set, node: set.child("test-case")}
+	outcome := executeSuiteCase(t.Context(), options, item, suiteOutcome{Name: "test"})
+	if outcome.Status != suitePassed || !outcome.StreamedPrincipal || !outcome.StreamedSourceDocument {
+		t.Fatalf("streamed principal and repeated source outcome = %+v", outcome)
 	}
 }
 

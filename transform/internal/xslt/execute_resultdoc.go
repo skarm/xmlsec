@@ -461,6 +461,12 @@ func (ec *execContext) execResultDocument(ctx context.Context, inst *resultDocum
 }
 
 func (ec *execContext) recordInitialResources(ctx context.Context, selection xdm.Sequence) error {
+	if ec.transformConfig != nil && ec.transformConfig.principalStream != nil && ec.sourceDoc.URL() != "" {
+		if err := ec.RecordRead(ctx, ec.sourceDoc.URL()); err != nil {
+			return err
+		}
+	}
+
 	if _, err := ec.existingDocumentRead(ctx, ec.sourceDoc); err != nil {
 		return err
 	}

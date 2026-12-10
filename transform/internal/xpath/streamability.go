@@ -131,6 +131,89 @@ func (e *Expression) StreamingFilteredChildPath(expression Expr) ([]tree.RecordS
 	return steps, equality, ok
 }
 
+// StreamingFilteredCountPath also recognizes a descendant element test
+// restricted by a named attribute on its immediate parent.
+func (e *Expression) StreamingFilteredCountPath(expression Expr) ([]tree.RecordStep, []StreamAttributeEquality, bool) {
+	if steps, equality, ok := e.StreamingFilteredChildPath(expression); ok {
+		return steps, equality, true
+	}
+
+	selected, ok := streamSingleDescendantStep(expression)
+	if !ok || len(selected.Predicates) != 1 {
+		return nil, nil, false
+	}
+
+	parent, equality, ok := e.streamParentAttributeEquality(selected.Predicates[0])
+	if !ok {
+		return nil, nil, false
+	}
+
+	// A descendant E whose parent P satisfies the predicate is selected by
+	// a descendant P followed by the child E. Neither selection duplicates
+	// nodes because an element has only one immediate parent.
+	selected.Axis, selected.Predicates = AxisChild, nil
+	parent.Axis = AxisChild
+
+	path, ok := e.StreamingChildPath(LocationPath{Steps: []Step{parent, selected}})
+	if !ok {
+		return nil, nil, false
+	}
+
+	path[0].Descendants = true
+
+	return path, []StreamAttributeEquality{equality}, true
+}
+
+func streamSingleDescendantStep(expression Expr) (Step, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return Step{}, false
+	}
+
+	steps := path.Steps
+	if len(steps) > 0 && streamPlainNodeStep(steps[0], AxisSelf) {
+		steps = steps[1:]
+	}
+
+	if len(steps) == 1 && steps[0].Axis == AxisDescendant {
+		return steps[0], true
+	}
+
+	if len(steps) == 2 && streamPlainNodeStep(steps[0], AxisDescendantOrSelf) && steps[1].Axis == AxisChild {
+		return steps[1], true
+	}
+
+	return Step{}, false
+}
+
+func streamPlainNodeStep(step Step, axis AxisType) bool {
+	node, ok := step.NodeTest.(xdm.TypeTest)
+
+	return ok && node.Kind == xdm.NodeKindNode && step.Axis == axis && len(step.Predicates) == 0
+}
+
+func (e *Expression) streamParentAttributeEquality(expression Expr) (Step, StreamAttributeEquality, bool) {
+	comparison, ok := derefExpr(expression).(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return Step{}, StreamAttributeEquality{}, false
+	}
+
+	path, ok := derefExpr(comparison.Left).(LocationPath)
+	if !ok || path.Absolute || len(path.Steps) != 2 {
+		return Step{}, StreamAttributeEquality{}, false
+	}
+
+	parent := path.Steps[0]
+	if parent.Axis != AxisParent || len(parent.Predicates) != 0 {
+		return Step{}, StreamAttributeEquality{}, false
+	}
+
+	comparison.Left = LocationPath{Steps: path.Steps[1:]}
+	equality, ok := e.streamingAttributeEquality(comparison)
+
+	return parent, equality, ok
+}
+
 func (e *Expression) streamingAttributeEquality(expression Expr) (StreamAttributeEquality, bool) {
 	comparison, ok := derefExpr(expression).(BinaryExpr)
 	if !ok || comparison.Op != TokenEquals {

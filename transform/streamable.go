@@ -3,6 +3,8 @@ package transform
 import (
 	"context"
 	"io"
+	"net/url"
+	"strings"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
@@ -33,6 +35,19 @@ type StreamableOptions struct {
 }
 
 const streamableOperation = "compile streamable XSLT"
+
+func validateStreamSourceURI(sourceURI string) error {
+	if sourceURI == "" {
+		return nil
+	}
+
+	uri, err := url.Parse(sourceURI)
+	if err != nil || !uri.IsAbs() || strings.Contains(sourceURI, "#") {
+		return ErrInput
+	}
+
+	return nil
+}
 
 // CompileStreamableXSLT admits the supported guaranteed-streamable stylesheet
 // form. It requires a streamable default mode, an absolute child-name path

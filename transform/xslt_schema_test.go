@@ -790,6 +790,61 @@ func TestXSLTStreamedConstructorReadsNestedSources(t *testing.T) {
 	}
 }
 
+func TestXSLTStreamedDescendantCountFiltersImmediateParents(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:a="urn:attrs" xpath-default-namespace="urn:music" default-collation="%s">
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:variable name="partId" select="'blue'"/>
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:text expand-text="yes">{count(%s[parent::part/@a:id=$partId])}</xsl:text>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	input := `<root xmlns="urn:music" xmlns:a="urn:attrs" xmlns:other="urn:other">
+		<part a:id="Blue">` + strings.Repeat("<measure/>", 300) + `
+		<part a:id="red"><measure/></part><wrapper><measure/></wrapper><other:measure/>
+		</part><wrapper><part a:id="blue"><measure/><part a:id="Blue"><measure/></part></part></wrapper>
+		<part a:id="red"><measure/></part><other:part a:id="Blue"><measure/></other:part><part id="Blue"><measure/></part>
+	</root>`
+	for _, trial := range []struct {
+		name, path, collation, expected string
+	}{
+		{"absolute path", "//measure", "http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive", "302"},
+		{"relative path", ".//measure", "http://www.w3.org/2005/xpath-functions/collation/codepoint", "1"},
+		{"explicit axis", "descendant::measure", "http://www.w3.org/2005/xpath-functions/collation/codepoint", "1"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				Limits: transform.Limits{MaxNodes: 128},
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(input)), nil
+				}),
+			})
+			options := transform.XSLTOptions{BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true}
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.collation, trial.path)), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := sheet.Transform(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := string(result.Primary); got != trial.expected {
+				t.Errorf("streamed count = %q, want %q", got, trial.expected)
+			}
+		})
+	}
+}
+
 func TestXSLTStreamedConstructorScansPastExistsForAccumulator(t *testing.T) {
 	t.Parallel()
 

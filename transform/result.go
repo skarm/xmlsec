@@ -222,7 +222,33 @@ func (r *Result) writeValue(ctx context.Context, dst io.Writer, value xslt.Value
 }
 
 // Execute runs the selected template or mode and returns typed XDM results.
-func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTContext) (_ *Result, returnedErr error) {
+func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTContext) (*Result, error) {
+	return s.execute(ctx, d, options, xslt.Invocation.Execute)
+}
+
+// ExecuteStream applies a declared-streamable initial mode to the principal
+// XML input and returns complete XDM results. The bounded plan reads a forward
+// element selection and evaluates its body one grounded record at a time.
+// Unsupported stylesheet forms are rejected before reading input. A document
+// type declaration also returns ErrSourceStreamingUnavailable.
+// The caller owns input. Its URI, when supplied, must be absolute and identifies
+// the source in the invocation's resource and base-URI context. The global
+// context item is absent unless the caller supplies a separate ContextItem.
+func (s *Stylesheet) ExecuteStream(ctx context.Context, input io.Reader, sourceURI string, options XSLTContext) (*Result, error) {
+	if nilcheck.IsNil(input) || options.Template.Local != "" || options.selection != nil || options.function.Local != "" {
+		return nil, wrap(opStreamXSLT, ErrInput)
+	}
+
+	if err := validateStreamSourceURI(sourceURI); err != nil {
+		return nil, wrap(opStreamXSLT, err)
+	}
+
+	return s.execute(ctx, nil, options, func(invocation xslt.Invocation, ctx context.Context) (*xslt.Execution, error) {
+		return invocation.ExecuteStream(ctx, input, sourceURI, int64(s.engine.limits.MaxInputBytes))
+	})
+}
+
+func (s *Stylesheet) execute(ctx context.Context, d *Document, options XSLTContext, run func(xslt.Invocation, context.Context) (*xslt.Execution, error)) (_ *Result, returnedErr error) {
 	ctx, cancel, invocation, collector, err := s.prepare(ctx, d, options)
 	if err != nil {
 		return nil, err
@@ -239,7 +265,7 @@ func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTConte
 		ctx, streaming = xslt.RequireSourceStreaming(ctx)
 	}
 
-	execution, err := invocation.Execute(ctx)
+	execution, err := run(invocation, ctx)
 	if err != nil {
 		return nil, xsltError(opExecuteXSLT, err)
 	}

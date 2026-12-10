@@ -103,6 +103,7 @@ type compileConfig struct {
 // --- Transform configuration (internal) ---
 
 type transformConfig struct {
+	principalStream       *principalStream
 	msgHandler            MessageHandler
 	onWarning             func(string)
 	resultDocHandler      ResultDocumentHandler

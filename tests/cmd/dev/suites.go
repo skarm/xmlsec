@@ -163,6 +163,7 @@ type suiteOutcome struct {
 	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
 	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
 	StreamedSourceDocument bool                      `json:"streamed_source_document,omitempty"`
+	StreamedPrincipal      bool                      `json:"streamed_principal_source,omitempty"`
 }
 
 func (options suiteOptions) languageName() string {
@@ -1056,8 +1057,7 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 
 	evaluation := evaluateSuiteCase(ctx, options, item, environment)
 	executionErr = evaluation.err
-	result.ExecutionVersion = environment.executionVersion
-	result.StreamedSourceDocument = environment.requireStreamedDocuments && evaluation.result != nil
+	recordSuiteExecution(&result, evaluation)
 
 	if failure := suiteDeadlineFailure(ctx, evaluation.err); failure != nil {
 		executionErr = failure
@@ -1132,6 +1132,13 @@ func normalizeSuiteFailureReason(reason, directory string) string {
 	reason = strings.ReplaceAll(reason, directory, "suite-root")
 
 	return strings.ReplaceAll(reason, filepath.ToSlash(directory), "suite-root")
+}
+
+func recordSuiteExecution(result *suiteOutcome, evaluation *suiteEvaluation) {
+	environment := evaluation.environment
+	result.ExecutionVersion = environment.executionVersion
+	result.StreamedSourceDocument = environment.requireStreamedDocuments && evaluation.result != nil
+	result.StreamedPrincipal = environment.streamedPrincipalURI() != "" && evaluation.result != nil
 }
 
 // Failure identity is independent of diagnostic spelling and timeout timing.

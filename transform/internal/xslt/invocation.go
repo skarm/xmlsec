@@ -391,11 +391,14 @@ func (inv Invocation) Execute(ctx context.Context) (*Execution, error) {
 		return nil, err
 	}
 
-	cfg := inv.toTransformConfig()
+	return inv.execute(ctx, inv.cfg.source, inv.toTransformConfig())
+}
+
+func (inv Invocation) execute(ctx context.Context, source *xdm.Document, cfg *transformConfig) (*Execution, error) {
 	cfg.rawCapture, cfg.rawSequence = true, true
 	cfg.valueResults = make(map[string]ValueResult)
 
-	doc, err := executeTransform(ctx, inv.cfg.source, inv.cfg.ss, cfg)
+	doc, err := executeTransform(ctx, source, inv.cfg.ss, cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -86,6 +86,22 @@ operand use, template modes, and separate streaming scopes introduced by
 check does not guarantee that the streaming executor supports every
 construct used by the stylesheet.
 
+## Streamed principal input
+
+`Stylesheet.ExecuteStream` applies a streamable initial mode to an XML reader.
+The bounded profile accepts a template with `match="/"` that contains a single
+forward `xsl:for-each` over an absolute element path. It reads one selected
+subtree at a time. The loop can bind atomized values from that subtree and
+open independent `xsl:source-document` streams, including one with the same
+URI. The ordinary result API returns the complete principal and secondary
+results.
+
+The caller supplies the input reader and can supply its absolute URI. A
+global context item, when needed, is supplied separately. This profile
+rejects document type declarations and checks the rest of the input even
+after the last selected element. `RequireStreamedSourceDocuments` can
+separately require bounded reading for a nested source.
+
 ## Streamed source documents
 
 `xsl:source-document streamable="yes"` reads supported XML resources through
