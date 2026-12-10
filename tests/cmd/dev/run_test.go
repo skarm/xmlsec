@@ -1829,10 +1829,15 @@ func qtResidualLimitControls(t *testing.T, options suiteOptions, item suiteCase,
 	t.Helper()
 	options.limitsProfile = suiteLanguage
 	options.timeout = 30 * time.Second
-	environment, err := prepareSuiteEnvironment(t.Context(), options, item)
-	if err != nil {
-		t.Fatal(err)
+	original := evaluateResidualCase(t, options, item)
+	if original.executionError() != nil || original.AssertionError != nil {
+		t.Fatal("the complete original must pass within the finite language profile", original.executionError(), original.AssertionError)
 	}
+
+	proof.Controls = append(proof.Controls, qtResidualProofControl{
+		Name: "complete original with finite language limits", Native: "publisher assertion accepted",
+		Obligation: "The original cardinality is supported when the host permits the complete collection.",
+	})
 	expression, want := "", ""
 	switch proof.Name {
 	case "map-for-each-014", "map-keys-014":
@@ -1842,7 +1847,7 @@ func qtResidualLimitControls(t *testing.T, options suiteOptions, item suiteCase,
 	default:
 		t.Fatal("missing case-specific limit control", proof.Name)
 	}
-	residualControl(t, proof, environment, options.version, "bounded same-operator control", expression, want, "XPath implementation-limit permission; the operator succeeds with independently verified bounded operands")
+	residualControl(t, proof, original.Environment, options.version, "bounded same-operator control", expression, want, "XPath implementation-limit permission; the operator succeeds with independently verified bounded operands")
 }
 
 func requiredSuiteChild(t *testing.T, node *suiteNode, name string) *suiteNode {
@@ -3033,10 +3038,14 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 			}
 			regexParameters := strings.HasPrefix(test.name, "regex-syntax-")
 			regexResultDocuments := test.name == "result-document-1501" || test.name == "result-document-1502"
-			resolved := regexParameters || regexResultDocuments || test.name == "bug-6301" || test.name == "date-020"
+			namedRecursion := test.name == "call-template-1001" || test.name == "call-template-1002" || test.name == "call-template-1003"
+			resolved := regexParameters || regexResultDocuments || test.name == "bug-6301" || test.name == "date-020" ||
+				test.name == "normalize-unicode-008" || test.name == "variable-0108"
+			var original residualCaseResult
+
 			t.Run("original", func(t *testing.T) {
-				original := evaluateResidualCase(t, options, item)
-				if resolved || test.name == "call-template-1002" || test.name == "call-template-1003" {
+				original = evaluateResidualCase(t, options, item)
+				if resolved || namedRecursion {
 					executionOK := original.executionError() == nil
 					if test.name == "result-document-1502" {
 						executionOK = residualErrorCode(original.executionError()) == "FOAR0001"
@@ -3058,14 +3067,22 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 					xsltResidualRegexResultDocuments(t, options, item, test.name)
 				})
 			}
+			if test.name == "normalize-unicode-008" || test.name == "variable-0108" {
+				t.Run("independent", func(t *testing.T) {
+					xsltResidualPureFunctionOracle(t, options, item, original.Environment)
+				})
+			}
 			if resolved {
 				return
 			}
-			t.Run("raised-finite-budget", func(t *testing.T) {
-				if test.name == "call-template-1002" || test.name == "call-template-1003" {
+			if namedRecursion {
+				t.Run("bounded-variant", func(t *testing.T) {
 					xsltResidualBoundedRecursion(t, options, item, test.name)
-					return
-				}
+				})
+
+				return
+			}
+			t.Run("raised-finite-budget", func(t *testing.T) {
 				if !test.depth {
 					options.limitsProfile = suiteLanguage
 				}
@@ -3088,16 +3105,39 @@ func runXSLTResidualLimits(t *testing.T, directory string) {
 				if err := checkSuiteAssertion(ctx, controlled, item.node.child(suiteResultVariable)); err != nil {
 					t.Fatal("the unchanged publisher assertion must pass under the explicit raised finite limits", controlled.err, err)
 				}
-				if test.name == "normalize-unicode-008" {
-					main := suiteFileURI(filepath.Join(item.base, test.name+".xsl"))
-					expression := `let $result := transform(map{'stylesheet-location':'` + strings.ReplaceAll(main, "'", "''") + `','source-node':parse-xml('<dummy/>'),'delivery-format':'raw'})?output
-						let $out := ($result/self::out, $result/out) return count($out) = 1 and empty($out/node())`
-					if got := residualSaxonQuery(t, expression, ""); got != suiteTrue {
-						t.Fatal("independent original complete Unicode fixture", got)
-					}
-				}
 			})
 		})
+	}
+}
+
+func xsltResidualPureFunctionOracle(t *testing.T, options suiteOptions, item suiteCase, environment *preparedSuiteEnvironment) {
+	t.Helper()
+
+	if name := item.node.attr(lexicon.AttrName); name == "normalize-unicode-008" {
+		main := suiteFileURI(filepath.Join(item.base, name+".xsl"))
+		expression := `let $result := transform(map{'stylesheet-location':'` + strings.ReplaceAll(main, "'", "''") + `','source-node':parse-xml('<dummy/>'),'delivery-format':'raw'})?output
+			let $out := ($result/self::out, $result/out) return count($out) = 1 and empty($out/node())`
+		if got := residualSaxonQuery(t, expression, ""); got != suiteTrue {
+			t.Fatal("independent original Unicode fixture", got)
+		}
+
+		return
+	}
+
+	if environment == nil || environment.stylesheet.node == nil {
+		t.Fatal("original stylesheet environment is unavailable")
+	}
+
+	raw, sourcePath := xsltResidualInputBytes(t, options, item)
+	oracle, _ := xsltResidualSaxonOriginal(t, options, item, environment, raw, sourcePath)
+	value, err := environment.query(t.Context(), `parse-xml($oracle)`, transform.Bindings{{Local: "oracle"}: transform.Values(transform.String(string(oracle)))})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	evaluation := suiteEvaluation{sequence: value, environment: environment, options: options, item: item}
+	if err := checkSuiteAssertion(t.Context(), &evaluation, item.node.child(suiteResultVariable)); err != nil {
+		t.Fatal("independent processor must satisfy the unchanged publisher assertion", err)
 	}
 }
 
@@ -3125,8 +3165,13 @@ func xsltResidualRegexResultDocuments(t *testing.T, options suiteOptions, item s
 func xsltResidualBoundedRecursion(t *testing.T, options suiteOptions, item suiteCase, name string) {
 	t.Helper()
 	before, after := `select="1000"`, `select="100"`
+	count := 101
+	if name == "call-template-1001" {
+		before, count = `select="500"`, 100
+	}
+
 	var expected strings.Builder
-	for i := 1; i <= 101; i++ {
+	for i := 1; i <= count; i++ {
 		expected.WriteString(strconv.Itoa(i))
 		expected.WriteByte('|')
 	}

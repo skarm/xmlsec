@@ -60,10 +60,15 @@ type StaticReferences struct {
 }
 
 // StaticReferences walks the compiled syntax and resolves type and function names
-// using the supplied namespace bindings and predeclared prefixes. It reports
+// using the supplied namespace bindings and predeclared prefixes. A nil map
+// uses the namespace bindings already captured in the compiled expression. It reports
 // references for static analysis without evaluating the expression or retrieving
 // resources.
 func (e *Expression) StaticReferences(namespaces map[string]string) StaticReferences {
+	if namespaces == nil && e != nil {
+		namespaces = e.staticNamespaces
+	}
+
 	ast := e.astExpr()
 	c := &staticRefCollector{bound: map[string]int{}, namespaces: namespaces}
 	c.walk(ast)

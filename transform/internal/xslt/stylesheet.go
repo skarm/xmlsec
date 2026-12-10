@@ -265,6 +265,8 @@ type xslFunction struct {
 
 	// Call-time data that prepareCall derives once from the fields above.
 	cacheAtomicSelf bool               // select-only arithmetic/self recursion, with no dynamic or external calls
+	scalarMemo      *scalarMemoPlan    // automatic reuse for a closed, effect-free scalar expression
+	projectNames    bool               // typed projection of element names without a per-item XSLT focus
 	selectOnly      bool               // Body holds only select-form xsl:sequence instructions
 	paramTypes      []xdm.SequenceType // declaration-bound parameter types for XPath function conversion
 	returnType      *xdm.SequenceType  // declaration-bound return type; nil if As is empty

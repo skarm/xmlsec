@@ -38,6 +38,7 @@ func TestGeneralCompareStopsBeforeUnusedOperands(t *testing.T) {
 		wantErr     error
 	}{
 		{"matching_pair_precedes_invalid_items", xdm.ItemSlice{one, invalid}, xdm.ItemSlice{one, invalid}, true, nil},
+		{"singleton_left_match_precedes_invalid_item", xdm.ItemSlice{one}, xdm.ItemSlice{one, invalid}, true, nil},
 		{"right_atomization_error_is_returned", xdm.ItemSlice{two}, xdm.ItemSlice{one, invalid}, false, &xdm.Error{Code: "FOTY0013"}},
 		{"left_atomization_error_is_returned", xdm.ItemSlice{two, invalid}, xdm.ItemSlice{one}, false, &xdm.Error{Code: "FOTY0013"}},
 		{"empty_left_operand_does_not_atomize_right", nil, xdm.ItemSlice{invalid}, false, nil},
@@ -50,6 +51,29 @@ func TestGeneralCompareStopsBeforeUnusedOperands(t *testing.T) {
 				t.Errorf("GeneralCompare = (%t, %v), want (%t, %v)", got, err, tc.want, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestGeneralCompareSingleAtomChargesEachPair(t *testing.T) {
+	t.Parallel()
+
+	left := xdm.SingleString("needle")
+	right := xdm.ItemSlice{
+		xdm.AtomicValue{TypeName: xdm.TypeString, Value: "a"},
+		xdm.AtomicValue{TypeName: xdm.TypeString, Value: "b"},
+		left.Get(0),
+	}
+
+	var ec evalContext
+
+	ctx := WithBudget(t.Context(), 2, 100, 100, 20)
+	if match, err := generalCompareWithCollation(ctx, TokenEquals, left, right, nil, &ec); match || !errors.Is(err, ErrBudget) {
+		t.Fatalf("comparison with two operations = (%t, %v), want a budget error", match, err)
+	}
+
+	ctx = WithBudget(t.Context(), 3, 100, 100, 20)
+	if match, err := generalCompareWithCollation(ctx, TokenEquals, left, right, nil, &ec); !match || err != nil {
+		t.Fatalf("comparison with three operations = (%t, %v), want true", match, err)
 	}
 }
 

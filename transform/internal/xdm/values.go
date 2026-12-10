@@ -818,16 +818,29 @@ func (m MapItem) Remove(key AtomicValue) MapItem {
 		return m
 	}
 
-	newEntries := make([]EntryView, 0, len(m.entries)-1)
+	newEntries := make([]EntryView, len(m.entries)-1)
+	copy(newEntries, m.entries[:idx])
+	copy(newEntries[idx:], m.entries[idx+1:])
 
 	newIndex := make(map[MapKey]int, len(m.index)-1)
-	for i, e := range m.entries {
-		if i == idx {
-			continue
-		}
+	if len(m.index) == len(m.entries) {
+		// All keys are already normalized. Shift the stored positions without
+		// recomputing canonical forms for the keys that were not removed.
+		for key, i := range m.index {
+			if i != idx {
+				if i > idx {
+					i--
+				}
 
-		newIndex[NormalizeMapKey(e.key)] = len(newEntries)
-		newEntries = append(newEntries, e)
+				newIndex[key] = i
+			}
+		}
+	} else {
+		// NewMap also accepts raw entries with duplicate keys. Removing the
+		// indexed occurrence can expose an earlier entry with the same key.
+		for i, entry := range newEntries {
+			newIndex[NormalizeMapKey(entry.key)] = i
+		}
 	}
 
 	return MapItem{entries: newEntries, index: newIndex}

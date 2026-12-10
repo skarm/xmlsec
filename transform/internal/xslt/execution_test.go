@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 type recordingMessageHandler struct {
@@ -252,6 +253,99 @@ func TestFunctionCachePreservesArgumentSemantics(t *testing.T) {
 	}
 }
 
+func TestImplicitScalarMemoReusesPureFunctionCalls(t *testing.T) {
+	t.Parallel()
+
+	const declarations = `<xsl:function name="f:digit" as="xs:integer">
+		<xsl:param name="s"/><xsl:sequence select="string-length(substring-before('0123456789ABCDEF', $s))"/>
+	</xsl:function>
+	<xsl:function name="f:hex" as="xs:integer">
+		<xsl:param name="s"/><xsl:sequence select="if (string-length($s) eq 1) then f:digit($s) else
+			f:hex(substring($s, 1, string-length($s) - 1)) * 16 + f:digit(substring($s, string-length($s)))"/>
+	</xsl:function>`
+	const body = `<xsl:value-of select="(sum(for $i in 1 to 100 return f:hex('1F')), f:hex('2A'))" separator="|"/>`
+
+	ctx := xpath.WithBudget(t.Context(), 2600, 1000, 1<<20, 100)
+	source := parseTestDocument(t, `<source/>`)
+	got, err := compileTestStylesheet(t, declarations, body).Transform(source).Serialize(ctx)
+	requireSerialization(t, got, err, "3100|42", "")
+
+	// Without memoization, the same workload exceeds the unchanged budget.
+	ctx = xpath.WithBudget(t.Context(), 2600, 1000, 1<<20, 100)
+	uncached := strings.ReplaceAll(declarations, `<xsl:function name=`, `<xsl:function cache="no" name=`)
+	if _, err := compileTestStylesheet(t, uncached, body).Transform(source).Serialize(ctx); !errors.Is(err, xpath.ErrBudget) {
+		t.Fatalf("uncached transformation: %v, want work limit", err)
+	}
+}
+
+func TestImplicitScalarMemoPreservesTransitiveEffects(t *testing.T) {
+	t.Parallel()
+
+	const declarations = `<xsl:function name="f:effect" as="xs:integer">
+		<xsl:param name="x"/><xsl:message select="$x"/><xsl:sequence select="$x"/>
+	</xsl:function>
+	<xsl:function name="f:wrapper" as="xs:integer" xmlns:p="urn:unit">
+		<xsl:param name="x"/><xsl:sequence select="p:effect($x)"/>
+	</xsl:function>`
+	const body = `<xsl:value-of select="(f:wrapper(7), f:wrapper(7))" separator="|"/>`
+
+	handler := &recordingMessageHandler{}
+	ss := compileTestStylesheet(t, declarations, body)
+	got, err := ss.Transform(parseTestDocument(t, `<r/>`)).MessageHandler(handler).Serialize(t.Context())
+	requireSerialization(t, got, err, "7|7", "")
+
+	if handler.calls != 2 || handler.message != "7" {
+		t.Fatalf("message count = %d, last message = %q", handler.calls, handler.message)
+	}
+}
+
+func TestImplicitScalarMemoPreservesResultByteBudget(t *testing.T) {
+	t.Parallel()
+
+	const declaration = `<xsl:function name="f:length" as="xs:integer">
+		<xsl:param name="s" as="xs:string"/>
+		<xsl:sequence select="string-length($s)"/>
+	</xsl:function>`
+	first := strings.Repeat("b", 48)
+	last := strings.Repeat("c", 52)
+	body := `<xsl:sequence select="f:length('` + strings.Repeat("a", 80) + `'), concat('` + first + `', '` + last + `')"/>`
+
+	ctx := xpath.WithBudget(t.Context(), 2600, 1000, 160, 100)
+	got, err := compileTestStylesheet(t, declaration, body).Transform(parseTestDocument(t, `<r/>`)).Execute(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	items := got.Primary.Items
+	if !reflect.DeepEqual(items, xdm.ItemSlice{xdm.SingleInteger(80).Get(0), stringItem(first + last)}) {
+		t.Fatalf("unexpected result: %v", items)
+	}
+}
+
+func TestElementNameProjectionKeepsOrderAndPrefixes(t *testing.T) {
+	t.Parallel()
+
+	const declaration = `<xsl:function name="f:names" as="xs:string*">
+		<xsl:param name="nodes" as="element()*"/>
+		<xsl:for-each select="$nodes"><xsl:sequence select="name()"/></xsl:for-each>
+	</xsl:function>`
+	const body = `<xsl:value-of select="(
+		f:names((r/*[1], r/*[2])),
+		f:names((r/*[1], r/*[3])),
+		f:names((r/*[1], r/*[3])),
+		f:names((r/*[3], r/*[1])),
+		count(f:names(())))" separator="|"/>`
+
+	ss := compileTestStylesheet(t, declaration, body)
+	key := funcKey{Name: xpath.QualifiedName{URI: "urn:unit", Name: "names"}, Arity: 1}
+	if !ss.functions[key].projectNames {
+		t.Fatal("expected an element name projection")
+	}
+
+	got, err := ss.Transform(parseTestDocument(t, `<r xmlns:p="urn:p"><p:a/><b/><c/></r>`)).Serialize(t.Context())
+	requireSerialization(t, got, err, "p:a|b|p:a|c|p:a|c|c|p:a|0", "")
+}
+
 func TestProactiveFunctionCacheHintPreservesFreshNodes(t *testing.T) {
 	t.Parallel()
 	ss := compileTestStylesheet(t, `<xsl:function name="f:fresh" cache="yes" new-each-time="yes" as="element()"><xsl:param name="v"/><n><xsl:value-of select="$v"/></n></xsl:function>`, `<xsl:variable name="a" select="f:fresh('same')"/><xsl:variable name="b" select="f:fresh('same')"/><xsl:value-of select="($a is $a,$a is $b,string($a),string($b))" separator="|"/>`)
@@ -486,4 +580,20 @@ func TestDocumentNodeFromAbsentNode(t *testing.T) {
 			t.Fatalf("absent node acquired document %v", got)
 		}
 	}
+}
+func TestQuantifiedElementNameProjectionReusesOnlyInvariantOperands(t *testing.T) {
+	t.Parallel()
+
+	const names = `<xsl:function name="f:names" as="xs:string*">
+		<xsl:param name="elements" as="element()*"/>
+		<xsl:for-each select="$elements"><xsl:sequence select="name()"/></xsl:for-each>
+	</xsl:function>`
+	const selectExpr = `(every $n in ((1 to 60) ! 'a') satisfies $n = f:names(r/*)),
+		(every $n in ('a', 'b') satisfies $n = f:names(r/*[name() = $n])),
+		(some $n in () satisfies $n = f:names(r/@id))`
+	stylesheet := compileTestStylesheet(t, names, `<xsl:value-of select="`+selectExpr+`" separator="|"/>`)
+	input := parseTestDocument(t, `<r id="not-an-element"><a/>`+strings.Repeat("<b/>", 24)+`</r>`)
+	ctx := xpath.WithBudget(t.Context(), 1800, 100, 10000, 32)
+	got, err := stylesheet.Transform(input).Serialize(ctx)
+	requireSerialization(t, got, err, "true|true|false", "")
 }

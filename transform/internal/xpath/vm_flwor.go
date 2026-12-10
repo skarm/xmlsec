@@ -4,9 +4,120 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
+
+// Reuse a proven pure element-name projection on the right of a quantified
+// equality. The loop changes only its bound variable, whereas the projection
+// reads a scope-independent path in the unchanged focus. Evaluate it lazily
+// so an empty domain or an earlier error keeps ordinary evaluation semantics.
+func (v *vm) evalQuantified(ctx context.Context, ec *evalContext, expr QuantifiedExpr) (xdm.Sequence, error) {
+	test, comparison, projection, ok := v.quantifiedNameProjection(ctx, ec, expr)
+	if !ok {
+		return evalQuantifiedExpr(v.evalExpr, ctx, ec, expr)
+	}
+
+	var (
+		cached   xdm.Sequence
+		computed bool
+	)
+
+	operands := func(ctx context.Context, scope *evalContext, operand Expr) (xdm.Sequence, error) {
+		ref, ok := operand.(compiledExprRef)
+		if !ok || ref != projection {
+			return v.evalExpr(ctx, scope, operand)
+		}
+
+		if computed {
+			return cached, ctx.Err()
+		}
+
+		result, err := v.evalExpr(ctx, scope, operand)
+		if err == nil {
+			cached, computed = result, true
+		}
+
+		return result, err
+	}
+	compare := func(ctx context.Context, scope *evalContext, _ Expr) (xdm.Sequence, error) {
+		return evalGeneralComparison(operands, ctx, scope, comparison)
+	}
+	evaluate := func(ctx context.Context, scope *evalContext, operand Expr) (xdm.Sequence, error) {
+		if ref, ok := operand.(compiledExprRef); ok && ref == test {
+			return evalWith(compare, ctx, scope, operand)
+		}
+
+		return v.evalExpr(ctx, scope, operand)
+	}
+
+	return evalQuantifiedExpr(evaluate, ctx, ec, expr)
+}
+
+func (v *vm) quantifiedNameProjection(ctx context.Context, ec *evalContext, expr QuantifiedExpr) (compiledExprRef, BinaryExpr, compiledExprRef, bool) {
+	test, ok := expr.Satisfies.(compiledExprRef)
+	if !ok || len(expr.Bindings) != 1 || ec.schemaDeclarations != nil {
+		return compiledExprRef{}, BinaryExpr{}, compiledExprRef{}, false
+	}
+
+	comparison, ok := v.program.instructions[test.index].payload.(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return compiledExprRef{}, BinaryExpr{}, compiledExprRef{}, false
+	}
+
+	variable, ok := instructionExpr[VariableExpr](v, comparison.Left)
+	if !ok || variable.Prefix != "" || variable.Name != expr.Bindings[0].Var {
+		return compiledExprRef{}, BinaryExpr{}, compiledExprRef{}, false
+	}
+
+	projection, ok := comparison.Right.(compiledExprRef)
+	if !ok {
+		return compiledExprRef{}, BinaryExpr{}, compiledExprRef{}, false
+	}
+
+	call, ok := instructionExpr[FunctionCall](v, projection)
+	if !ok || len(call.Args) != builtinArityOne || !isPureElementNameCall(ctx, ec, call) {
+		return compiledExprRef{}, BinaryExpr{}, compiledExprRef{}, false
+	}
+
+	path, ok := instructionExpr[vmLocationPathExpr](v, call.Args[0])
+
+	return test, comparison, projection, ok && v.scopeIndependentPath(ec, path)
+}
+
+func isPureElementNameCall(ctx context.Context, ec *evalContext, call FunctionCall) bool {
+	name := call.Name
+
+	var uri string
+
+	if call.Prefix == "" {
+		if !strings.HasPrefix(name, lexicon.EQNamePrefix) {
+			return false
+		}
+
+		var ok bool
+
+		uri, name, ok = strings.Cut(name[len(lexicon.EQNamePrefix):], "}")
+		if !ok {
+			return false
+		}
+	} else {
+		var err error
+
+		uri, err = resolvePrefix(ec, call.Prefix)
+		if err != nil {
+			return false
+		}
+	}
+
+	f, ok := ec.fnsNS[QualifiedName{URI: uri, Name: name}].(interface {
+		PureElementNameProjection(context.Context) bool
+	})
+
+	return ok && f.PureElementNameProjection(ctx)
+}
 
 var errFLWORItemFound = errors.New("FLWOR result is not empty")
 

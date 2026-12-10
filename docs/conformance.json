@@ -871362,7 +871362,7 @@
       "file": "map/for-each.xml",
       "name": "map-for-each-014",
       "disposition": "resource-limit",
-      "reason": "The original 500000-entry map construction exceeds the intermediate-sequence budget, preserving typed ErrLimit. A case-specific 1000-entry control independently verifies endpoint keys and count, or removal of exactly one selected key and size 999.",
+      "reason": "The original constructs a map with 500000 distinct entries and projects all 500000 keys. Direct construction avoids the temporary sequence of one-entry maps; the required cardinality still exceeds the default collection limit. The bounded language profile with an extended finite deadline passes the full assertion.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871405,7 +871405,7 @@
       "file": "map/keys.xml",
       "name": "map-keys-014",
       "disposition": "resource-limit",
-      "reason": "The original 500000-entry map construction exceeds the intermediate-sequence budget, preserving typed ErrLimit. A case-specific 1000-entry control independently verifies endpoint keys and count, or removal of exactly one selected key and size 999.",
+      "reason": "The original constructs a map with 500000 distinct entries and requests all 500000 keys. Direct map construction avoids the temporary sequence of one-entry maps but the original still exceeds the default 100000-item collection limit. The bounded language profile with an extended finite deadline passes the full assertion.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -871448,7 +871448,7 @@
       "file": "map/remove.xml",
       "name": "map-remove-012",
       "disposition": "resource-limit",
-      "reason": "The original 500000-entry map construction exceeds the intermediate-sequence budget, preserving typed ErrLimit. A case-specific 1000-entry control independently verifies endpoint keys and count, or removal of exactly one selected key and size 999.",
+      "reason": "The original constructs a map with 500000 distinct entries and returns 499999 after one removal. Direct construction avoids the temporary sequence of one-entry maps; the required cardinality still exceeds the default collection limit. The bounded language profile with an extended finite deadline passes the full assertion.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872227,8 +872227,8 @@
       "suite": "xslt30",
       "file": "tests/insn/call-template/_call-template-test-set.xml",
       "name": "call-template-1001",
-      "disposition": "resource-limit",
-      "reason": "The original executes 500 non-tail template calls, with output still pending after each recursive call. The default stack guard trips. The unchanged assertion passes with explicitly bounded extra depth.",
+      "disposition": "fixed",
+      "reason": "Eligible self-recursion saves a bounded continuation for its deferred value output. The original 500 calls produce the publisher result in return order within the default budget.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872236,53 +872236,7 @@
           "case": "call-template-1001"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -872319,7 +872273,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-002",
       "disposition": "resource-limit",
-      "reason": "The original opens and inspects a large catalog collection of stylesheets. The collection workload exceeds the default cumulative resource or operation guards; the complete unchanged assertion passes with explicitly bounded extra host resources and work.",
+      "reason": "The original needs 234 distinct test-set resources. The default invocation exhausts its 128 external loads before any URI repeats. The complete unchanged publisher assertion passes with explicitly bounded extra host resources and work.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872380,7 +872334,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-003",
       "disposition": "resource-limit",
-      "reason": "The original opens and inspects a large catalog collection of stylesheets. The collection workload exceeds the default cumulative resource or operation guards; the complete unchanged assertion passes with explicitly bounded extra host resources and work.",
+      "reason": "The original needs 234 distinct test-set resources. The default invocation exhausts its 128 external loads before any URI repeats. The complete unchanged publisher assertion passes with explicitly bounded extra host resources and work.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872441,7 +872395,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-006b",
       "disposition": "resource-limit",
-      "reason": "The original opens and inspects a large catalog collection of stylesheets. The collection workload exceeds the default cumulative resource or operation guards; the complete unchanged assertion passes with explicitly bounded extra host resources and work.",
+      "reason": "The default invocation exhausts its 128 external loads before any URI repeats. The complete original traversal used 6577 distinct URIs and passed its unchanged publisher assertion with explicitly bounded extra host resources and work.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -872493,7 +872447,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-007",
       "disposition": "resource-limit",
-      "reason": "The original inspects stylesheet resources to compute the observed element and attribute pairs. The cumulative traversal exceeds the default execution budget; the complete unchanged assertion passes with explicitly bounded extra host resources and work.",
+      "reason": "The default invocation exhausts its 128 external loads before any URI repeats. The complete original traversal used 6829 distinct URIs to compute observed element and attribute pairs and passed its unchanged publisher assertion with explicitly bounded extra host resources and work.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -874890,8 +874844,8 @@
       "suite": "xslt30",
       "file": "tests/fn/normalize-unicode/_normalize-unicode-test-set.xml",
       "name": "normalize-unicode-008",
-      "disposition": "resource-limit",
-      "reason": "The unchanged Unicode resource and publisher assertion pass under the explicit language budget and a 30-second case deadline, independently confirmed with Saxon. Faster delimiter scans and positional filtering reduce repeated work. The original default profile still reaches the shared operations limit during evaluation of the selected Unicode vectors.",
+      "disposition": "fixed",
+      "reason": "Bounded invocation-local memoization reuses the successful atomic results of proven pure stylesheet functions. The original Unicode vectors and publisher assertion pass within the default budget, independently confirmed with Saxon.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -874899,53 +874853,7 @@
           "case": "normalize-unicode-008"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",
@@ -876632,8 +876540,8 @@
       "suite": "xslt30",
       "file": "tests/decl/variable/_variable-test-set.xml",
       "name": "variable-0108",
-      "disposition": "resource-limit",
-      "reason": "The original repeatedly enumerates nodes and evaluates merge-spans:names within nested predicates; the shared work guard interrupts the repeated calls. The complete unchanged publisher assertion passes under explicitly bounded extra work.",
+      "disposition": "fixed",
+      "reason": "The invariant, typed element-name projection is evaluated once per quantified comparison. The complete unchanged publisher assertion now passes under the default work limit.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -876641,53 +876549,7 @@
           "case": "variable-0108"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/2.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "resource-limit",
-          "error_codes": [
-            "",
-            "XPDY0130"
-          ],
-          "cause": "resource-bound"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

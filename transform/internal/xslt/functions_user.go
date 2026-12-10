@@ -96,6 +96,12 @@ func (f *xslUserFunc) MinArity() int { return len(f.def.Params) }
 
 func (f *xslUserFunc) MaxArity() int { return len(f.def.Params) }
 
+// PureElementNameProjection reports whether a resolved call reads only the
+// names of its element arguments, without invoking user or host functions.
+func (f *xslUserFunc) PureElementNameProjection(ctx context.Context) bool {
+	return f.def.projectNames && len(xpath.FunctionsFromContext(ctx)) == 0
+}
+
 // DynamicRefSnapshot retains the lexical environment, without invocation caches
 // or the XPath caller's variable bindings and context chain.
 func (f *xslUserFunc) DynamicRefSnapshot(_ context.Context, arity int) (xdm.FunctionItem, bool) {
@@ -153,6 +159,21 @@ func (f *xslUserFunc) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequen
 		return nil, fmt.Errorf("xsl:function %s: %w", f.def.Name.Name, xpath.ErrRecursionLimit)
 	}
 	defer func() { ec.depth-- }()
+
+	if f.PureElementNameProjection(ctx) && len(args) == 1 {
+		return ec.projectElementNames(ctx, f.def, args[0])
+	}
+
+	scalarKey, reuseScalar := ec.scalarMemoKey(ctx, f.def, args)
+	if reuseScalar {
+		if result, ok := ec.scalarFunctionResults[scalarKey]; ok {
+			if err := xpath.Charge(ctx, 1); err != nil {
+				return nil, err
+			}
+
+			return xdm.SingleAtomic(result), nil
+		}
+	}
 
 	// If the function belongs to a package, switch function scope.
 	// Override functions always run in the main stylesheet context
@@ -293,6 +314,10 @@ func (f *xslUserFunc) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequen
 
 	if cacheable && f.def.cacheResult(result) {
 		ec.functionResultCache[cacheKey] = cloneXPathSequence(result)
+	}
+
+	if reuseScalar {
+		ec.rememberScalarResult(ctx, scalarKey, result)
 	}
 
 	return result, nil
@@ -782,6 +807,9 @@ func (c *compiler) prepareCompiledFunction(ctx context.Context, fn *xslFunction,
 	if err := fn.prepareCall(ctx, inScopeNamespaces(elem), defaultNS); err != nil {
 		return err
 	}
+
+	fn.scalarMemo = compileScalarMemo(fn, elem)
+	fn.projectNames = compileElementNameProjection(fn)
 
 	if !fn.Cache || !fn.selectOnly {
 		return nil

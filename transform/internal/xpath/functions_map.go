@@ -216,17 +216,38 @@ func fnMapSize(_ context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 	return xdm.SingleInteger(int64(m.Size())), nil
 }
 
-func fnMapKeys(_ context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
+func fnMapKeys(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
+	const mapKeyCancellationInterval = 256
+
 	m, err := extractMap(args[0])
 	if err != nil {
 		return nil, err
 	}
 
-	keys := m.Keys()
+	ec := getFnContext(ctx)
+	if m.Size() > fnMaxNodes(ec) {
+		return nil, ErrNodeSetLimit
+	}
 
-	result := make(xdm.ItemSlice, len(keys))
-	for i, k := range keys {
-		result[i] = k
+	if err := fnCountOps(ctx, ec, m.Size()); err != nil {
+		return nil, err
+	}
+
+	result := make(xdm.ItemSlice, 0, m.Size())
+
+	err = m.ForEachView(func(key xdm.AtomicValue, _ xdm.Sequence) error {
+		if len(result)%mapKeyCancellationInterval == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+
+		result = append(result, xdm.CloneMapKey(key))
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return result, nil

@@ -140,6 +140,7 @@ type execContext struct {
 	inGroupContext               bool                    // true when inside for-each-group body
 	groupHasKey                  bool                    // true when innermost for-each-group uses group-by or group-adjacent
 	depth                        int                     // recursion depth
+	namedContinuationsDisabled   bool                    // use ordinary named calls for text continuations after storage fills
 	outputStack                  []*outputFrame
 	keyTables                    map[string]*keyTable
 	inputTrees                   map[inputTreeKey]inputTreeCopy
@@ -148,6 +149,8 @@ type execContext struct {
 	collectionCache              map[string]xdm.Sequence
 	uriCollectionCache           map[string][]string
 	functionResultCache          map[string]xdm.Sequence
+	scalarFunctionResults        map[scalarMemoKey]xdm.AtomicValue
+	scalarMemoAllowed            map[*xslFunction]bool
 	functionLexical              *execContext              // immutable environment shared by escaping function references
 	cachedFns                    map[string]xpath.Function // cached xsltFunctions() result
 	cachedFnsPackage             *Stylesheet

@@ -2,6 +2,8 @@ package transform_test
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -42,6 +44,164 @@ func TestXSLTNamedTailCalls(t *testing.T) {
 			output, err := program.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
 			if err != nil || output == nil || string(output.Primary) != "501501" {
 				t.Fatalf("tail calls = %v, %v; want 501501", output, err)
+			}
+		})
+	}
+}
+
+func TestXSLTNamedRecursiveTextOutput(t *testing.T) {
+	t.Parallel()
+
+	const body = `
+		<xsl:template name="start">
+		  <xsl:call-template name="walk">
+		    <xsl:with-param name="n" select="150"/>
+		    <xsl:with-param name="unit" select="0" tunnel="yes"/>
+		  </xsl:call-template>
+		</xsl:template>
+		<xsl:template name="walk">
+		  <xsl:param name="n" required="yes"/>
+		  <xsl:param name="unit" tunnel="yes" required="yes"/>
+		  <xsl:if test="$n = 0"><xsl:text>base|</xsl:text></xsl:if>
+		  <xsl:if test="$n &gt; 0">
+		    <xsl:variable name="saved" select="$n + 10"/>
+		    <xsl:call-template name="walk">
+		      <xsl:with-param name="n" select="$n - 1"/>
+		      <xsl:with-param name="unit" select="$unit + 1" tunnel="yes"/>
+		    </xsl:call-template>
+		    <xsl:value-of select="concat($saved, ':', $unit)"/>
+		    <xsl:value-of select="'|'"/>
+		  </xsl:if>
+		</xsl:template>`
+
+	var want strings.Builder
+	want.WriteString("base|")
+
+	for n := 1; n <= 150; n++ {
+		fmt.Fprintf(&want, "%d:%d|", n+10, 150-n)
+	}
+
+	for _, version := range []string{"2.0", "3.0"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 16}})
+			style := stylesheet(t, e, sheet(version, body))
+			result, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			if err != nil || result == nil || string(result.Primary) != want.String() {
+				t.Fatalf("recursive text output = %v, %v; want %q", result, err, want.String())
+			}
+		})
+	}
+}
+
+func TestXSLTNamedRecursiveTextOutputLimits(t *testing.T) {
+	t.Parallel()
+
+	const body = `
+		<xsl:template name="start">
+		  <xsl:call-template name="walk"><xsl:with-param name="n" select="20"/></xsl:call-template>
+		</xsl:template>
+		<xsl:template name="walk">
+		  <xsl:param name="n" required="yes"/>
+		  <xsl:if test="$n = 0"><xsl:value-of select="trace('base', 'recursion-trace')"/></xsl:if>
+		  <xsl:if test="$n &gt; 0">
+		    <xsl:call-template name="walk"><xsl:with-param name="n" select="$n - 1"/></xsl:call-template>
+		    <xsl:value-of select="if ($n = 2) then error() else trace($n, 'recursion-trace')"/>
+		  </xsl:if>
+		</xsl:template>`
+
+	for _, test := range []struct {
+		name        string
+		nodes       int
+		errCode     string
+		traceValues []string
+	}{
+		{name: "deferred error preserves trace order", nodes: 1000, errCode: "FOER0000", traceValues: []string{"base", "1"}},
+		{name: "pending bindings are bounded", nodes: 24},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 12, MaxNodes: test.nodes}})
+			style := stylesheet(t, e, sheet("3.0", body))
+
+			var trace strings.Builder
+			result, err := style.Transform(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"},
+				Context:  transform.DynamicContext{TraceWriter: &trace},
+			})
+			if test.errCode == "" {
+				if result != nil || !errors.Is(err, transform.ErrLimit) || !strings.Contains(err.Error(), "recursion limit exceeded") || trace.Len() != 0 {
+					t.Fatalf("expected a bounded continuation stack; got %v, %v and trace %q", result, err, trace.String())
+				}
+
+				return
+			}
+
+			detail, ok := errors.AsType[*transform.Error](err)
+			if result != nil || !ok || detail.Code != test.errCode {
+				t.Fatalf("expected deferred %s; got %v, %v", test.errCode, result, err)
+			}
+
+			lines := strings.Split(strings.TrimSpace(trace.String()), "\n")
+			if len(lines) != len(test.traceValues) {
+				t.Fatalf("trace = %q; want values %v", lines, test.traceValues)
+			}
+
+			for i, value := range test.traceValues {
+				if !strings.HasSuffix(lines[i], value) {
+					t.Fatalf("trace = %q; want values %v", lines, test.traceValues)
+				}
+			}
+		})
+	}
+}
+
+func TestXSLTNamedRecursiveTextOutputFallsBackAtCapacity(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:output method="text"/>
+		<xsl:template name="start">
+		  <xsl:call-template name="walk"><xsl:with-param name="n" select="20"/></xsl:call-template>
+		</xsl:template>
+		<xsl:template name="walk">
+		  <xsl:param name="n" required="yes"/>
+		  <xsl:if test="$n &gt; 0">
+		    <xsl:variable name="saved" select="$n + 10"/>
+		    <xsl:call-template name="walk">
+		      <xsl:with-param name="n" select="trace($n - 1, 'call-argument')"/>
+		    </xsl:call-template>
+		    <xsl:value-of select="$saved"/>
+		  </xsl:if>
+		</xsl:template>`
+	const want = "1112131415161718192021222324252627282930"
+
+	for _, limit := range []int{32, 48, 64, 80, 120} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: limit}})
+			style := stylesheet(t, e, sheet("3.0", body))
+
+			var trace strings.Builder
+			result, err := style.Transform(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"},
+				Context:  transform.DynamicContext{TraceWriter: &trace},
+			})
+			if err != nil || result == nil || string(result.Primary) != want {
+				t.Fatalf("recursive text output = %v, %v; want %q", result, err, want)
+			}
+
+			lines := strings.Split(strings.TrimSpace(trace.String()), "\n")
+			if len(lines) != 20 {
+				t.Fatalf("arguments evaluated %d times; want 20", len(lines))
+			}
+
+			for i, line := range lines {
+				if line != fmt.Sprintf("[trace] call-argument: %d", 19-i) {
+					t.Fatalf("argument %d = %q; want %d", i, line, 19-i)
+				}
 			}
 		})
 	}

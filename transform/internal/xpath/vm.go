@@ -1197,7 +1197,7 @@ func (v *vm) evalInstruction(ctx context.Context, ec *evalContext, ref compiledE
 	case vmOpFLWOR:
 		return vmEvalPayload(inst, func(e FLWORExpr) (xdm.Sequence, error) { return v.evalFLWOR(ctx, ec, e) })
 	case vmOpQuantified:
-		return vmEvalPayload(inst, func(e QuantifiedExpr) (xdm.Sequence, error) { return evalQuantifiedExpr(v.evalExpr, ctx, ec, e) })
+		return vmEvalPayload(inst, func(e QuantifiedExpr) (xdm.Sequence, error) { return v.evalQuantified(ctx, ec, e) })
 	case vmOpIf:
 		return vmEvalPayload(inst, func(e IfExpr) (xdm.Sequence, error) { return evalIfExpr(v.evalExpr, ctx, ec, e) })
 	case vmOpTryCatch:

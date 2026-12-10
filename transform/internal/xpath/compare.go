@@ -127,6 +127,13 @@ func generalCompareWithCollation(ctx context.Context, op TokenType, left, right 
 	leftIter := newAtomicSequenceIter(left)
 	rightAtoms := newCachedAtomicSequence(right)
 
+	// A single atomic item on the left cannot make a second pass over the
+	// right operand. Nodes and arrays can atomize to several values even
+	// when their input sequence contains exactly one item.
+	if xdm.SequenceLen(left) == singleComparisonOperand {
+		_, rightAtoms.sequential = left.Get(0).(xdm.AtomicValue)
+	}
+
 	for {
 		la, ok, err := leftIter.Next()
 		if err != nil {
@@ -764,6 +771,8 @@ type cachedAtomicSequence struct {
 	iter      *atomicSequenceIter
 	cache     []xdm.AtomicValue
 	exhausted bool
+	// sequential is used only when At is called once per increasing index.
+	sequential bool
 }
 
 func newCachedAtomicSequence(seq xdm.Sequence) *cachedAtomicSequence {
@@ -771,6 +780,10 @@ func newCachedAtomicSequence(seq xdm.Sequence) *cachedAtomicSequence {
 }
 
 func (s *cachedAtomicSequence) At(idx int) (xdm.AtomicValue, bool, error) {
+	if s.sequential {
+		return s.iter.Next()
+	}
+
 	for len(s.cache) <= idx && !s.exhausted {
 		atom, ok, err := s.iter.Next()
 		if err != nil {

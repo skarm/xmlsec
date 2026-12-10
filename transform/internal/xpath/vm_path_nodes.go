@@ -263,6 +263,10 @@ func (v *vm) evalFunctionCall(ctx context.Context, ec *evalContext, e FunctionCa
 		return result, err
 	}
 
+	if result, ok, err := v.callMapMergeFor(ctx, ec, e); ok {
+		return result, err
+	}
+
 	if len(e.Args) != 1 {
 		return evalFunctionCall(v.evalExpr, ctx, ec, e)
 	}
