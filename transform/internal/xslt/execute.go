@@ -140,7 +140,9 @@ type execContext struct {
 	defaultCollation             string                  // current default-collation URI (empty = codepoint)
 	tunnelParams                 map[string]xdm.Sequence // tunnel parameters passed through apply-templates
 	streamingGroup               bool
-	streamGroupDispatch          map[string]bool
+	streamRecordDispatch         map[string]bool
+	forkRecordDispatch           bool
+	forkOutput                   *streamForkOutput
 	currentGroup                 xdm.Sequence // current-group() value during for-each-group
 	currentGroupKey              xdm.Sequence // current-grouping-key() value during for-each-group
 	inGroupContext               bool         // true when inside for-each-group body
@@ -1961,7 +1963,14 @@ func (ec *execContext) xpathEvaluator(ctx context.Context) xpath.Evaluator {
 
 // evalXPath evaluates an XPath expression using the Evaluator-based path.
 func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, node xdm.Node) (*xpath.Result, error) {
+	if ec.forkOutput != nil {
+		if value, ok := ec.forkOutput.expressions[expr]; ok {
+			return xpath.SequenceResult(value.sequence), value.err
+		}
+	}
+
 	eval := ec.withFocus(ec.scopedXPathEvaluator(ctx, ec.isCompatExpr(expr)))
+
 	return eval.Evaluate(ec.xpathContext(ctx), expr, node)
 }
 
@@ -2256,6 +2265,16 @@ func (ec *execContext) executeInstruction(ctx context.Context, inst instruction)
 			ec.xpathDefaultNS = savedNS
 			ec.hasXPathDefaultNS = savedHas
 		}()
+	}
+
+	if ec.forkOutput != nil {
+		if value, ok := ec.forkOutput.instructions[inst]; ok {
+			if err := ec.writeXSLSequence(value.sequence); err != nil {
+				return err
+			}
+
+			return value.err
+		}
 	}
 
 	switch inst.(type) {

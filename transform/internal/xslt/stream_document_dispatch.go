@@ -21,7 +21,7 @@ type documentStreamEvent struct {
 var errStopDocumentStream = errors.New("stop streamed document reader")
 
 // streamDocumentEvents preserves the parser's state between dispatch calls.
-func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.ParseOptions, records tree.RecordOptions) iter.Seq2[documentStreamEvent, error] {
+func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.ParseOptions, records tree.RecordOptions, childEnvelope func(tree.Name) bool) iter.Seq2[documentStreamEvent, error] {
 	return func(yield func(documentStreamEvent, error) bool) {
 		emit := func(event documentStreamEvent) error {
 			if !yield(event, nil) {
@@ -32,6 +32,7 @@ func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.Pars
 		}
 
 		hooks := tree.RootRecordHooks{
+			ChildEnvelope: childEnvelope,
 			OpenEnvelope:  func(doc *tree.Document) error { return emit(documentStreamEvent{envelope: doc}) },
 			Leaf:          func(node *tree.Node) error { return emit(documentStreamEvent{leaf: node}) },
 			CloseEnvelope: func() error { return emit(documentStreamEvent{closed: true}) },
@@ -50,18 +51,21 @@ func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.Pars
 // document element. The existing dispatcher runs each admitted rule. Each
 // child of the document element is then an ordinary grounded record.
 type documentStreamDispatch struct {
-	ec               *execContext
-	ctx              context.Context
-	next             func() (documentStreamEvent, error, bool)
-	document         *xdm.Document
-	envelope         *xdm.Element
-	envelopeNode     *tree.Node
-	options          xdm.ParseOptions
-	original         string
-	mode             string
-	forkGroup        *forEachGroupInst
-	documentConsumed bool
-	envelopeConsumed bool
+	ec                  *execContext
+	ctx                 context.Context
+	next                func() (documentStreamEvent, error, bool)
+	document            *xdm.Document
+	envelope            *xdm.Element
+	envelopeNode        *tree.Node
+	envelopeAncestors   []*tree.Node
+	childEnvelopes      map[tree.Name]bool
+	dispatchingChildren bool
+	options             xdm.ParseOptions
+	original            string
+	mode                string
+	forkGroup           *forEachGroupInst
+	documentConsumed    bool
+	envelopeConsumed    bool
 }
 
 func (s *documentStreamDispatch) owns(node xdm.Node) bool {
@@ -98,6 +102,11 @@ func (s *documentStreamDispatch) children(node xdm.Node, mode string, params map
 	}
 
 	defer s.ec.restoreExecutionFocus(s.ec.captureExecutionFocus())
+
+	saved := s.dispatchingChildren
+
+	s.dispatchingChildren = true
+	defer func() { s.dispatchingChildren = saved }()
 
 	position := 0
 
@@ -155,7 +164,12 @@ func (s *documentStreamDispatch) wrapEvent(event documentStreamEvent, enclosed b
 		raw = &leaf
 	}
 
-	snapshot := state.recordSnapshot(raw, enclosed, version)
+	var snapshot *tree.Document
+	if enclosed && len(s.envelopeAncestors) != 0 {
+		snapshot = s.nestedSnapshot(raw, s.ancestorChain(), version)
+	} else {
+		snapshot = state.recordSnapshot(raw, enclosed, version)
+	}
 
 	doc, err := state.wrap(snapshot)
 	if err != nil {
@@ -165,7 +179,7 @@ func (s *documentStreamDispatch) wrapEvent(event documentStreamEvent, enclosed b
 	if enclosed {
 		s.ec.stripWhitespaceFromDoc(doc)
 
-		return doc.DocumentElement().FirstChild(), nil
+		return streamedSnapshotItem(doc, 1+len(s.envelopeAncestors)), nil
 	}
 
 	return doc.FirstChild(), nil
@@ -174,30 +188,87 @@ func (s *documentStreamDispatch) wrapEvent(event documentStreamEvent, enclosed b
 func (s *documentStreamDispatch) dispatchEnvelope(snapshot *tree.Document, mode string, params map[string]xdm.Sequence, position int) error {
 	state := streamedRootMode{ec: s.ec, ctx: s.ctx, doc: s.document, options: s.options}
 
+	_, raw := tree.Unwrap(snapshot.Root())
+	ancestors := s.ancestorChain()
+
+	if len(ancestors) != 0 {
+		snapshot = s.nestedSnapshot(raw, ancestors, snapshot.Version())
+	}
+
 	doc, err := state.wrap(snapshot)
 	if err != nil {
 		return err
 	}
 
-	s.envelope = doc.DocumentElement()
+	envelope, ok := streamedSnapshotItem(doc, len(ancestors)).(*xdm.Element)
+	if !ok {
+		return ErrSourceStreamingUnavailable
+	}
 
-	_, s.envelopeNode = tree.Unwrap(snapshot.Root())
-	defer func() { s.envelope, s.envelopeNode = nil, nil }()
+	previousEnvelope, previousNode, previousAncestors := s.envelope, s.envelopeNode, s.envelopeAncestors
+	consumed, dispatching := s.envelopeConsumed, s.dispatchingChildren
+
+	s.envelope, s.envelopeNode, s.envelopeAncestors = envelope, raw, ancestors
+	s.envelopeConsumed, s.dispatchingChildren = false, false
+
+	defer func() {
+		s.envelope, s.envelopeNode, s.envelopeAncestors = previousEnvelope, previousNode, previousAncestors
+		s.envelopeConsumed, s.dispatchingChildren = consumed, dispatching
+	}()
 
 	if err := s.apply(s.envelope, mode, params, position); err != nil {
 		return err
 	}
 
 	if !s.envelopeConsumed {
-		for {
-			event, ok, err := s.nextEvent()
-			if err != nil || !ok || event.closed {
-				return err
-			}
-		}
+		return s.skipEnvelope()
 	}
 
 	return nil
+}
+
+func (s *documentStreamDispatch) skipEnvelope() error {
+	for {
+		event, ok, err := s.nextEvent()
+		if err != nil || !ok || event.closed {
+			return err
+		}
+	}
+}
+
+func (s *documentStreamDispatch) ancestorChain() []*tree.Node {
+	if s.envelopeNode == nil {
+		return nil
+	}
+
+	chain := append([]*tree.Node(nil), s.envelopeAncestors...)
+
+	return append(chain, s.envelopeNode)
+}
+
+func (s *documentStreamDispatch) nestedSnapshot(root *tree.Node, ancestors []*tree.Node, version string) *tree.Document {
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		parent := *ancestors[i]
+		parent.Parent = nil
+		parent.Children = []*tree.Node{root}
+		root.Parent = &parent
+		root = &parent
+	}
+
+	snapshot := tree.FromNodes([]*tree.Node{root}, s.options.Limits)
+	tree.SetDraftXMLVersion(snapshot, version)
+	tree.SetBaseURI(snapshot, s.document.URL())
+
+	return snapshot
+}
+
+func streamedSnapshotItem(doc *xdm.Document, ancestors int) xdm.Node {
+	node := xdm.Node(doc.DocumentElement())
+	for i := 0; i < ancestors && node != nil; i++ {
+		node = node.FirstChild()
+	}
+
+	return node
 }
 
 func (s *documentStreamDispatch) apply(node xdm.Node, mode string, params map[string]xdm.Sequence, position int) error {
@@ -309,7 +380,7 @@ func streamEnvelopeInstruction(inst instruction, reads *int) bool {
 		*reads++
 		group := streamForkGroup(value)
 
-		return *reads == 1 && group != nil && planEnvelopeGroup(group, true) != nil
+		return *reads == 1 && streamEnvelopeFork(value, group)
 	case *variableInst:
 		return streamEnvelopeVariable(value)
 	case *copyInst:
@@ -337,6 +408,14 @@ func streamEnvelopeInstruction(inst instruction, reads *int) bool {
 	default:
 		return false
 	}
+}
+
+func streamEnvelopeFork(inst *forkInst, group *forEachGroupInst) bool {
+	if group != nil {
+		return planEnvelopeGroup(group, true) != nil
+	}
+
+	return planStreamFork(inst, true) != nil
 }
 
 func streamEnvelopeValue(inst *valueOfInst) bool {
@@ -428,6 +507,7 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst) bo
 	}
 
 	use := streamModeUse{mode: mode, defaultMode: sheet.defaultMode, localDispatch: true, position: true, withVariables: true}
+	use.localFork = len(ec.forkChildEnvelopes(mode)) != 0
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
 		for _, rule := range group {
@@ -489,12 +569,21 @@ func (ec *execContext) streamDispatchMode(name string) string {
 }
 
 func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.ParseOptions, input io.Reader, limit int64, doc *xdm.Document, original, mode string, dispatch func() error) error {
-	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: limit}
-	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records))
+	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: limit, ResolveXMLBase: xdm.BuildURI}
+	state := &documentStreamDispatch{ec: ec, ctx: ctx, document: doc, options: options, original: original, mode: mode}
+	state.childEnvelopes = ec.forkChildEnvelopes(mode)
+
+	var childEnvelope func(tree.Name) bool
+	if len(state.childEnvelopes) != 0 {
+		childEnvelope = func(name tree.Name) bool {
+			return state.dispatchingChildren && state.childEnvelopes[name]
+		}
+	}
+
+	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records, childEnvelope))
+	state.next = next
 
 	defer stop()
-
-	state := &documentStreamDispatch{ec: ec, ctx: ctx, next: next, document: doc, options: options, original: original, mode: mode}
 
 	saved := ec.documentStream
 

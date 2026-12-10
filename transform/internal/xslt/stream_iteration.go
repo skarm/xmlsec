@@ -131,55 +131,86 @@ func walkSelectedRecords(ctx context.Context, node xdm.Node, step tree.RecordSte
 }
 
 func (ec *execContext) readStreamIteration(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
-	inst := plan.iterate
-
-	values, types, err := ec.initializeIterateParams(ctx, inst.Params)
+	iteration, err := ec.newStreamIteration(ctx, plan.iterate)
 	if err != nil {
 		return 0, err
 	}
 
-	if !groundedStreamIterationState(values, ec.sourceDoc) {
-		return 0, ErrSourceStreamingUnavailable
-	}
-
-	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
-
-	position, broken := 0, false
-
 	count, err := ec.readDocumentRecords(ctx, plan, options, input, records, func(node xdm.Node) error {
-		if broken {
-			return nil
-		}
-
-		position++
-		ec.setIterateContext(xdm.NodeItem{Node: node}, position)
-		ec.size = 1
-
-		bodyErr := ec.executeIterateBody(ctx, inst.Body, values)
-		switch {
-		case errors.Is(bodyErr, errBreak):
-			broken = true
-
-			return ec.outputIterateBreak()
-		case errors.Is(bodyErr, errNextIter):
-			if err := ec.updateIterateParams(ctx, values, types); err != nil {
-				return err
-			}
-
-			if !groundedStreamIterationState(values, node.OwnerDocument()) {
-				return ErrSourceStreamingUnavailable
-			}
-
-			return nil
-		default:
-			return bodyErr
-		}
+		return ec.stepStreamIteration(ctx, iteration, node)
 	})
-	if err != nil || broken {
+	if err != nil {
 		return count, err
 	}
 
-	return count, ec.completeIterate(ctx, inst.OnCompletion, values)
+	return count, ec.finishStreamIteration(ctx, iteration)
+}
+
+type streamIteration struct {
+	inst     *iterateInst
+	values   map[string]xdm.Sequence
+	types    map[string]*xdm.SequenceType
+	position int
+	broken   bool
+}
+
+func (ec *execContext) newStreamIteration(ctx context.Context, inst *iterateInst) (*streamIteration, error) {
+	defer ec.pushDeclarationBaseURI(inst.StaticBaseURI)()
+
+	values, types, err := ec.initializeIterateParams(ctx, inst.Params)
+	if err != nil {
+		return nil, err
+	}
+
+	if !groundedStreamIterationState(values, ec.sourceDoc) {
+		return nil, ErrSourceStreamingUnavailable
+	}
+
+	return &streamIteration{inst: inst, values: values, types: types}, nil
+}
+
+func (ec *execContext) stepStreamIteration(ctx context.Context, state *streamIteration, node xdm.Node) error {
+	if state.broken {
+		return nil
+	}
+
+	defer ec.pushDeclarationBaseURI(state.inst.StaticBaseURI)()
+	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
+
+	state.position++
+	ec.setIterateContext(xdm.NodeItem{Node: node}, state.position)
+	ec.size = 1
+
+	bodyErr := ec.executeIterateBody(ctx, state.inst.Body, state.values)
+	switch {
+	case errors.Is(bodyErr, errBreak):
+		state.broken = true
+
+		return ec.outputIterateBreak()
+	case errors.Is(bodyErr, errNextIter):
+		if err := ec.updateIterateParams(ctx, state.values, state.types); err != nil {
+			return err
+		}
+
+		if !groundedStreamIterationState(state.values, node.OwnerDocument()) {
+			return ErrSourceStreamingUnavailable
+		}
+
+		return nil
+	default:
+		return bodyErr
+	}
+}
+
+func (ec *execContext) finishStreamIteration(ctx context.Context, state *streamIteration) error {
+	if state.broken {
+		return nil
+	}
+
+	defer ec.pushDeclarationBaseURI(state.inst.StaticBaseURI)()
+	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
+
+	return ec.completeIterate(ctx, state.inst.OnCompletion, state.values)
 }
 
 func groundedStreamIterationState(values map[string]xdm.Sequence, streamed *xdm.Document) bool {

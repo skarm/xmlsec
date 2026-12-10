@@ -75,6 +75,7 @@ type streamModeUse struct {
 	groupText         bool
 	groupParent       bool
 	groupWithinRecord bool
+	localFork         bool
 }
 
 func streamAppliesToCopy(expr *xpath.Expression) bool {
@@ -317,7 +318,7 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	case *forEachGroupInst:
 		return (use.grouped || use.groupWithinRecord) && boundedNestedGroup(v, use)
 	default:
-		return use.grouped && boundedStreamGroupingInstruction(inst, use)
+		return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 	}
 }
 
@@ -521,15 +522,17 @@ func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
 func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, "string-join", "number", fnNameData, "concat",
-		"normalize-space", "string-length", "name", "local-name", "node-name", "namespace-uri", "true", "false",
-		"upper-case", "lower-case", "sum", "min", "max", "avg", "year-from-date", "day-from-date", fnNameFormatDate,
-		"insert-before", "tail", "tokenize", "ends-with",
+		"normalize-space", "string-length", lexicon.FnName, "local-name", "node-name", "namespace-uri", "true", "false",
+		"upper-case", "lower-case", sourceAggregateSum, "min", "max", sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
+		"insert-before", "tail", "tokenize", "ends-with", "round",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
 		return use.singleton || use.knownSize
 	case "current-group", "current-grouping-key":
 		return use.grouped
+	case lexicon.FnGenerateID:
+		return use.localFork
 	case fnNameCopyOf, "current":
 		return true
 	case nameBaseURI, "document-uri":

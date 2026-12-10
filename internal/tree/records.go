@@ -57,6 +57,9 @@ type RootRecordHooks struct {
 	OpenEnvelope  func(*Document) error
 	Leaf          func(*Node) error // The node and its parent are borrowed for this callback.
 	CloseEnvelope func() error
+	// ChildEnvelope selects an immediate child whose start and end are
+	// reported separately, so its children can be read as records.
+	ChildEnvelope func(Name) bool
 }
 
 // NestedRecordHooks checks the enclosing elements of individually grounded
@@ -271,6 +274,7 @@ type recordState struct {
 	count               int
 	position            int
 	selectedDepth       int
+	envelopeDepth       int
 	exactAttributes     bool
 	hasText             bool
 	nonWhitespace       bool
@@ -411,6 +415,14 @@ func (r *recordState) openRecord(token xml.Token, offset int64) error {
 		return nil
 	}
 
+	if r.hooks.root.ChildEnvelope != nil {
+		if len(stack) > r.envelopeDepth {
+			r.beginRecord(stack[len(stack)-1].node, offset, len(stack))
+		}
+
+		return nil
+	}
+
 	matches, err := r.matches()
 	if err != nil || !matches {
 		return err
@@ -433,6 +445,10 @@ func (r *recordState) beginRecord(node *Node, offset int64, depth int) {
 }
 
 func (r *recordState) observeRoot(token xml.Token) error {
+	if r.hooks.root.ChildEnvelope != nil {
+		return r.observeNestedEnvelope(token)
+	}
+
 	p := r.parser
 
 	depth := len(p.stack)
@@ -473,6 +489,49 @@ func (r *recordState) observeRoot(token xml.Token) error {
 	}
 
 	return nil
+}
+
+func (r *recordState) observeNestedEnvelope(token xml.Token) error {
+	if r.selected != nil {
+		return nil
+	}
+
+	p := r.parser
+	depth := len(p.stack)
+
+	switch token.(type) {
+	case *xml.StartElement:
+		node := p.stack[depth-1].node
+		if depth != 1 && !r.hooks.root.ChildEnvelope(node.Name) {
+			return nil
+		}
+
+		r.envelopeDepth = depth
+
+		if r.hooks.root.OpenEnvelope == nil {
+			return nil
+		}
+
+		copyNode := *node
+		copyNode.Parent, copyNode.Children = nil, nil
+		copyNode.NS, copyNode.Attrs = slices.Clone(node.NS), slices.Clone(node.Attrs)
+		doc := FromNodes([]*Node{&copyNode}, p.doc.limits)
+		doc.baseURI, doc.xml11 = r.baseURI, p.doc.xml11
+
+		return r.hooks.root.OpenEnvelope(doc)
+	case *xml.EndElement:
+		r.envelopeDepth = depth
+
+		if r.hooks.root.CloseEnvelope != nil {
+			return r.hooks.root.CloseEnvelope()
+		}
+
+		return nil
+	case *xml.Comment, *xml.ProcInst:
+		return r.observeOuterLeaf()
+	default:
+		return nil
+	}
 }
 
 func (r *recordState) observeOuterLeaf() error {

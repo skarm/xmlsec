@@ -380,7 +380,7 @@ func (s *documentStreamDispatch) addGroupEvent(ctx context.Context, group *strea
 }
 
 func (ec *execContext) readGroupsWithParent(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, group *streamGrouping) (int, error) {
-	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records))
+	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records, nil))
 	defer stop()
 
 	stream := documentStreamDispatch{ec: ec, ctx: ctx, next: next, document: ec.sourceDoc, options: options, original: plan.label}

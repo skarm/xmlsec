@@ -150,9 +150,22 @@ A grouping instruction directly inside `xsl:fork` can group the stream
 by key or sort groups. Grouping and sorting also work over populations
 grounded with supported `copy-of()` selections. These forms retain the
 selected population within the invocation's node budget and use the same
-grouping and ordering rules as ordinary execution. The shared executor
-still has gaps in support for forks with multiple consuming branches and
-for streamed merge sources.
+grouping and ordering rules as ordinary execution.
+
+## Forking a streamed input
+
+Multiple `xsl:fork` branches can consume the same input in one XML pass, on
+the principal input or within a streamed `xsl:source-document`. Supported
+branches can select different element paths, accumulate scalar aggregates,
+copy records, apply local template rules or run bounded loops. Matching
+branches share each grounded record, preserving node identity. The
+executor buffers branch results and emits them in stylesheet order.
+The branch results and the largest selected subtree count toward
+execution limits.
+
+Arbitrary XPath input projections, forks that depend on streamed
+accumulators, and streamed merge sources remain outside this bounded
+execution path.
 
 ## Serialization
 

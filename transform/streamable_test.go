@@ -1006,3 +1006,161 @@ func TestXSLTStreamedCopyGroupingRejectsSortOptionsThatReadInput(t *testing.T) {
 		t.Fatalf("sort order requiring source navigation = %v, want ErrSourceStreamingUnavailable", err)
 	}
 }
+
+func TestXSLTStreamedForkSharesOneInput(t *testing.T) {
+	t.Parallel()
+
+	const fork = `<xsl:fork>
+		<xsl:sequence select="count(/r)"/>
+		<xsl:sequence>
+			<xsl:for-each select="/r/row[@show]">
+				<xsl:value-of select="concat('row-', position(), ':', price)"/>
+			</xsl:for-each>
+		</xsl:sequence>
+		<xsl:sequence select="sum(/r/row/price)"/>
+		<xsl:sequence>
+			<xsl:iterate select="/r/row/price">
+				<xsl:param name="total" as="xs:integer" select="0"/>
+				<xsl:on-completion><xsl:value-of select="concat('total-', $total)"/></xsl:on-completion>
+				<xsl:next-iteration>
+					<xsl:with-param name="total" select="$total + xs:integer(.)"/>
+				</xsl:next-iteration>
+			</xsl:iterate>
+		</xsl:sequence>
+	</xsl:fork>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="/"><out>` + fork + `</out></xsl:template>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="source.xml"><out>` + fork + `</out></xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const uri = "https://example.test/source.xml"
+	input := "<r>" + strings.Repeat("<row><price>2</price></row>", 160) + `<row show="yes"><price>3</price></row></r>`
+	opens := 0
+
+	e := engine(t, transform.Config{
+		Limits: transform.Limits{MaxNodes: 128},
+		Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+			opens++
+
+			return io.NopCloser(strings.NewReader(input)), nil
+		}),
+	})
+
+	if _, err := e.Parse(t.Context(), []byte(input)); !errors.Is(err, transform.ErrLimit) {
+		t.Fatalf("whole-tree parsing = %v, want ErrLimit", err)
+	}
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl", CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	principal, err := sheet.ExecuteStream(t.Context(), strings.NewReader(input), uri, transform.XSLTContext{})
+	if err != nil {
+		t.Fatalf("fork on the principal input: %v", err)
+	}
+
+	secondary, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatalf("fork on xsl:source-document: %v", err)
+	}
+
+	if opens != 1 || !secondary.StreamedSourceDocument() {
+		t.Fatalf("secondary input opens = %d, streamed = %v", opens, secondary.StreamedSourceDocument())
+	}
+
+	for _, result := range []*transform.Result{principal, secondary} {
+		output, err := result.Serialize(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if want := "<out>1row-1:3323total-323</out>"; string(output.Primary) != want {
+			t.Errorf("fork output = %s, want %s", output.Primary, want)
+		}
+	}
+}
+
+func TestXSLTStreamedNestedForkSharesNodeIdentity(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:mode name="index" streamable="yes"/>
+		<xsl:template match="body">
+			<xsl:fork>
+				<xsl:sequence><xsl:apply-templates select="row[@show]" mode="index"/></xsl:sequence>
+				<xsl:sequence><xsl:apply-templates select="row[@show]"/></xsl:sequence>
+				<xsl:sequence>
+					<xsl:for-each-group select="copy-of(summary)" group-by="@key">
+						<xsl:value-of select="concat('group=', count(current-group()), ';')"/>
+					</xsl:for-each-group>
+				</xsl:sequence>
+			</xsl:fork>
+		</xsl:template>
+		<xsl:template match="row" mode="index"><xsl:value-of select="concat('index=', generate-id(), ';')"/></xsl:template>
+		<xsl:template match="row"><xsl:value-of select="concat('body=', generate-id(), ';')"/></xsl:template>
+	</xsl:stylesheet>`
+	input := "<doc><body>" + strings.Repeat("<row/>", 256) + `<row show="yes"/><summary key="a"/><summary key="a"/></body></doc>`
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serialized, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	index, body, ok := strings.Cut(string(serialized.Primary), ";body=")
+	id := strings.TrimPrefix(index, "index=")
+	if !ok || id == "" || index == id || strings.TrimSuffix(body, ";group=2;") != id {
+		t.Fatalf("fork branches lost order or node identity: %s", serialized.Primary)
+	}
+}
+
+func TestXSLTStreamedForkPreservesTryAfterPartialOutput(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="/">
+			<out>
+				<xsl:fork>
+					<xsl:sequence>
+						<xsl:try rollback-output="no">
+							<xsl:for-each select="/r/i"><xsl:value-of select="xs:integer(@n)"/></xsl:for-each>
+							<xsl:catch errors="*">caught</xsl:catch>
+						</xsl:try>
+					</xsl:sequence>
+					<xsl:sequence select="count(/r/i)"/>
+				</xsl:fork>
+			</out>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const input = `<r><i n="1"/><i n="bad"/></r>`
+	e := engine(t, transform.Config{})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = sheet.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTDE3530" {
+		t.Fatalf("fork error after partial output = %v, want XTDE3530", err)
+	}
+}

@@ -156,6 +156,11 @@ type Result struct {
 	seq xdm.Sequence
 }
 
+// SequenceResult wraps a sequence supplied by a host evaluator.
+func SequenceResult(seq xdm.Sequence) *Result {
+	return &Result{seq: seq}
+}
+
 // Copy returns a result whose sequence storage and mutable value payloads are
 // independent of EvalState reuse. Node identities and function closures remain shared.
 // Use Copy to retain a result beyond the next EvaluateReuse call.

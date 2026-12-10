@@ -59,14 +59,14 @@ func (p *documentSelectionPlan) planGrouping(inst *forEachGroupInst, inFork bool
 type streamGroupInput struct {
 	attribute          *tree.RecordStep
 	descendants        *tree.RecordStep
+	ancestorPopulation *tree.RecordStep
+	first              int
+	last               int
 	atomize            bool
 	textNodes          bool
 	parent             bool
-	ancestorPopulation *tree.RecordStep
 	copies             bool
 	shallow            bool
-	first              int
-	last               int
 }
 
 func (p *documentSelectionPlan) planGroupInput(expr *xpath.Expression) bool {
@@ -333,6 +333,10 @@ func streamGroupCopySelection(expr *xpath.Expression) xpath.Expr {
 	case xpath.FunctionCall:
 		if len(value.Args) == 1 && streamIsCopyFunction(expr, value) {
 			return value.Args[0]
+		}
+	case xpath.SimpleMapExpr:
+		if call, ok := value.Right.(xpath.FunctionCall); ok && len(call.Args) == 0 && streamIsCopyFunction(expr, call) {
+			return value.Left
 		}
 	case xpath.PathStepExpr:
 		if call, ok := value.Right.(xpath.FunctionCall); ok && !value.DescOrSelf && streamIsCopyFunction(expr, call) {

@@ -63,7 +63,7 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		defer func() { ec.depth-- }()
 	}
 
-	if ec.streamGroupDispatch != nil && !ec.streamGroupModeUsesLocalPatterns(mode) {
+	if ec.streamRecordDispatch != nil && !ec.streamRecordModeUsesLocalPatterns(mode) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -72,7 +72,7 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		return err
 	}
 
-	if ec.streamGroupDispatch != nil && tmpl != nil && !ec.streamGroupCanRunRule(tmpl, mode) {
+	if ec.streamRecordDispatch != nil && tmpl != nil && !ec.streamRecordCanRunRule(tmpl, mode) {
 		return ErrSourceStreamingUnavailable
 	}
 

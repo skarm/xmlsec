@@ -832,6 +832,25 @@ func (ec *execContext) resolveSequencePlaceholders(ctx context.Context, tmpDoc *
 // merging. This is needed for variables/params with an "as" attribute, where
 // the body is a sequence constructor per the XSLT spec.
 func (ec *execContext) evaluateBodyAsSequence(ctx context.Context, body []instruction) (xdm.Sequence, error) {
+	frame, err := ec.newSequenceOutput()
+	if err != nil {
+		return nil, err
+	}
+
+	defer ec.pushSequenceOutput(frame)()
+
+	if err := ec.executeSequenceConstructor(ctx, body); err != nil {
+		return nil, err
+	}
+
+	if len(frame.pendingItems) > 0 {
+		return frame.pendingItems, nil
+	}
+
+	return xdm.EmptySequence(), nil
+}
+
+func (ec *execContext) newSequenceOutput() (*outputFrame, error) {
 	tmpDoc := xdm.NewDefaultDocument()
 	// Set the document URL to the static base URI so that element nodes
 	// with xml:base can resolve against it (even when orphaned).
@@ -849,28 +868,19 @@ func (ec *execContext) evaluateBodyAsSequence(ctx context.Context, body []instru
 	}
 
 	// Use sequenceMode to capture all nodes as separate items
-	frame := &outputFrame{doc: tmpDoc, current: tmpRoot, captureItems: true, sequenceMode: true}
+	return &outputFrame{doc: tmpDoc, current: tmpRoot, captureItems: true, sequenceMode: true}, nil
+}
+
+func (ec *execContext) pushSequenceOutput(frame *outputFrame) func() {
 	ec.outputStack = append(ec.outputStack, frame)
+	saved := ec.resultDoc
 
-	// Temporarily set resultDoc to the temp document so that nodes
-	// created by copy-of belong to the correct document tree.
-	savedResultDoc := ec.resultDoc
+	ec.resultDoc = frame.doc
 
-	ec.resultDoc = tmpDoc
-	defer func() {
-		ec.resultDoc = savedResultDoc
+	return func() {
+		ec.resultDoc = saved
 		ec.outputStack = ec.outputStack[:len(ec.outputStack)-1]
-	}()
-
-	if err := ec.executeSequenceConstructor(ctx, body); err != nil {
-		return nil, err
 	}
-
-	if len(frame.pendingItems) > 0 {
-		return frame.pendingItems, nil
-	}
-
-	return xdm.EmptySequence(), nil
 }
 
 func validateUsedPackageGlobalContextItem(ss *Stylesheet, seen map[*Stylesheet]struct{}) error {

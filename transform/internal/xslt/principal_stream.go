@@ -16,6 +16,7 @@ type documentSelectionPlan struct {
 	loop        *forEachInst
 	iterate     *iterateInst
 	group       *forEachGroupInst
+	fork        *streamForkPlan
 	groupInput  streamGroupInput
 	walkMatches bool
 	filter      *xpath.Expression
@@ -168,7 +169,19 @@ func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 	case *forkInst:
 		group := streamForkGroup(value)
 
-		return group != nil && p.planGrouping(group, true)
+		if group != nil {
+			return p.planGrouping(group, true)
+		}
+
+		if p.hasSelection() {
+			return false
+		}
+
+		p.fork = planStreamFork(value, false)
+
+		return p.fork != nil
+	case *tryCatchInst:
+		return value.Select == nil && streamForkCatches(value.Catches) && p.planBody(value.Try)
 	case *applyTemplatesInst:
 		if p.hasSelection() {
 			return false
@@ -207,7 +220,7 @@ func (p *documentSelectionPlan) planLoop(loop *forEachInst) bool {
 }
 
 func (p *documentSelectionPlan) hasSelection() bool {
-	return p.loop != nil || p.apply != nil || p.iterate != nil || p.group != nil
+	return p.loop != nil || p.apply != nil || p.iterate != nil || p.group != nil || p.fork != nil
 }
 
 func (p *documentSelectionPlan) planRecordPath(expr *xpath.Expression) bool {
@@ -232,12 +245,12 @@ func (p *documentSelectionPlan) planRecordPath(expr *xpath.Expression) bool {
 }
 
 func principalRecordBody(body []instruction) bool {
-	use := streamModeUse{withVariables: true}
+	use := streamModeUse{withVariables: true, localFork: true}
 
 	for _, inst := range body {
 		switch value := inst.(type) {
 		case *variableInst:
-			if len(value.Body) != 0 || !principalRecordValue(value.Select, use) {
+			if !principalRecordBinding(value, use) {
 				return false
 			}
 		case *sourceDocumentInst:
@@ -252,6 +265,14 @@ func principalRecordBody(body []instruction) bool {
 	}
 
 	return true
+}
+
+func principalRecordBinding(inst *variableInst, use streamModeUse) bool {
+	if len(inst.Body) == 0 {
+		return principalRecordValue(inst.Select, use)
+	}
+
+	return inst.Select == nil && inst.As != "" && boundedStreamModeBody(inst.Body, use)
 }
 
 func principalRecordValue(expr *xpath.Expression, use streamModeUse) bool {
@@ -316,6 +337,10 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 }
 
 func (ec *execContext) readDocumentSelection(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
+	if plan.fork != nil {
+		return 0, ec.readStreamFork(ctx, plan, options, input, records)
+	}
+
 	if plan.group != nil {
 		return ec.readStreamGroups(ctx, plan, options, input, records)
 	}

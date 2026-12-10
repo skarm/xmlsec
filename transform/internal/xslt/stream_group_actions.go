@@ -1,6 +1,7 @@
 package xslt
 
 import (
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform/internal/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
@@ -26,18 +27,22 @@ func boundedNestedGroup(inst *forEachGroupInst, use streamModeUse) bool {
 }
 
 func boundedGroupResultDocument(inst *resultDocumentInst, use streamModeUse) bool {
-	for _, attr := range []*avt{
-		inst.Href, inst.FormatAVT, inst.ItemSeparator, inst.OutputVersion, inst.Encoding, inst.Indent, inst.OmitXMLDeclaration,
-		inst.Standalone, inst.DoctypeSystem, inst.DoctypePublic, inst.CDATASectionElements, inst.ByteOrderMark, inst.MethodAVT,
-		inst.MediaType, inst.HTMLVersion, inst.IncludeContentType, inst.AllowDuplicateNames, inst.UndeclarePrefixes,
-		inst.EscapeURIAttributes, inst.JSONNodeOutputMethodAVT, inst.NormalizationForm, inst.ParameterDocAVT, inst.BuildTree,
-	} {
+	for _, attr := range resultDocumentAVTs(inst) {
 		if !boundedStreamModeAVT(attr, use) {
 			return false
 		}
 	}
 
 	return boundedStreamModeBody(inst.Body, use)
+}
+
+func resultDocumentAVTs(inst *resultDocumentInst) []*avt {
+	return []*avt{
+		inst.Href, inst.FormatAVT, inst.ItemSeparator, inst.OutputVersion, inst.Encoding, inst.Indent, inst.OmitXMLDeclaration,
+		inst.Standalone, inst.DoctypeSystem, inst.DoctypePublic, inst.CDATASectionElements, inst.ByteOrderMark, inst.MethodAVT,
+		inst.MediaType, inst.HTMLVersion, inst.IncludeContentType, inst.AllowDuplicateNames, inst.UndeclarePrefixes,
+		inst.EscapeURIAttributes, inst.JSONNodeOutputMethodAVT, inst.NormalizationForm, inst.ParameterDocAVT, inst.BuildTree,
+	}
 }
 
 func boundedGroupIteration(inst *iterateInst, use streamModeUse) bool {
@@ -100,31 +105,21 @@ func groupSelectionMakesCopies(expr *xpath.Expression) bool {
 		return false
 	}
 
-	if streamGroupCopySelection(expr) != nil {
-		return true
-	}
-
-	if mapping, ok := expr.AST().(xpath.SimpleMapExpr); ok {
-		if call, ok := mapping.Right.(xpath.FunctionCall); ok && len(call.Args) == 0 {
-			return streamIsCopyFunction(expr, call)
-		}
-	}
-
-	return false
+	return streamGroupCopySelection(expr) != nil
 }
 
 func (ec *execContext) withStreamGroupDispatch(inst *applyTemplatesInst) func() {
-	if !ec.streamingGroup || ec.streamGroupDispatch != nil || len(inst.Params) == 0 && groupSelectionMakesCopies(inst.Select) {
+	if !ec.streamingGroup || ec.streamRecordDispatch != nil || len(inst.Params) == 0 && groupSelectionMakesCopies(inst.Select) {
 		return func() {}
 	}
 
-	ec.streamGroupDispatch = make(map[string]bool)
+	ec.streamRecordDispatch = make(map[string]bool)
 
-	return func() { ec.streamGroupDispatch = nil }
+	return func() { ec.streamRecordDispatch = nil }
 }
 
-func (ec *execContext) streamGroupModeUsesLocalPatterns(mode string) bool {
-	if allowed, found := ec.streamGroupDispatch[mode]; found {
+func (ec *execContext) streamRecordModeUsesLocalPatterns(mode string) bool {
+	if allowed, found := ec.streamRecordDispatch[mode]; found {
 		return allowed
 	}
 
@@ -146,15 +141,15 @@ func (ec *execContext) streamGroupModeUsesLocalPatterns(mode string) bool {
 		}
 	}
 
-	ec.streamGroupDispatch[mode] = true
+	ec.streamRecordDispatch[mode] = true
 
 	return true
 }
 
-func (ec *execContext) streamGroupCanRunRule(rule *template, mode string) bool {
+func (ec *execContext) streamRecordCanRunRule(rule *template, mode string) bool {
 	use := streamModeUse{
 		mode: mode, defaultMode: ec.activeModePackage().defaultMode, localDispatch: true,
-		position: true, knownSize: true, withVariables: true,
+		position: true, knownSize: !ec.forkRecordDispatch, withVariables: true, localFork: ec.forkRecordDispatch,
 	}
 
 	return rule.ContextItemAs == "" && streamModeRuleParameters(rule.Params, use) && boundedStreamModeBody(rule.Body, use)
@@ -262,7 +257,7 @@ func streamGroupReadsParentName(expr *xpath.Expression) bool {
 	}
 
 	name, builtin := expr.StreamingFunction(call)
-	if !builtin || name != "name" {
+	if !builtin || name != lexicon.FnName {
 		return false
 	}
 
