@@ -11,13 +11,23 @@ import (
 	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
-type principalStream struct {
+type documentSelectionPlan struct {
+	path    []tree.RecordStep
+	loop    *forEachInst
+	iterate *iterateInst
+	filter  *xpath.Expression
+	apply   *sourceStreamPlan
+}
+
+type documentSelection struct {
+	documentSelectionPlan
 	reader    io.Reader
-	path      []tree.RecordStep
-	loop      *forEachInst
 	bytes     int64
+	label     string
+	owner     *xdm.Document
 	started   bool
 	completed bool
+	whole     bool
 }
 
 // ExecuteStream uses a caller-owned XML reader as the initial match selection.
@@ -41,7 +51,7 @@ func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, source
 		return nil, err
 	}
 
-	plan.reader, plan.bytes = input, maxInputBytes
+	plan.reader, plan.bytes, plan.label = input, maxInputBytes, sourceURI
 
 	cfg := inv.toTransformConfig()
 	cfg.principalStream = plan
@@ -49,9 +59,7 @@ func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, source
 
 	// Dispatch starts on a document node with the principal source URI. The
 	// shell must never be published as an available document for fn:doc().
-	source := xdm.NewDefaultDocument()
-	source.SetURL(sourceURI)
-	source.SetProperties(xdm.DocInternal | xdm.DocStreamedPrincipal)
+	source := newStreamedDocument(sourceURI)
 
 	result, err := inv.execute(ctx, source, cfg)
 	if err == nil && !plan.completed {
@@ -61,7 +69,7 @@ func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, source
 	return result, err
 }
 
-func (ss *Stylesheet) planPrincipalStream(mode string) *principalStream {
+func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
 	if ss.processorLanguage() != processorXSLT30 || len(ss.usedPackages) != 0 {
 		return nil
 	}
@@ -85,12 +93,18 @@ func (ss *Stylesheet) planPrincipalStream(mode string) *principalStream {
 	}
 
 	rule := ss.principalDocumentRule(mode)
-	if rule == nil || len(rule.Params) != 0 || rule.ContextItemAs != "" || rule.ContextItemUse == ctxItemAbsent {
-		return nil
+	if rule != nil && len(rule.Params) == 0 && rule.ContextItemAs == "" && rule.ContextItemUse != ctxItemAbsent {
+		if plan := planDocumentSelection(rule.Body); plan != nil {
+			return &documentSelection{documentSelectionPlan: *plan}
+		}
 	}
 
-	plan := &principalStream{}
-	if !plan.planBody(rule.Body) || plan.loop == nil {
+	return &documentSelection{whole: true}
+}
+
+func planDocumentSelection(body []instruction) *documentSelectionPlan {
+	plan := &documentSelectionPlan{}
+	if !plan.planBody(body) || !plan.hasSelection() {
 		return nil
 	}
 
@@ -118,7 +132,7 @@ func (ss *Stylesheet) principalDocumentRule(mode string) *template {
 	return rule
 }
 
-func (p *principalStream) planBody(body []instruction) bool {
+func (p *documentSelectionPlan) planBody(body []instruction) bool {
 	for _, inst := range body {
 		if !p.planInstruction(inst) {
 			return false
@@ -128,7 +142,7 @@ func (p *principalStream) planBody(body []instruction) bool {
 	return true
 }
 
-func (p *principalStream) planInstruction(inst instruction) bool {
+func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 	switch value := inst.(type) {
 	case *literalResultElement:
 		if value.usesXSLT10() || len(value.UseAttrSets) != 0 {
@@ -144,39 +158,68 @@ func (p *principalStream) planInstruction(inst instruction) bool {
 		return p.planBody(value.Body)
 	case *forEachInst:
 		return p.planLoop(value)
+	case *iterateInst:
+		return p.planIteration(value)
+	case *applyTemplatesInst:
+		if p.hasSelection() {
+			return false
+		}
+
+		if streamAppliesToDocument(value) {
+			p.apply = &sourceStreamPlan{rootApply: value}
+
+			return true
+		}
+
+		p.apply = planStreamApplyTemplates(value.Select, value, false)
+
+		return p.apply != nil
 	default:
 		return motionlessSourceBody([]instruction{inst})
 	}
 }
 
-func (p *principalStream) planLoop(loop *forEachInst) bool {
-	if p.loop != nil || loop.usesXSLT10() || len(loop.Sort) != 0 || loop.Select == nil {
+func (p *documentSelectionPlan) planLoop(loop *forEachInst) bool {
+	if p.hasSelection() || loop.usesXSLT10() || len(loop.Sort) != 0 || loop.Select == nil {
 		return false
 	}
 
-	if !absolutePrincipalPath(loop.Select.AST()) || !principalRecordBody(loop.Body) {
+	if !principalRecordBody(loop.Body) {
 		return false
 	}
 
-	path, ok := streamChildPath(loop.Select)
-	if !ok {
+	if !p.planRecordPath(loop.Select) {
 		return false
 	}
 
-	p.loop, p.path = loop, path
+	p.loop = loop
 
 	return true
 }
 
-func absolutePrincipalPath(expr xpath.Expr) bool {
-	switch path := expr.(type) {
-	case xpath.LocationPath:
-		return path.Absolute
-	case *xpath.LocationPath:
-		return path.Absolute
-	default:
+func (p *documentSelectionPlan) hasSelection() bool {
+	return p.loop != nil || p.apply != nil || p.iterate != nil
+}
+
+func (p *documentSelectionPlan) planRecordPath(expr *xpath.Expression) bool {
+	if path, ok := streamChildPath(expr); ok {
+		p.path = path
+
+		return true
+	}
+
+	if expr == nil {
 		return false
 	}
+
+	path, filter, ok := expr.StreamingRecordFilter()
+	if !ok || !boundedStreamModeXPath(filter, streamModeUse{withVariables: true}) {
+		return false
+	}
+
+	p.path, p.filter = path, filter
+
+	return true
 }
 
 func principalRecordBody(body []instruction) bool {
@@ -219,40 +262,33 @@ func principalRecordValue(expr *xpath.Expression, use streamModeUse) bool {
 	}
 }
 
-func (ec *execContext) executePrincipalLoop(ctx context.Context, plan *principalStream) error {
+func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *documentSelection) error {
 	if plan.started {
 		return ErrSourceStreamingUnavailable
 	}
 
 	plan.started = true
 
-	var options xdm.ParseOptions
-	if configured := ec.inputParseOptions(); configured != nil {
-		options = *configured
-	}
-
-	options.BaseURI = ec.sourceDoc.URL()
-	options = options.WithByteLimit(plan.bytes)
-
-	input := plan.reader
-	if options.AllowDTD {
-		replay, hasDTD, err := options.ProbeDTD(ctx, input)
-		if err != nil {
-			return documentParsingError(options.BaseURI, errors.Join(err, ctx.Err()))
+	if plan.apply != nil {
+		if plan.apply.rootApply != nil {
+			return ec.executeDocumentApplySelection(ctx, plan)
 		}
 
-		if hasDTD {
+		if !ec.canApplyStreamedMode(plan.apply) {
 			return ErrSourceStreamingUnavailable
 		}
+	}
 
-		input = replay
+	options, input, err := ec.documentSelectionInput(ctx, plan)
+	if err != nil {
+		return err
 	}
 
 	defer ec.withoutTemplateRule()()
 
 	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: plan.bytes, ResolveXMLBase: xdm.BuildURI}
 
-	count, err := ec.readStreamLoop(ctx, plan.loop, plan.path, options, input, records, false, options.BaseURI)
+	count, err := ec.readDocumentSelection(ctx, plan, options, input, records)
 	if err != nil {
 		return err
 	}
@@ -264,4 +300,112 @@ func (ec *execContext) executePrincipalLoop(ctx context.Context, plan *principal
 	plan.completed = true
 
 	return nil
+}
+
+func (ec *execContext) readDocumentSelection(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
+	if plan.iterate != nil {
+		return ec.readStreamIteration(ctx, plan, options, input, records)
+	}
+
+	if plan.loop != nil {
+		position := 0
+
+		return ec.readDocumentRecords(ctx, plan, options, input, records, func(node xdm.Node) error {
+			position++
+
+			return ec.executeStreamLoopItem(ctx, plan.loop, node, position)
+		})
+	}
+
+	emitter, err := ec.sourceRecordEmitter(ctx, plan.apply, options.BaseURI)
+	if err != nil {
+		return 0, err
+	}
+
+	return readStreamRecords(ctx, options, input, records, plan.apply.path, false, plan.label, emitter)
+}
+
+func (ec *execContext) documentSelectionInput(ctx context.Context, plan *documentSelection) (xdm.ParseOptions, io.Reader, error) {
+	var options xdm.ParseOptions
+	if configured := ec.inputParseOptions(); configured != nil {
+		options = *configured
+	}
+
+	options.BaseURI = ec.sourceDoc.URL()
+	options = options.WithByteLimit(plan.bytes)
+
+	if !options.AllowDTD {
+		return options, plan.reader, nil
+	}
+
+	input, hasDTD, err := options.ProbeDTD(ctx, plan.reader)
+	if err != nil {
+		return options, nil, documentParsingError(plan.label, errors.Join(err, ctx.Err()))
+	}
+
+	if hasDTD {
+		return options, nil, ErrSourceStreamingUnavailable
+	}
+
+	return options, input, nil
+}
+
+func newStreamedDocument(uri string) *xdm.Document {
+	doc := xdm.NewDefaultDocument()
+	doc.SetURL(uri)
+	doc.SetProperties(xdm.DocInternal | xdm.DocStreamedShell)
+
+	return doc
+}
+
+func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *documentSelection) error {
+	apply := plan.apply.rootApply
+	if !ec.canDispatchStreamedDocument(apply) {
+		return ErrSourceStreamingUnavailable
+	}
+
+	options, input, err := ec.documentSelectionInput(ctx, plan)
+	if err != nil {
+		return err
+	}
+
+	err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), func() error {
+		return ec.execApplyTemplates(ctx, apply, nil)
+	})
+	plan.completed = err == nil
+
+	return err
+}
+
+func (ec *execContext) activeDocumentSelection() *documentSelection {
+	if selected := ec.selectionStream; selected != nil && selected.owner == ec.contextNode {
+		return selected
+	}
+
+	if ec.transformConfig != nil && ec.sourceDoc != nil && ec.contextNode == ec.sourceDoc && ec.sourceDoc.HasProperty(xdm.DocStreamedShell) {
+		return ec.transformConfig.principalStream
+	}
+
+	return nil
+}
+
+func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *documentSelection, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
+	plan.started = true
+
+	if !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}) {
+		return ErrSourceStreamingUnavailable
+	}
+
+	options, input, err := ec.documentSelectionInput(ctx, plan)
+	if err != nil {
+		return err
+	}
+
+	streamMode := ec.streamDispatchMode(mode)
+	err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, func() error {
+		return ec.applyTemplates(ctx, node, mode, params)
+	})
+	plan.completed = err == nil
+
+	return err
 }

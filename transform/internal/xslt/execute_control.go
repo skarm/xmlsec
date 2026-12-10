@@ -146,10 +146,8 @@ func (ec *execContext) restoreExecutionFocus(focus executionFocus) {
 }
 
 func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error {
-	if ec.transformConfig != nil {
-		if stream := ec.transformConfig.principalStream; stream != nil && stream.loop == inst {
-			return ec.executePrincipalLoop(ctx, stream)
-		}
+	if stream := ec.activeDocumentSelection(); stream != nil && stream.loop == inst {
+		return ec.executeDocumentSelection(ctx, stream)
 	}
 
 	if inst.DiscardRange {

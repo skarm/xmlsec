@@ -28,7 +28,7 @@ func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesI
 		}
 	}
 
-	if len(inst.Params) != 0 {
+	if !streamModeArgumentsIndependent(inst.Params) || copyInput && len(inst.Params) != 0 {
 		return nil
 	}
 
@@ -37,7 +37,7 @@ func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesI
 	}
 
 	path, ok := streamChildPath(selection)
-	if !ok || len(path) < 2 {
+	if !ok {
 		return nil
 	}
 
@@ -61,6 +61,10 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 }
 
 type streamModeUse struct {
+	mode          string
+	defaultMode   string
+	localDispatch bool
+	position      bool
 	detached      bool
 	singleton     bool
 	withVariables bool
@@ -163,7 +167,7 @@ func (ec *execContext) writeStreamProjection(ctx context.Context, plan *sourceSt
 }
 
 func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
-	if len(ec.effectiveStripSpace()) != 0 || len(ec.effectiveAccumulators()) != 0 {
+	if len(ec.effectiveAccumulators()) != 0 {
 		return false
 	}
 
@@ -180,7 +184,10 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 		return false
 	}
 
-	use := streamModeUse{detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: plan.applyProjection}
+	use := streamModeUse{
+		mode: mode, defaultMode: sheet.defaultMode, localDispatch: !plan.applyCopy, position: !plan.applyCopy,
+		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true,
+	}
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
 		for _, rule := range group {
@@ -188,7 +195,7 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 				continue
 			}
 
-			if !streamModeRuleParameters(rule.Params, use.withVariables) || rule.ContextItemAs != "" ||
+			if !streamModeRuleParameters(rule.Params, use) || rule.ContextItemAs != "" ||
 				!simpleStreamModeMatch(rule.Match) || !boundedStreamModeBody(rule.Body, use) {
 				return false
 			}
@@ -224,9 +231,9 @@ func streamModeOnlyDocument(match *pattern) bool {
 	return len(match.Alternatives) != 0
 }
 
-func streamModeRuleParameters(params []*param, allowed bool) bool {
+func streamModeRuleParameters(params []*param, use streamModeUse) bool {
 	for _, param := range params {
-		if !allowed || param.Select != nil || len(param.Body) != 0 {
+		if !boundedStreamModeXPath(param.Select, use) || !boundedStreamModeBody(param.Body, use) {
 			return false
 		}
 	}
@@ -292,8 +299,70 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 		return !v.CopyAccumulators && boundedStreamModeXPath(v.Select, use) && boundedStreamModeAVT(v.CopyNamespacesAVT, use)
 	case *ifInst:
 		return boundedStreamModeXPath(v.Test, use) && boundedStreamModeBody(v.Body, use)
+	case *copyInst:
+		return v.Select == nil && len(v.UseAttrSets) == 0 && v.TypeName == "" && v.Validation == "" &&
+			boundedStreamModeAVT(v.CopyNamespacesAVT, use) && boundedStreamModeAVT(v.InheritNamespacesAVT, use) &&
+			boundedStreamModeBody(v.Body, use)
+	case *variableInst:
+		return use.withVariables && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
+	case *applyTemplatesInst:
+		return boundedStreamLocalApply(v, use)
 	case *forEachInst:
 		return len(v.Sort) == 0 && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
+	default:
+		return false
+	}
+}
+
+// Local dispatch stays within the selected record, and only targets a mode
+// whose rules have already been admitted for this execution.
+func boundedStreamLocalApply(inst *applyTemplatesInst, use streamModeUse) bool {
+	if !use.localDispatch || len(inst.Sort) != 0 || !streamModeArgumentsIndependent(inst.Params) {
+		return false
+	}
+
+	mode := inst.Mode
+	switch mode {
+	case modeCurrent:
+		mode = use.mode
+	case "", modeDefault:
+		mode = use.defaultMode
+	}
+
+	if mode == modeUnnamed {
+		mode = ""
+	}
+
+	if mode != use.mode {
+		return false
+	}
+
+	return boundedStreamChildSelection(inst.Select, use)
+}
+
+func boundedStreamChildSelection(expr *xpath.Expression, use streamModeUse) bool {
+	if expr == nil {
+		return true
+	}
+
+	var path xpath.LocationPath
+
+	switch value := expr.AST().(type) {
+	case xpath.LocationPath:
+		path = value
+	case *xpath.LocationPath:
+		path = *value
+	default:
+		return false
+	}
+
+	if path.Absolute || len(path.Steps) == 0 {
+		return false
+	}
+
+	switch path.Steps[0].Axis {
+	case xpath.AxisChild, xpath.AxisAttribute, xpath.AxisDescendant:
+		return boundedStreamModeXPath(expr, use)
 	default:
 		return false
 	}
@@ -342,6 +411,8 @@ func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 		switch v := e.(type) {
 		case xpath.VariableExpr:
 			valid = use.withVariables
+		case xpath.BinaryExpr:
+			valid = v.Op != xpath.TokenNodePre && v.Op != xpath.TokenNodeFol
 		case xpath.NamedFunctionRef, xpath.DynamicFunctionCall, xpath.InlineFunctionExpr,
 			xpath.PlaceholderExpr, xpath.MapConstructorExpr, xpath.ArrayConstructorExpr:
 			valid = false
@@ -351,7 +422,7 @@ func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 			valid = boundedStreamModePath(v, use)
 		case xpath.FunctionCall:
 			name, builtin := expr.StreamingFunction(v)
-			valid = builtin && boundedStreamModeFunction(name, use)
+			valid = builtin && boundedStreamModeFunction(name, use) || expr.StreamingFunctionName(v).URI == lexicon.NamespaceXSD
 		}
 
 		return valid
@@ -385,9 +456,11 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, "string-join", "number", fnNameData, "concat",
 		"normalize-space", "string-length", "name", "local-name", "node-name", "namespace-uri", "true", "false",
 		"upper-case", "lower-case", "sum", "min", "max", "avg", lexicon.FnPosition:
-		return name != lexicon.FnPosition || use.singleton
+		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
 		return use.singleton
+	case fnNameCopyOf, "current":
+		return true
 	case nameBaseURI, "document-uri":
 		return use.detached
 	default:
@@ -395,7 +468,7 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	}
 }
 
-func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStreamPlan, snapshot *tree.Document, resolved string, arguments streamedModeArguments) error {
+func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStreamPlan, snapshot *tree.Document, resolved string, arguments streamedModeArguments, position int) error {
 	if options := ec.inputParseOptions(); options != nil && options.BeforeWrap != nil {
 		if err := options.BeforeWrap(ctx, snapshot); err != nil {
 			return err
@@ -415,14 +488,24 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 	defer ec.restoreExecutionFocus(saved)
 	defer ec.pushDeclarationBaseURI(plan.apply.StaticBaseURI)()
 
+	savedMerge := ec.inMergeAction
+	defer func() { ec.inMergeAction = savedMerge }()
+
 	order := ec.docOrderCache
 
 	ec.docOrderCache = xpath.NewDocOrderCache()
 	defer func() { ec.docOrderCache = order }()
 
-	item := xdm.NodeItem{Node: doc.DocumentElement()}
-	ec.setIterateContext(item, 1)
+	root := doc.DocumentElement()
+	if len(ec.effectiveStripSpace()) != 0 {
+		preserve := childXMLSpacePreserve(root, tree.RecordParentPreservesSpace(snapshot))
+		ec.stripWhitespaceWithSpace(root, preserve, nil)
+	}
+
+	item := xdm.NodeItem{Node: root}
+	ec.setIterateContext(item, position)
 	ec.size = 1
+	ec.inMergeAction = false
 
 	if plan.applyProjection {
 		doc.SetURL(resolved)
@@ -439,7 +522,9 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 		return ec.execApplyTemplates(ctx, plan.apply, nil)
 	}
 
-	return ec.applyTemplatesToSequence(ctx, xdm.ItemSlice{item}, plan.apply.Mode, nil)
+	defer ec.pushTunnelArguments(arguments.tunnel)()
+
+	return ec.applyTemplates(ctx, root, plan.apply.Mode, arguments.regular)
 }
 
 type streamedModeArguments struct {

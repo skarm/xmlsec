@@ -266,6 +266,10 @@ func (ec *execContext) executeSourceDocumentBody(ctx context.Context, inst *sour
 // execIterate executes xsl:iterate, processing each item in the selected
 // sequence with mutable iteration parameters.
 func (ec *execContext) execIterate(ctx context.Context, inst *iterateInst) error {
+	if stream := ec.activeDocumentSelection(); stream != nil && stream.iterate == inst {
+		return ec.executeDocumentSelection(ctx, stream)
+	}
+
 	result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
 	if err != nil {
 		return err

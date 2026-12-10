@@ -1,0 +1,437 @@
+package xslt
+
+import (
+	"context"
+	"errors"
+	"io"
+	"iter"
+
+	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/transform/internal/xpath"
+)
+
+type documentStreamEvent struct {
+	envelope *tree.Document
+	record   *tree.Document
+	leaf     *tree.Node
+	closed   bool
+}
+
+var errStopDocumentStream = errors.New("stop streamed document reader")
+
+// streamDocumentEvents preserves the parser's state between dispatch calls.
+func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.ParseOptions, records tree.RecordOptions) iter.Seq2[documentStreamEvent, error] {
+	return func(yield func(documentStreamEvent, error) bool) {
+		emit := func(event documentStreamEvent) error {
+			if !yield(event, nil) {
+				return errStopDocumentStream
+			}
+
+			return nil
+		}
+
+		hooks := tree.RootRecordHooks{
+			OpenEnvelope:  func(doc *tree.Document) error { return emit(documentStreamEvent{envelope: doc}) },
+			Leaf:          func(node *tree.Node) error { return emit(documentStreamEvent{leaf: node}) },
+			CloseEnvelope: func() error { return emit(documentStreamEvent{closed: true}) },
+		}
+
+		err := options.ReadRootRecords(ctx, input, records, hooks, func(doc *tree.Document) error {
+			return emit(documentStreamEvent{record: doc})
+		})
+		if err != nil && !errors.Is(err, errStopDocumentStream) {
+			yield(documentStreamEvent{}, err)
+		}
+	}
+}
+
+// documentStreamDispatch supplies child populations for the document and
+// document element. The existing dispatcher runs each admitted rule. Each
+// child of the document element is then an ordinary grounded record.
+type documentStreamDispatch struct {
+	ec               *execContext
+	ctx              context.Context
+	next             func() (documentStreamEvent, error, bool)
+	document         *xdm.Document
+	envelope         *xdm.Element
+	envelopeNode     *tree.Node
+	options          xdm.ParseOptions
+	original         string
+	mode             string
+	documentConsumed bool
+	envelopeConsumed bool
+}
+
+func (s *documentStreamDispatch) owns(node xdm.Node) bool {
+	return s != nil && (node == s.document || s.envelope != nil && node == s.envelope)
+}
+
+func (s *documentStreamDispatch) nextEvent() (documentStreamEvent, bool, error) {
+	event, err, ok := s.next()
+	if err != nil {
+		if failure := preserveControlFailure(s.ctx, err); failure != nil {
+			return event, false, failure
+		}
+
+		return event, false, documentParsingError(s.original, err)
+	}
+
+	return event, ok, nil
+}
+
+func (s *documentStreamDispatch) children(node xdm.Node, mode string, params map[string]xdm.Sequence) error {
+	if s.ec.streamDispatchMode(mode) != s.mode {
+		return ErrSourceStreamingUnavailable
+	}
+
+	enclosed := node == s.envelope
+
+	consumed := &s.documentConsumed
+	if enclosed {
+		consumed = &s.envelopeConsumed
+	}
+
+	if *consumed {
+		return ErrSourceStreamingUnavailable
+	}
+
+	*consumed = true
+
+	defer s.ec.restoreExecutionFocus(s.ec.captureExecutionFocus())
+
+	position := 0
+
+	for {
+		event, ok, err := s.nextEvent()
+		if err != nil || !ok || event.closed {
+			return err
+		}
+
+		if err := s.dispatch(event, enclosed, mode, params, &position); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *documentStreamDispatch) dispatch(event documentStreamEvent, enclosed bool, mode string, params map[string]xdm.Sequence, position *int) error {
+	if event.envelope != nil {
+		(*position)++
+
+		return s.dispatchEnvelope(event.envelope, mode, params, *position)
+	}
+
+	state := streamedRootMode{ec: s.ec, ctx: s.ctx, doc: s.document, options: s.options, envelopeNode: s.envelopeNode}
+
+	var raw *tree.Node
+
+	version := s.document.Version()
+
+	if event.record != nil {
+		_, raw = tree.Unwrap(event.record.Root())
+		version = event.record.Version()
+	} else {
+		leaf := *event.leaf
+		raw = &leaf
+	}
+
+	snapshot := state.recordSnapshot(raw, enclosed, version)
+
+	doc, err := state.wrap(snapshot)
+	if err != nil {
+		return err
+	}
+
+	item := doc.FirstChild()
+	if enclosed {
+		s.ec.stripWhitespaceFromDoc(doc)
+
+		item = doc.DocumentElement().FirstChild()
+		if item == nil {
+			return nil
+		}
+	}
+
+	(*position)++
+
+	return s.apply(item, mode, params, *position)
+}
+
+func (s *documentStreamDispatch) dispatchEnvelope(snapshot *tree.Document, mode string, params map[string]xdm.Sequence, position int) error {
+	state := streamedRootMode{ec: s.ec, ctx: s.ctx, doc: s.document, options: s.options}
+
+	doc, err := state.wrap(snapshot)
+	if err != nil {
+		return err
+	}
+
+	s.envelope = doc.DocumentElement()
+
+	_, s.envelopeNode = tree.Unwrap(snapshot.Root())
+	defer func() { s.envelope, s.envelopeNode = nil, nil }()
+
+	if err := s.apply(s.envelope, mode, params, position); err != nil {
+		return err
+	}
+
+	if !s.envelopeConsumed {
+		for {
+			event, ok, err := s.nextEvent()
+			if err != nil || !ok || event.closed {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func (s *documentStreamDispatch) apply(node xdm.Node, mode string, params map[string]xdm.Sequence, position int) error {
+	if err := xpath.Charge(s.ctx, 1); err != nil {
+		return err
+	}
+
+	order := s.ec.docOrderCache
+
+	s.ec.docOrderCache = xpath.NewDocOrderCache()
+	defer func() { s.ec.docOrderCache = order }()
+
+	s.ec.position, s.ec.size = position, 1
+
+	return s.ec.applyTemplates(s.ctx, node, mode, params)
+}
+
+func (s *documentStreamDispatch) finish() error {
+	for {
+		_, ok, err := s.nextEvent()
+		if err != nil || !ok {
+			return err
+		}
+	}
+}
+
+func (ec *execContext) applyStreamEnvelopeChildren(ctx context.Context, inst *applyTemplatesInst) error {
+	params, tunnel, err := ec.evaluateTemplateArguments(ctx, inst.Params)
+	if err != nil {
+		return err
+	}
+
+	defer ec.pushTunnelArguments(tunnel)()
+
+	merge := ec.inMergeAction
+
+	ec.inMergeAction = false
+	defer func() { ec.inMergeAction = merge }()
+
+	return ec.documentStream.children(ec.contextNode, inst.Mode, params)
+}
+
+func streamEnvelopeTemplate(t *template) bool {
+	if t.ContextItemUse == ctxItemAbsent || t.ContextItemAs != "" || len(t.Params) != 0 {
+		return false
+	}
+
+	reads := 0
+
+	return streamEnvelopeBody(t.Body, &reads)
+}
+
+func streamEnvelopeBody(body []instruction, reads *int) bool {
+	for _, inst := range body {
+		if !streamEnvelopeInstruction(inst, reads) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func streamEnvelopeInstruction(inst instruction, reads *int) bool {
+	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
+		return false
+	}
+
+	switch value := inst.(type) {
+	case *applyTemplatesInst:
+		if value.Select != nil || len(value.Sort) != 0 || !streamModeArgumentsIndependent(value.Params) {
+			return false
+		}
+
+		(*reads)++
+
+		return *reads == 1
+	case *copyInst:
+		return value.Select == nil && len(value.UseAttrSets) == 0 && value.CopyNamespacesAVT == nil &&
+			value.InheritNamespacesAVT == nil && value.TypeName == "" && value.Validation == "" && streamEnvelopeBody(value.Body, reads)
+	case *literalResultElement:
+		for _, attribute := range value.Attrs {
+			if !streamEnvelopeAVT(attribute.Value) {
+				return false
+			}
+		}
+
+		return len(value.UseAttrSets) == 0 && streamEnvelopeBody(value.Body, reads)
+	case *ifInst:
+		return rootStreamExpressionWithUsage(value.Test, xpath.StreamDocument|xpath.StreamElement, xpath.StreamInspection, false) &&
+			streamEnvelopeBody(value.Body, reads)
+	case *copyOfInst:
+		return !value.CopyAccumulators && value.TypeName == "" && value.Validation == "" && value.CopyNamespacesAVT == nil &&
+			streamEnvelopeAttributes(value.Select)
+	case *valueOfInst:
+		return value.Separator == nil && len(value.Body) == 0 &&
+			rootStreamExpressionWithUsage(value.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false)
+	case *textInst:
+		return value.TVT == nil
+	case *literalTextInst:
+		return value.TVT == nil
+	default:
+		return false
+	}
+}
+
+func streamEnvelopeAttributes(expr *xpath.Expression) bool {
+	if expr == nil {
+		return false
+	}
+
+	var path xpath.LocationPath
+
+	switch candidate := expr.AST().(type) {
+	case xpath.LocationPath:
+		path = candidate
+	case *xpath.LocationPath:
+		path = *candidate
+	default:
+		return false
+	}
+
+	return !path.Absolute && len(path.Steps) == 1 && path.Steps[0].Axis == xpath.AxisAttribute && len(path.Steps[0].Predicates) == 0
+}
+
+func streamEnvelopeAVT(value *avt) bool {
+	if value == nil {
+		return true
+	}
+
+	for _, part := range value.parts {
+		if part.expr != nil && !rootStreamExpressionWithUsage(part.expr, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func streamAppliesToDocument(apply *applyTemplatesInst) bool {
+	if len(apply.Sort) != 0 || apply.usesXSLT10() || !streamModeArgumentsIndependent(apply.Params) {
+		return false
+	}
+
+	if apply.Select == nil {
+		return true
+	}
+
+	switch apply.Select.AST().(type) {
+	case xpath.ContextItemExpr, *xpath.ContextItemExpr, xpath.RootExpr, *xpath.RootExpr:
+		return true
+	default:
+		return false
+	}
+}
+
+func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst) bool {
+	if len(apply.Sort) != 0 || apply.usesXSLT10() || !streamModeArgumentsIndependent(apply.Params) || len(ec.effectiveAccumulators()) != 0 {
+		return false
+	}
+
+	mode, restore := ec.pushMode(apply.Mode)
+	defer restore()
+
+	sheet := ec.activeModePackage()
+	if sheet == nil || sheet != ec.effectiveStylesheet() || len(sheet.usedPackages) != 0 {
+		return false
+	}
+
+	def := ec.lookupModeDef(mode)
+	if def == nil || !def.Streamable || def.Typed != "" && def.Typed != "no" || def.OnNoMatch == onNoMatchDeepCopy {
+		return false
+	}
+
+	use := streamModeUse{mode: mode, defaultMode: sheet.defaultMode, localDispatch: true, position: true, withVariables: true}
+
+	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
+		for _, rule := range group {
+			if streamModeOnlyDocument(rule.Match) {
+				if !streamEnvelopeTemplate(rule) {
+					return false
+				}
+
+				continue
+			}
+
+			if !simpleStreamModeMatch(rule.Match) && !rootStreamPattern(rule.Match, false) {
+				return false
+			}
+
+			if !streamModeRuleParameters(rule.Params, use) || rule.ContextItemAs != "" || !boundedStreamModeBody(rule.Body, use) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func (ec *execContext) streamDispatchMode(name string) string {
+	mode, restore := ec.pushMode(name)
+	restore()
+
+	return mode
+}
+
+func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.ParseOptions, input io.Reader, limit int64, doc *xdm.Document, original, mode string, dispatch func() error) error {
+	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: limit}
+	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records))
+
+	defer stop()
+
+	state := &documentStreamDispatch{ec: ec, ctx: ctx, next: next, document: doc, options: options, original: original, mode: mode}
+
+	saved := ec.documentStream
+
+	ec.documentStream = state
+	defer func() { ec.documentStream = saved }()
+
+	if err := dispatch(); err != nil {
+		return err
+	}
+
+	return state.finish()
+}
+
+func (ec *execContext) executeDocumentStreamMode(ctx context.Context, apply *applyTemplatesInst, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {
+	doc := newStreamedDocument(resolved)
+
+	defer ec.restoreExecutionFocus(ec.captureExecutionFocus())
+	defer ec.pushDeclarationBaseURI(apply.StaticBaseURI)()
+
+	saved := ec.sourceDoc
+
+	ec.sourceDoc = doc
+	defer func() { ec.sourceDoc = saved }()
+
+	ec.setIterateContext(xdm.NodeItem{Node: doc}, 1)
+	ec.size = 1
+
+	err := ec.withDocumentStream(ctx, options, input, int64(options.Limits.MaxBytes), doc, original, ec.streamDispatchMode(apply.Mode), func() error {
+		return ec.execApplyTemplates(ctx, apply, nil)
+	})
+
+	if err = errors.Join(err, reader.Close(), ctx.Err()); err != nil {
+		return err
+	}
+
+	markCompletedSourceStream(ctx)
+
+	return nil
+}

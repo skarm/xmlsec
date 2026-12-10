@@ -58,8 +58,7 @@ func (ec *execContext) executeStreamedRootMode(ctx context.Context, inst *source
 	defer restoreMode()
 	defer ec.pushPackage(ec.activeModePackage())()
 
-	doc := xdm.NewDefaultDocument()
-	doc.SetURL(resolved)
+	doc := newStreamedDocument(resolved)
 
 	source, merge, initial := ec.sourceDoc, ec.inMergeAction, ec.initialTemplateCall
 	ec.sourceDoc, ec.inMergeAction, ec.initialTemplateCall = doc, false, false
@@ -367,6 +366,10 @@ func rootStreamTemplateInstruction(inst instruction) bool {
 }
 
 func rootStreamExpression(expr *xpath.Expression, kinds xpath.StreamKinds, predicate bool) bool {
+	return rootStreamExpressionWithUsage(expr, kinds, xpath.StreamTransmission, predicate)
+}
+
+func rootStreamExpressionWithUsage(expr *xpath.Expression, kinds xpath.StreamKinds, usage xpath.StreamUsage, predicate bool) bool {
 	if expr == nil || !rootStreamXPathSyntax(expr) {
 		return false
 	}
@@ -383,6 +386,9 @@ func rootStreamExpression(expr *xpath.Expression, kinds xpath.StreamKinds, predi
 	}
 
 	result := expr.ClassifyStream(xpath.StreamContext{Focus: focus, Current: focus, Pattern: predicate})
+	if usage != xpath.StreamTransmission {
+		result = streamOperands(usage, result)
+	}
 
 	return !result.Unknown && result.Posture == xpath.StreamGrounded && result.Sweep == xpath.StreamMotionless &&
 		(!predicate || result.Kinds&xpath.StreamNumeric == 0)
@@ -402,6 +408,8 @@ func rootStreamXPathSyntax(expr *xpath.Expression) bool {
 			allowed = false
 		case xpath.LocationPath:
 			allowed = rootStreamMotionlessPath(value)
+		case xpath.BinaryExpr:
+			allowed = value.Op != xpath.TokenNodePre && value.Op != xpath.TokenNodeFol
 		case xpath.FunctionCall:
 			name, builtin := expr.StreamingFunction(value)
 			if builtin && name == "key" {

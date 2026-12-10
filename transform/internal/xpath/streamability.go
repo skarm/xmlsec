@@ -91,6 +91,46 @@ func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, boo
 	return steps, true
 }
 
+// StreamingRecordFilter compiles a terminal, non-positional filter separately
+// from its child path, preserving its static XPath context.
+func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bool) {
+	path, ok := derefExpr(e.AST()).(LocationPath)
+	if !ok || len(path.Steps) == 0 {
+		return nil, nil, false
+	}
+
+	last := len(path.Steps) - 1
+
+	predicates := path.Steps[last].Predicates
+	if len(predicates) != 1 {
+		return nil, nil, false
+	}
+
+	path.Steps = slices.Clone(path.Steps)
+	path.Steps[last].Predicates = nil
+
+	steps, ok := e.StreamingChildPath(path)
+	if !ok {
+		return nil, nil, false
+	}
+
+	program, prefixes, err := compileVMProgram(predicates[0])
+	if err != nil {
+		return nil, nil, false
+	}
+
+	filter := *e
+	filter.ast, filter.program, filter.prefixPlan = predicates[0], program, prefixes
+	focus := StreamClass{Posture: StreamStriding, Kinds: StreamElement}
+
+	class := filter.ClassifyStream(StreamContext{Focus: focus, Current: focus})
+	if class.Unknown || class.Sweep != StreamMotionless || class.Kinds == 0 || class.Kinds&StreamNumeric != 0 {
+		return nil, nil, false
+	}
+
+	return steps, &filter, true
+}
+
 // StreamAttributeEquality is a general comparison between one untyped input
 // attribute and a variable outside the streamed source.
 type StreamAttributeEquality struct {

@@ -35,6 +35,12 @@ func (ec *execContext) applyTemplates(ctx context.Context, node xdm.Node, mode s
 }
 
 func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node, mode string, params map[string]xdm.Sequence, tail *tailTemplateRule) error {
+	if ec.transformConfig != nil && node == ec.sourceDoc {
+		if plan := ec.transformConfig.principalStream; plan != nil && plan.whole && !plan.started {
+			return ec.executePrincipalDocumentMode(ctx, plan, node, mode, params)
+		}
+	}
+
 	initialCall := ec.initialTemplateCall
 	ec.initialTemplateCall = false
 
@@ -81,6 +87,10 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 
 	if tmpl == nil {
 		return ec.applyBuiltinRules(ctx, node, mode, params)
+	}
+
+	if ec.documentStream.owns(node) && !streamEnvelopeTemplate(tmpl) {
+		return ErrSourceStreamingUnavailable
 	}
 
 	if initialCall {

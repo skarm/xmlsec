@@ -690,3 +690,94 @@ func (s *streamProgressReader) Write(p []byte) (int, error) {
 	s.written += len(p)
 	return len(p), nil
 }
+
+func TestXSLTPrincipalStreamDispatchesDocumentAndElementRules(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:mode name="m" streamable="yes"/>
+		<xsl:template match="/" mode="m"><out><xsl:apply-templates mode="#current"/></out></xsl:template>
+		<xsl:template match="r" mode="m"><rows id="{@id}"><xsl:apply-templates mode="#current"/></rows></xsl:template>
+		<xsl:template match="i" mode="m"><xsl:if test="@keep"><row position="{position()}"><xsl:apply-templates mode="#current"/></row></xsl:if></xsl:template>
+	</xsl:stylesheet>`
+	const expected = `<out><rows id="batch"><row position="401">selected</row></rows></out>`
+	source := `<r id="batch">` + strings.Repeat("<i>skip</i>", 400) + `<i keep="1">selected</i></r>`
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}})
+	if _, err := e.Parse(t.Context(), []byte(source)); !errors.Is(err, transform.ErrLimit) {
+		t.Fatalf("whole-tree parsing = %v, want ErrLimit", err)
+	}
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "https://example.test/source.xml", transform.XSLTContext{Mode: transform.Name{Local: "m"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(output.Primary) != expected {
+		t.Errorf("streamed result = %s, want %s", output.Primary, expected)
+	}
+}
+
+func TestXSLTStreamedSelectionSharesIterationWithPrimaryInput(t *testing.T) {
+	t.Parallel()
+
+	const iterate = `<xsl:iterate select="r/i[@use = 'yes']">
+		<xsl:param name="sum" as="xs:integer" select="0"/>
+		<xsl:on-completion><total><xsl:value-of select="$sum"/></total></xsl:on-completion>
+		<xsl:next-iteration><xsl:with-param name="sum" select="$sum + xs:integer(.)"/></xsl:next-iteration>
+	</xsl:iterate>`
+	const stylesheet = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="/"><out>` + iterate + `</out></xsl:template>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="source.xml"><out>` + iterate + `</out></xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const expected = `<out><total>800</total></out>`
+	source := "<r>" + strings.Repeat(`<i use="yes">2</i><i use="no">100</i>`, 400) + "</r>"
+	e := engine(t, transform.Config{
+		Limits: transform.Limits{MaxNodes: 64},
+		Resolver: transform.ResolverFunc(func(_ context.Context, _ string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(source)), nil
+		}),
+	})
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(stylesheet), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	primary, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "https://example.test/source.xml", transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secondary, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, result := range []*transform.Result{primary, secondary} {
+		output, err := result.Serialize(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if string(output.Primary) != expected {
+			t.Errorf("streamed iteration result = %s, want %s", output.Primary, expected)
+		}
+	}
+}

@@ -89,12 +89,16 @@ construct used by the stylesheet.
 ## Streamed principal input
 
 `Stylesheet.ExecuteStream` applies a streamable initial mode to an XML reader.
-The bounded profile accepts a template with `match="/"` that contains a single
-forward `xsl:for-each` over an absolute element path. It reads one selected
-subtree at a time. The loop can bind atomized values from that subtree and
-open independent `xsl:source-document` streams, including one with the same
-URI. The ordinary result API returns the complete principal and secondary
-results.
+The bounded profile can dispatch document and root element rules, then
+process the root's children in order through `xsl:apply-templates`. Within
+the current subtree, template rules can apply the same mode to descendants
+and attributes. Forward selections over absolute child paths support
+`xsl:apply-templates`, `xsl:for-each` and `xsl:iterate` with supported
+motionless predicates. Each selected subtree is grounded separately.
+`xsl:iterate` can carry atomic values and detached copies between records.
+Template bodies can open independent `xsl:source-document` streams,
+including one with the principal input URI. The result API returns the
+complete principal and secondary results.
 
 The caller supplies the input reader and can supply its absolute URI. A
 global context item, when needed, is supplied separately. This profile
@@ -107,9 +111,9 @@ separately require bounded reading for a nested source.
 `xsl:source-document streamable="yes"` reads supported XML resources through
 the stylesheet resolver. It can count named elements or their text nodes,
 test whether a selection is empty, make a shallow element copy, or ground
-disjoint subtrees for `xsl:copy-of`. Named attribute comparisons can filter
-these paths, and element records can supply atomized values or copies to a
-template mode. Simple nested source instructions can reopen a resource
+disjoint subtrees for `xsl:copy-of`. The source can also use the same
+document and root rule dispatch and forward path execution as the principal
+input. Simple nested source instructions can reopen a resource
 independently for each outer record. The parser checks the entire XML source.
 During execution it retains the open ancestors, the current parser token and
 any subtree currently being grounded. The transform still retains its result.
@@ -129,11 +133,15 @@ children use the sequence counter. Other assertions on an envelope,
 scoped identity constraints and alternate governing types require
 the tree validator.
 
-The bounded profile can apply locality-checked shallow-copy template rules
+The accumulator path can apply locality-checked shallow-copy template rules
 to the children of a source envelope. It retains accumulator values across
 records and keeps node snapshots only for the current record. The scalar
 accumulator path can finish reading after an `exists()` result is known so
 that a following `accumulator-after()` sees the final value.
+
+The shared executor admits specific single-pass forms. Grouping, fork and
+merge still require additional streaming support. XPath selections that
+need the size of the full population require materialization.
 
 ## Serialization
 

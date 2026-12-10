@@ -53,6 +53,15 @@ func (ec *execContext) pushTunnelArguments(tunnel map[string]xdm.Sequence) func(
 }
 
 func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTemplatesInst, tail *tailTemplateRule) error {
+	if stream := ec.activeDocumentSelection(); stream != nil && stream.apply != nil &&
+		(stream.apply.apply == inst || stream.apply.rootApply == inst && !stream.started) {
+		return ec.executeDocumentSelection(ctx, stream)
+	}
+
+	if inst.Select == nil && ec.documentStream.owns(ec.contextNode) {
+		return ec.applyStreamEnvelopeChildren(ctx, inst)
+	}
+
 	items, err := ec.selectApplyTemplateItems(ctx, inst)
 	if err != nil {
 		return err

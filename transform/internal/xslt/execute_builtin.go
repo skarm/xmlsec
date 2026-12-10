@@ -411,17 +411,21 @@ func (ec *execContext) stripWhitespaceWithSpace(root xdm.Node, preserve bool, re
 // node, in document order, as the built-in template rules do. A DOCTYPE
 // declaration or an entity reference is not an XDM child, so no rule sees it.
 func (ec *execContext) applyTemplatesToChildren(ctx context.Context, node xdm.Node, mode string, paramValues ...map[string]xdm.Sequence) error {
+	var params map[string]xdm.Sequence
+	if len(paramValues) > 0 {
+		params = paramValues[0]
+	}
+
+	if ec.documentStream.owns(node) {
+		return ec.documentStream.children(node, mode, params)
+	}
+
 	var items xdm.ItemSlice
 
 	for child := range xdm.Children(node) {
 		if xdm.IsXDMChild(child) {
 			items = append(items, xdm.NodeItem{Node: child})
 		}
-	}
-
-	var params map[string]xdm.Sequence
-	if len(paramValues) > 0 {
-		params = paramValues[0]
 	}
 
 	return ec.applyTemplatesToSequence(ctx, items, mode, params)

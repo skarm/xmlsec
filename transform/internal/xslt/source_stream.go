@@ -26,6 +26,7 @@ type sourceStreamPlan struct {
 	shallow         *copyInst
 	apply           *applyTemplatesInst
 	rootApply       *applyTemplatesInst
+	selection       *documentSelectionPlan
 	typeTest        *streamedTypeTest
 	valueOf         *valueOfInst
 	aggregate       string
@@ -95,13 +96,26 @@ func markCompletedSourceStream(ctx context.Context) {
 // subtree. The normal processor remains available for other constructors,
 // including full-document validation and accumulator-dependent sources.
 func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
+	if plan := planSpecializedSourceStream(inst); plan != nil {
+		return plan
+	}
+
+	if len(inst.UseAccumulators) == 0 {
+		if plan := planDocumentSelection(inst.Body); plan != nil {
+			return &sourceStreamPlan{selection: plan}
+		}
+	}
+
+	return nil
+}
+
+func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 	if plan := planSourceStreamConstructor(inst); plan != nil {
 		return plan
 	}
 
 	if len(inst.Body) == 1 {
-		if apply, ok := inst.Body[0].(*applyTemplatesInst); ok && apply.Select == nil &&
-			len(apply.Params) == 0 && len(apply.Sort) == 0 && !apply.usesXSLT10() {
+		if apply, ok := inst.Body[0].(*applyTemplatesInst); ok && streamAppliesToDocument(apply) {
 			return &sourceStreamPlan{rootApply: apply}
 		}
 	}
@@ -316,13 +330,17 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 		return false
 	}
 
+	if inst.StreamPlan.selection != nil {
+		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == ""
+	}
+
 	if inst.StreamPlan.constructor != nil {
 		return validation != validationStrict && inst.TypeName == "" && ec.canExecuteStreamConstructor(inst)
 	}
 
 	if inst.StreamPlan.rootApply != nil {
 		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == "" &&
-			ec.canApplyStreamedRootMode(inst, inst.StreamPlan.rootApply)
+			(ec.canApplyStreamedRootMode(inst, inst.StreamPlan.rootApply) || len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(inst.StreamPlan.rootApply))
 	}
 
 	if inst.StreamPlan.apply != nil {
@@ -333,18 +351,24 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 		return validation != validationStrict && inst.TypeName == "" && len(ec.effectiveStripSpace()) == 0
 	}
 
-	if inst.StreamPlan.typeTest != nil && (validation == validationStrict || inst.TypeName != "") {
-		path := inst.StreamPlan.path
-
-		return inst.StreamPlan.typeTest.attribute == nil && sourceStreamingRequirement(ctx) != nil && len(path) == 1 && path[0].Descendants
-	}
-
 	if validation == validationStrict || inst.TypeName != "" {
-		return len(inst.StreamPlan.predicates) == 0 && len(inst.StreamPlan.tail) == 0 &&
-			sourceStreamingRequirement(ctx) != nil && ec.planStreamValidation(inst) != nil
+		return ec.canValidateSourceStream(ctx, inst)
 	}
 
 	return true
+}
+
+func (ec *execContext) canValidateSourceStream(ctx context.Context, inst *sourceDocumentInst) bool {
+	if sourceStreamingRequirement(ctx) == nil {
+		return false
+	}
+
+	plan := inst.StreamPlan
+	if plan.typeTest != nil {
+		return plan.typeTest.attribute == nil && len(plan.path) == 1 && plan.path[0].Descendants
+	}
+
+	return len(plan.predicates) == 0 && len(plan.tail) == 0 && ec.planStreamValidation(inst) != nil
 }
 
 func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocumentInst, path []tree.RecordStep, original, resolved string) error {
@@ -385,12 +409,20 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 
 	defer ec.withoutTemplateRule()()
 
+	if plan.selection != nil {
+		return ec.executeSourceDocumentSelection(ctx, inst, options, input, reader, original, resolved)
+	}
+
 	if plan.constructor != nil {
 		return ec.executeStreamConstructor(ctx, inst, plan, options, input, reader, original, resolved)
 	}
 
 	if plan.rootApply != nil {
-		return ec.executeStreamedRootMode(ctx, inst, plan.rootApply, options, input, reader, original, resolved)
+		if ec.canApplyStreamedRootMode(inst, plan.rootApply) {
+			return ec.executeStreamedRootMode(ctx, inst, plan.rootApply, options, input, reader, original, resolved)
+		}
+
+		return ec.executeDocumentStreamMode(ctx, plan.rootApply, options, input, reader, original, resolved)
 	}
 
 	if plan.typeTest != nil && (inst.TypeName != "" || ec.effectiveValidation(inst.Validation) == validationStrict) {
@@ -419,7 +451,7 @@ func (ec *execContext) sourceRecordEmitter(ctx context.Context, plan *sourceStre
 	case plan.apply != nil:
 		var arguments streamedModeArguments
 
-		if plan.applyProjection {
+		if len(plan.apply.Params) != 0 {
 			var err error
 
 			arguments.regular, arguments.tunnel, err = ec.evaluateTemplateArguments(ctx, plan.apply.Params)
@@ -428,8 +460,12 @@ func (ec *execContext) sourceRecordEmitter(ctx context.Context, plan *sourceStre
 			}
 		}
 
+		position := 0
+
 		return func(doc *tree.Document) error {
-			return ec.applyStreamedRecord(ctx, plan, doc, resolved, arguments)
+			position++
+
+			return ec.applyStreamedRecord(ctx, plan, doc, resolved, arguments, position)
 		}, nil
 	case plan.projection != "":
 		return func(doc *tree.Document) error {
@@ -473,7 +509,7 @@ func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *source
 		}
 	}
 
-	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: int64(options.Limits.MaxBytes)}
+	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: int64(options.Limits.MaxBytes), ResolveXMLBase: xdm.BuildURI}
 	count, err := ec.readStreamSelection(ctx, options, input, records, plan, emit)
 
 	err = errors.Join(err, reader.Close(), ctx.Err())
@@ -654,4 +690,29 @@ func (ec *execContext) writeStreamAtomic(ctx context.Context, plan *sourceStream
 	}
 
 	return ec.writeXSLSequence(sequence)
+}
+
+func (ec *execContext) executeSourceDocumentSelection(ctx context.Context, inst *sourceDocumentInst, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {
+	doc := newStreamedDocument(resolved)
+
+	saved := ec.selectionStream
+	stream := &documentSelection{
+		documentSelectionPlan: *inst.StreamPlan.selection, reader: input, bytes: int64(options.Limits.MaxBytes), label: original, owner: doc,
+	}
+
+	ec.selectionStream = stream
+	defer func() { ec.selectionStream = saved }()
+
+	err := ec.executeSourceDocumentBody(ctx, inst, doc, original, "")
+	if err = errors.Join(err, reader.Close(), ctx.Err()); err != nil {
+		return err
+	}
+
+	if !stream.completed {
+		return ErrSourceStreamingUnavailable
+	}
+
+	markCompletedSourceStream(ctx)
+
+	return nil
 }

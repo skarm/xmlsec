@@ -283,42 +283,45 @@ func (ec *execContext) executeStreamNestedLoop(ctx context.Context, plan *source
 }
 
 func (ec *execContext) readStreamLoop(ctx context.Context, loop *forEachInst, path []tree.RecordStep, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, shallow bool, original string) (int, error) {
-	var processingErr error
-
 	position := 0
 
-	count, err := options.ReadSelectedRecords(ctx, input, records, path, shallow, func(snapshot *tree.Document) error {
+	return readStreamRecords(ctx, options, input, records, path, shallow, original, func(snapshot *tree.Document) error {
 		position++
-		processingErr = ec.executeStreamLoopRecord(ctx, loop, options, snapshot, position)
+
+		return ec.executeStreamLoopRecord(ctx, loop, options, snapshot, position)
+	})
+}
+
+func readStreamRecords(ctx context.Context, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, path []tree.RecordStep, shallow bool, label string, emit streamRecordEmitter) (int, error) {
+	var processingErr error
+
+	count, err := options.ReadSelectedRecords(ctx, input, records, path, shallow, func(snapshot *tree.Document) error {
+		processingErr = emit(snapshot)
 
 		return processingErr
 	})
 
-	if processingErr != nil {
-		return 0, err
+	if err == nil || processingErr != nil {
+		return count, err
 	}
 
-	if err != nil {
-		if failure := preserveControlFailure(ctx, err); failure != nil {
-			return 0, failure
-		}
-
-		return 0, documentParsingError(original, err)
+	if failure := preserveControlFailure(ctx, err); failure != nil {
+		return 0, failure
 	}
 
-	return count, nil
+	return 0, documentParsingError(label, err)
 }
 
-func (ec *execContext) executeStreamLoopRecord(ctx context.Context, loop *forEachInst, options xdm.ParseOptions, snapshot *tree.Document, position int) error {
+func (ec *execContext) wrapStreamRecord(ctx context.Context, options xdm.ParseOptions, snapshot *tree.Document) (xdm.Node, error) {
 	if options.BeforeWrap != nil {
 		if err := options.BeforeWrap(ctx, snapshot); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	doc, err := xdm.WrapDocument(ctx, snapshot)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	node := doc.DocumentElement()
@@ -328,6 +331,19 @@ func (ec *execContext) executeStreamLoopRecord(ctx context.Context, loop *forEac
 		ec.stripWhitespaceWithSpace(node, preserve, nil)
 	}
 
+	return node, nil
+}
+
+func (ec *execContext) executeStreamLoopRecord(ctx context.Context, loop *forEachInst, options xdm.ParseOptions, snapshot *tree.Document, position int) error {
+	node, err := ec.wrapStreamRecord(ctx, options, snapshot)
+	if err != nil {
+		return err
+	}
+
+	return ec.executeStreamLoopItem(ctx, loop, node, position)
+}
+
+func (ec *execContext) executeStreamLoopItem(ctx context.Context, loop *forEachInst, node xdm.Node, position int) error {
 	focus := ec.captureExecutionFocus()
 	defer ec.restoreExecutionFocus(focus)
 	defer ec.pushDeclarationBaseURI(loop.StaticBaseURI)()

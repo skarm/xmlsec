@@ -105,6 +105,8 @@ type scopedEvalKey struct {
 type executionIdentity [1]byte
 
 type execContext struct {
+	documentStream         *documentStreamDispatch
+	selectionStream        *documentSelection
 	initialTemplateCall    bool // Consumed before matching, so recursive built-in rules are ordinary calls.
 	execution              *executionIdentity
 	attributeSetEvaluating map[*attributeSetDef]struct{}

@@ -200,9 +200,9 @@ type DocProperties int
 
 const (
 	DocInternal DocProperties = 1 << iota
-	// DocStreamedPrincipal preserves the source URI on the initial document
+	// DocStreamedShell preserves the source URI on an unmaterialized document
 	// node while DocInternal keeps the unmaterialized document out of caches.
-	DocStreamedPrincipal
+	DocStreamedShell
 )
 
 // Document stores an XDM view and construction metadata over a project XML tree. New
