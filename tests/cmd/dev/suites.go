@@ -122,6 +122,7 @@ type suitePin struct {
 }
 
 type suiteOptions struct {
+	catalogRevision          string
 	expectations             suiteExpectations
 	currentTime              time.Time
 	applicabilityCorrections suiteApplicabilityCorrections
@@ -186,18 +187,19 @@ func (options suiteOptions) packageResolution() string {
 }
 
 type suiteReport struct {
-	Suite            string         `json:"suite"`
-	Pin              suitePin       `json:"pin"`
-	Language         string         `json:"language"`
-	Go               string         `json:"go"`
-	Platform         string         `json:"platform"`
-	LibraryRevision  string         `json:"library_revision"`
-	LibraryModified  bool           `json:"library_modified"`
-	SourceSHA256     string         `json:"source_sha256"`
-	ExecutableSHA256 string         `json:"executable_sha256"`
-	Settings         map[string]any `json:"settings"`
-	Totals           map[string]int `json:"totals"`
-	Cases            []suiteOutcome `json:"cases"`
+	Suite                 string         `json:"suite"`
+	Pin                   suitePin       `json:"pin"`
+	Language              string         `json:"language"`
+	Go                    string         `json:"go"`
+	Platform              string         `json:"platform"`
+	LibraryRevision       string         `json:"library_revision"`
+	LibraryModified       bool           `json:"library_modified"`
+	SourceSHA256          string         `json:"source_sha256"`
+	ExecutableSHA256      string         `json:"executable_sha256"`
+	Settings              map[string]any `json:"settings"`
+	Totals                map[string]int `json:"totals"`
+	StreamingDispositions map[string]int `json:"streaming_dispositions,omitempty"`
+	Cases                 []suiteOutcome `json:"cases"`
 }
 
 // The catalog decoder never resolves external entities or executes catalog code.
@@ -805,18 +807,19 @@ func bindSuiteStaticContext(node *suiteNode, inherited map[string]string, baseUR
 func writeSuiteReport(path string, out io.Writer, report *suiteReport) error {
 	write := func(dst io.Writer) error {
 		metadata := struct {
-			Suite            string         `json:"suite"`
-			Pin              suitePin       `json:"pin"`
-			Language         string         `json:"language"`
-			Go               string         `json:"go"`
-			Platform         string         `json:"platform"`
-			LibraryRevision  string         `json:"library_revision"`
-			LibraryModified  bool           `json:"library_modified"`
-			SourceSHA256     string         `json:"source_sha256"`
-			ExecutableSHA256 string         `json:"executable_sha256"`
-			Settings         map[string]any `json:"settings"`
-			Totals           map[string]int `json:"totals"`
-		}{report.Suite, report.Pin, report.Language, report.Go, report.Platform, report.LibraryRevision, report.LibraryModified, report.SourceSHA256, report.ExecutableSHA256, report.Settings, report.Totals}
+			Suite                 string         `json:"suite"`
+			Pin                   suitePin       `json:"pin"`
+			Language              string         `json:"language"`
+			Go                    string         `json:"go"`
+			Platform              string         `json:"platform"`
+			LibraryRevision       string         `json:"library_revision"`
+			LibraryModified       bool           `json:"library_modified"`
+			SourceSHA256          string         `json:"source_sha256"`
+			ExecutableSHA256      string         `json:"executable_sha256"`
+			Settings              map[string]any `json:"settings"`
+			Totals                map[string]int `json:"totals"`
+			StreamingDispositions map[string]int `json:"streaming_dispositions,omitempty"`
+		}{report.Suite, report.Pin, report.Language, report.Go, report.Platform, report.LibraryRevision, report.LibraryModified, report.SourceSHA256, report.ExecutableSHA256, report.Settings, report.Totals, report.StreamingDispositions}
 		encoder := json.NewEncoder(checkedJSONWriter{dst})
 
 		return writeJSONListObject(dst, metadata, "cases", report.Cases, func(_ io.Writer, item *suiteOutcome) error { return encoder.Encode(item) })
@@ -844,6 +847,8 @@ type suiteEnvironmentRef struct {
 }
 
 func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*suiteReport, error) {
+	options.catalogRevision = pin.Revision
+
 	catalog, _, err := readSuiteNode(options.directory, options.directory, pin.Catalog)
 	if err != nil {
 		return nil, err
@@ -942,6 +947,7 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 
 			report.Cases = append(report.Cases, outcome)
 			report.Totals[outcome.Status]++
+			recordSuiteStreamingDisposition(report, outcome.Streaming)
 		}
 	}
 
@@ -1132,7 +1138,7 @@ func finishSuiteCase(ctx context.Context, options suiteOptions, item suiteCase, 
 		}
 	} else {
 		result.Status = suitePassed
-		markUnverifiedSuiteStreaming(result)
+		markUnverifiedSuiteStreaming(options.catalogRevision, result)
 	}
 
 	return assertionErr

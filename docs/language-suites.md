@@ -97,7 +97,14 @@ outcome and error code under `streaming_diagnostic`. The stream flags confirm
 completed reads. The `fallback` path permits grounded execution for cases
 that explicitly request fallback. The `streaming-unavailable` status identifies
 an unavailable execution path or a matching result or dynamic error without
-proof of streamed input. Static mismatches still count as failures. Diagnostic
+proof of streamed input. The `disposition` field and the report's
+`streaming_dispositions` totals distinguish adapter input and invocation
+restrictions, refusals from the engine, ordinary resource access and matching
+errors without a completed read. A matching error without evidence can have
+occurred after a partial read. Explicit fallback and reviewed grounded controls
+can pass without setting a stream flag. The diagnostic records the
+`xsl:supports-streaming` assertion as outside the current profile.
+Static mismatches still count as failures. Diagnostic
 failures produce a nonzero exit status after the report is written. The report
 continues to declare `w3c_streaming=false`.
 

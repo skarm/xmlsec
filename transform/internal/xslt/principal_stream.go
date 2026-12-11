@@ -13,15 +13,18 @@ import (
 )
 
 type documentSelectionPlan struct {
-	path        []tree.RecordStep
-	loop        *forEachInst
-	iterate     *iterateInst
-	group       *forEachGroupInst
-	fork        *streamForkPlan
-	groupInput  streamGroupInput
-	walkMatches bool
-	filter      *xpath.Expression
-	apply       *sourceStreamPlan
+	path             []tree.RecordStep
+	loop             *forEachInst
+	conditionalLoop  *streamConditionalLoop
+	conditionalApply *streamConditionalApply
+	iterate          *iterateInst
+	group            *forEachGroupInst
+	fork             *streamForkPlan
+	groupInput       streamGroupInput
+	attribute        *tree.RecordStep
+	walkMatches      bool
+	filter           *xpath.Expression
+	apply            *sourceStreamPlan
 }
 
 type documentSelection struct {
@@ -210,22 +213,70 @@ func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 	case *tryCatchInst:
 		return value.Select == nil && streamForkCatches(value.Catches) && p.planBody(value.Try)
 	case *applyTemplatesInst:
-		if p.hasSelection() {
-			return false
-		}
+		return p.planApply(value)
+	default:
+		return p.planConstructor(inst)
+	}
+}
 
-		if streamAppliesToDocument(value) {
-			p.apply = &sourceStreamPlan{rootApply: value}
+func (p *documentSelectionPlan) planConstructor(inst instruction) bool {
+	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
+		return false
+	}
 
-			return true
-		}
-
-		p.apply = planStreamApplyTemplates(value.Select, value, false)
-
-		return p.apply != nil
+	switch v := inst.(type) {
+	case *documentInst:
+		return p.planBody(v.Body)
+	case *elementInst:
+		return len(v.UseAttrSets) == 0 && motionlessSourceAVT(v.Name) &&
+			motionlessSourceAVT(v.Namespace) && p.planBody(v.Body)
+	case *attributeInst:
+		return motionlessSourceAVT(v.Name) && motionlessSourceAVT(v.Namespace) &&
+			motionlessSourceAVT(v.Separator) && p.planConstructorContent(v.Select, v.Body)
+	case *commentInst:
+		return p.planConstructorContent(v.Select, v.Body)
+	case *piInst:
+		return motionlessSourceAVT(v.Name) && p.planConstructorContent(v.Select, v.Body)
+	case *namespaceInst:
+		return motionlessSourceAVT(v.Name) && p.planConstructorContent(v.Select, v.Body)
 	default:
 		return motionlessSourceBody([]instruction{inst})
 	}
+}
+
+func (p *documentSelectionPlan) planConstructorContent(expr *xpath.Expression, body []instruction) bool {
+	if expr == nil {
+		return p.planBody(body)
+	}
+
+	return motionlessSourceExpression(expr)
+}
+
+func (p *documentSelectionPlan) planApply(value *applyTemplatesInst) bool {
+	if p.hasSelection() {
+		return false
+	}
+
+	if streamAppliesToDocument(value) {
+		p.apply = &sourceStreamPlan{rootApply: value}
+
+		return true
+	}
+
+	if value.Select != nil {
+		if conditional, ok := value.Select.AST().(xpath.IfExpr); ok {
+			p.conditionalApply = planStreamConditionalApply(value, conditional)
+			if p.conditionalApply != nil {
+				p.apply = &sourceStreamPlan{apply: value}
+
+				return true
+			}
+		}
+	}
+
+	p.apply = planStreamApplyTemplates(value.Select, value, false)
+
+	return p.apply != nil
 }
 
 func (p *documentSelectionPlan) planLoop(loop *forEachInst) bool {
@@ -237,11 +288,42 @@ func (p *documentSelectionPlan) planLoop(loop *forEachInst) bool {
 		return false
 	}
 
-	if !p.planRecordPath(loop.Select) {
+	if conditional, ok := loop.Select.AST().(xpath.IfExpr); ok {
+		p.conditionalLoop = planStreamConditionalLoop(loop.Select, conditional)
+		if p.conditionalLoop == nil {
+			return false
+		}
+	} else if !p.planLoopPath(loop.Select) {
 		return false
 	}
 
 	p.loop = loop
+
+	return true
+}
+
+func (p *documentSelectionPlan) planLoopPath(selectExpr *xpath.Expression) bool {
+	if call, ok := forkFunctionCall(selectExpr.AST()); ok && len(call.Args) == 1 {
+		if name, builtin := selectExpr.StreamingFunction(call); builtin && name == fnNameOutermost {
+			path, ok := selectExpr.StreamingCountPath(call.Args[0])
+			if ok && (!path[0].Descendants || len(path) == 1) {
+				p.path = path
+
+				return true
+			}
+
+			return false
+		}
+	}
+
+	if !p.planRecordPath(selectExpr) {
+		parent, attribute, ok := selectExpr.StreamingAttributeSelection()
+		if !ok || !p.planRecordPath(parent) {
+			return false
+		}
+
+		p.attribute = &attribute
+	}
 
 	return true
 }
@@ -326,6 +408,10 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 
 	plan.started = true
 
+	if plan.conditionalApply != nil {
+		return ec.executeStreamConditionalApply(ctx, plan)
+	}
+
 	if plan.apply != nil {
 		if plan.apply.rootApply != nil {
 			return ec.executeDocumentApplySelection(ctx, plan, plan.apply.rootApply, nil)
@@ -377,21 +463,38 @@ func (ec *execContext) readDocumentSelection(ctx context.Context, plan *document
 	}
 
 	if plan.loop != nil {
-		position := 0
-
-		return ec.readDocumentRecords(ctx, plan, options, input, records, func(node xdm.Node) error {
-			position++
-
-			return ec.executeStreamLoopItem(ctx, plan.loop, node, position)
-		})
+		return ec.readDocumentLoop(ctx, plan, options, input, records)
 	}
 
-	emitter, err := ec.sourceRecordEmitter(ctx, plan.apply, options.BaseURI)
+	return ec.readDocumentApplyRecords(ctx, plan, options, input, records)
+}
+
+func (ec *execContext) readDocumentApplyRecords(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
+	emitter, ruleErr := ec.sourceRecordEmitter(ctx, plan.apply, options.BaseURI)
+	if failure := preserveControlFailure(ctx, ruleErr); failure != nil {
+		return 0, failure
+	}
+
+	records.StopSelection = func() bool { return ruleErr != nil }
+
+	var emit streamRecordEmitter
+
+	if emitter != nil {
+		emit = func(doc *tree.Document) error {
+			ruleErr = emitter(doc)
+
+			return preserveControlFailure(ctx, ruleErr)
+		}
+	}
+
+	count, err := readStreamRecords(ctx, options, input, records, plan.apply.path, false, plan.label, emit)
 	if err != nil {
-		return 0, err
+		return count, err
 	}
 
-	return readStreamRecords(ctx, options, input, records, plan.apply.path, false, plan.label, emitter)
+	plan.completed = true
+
+	return count, ruleErr
 }
 
 func (ec *execContext) documentSelectionInput(ctx context.Context, plan *documentSelection) (xdm.ParseOptions, io.Reader, error) {

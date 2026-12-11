@@ -10,6 +10,8 @@ import (
 	"github.com/skarm/xmlsec/internal/tree"
 )
 
+const fnNameOutermost = "outermost"
+
 func streamForkGroup(inst *forkInst) *forEachGroupInst {
 	if len(inst.Branches) != 1 || len(inst.Branches[0]) != 1 {
 		return nil
@@ -211,7 +213,7 @@ func (p *documentSelectionPlan) planFilteredGroupText(expr *xpath.Expression, se
 
 func (p *documentSelectionPlan) planOutermostGroup(expr *xpath.Expression, call xpath.FunctionCall) bool {
 	name, builtin := expr.StreamingFunction(call)
-	if !builtin || name != "outermost" || len(call.Args) != 1 {
+	if !builtin || name != fnNameOutermost || len(call.Args) != 1 {
 		return false
 	}
 

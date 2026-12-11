@@ -242,10 +242,10 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 	}
 
 	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: 5 * time.Second, streamingDiagnostics: true}
-	for i, want := range []struct{ status, invocation, execution string }{
-		{suitePassed, suitePrincipal, "completed"},
-		{suiteStreamingUnavailable, "guarded", "completed"},
-		{suitePassed, "fallback", "completed"},
+	for i, want := range []struct{ status, invocation, execution, disposition string }{
+		{suitePassed, suitePrincipal, "completed", "stream-verified"},
+		{suiteStreamingUnavailable, "guarded", "completed", "no-stream-evidence"},
+		{suitePassed, "fallback", "completed", "fallback"},
 	} {
 		node := set.children("test-case")[i]
 		item := suiteCase{base: root, setNode: set, node: node}
@@ -253,8 +253,32 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 		diagnostic := got.Streaming
 		if got.Status != want.status || diagnostic == nil || diagnostic.Compilation != "passed" ||
 			diagnostic.Invocation != want.invocation || diagnostic.Execution != want.execution ||
+			diagnostic.Disposition != want.disposition ||
 			got.StreamedPrincipal != (i == 0) || got.StreamedSourceDocument {
 			t.Errorf("%s: outcome=%+v diagnostic=%+v", got.Name, got, diagnostic)
+		}
+	}
+}
+
+func TestSuiteStreamingDispositionForReviewedCatalogCases(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		set, name, revision, code, disposition, status string
+	}{
+		{"mode", "mode-0002", suiteStreamingCatalogPin, "", "grounded-control", suitePassed},
+		{"mode", "mode-0002", "other", "", "no-stream-evidence", suiteStreamingUnavailable},
+		{"streamable", "streamable-099", suiteStreamingCatalogPin, "", "grounded-resource", suiteStreamingUnavailable},
+		{"si-element", "si-element-117", suiteStreamingCatalogPin, "XTTE1540", "matched-error-without-stream", suiteStreamingUnavailable},
+	} {
+		outcome := suiteOutcome{Set: test.set, Name: test.name, Status: suitePassed, Streaming: &suiteStreamingDiagnostic{
+			Invocation: "guarded", ExecutionErrorCode: test.code,
+		}}
+
+		markUnverifiedSuiteStreaming(test.revision, &outcome)
+		if outcome.Status != test.status || outcome.Streaming.Disposition != test.disposition {
+			t.Errorf("%s at %s: got %s (%s), want %s (%s)",
+				test.name, test.revision, outcome.Status, outcome.Streaming.Disposition, test.status, test.disposition)
 		}
 	}
 }

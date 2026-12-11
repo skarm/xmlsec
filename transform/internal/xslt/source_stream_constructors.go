@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -18,6 +19,7 @@ type sourceStreamConstructor struct {
 	loop            *forEachInst
 	aggregate       *sourceStreamPlan
 	aggregateExpr   *xpath.Expression
+	projection      *streamConstructorProjection
 	accumulator     string
 	accumulatorExpr *xpath.Expression
 }
@@ -45,7 +47,7 @@ func planSourceStreamConstructor(inst *sourceDocumentInst) *sourceStreamPlan {
 			(len(a.path) != 1 || a.path[0].Position != 0 || len(a.predicates) != 0 || a.textNodes) {
 			return nil
 		}
-	} else if constructor.aggregate == nil || len(inst.UseAccumulators) != 0 {
+	} else if constructor.aggregate == nil && constructor.projection == nil || len(inst.UseAccumulators) != 0 {
 		return nil
 	}
 
@@ -117,13 +119,7 @@ func independentConstructorAVT(value *avt) bool {
 	}
 
 	for _, part := range value.parts {
-		if part.expr == nil {
-			continue
-		}
-
-		switch part.expr.AST().(type) {
-		case xpath.LiteralExpr, xpath.VariableExpr:
-		default:
+		if part.expr != nil && !independentConstructorExpression(part.expr) {
 			return false
 		}
 	}
@@ -131,28 +127,76 @@ func independentConstructorAVT(value *avt) bool {
 	return true
 }
 
+func independentConstructorExpression(expr *xpath.Expression) bool {
+	switch expr.AST().(type) {
+	case xpath.LiteralExpr, xpath.VariableExpr:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *sourceStreamConstructor) planBody(body []instruction) bool {
 	for _, inst := range body {
-		switch v := inst.(type) {
-		case *literalResultElement:
-			if v.usesXSLT10() || len(v.UseAttrSets) != 0 || !p.planBody(v.Body) {
-				return false
-			}
+		if !p.planInstruction(inst) {
+			return false
+		}
+	}
 
-			for _, attribute := range v.Attrs {
-				if !p.planAVT(attribute.Value) {
-					return false
-				}
-			}
-		case *literalTextInst:
-			if !p.planAVT(v.TVT) {
-				return false
-			}
-		case *textInst:
-			if !p.planAVT(v.TVT) {
-				return false
-			}
-		default:
+	return true
+}
+
+func (p *sourceStreamConstructor) planInstruction(inst instruction) bool {
+	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
+		return false
+	}
+
+	switch value := inst.(type) {
+	case *literalResultElement:
+		return p.planLiteralElement(value)
+	case *literalTextInst:
+		return p.planAVT(value.TVT)
+	case *textInst:
+		return p.planAVT(value.TVT)
+	case *valueOfInst:
+		return p.planValueOf(value)
+	case *copyOfInst:
+		return p.planProjectedCopy(value)
+	case *xslSequenceInst:
+		return value.Select != nil && (motionlessSourceExpression(value.Select) || p.planProjection(value.Select, streamProjectionSequence))
+	case *elementInst:
+		return len(value.UseAttrSets) == 0 && p.planAVT(value.Name) && p.planAVT(value.Namespace) && p.planBody(value.Body)
+	case *attributeInst:
+		return p.planAVT(value.Name) && p.planAVT(value.Namespace) && p.planAVT(value.Separator) &&
+			p.planSimpleContent(value.Select, value.Body)
+	case *documentInst:
+		return p.planBody(value.Body)
+	case *commentInst:
+		return p.planSimpleContent(value.Select, value.Body)
+	case *piInst:
+		return p.planAVT(value.Name) && p.planSimpleContent(value.Select, value.Body)
+	case *namespaceInst:
+		return p.planAVT(value.Name) && p.planSimpleContent(value.Select, value.Body)
+	default:
+		return false
+	}
+}
+
+func (p *sourceStreamConstructor) planSimpleContent(expr *xpath.Expression, body []instruction) bool {
+	if expr == nil {
+		return p.planBody(body)
+	}
+
+	return motionlessSourceExpression(expr) || p.planProjection(expr, streamProjectionValueOf)
+}
+
+func (p *sourceStreamConstructor) planLiteralElement(inst *literalResultElement) bool {
+	if inst.usesXSLT10() || len(inst.UseAttrSets) != 0 || !p.planBody(inst.Body) {
+		return false
+	}
+
+	for _, attribute := range inst.Attrs {
+		if !p.planAVT(attribute.Value) {
 			return false
 		}
 	}
@@ -170,19 +214,11 @@ func (p *sourceStreamConstructor) planAVT(value *avt) bool {
 			continue
 		}
 
-		if _, ok := part.expr.AST().(xpath.VariableExpr); ok {
+		if p.planAggregate(part.expr) {
 			continue
 		}
 
-		if p.aggregate == nil {
-			if plan := planStreamAggregate(part.expr); plan != nil && plan.aggregate != "" {
-				p.aggregate, p.aggregateExpr = plan, part.expr
-
-				continue
-			}
-		}
-
-		if p.accumulator == "" {
+		if p.accumulator == "" && p.projection == nil {
 			if name := streamConstructorAccumulatorName(part.expr); name != "" {
 				p.accumulator, p.accumulatorExpr = name, part.expr
 
@@ -190,10 +226,57 @@ func (p *sourceStreamConstructor) planAVT(value *avt) bool {
 			}
 		}
 
-		return false
+		if !p.planProjection(part.expr, streamProjectionValueOf) {
+			return false
+		}
 	}
 
 	return true
+}
+
+func (p *sourceStreamConstructor) planAggregate(expr *xpath.Expression) bool {
+	if p.aggregate != nil || p.projection != nil {
+		return false
+	}
+
+	plan := planStreamAggregate(expr)
+	if plan == nil || plan.aggregate == "" {
+		return false
+	}
+
+	p.aggregate, p.aggregateExpr = plan, expr
+
+	return true
+}
+
+func (p *sourceStreamConstructor) planValueOf(inst *valueOfInst) bool {
+	if inst.usesXSLT10() || inst.Separator != nil || len(inst.Body) != 0 || inst.Select == nil {
+		return false
+	}
+
+	if p.planAggregate(inst.Select) {
+		return true
+	}
+
+	return p.planProjection(inst.Select, streamProjectionValueOf)
+}
+
+func (p *sourceStreamConstructor) planProjectedCopy(inst *copyOfInst) bool {
+	if inst.usesXSLT10() || inst.CopyAccumulators || inst.CopyNamespacesAVT != nil || inst.Select == nil {
+		return false
+	}
+
+	return p.planProjection(inst.Select, streamProjectionCopyOf)
+}
+
+func (p *sourceStreamConstructor) planProjection(expr *xpath.Expression, use streamProjectionUse) bool {
+	if p.aggregate != nil || p.accumulator != "" || p.projection != nil {
+		return false
+	}
+
+	p.projection = planStreamConstructorProjection(expr, use)
+
+	return p.projection != nil
 }
 
 func streamConstructorAccumulatorName(expr *xpath.Expression) string {
@@ -217,8 +300,17 @@ func streamConstructorAccumulatorName(expr *xpath.Expression) string {
 	return value
 }
 
-func (ec *execContext) canExecuteStreamConstructor(inst *sourceDocumentInst) bool {
+func (ec *execContext) canExecuteStreamConstructor(inst *sourceDocumentInst, resolvedURI string) bool {
 	p := inst.StreamPlan.constructor
+	if p.projection != nil && (p.projection.whenTrue.disjointSet != nil || p.projection.whenFalse.disjointSet != nil) &&
+		!ec.canStreamDisjointSet(resolvedURI) {
+		return false
+	}
+
+	if p.projection != nil && p.projection.copiesNodes() {
+		return len(ec.effectiveAccumulators()) == 0 && len(ec.stylesheet.usedPackages) == 0
+	}
+
 	if p.accumulator == "" {
 		return true
 	}
@@ -236,25 +328,50 @@ func (ec *execContext) executeStreamConstructor(ctx context.Context, inst *sourc
 	doc := xdm.NewDefaultDocument()
 	doc.SetURL(resolved)
 
+	if projection := plan.constructor.projection; projection != nil {
+		return ec.executeStreamConstructorProjection(ctx, inst.Body, projection, doc, options, input, reader, records, original)
+	}
+
 	values, err := ec.readStreamConstructor(ctx, plan, options, input, reader, records, doc, original)
 	if err != nil {
 		return err
 	}
 
-	savedFocus := ec.captureExecutionFocus()
-	defer ec.restoreExecutionFocus(savedFocus)
-
-	savedSource := ec.sourceDoc
-	ec.sourceDoc = doc
-
-	defer func() { ec.sourceDoc = savedSource }()
-
-	ec.setIterateContext(xdm.NodeItem{Node: doc}, 1)
-	ec.size = 1
+	defer ec.pushStreamConstructorFocus(doc)()
 
 	markCompletedSourceStream(ctx)
 
 	return ec.executeSequenceConstructor(ctx, bindStreamConstructorValues(inst.Body, values))
+}
+
+func (ec *execContext) pushStreamConstructorFocus(doc *xdm.Document) func() {
+	savedFocus := ec.captureExecutionFocus()
+	savedSource := ec.sourceDoc
+
+	ec.sourceDoc = doc
+
+	ec.setIterateContext(xdm.NodeItem{Node: doc}, 1)
+	ec.size = 1
+
+	return func() {
+		ec.sourceDoc = savedSource
+		ec.restoreExecutionFocus(savedFocus)
+	}
+}
+
+func (ec *execContext) pushStreamConstructorProjection(expr *xpath.Expression, value streamForkValue) func() {
+	saved := ec.forkOutput
+	output := &streamForkOutput{expressions: make(map[*xpath.Expression]streamForkValue)}
+
+	if saved != nil {
+		maps.Copy(output.expressions, saved.expressions)
+		output.instructions = saved.instructions
+	}
+
+	output.expressions[expr] = value
+	ec.forkOutput = output
+
+	return func() { ec.forkOutput = saved }
 }
 
 func (ec *execContext) executeStreamNestedLoop(ctx context.Context, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, records tree.RecordOptions, original string) error {
@@ -295,11 +412,16 @@ func (ec *execContext) readStreamLoop(ctx context.Context, loop *forEachInst, pa
 func readStreamRecords(ctx context.Context, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, path []tree.RecordStep, shallow bool, label string, emit streamRecordEmitter) (int, error) {
 	var processingErr error
 
-	count, err := options.ReadSelectedRecords(ctx, input, records, path, shallow, func(snapshot *tree.Document) error {
-		processingErr = emit(snapshot)
+	var deliver streamRecordEmitter
+	if emit != nil {
+		deliver = func(snapshot *tree.Document) error {
+			processingErr = emit(snapshot)
 
-		return processingErr
-	})
+			return processingErr
+		}
+	}
+
+	count, err := options.ReadSelectedRecords(ctx, input, records, path, shallow, deliver)
 
 	if err == nil || processingErr != nil {
 		return count, err
@@ -430,6 +552,44 @@ func bindStreamConstructorValues(body []instruction, values map[*xpath.Expressio
 		case *textInst:
 			result := *v
 			result.TVT = bindStreamConstructorAVT(v.TVT, values)
+			bound[i] = &result
+		case *valueOfInst:
+			if value, ok := values[v.Select]; ok {
+				result := *v
+				result.Select = nil
+				result.Body = []instruction{&literalTextInst{Value: value.literal}}
+				bound[i] = &result
+			}
+		case *elementInst:
+			result := *v
+			result.Name = bindStreamConstructorAVT(v.Name, values)
+			result.Namespace = bindStreamConstructorAVT(v.Namespace, values)
+			result.Body = bindStreamConstructorValues(v.Body, values)
+			bound[i] = &result
+		case *attributeInst:
+			result := *v
+			result.Name = bindStreamConstructorAVT(v.Name, values)
+			result.Namespace = bindStreamConstructorAVT(v.Namespace, values)
+			result.Separator = bindStreamConstructorAVT(v.Separator, values)
+			result.Body = bindStreamConstructorValues(v.Body, values)
+			bound[i] = &result
+		case *documentInst:
+			result := *v
+			result.Body = bindStreamConstructorValues(v.Body, values)
+			bound[i] = &result
+		case *commentInst:
+			result := *v
+			result.Body = bindStreamConstructorValues(v.Body, values)
+			bound[i] = &result
+		case *piInst:
+			result := *v
+			result.Name = bindStreamConstructorAVT(v.Name, values)
+			result.Body = bindStreamConstructorValues(v.Body, values)
+			bound[i] = &result
+		case *namespaceInst:
+			result := *v
+			result.Name = bindStreamConstructorAVT(v.Name, values)
+			result.Body = bindStreamConstructorValues(v.Body, values)
 			bound[i] = &result
 		}
 	}

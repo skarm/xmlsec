@@ -6,6 +6,15 @@
   "corrections": [
     {
       "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0205",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" gender=\"female\" dept=\"sales\"/><emp name=\"John Doe 2\" gender=\"male\" dept=\"sales\"/><emp name=\"Jane Doe 3\" gender=\"female\" dept=\"sales\"/></out>]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "The catalog defines assert-xml using XML serialization with indent=no followed by canonicalization or deep equality. The sequence constructor produces three adjacent emp elements. The expected XML adds formatting whitespace between them."
+    },
+    {
+      "suite": "xslt30",
       "file": "tests/strm/si-fork/_si-fork-test-set.xml",
       "name": "si-fork-814",
       "version": "3.0",

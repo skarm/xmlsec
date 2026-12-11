@@ -91,6 +91,36 @@ func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, boo
 	return steps, true
 }
 
+// StreamingPredicatePrefix splits a path at its first intermediate predicate.
+// The caller can select that element as a record and evaluate the remaining
+// location steps with the complete record as focus.
+func (e *Expression) StreamingPredicatePrefix(expression Expr) (*Expression, LocationPath, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, LocationPath{}, false
+	}
+
+	if first := path.Steps[0]; first.Axis == AxisSelf && len(first.Predicates) == 0 {
+		if node, ok := first.NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
+			path.Steps = path.Steps[1:]
+		}
+	}
+
+	for i, step := range path.Steps[:len(path.Steps)-1] {
+		if len(step.Predicates) == 0 {
+			continue
+		}
+
+		prefix := LocationPath{Absolute: path.Absolute, Steps: path.Steps[:i+1]}
+		suffix := LocationPath{Steps: path.Steps[i+1:]}
+		fragment, err := e.CompileFragment(prefix)
+
+		return fragment, suffix, err == nil
+	}
+
+	return nil, LocationPath{}, false
+}
+
 // StreamingRecordFilter compiles a terminal, non-positional filter separately
 // from its child path, preserving its static XPath context.
 func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bool) {
@@ -499,27 +529,50 @@ func (e *Expression) StreamingContextProjection(expression Expr) ([]tree.RecordS
 // StreamingAttributeParentPath separates a named attribute step from its
 // element-only parent path.
 func (e *Expression) StreamingAttributeParentPath(expression Expr) ([]tree.RecordStep, tree.RecordStep, bool) {
+	path, attribute, ok := e.streamingAttributeSelection(expression)
+	if !ok {
+		return nil, tree.RecordStep{}, false
+	}
+
+	parents, ok := e.StreamingChildPath(path)
+
+	return parents, attribute, ok
+}
+
+// StreamingAttributeSelection exposes the parent selection before planning its
+// terminal predicate. The attribute axis itself is handled within each record.
+func (e *Expression) StreamingAttributeSelection() (*Expression, tree.RecordStep, bool) {
+	path, attribute, ok := e.streamingAttributeSelection(e.AST())
+	if !ok {
+		return nil, tree.RecordStep{}, false
+	}
+
+	parent, err := e.CompileFragment(path)
+
+	return parent, attribute, err == nil
+}
+
+func (e *Expression) streamingAttributeSelection(expression Expr) (LocationPath, tree.RecordStep, bool) {
 	path, ok := sourceLocationPath(expression)
 	if !ok || len(path.Steps) < 2 {
-		return nil, tree.RecordStep{}, false
+		return LocationPath{}, tree.RecordStep{}, false
 	}
 
 	last := path.Steps[len(path.Steps)-1]
 	name, named := last.NodeTest.(xdm.NameTest)
 
 	if last.Axis != AxisAttribute || !named || len(last.Predicates) != 0 {
-		return nil, tree.RecordStep{}, false
+		return LocationPath{}, tree.RecordStep{}, false
 	}
 
 	attribute, ok := e.streamingAttributeName(name)
 	if !ok {
-		return nil, tree.RecordStep{}, false
+		return LocationPath{}, tree.RecordStep{}, false
 	}
 
 	path.Steps = path.Steps[:len(path.Steps)-1]
-	parents, ok := e.StreamingChildPath(path)
 
-	return parents, attribute, ok
+	return path, attribute, true
 }
 
 func (e *Expression) streamingAttributeName(name xdm.NameTest) (tree.RecordStep, bool) {

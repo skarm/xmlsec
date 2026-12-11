@@ -326,8 +326,31 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	case *forEachGroupInst:
 		return (use.grouped || use.groupWithinRecord) && boundedNestedGroup(v, use)
 	default:
+		return boundedStreamCompositeInstruction(inst, use)
+	}
+}
+
+func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool {
+	switch v := inst.(type) {
+	case *documentInst:
+		use.constructing = true
+
+		return boundedStreamModeBody(v.Body, use)
+	case *commentInst:
+		return boundedStreamSimpleContent(v.Select, v.Body, use)
+	case *piInst:
+		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
+	case *namespaceInst:
+		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
+	default:
 		return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 	}
+}
+
+func boundedStreamSimpleContent(expr *xpath.Expression, body []instruction, use streamModeUse) bool {
+	use.constructing = true
+
+	return boundedStreamModeXPath(expr, use) && boundedStreamModeBody(body, use)
 }
 
 func boundedStreamApply(inst *applyTemplatesInst, use streamModeUse) bool {

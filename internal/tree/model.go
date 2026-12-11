@@ -259,6 +259,7 @@ type Document struct {
 	views                      sync.Map
 	xml11                      bool
 	recordParentPreservesSpace bool
+	recordPosition             int
 	contentSequence            bool
 	contextual                 bool
 	contextSource              *Document
@@ -268,6 +269,9 @@ type Document struct {
 // RecordParentPreservesSpace reports whether the detached record inherited
 // xml:space="preserve" from its original parent.
 func RecordParentPreservesSpace(d *Document) bool { return d.recordParentPreservesSpace }
+
+// RecordPosition returns the matching child position when tracking was requested.
+func RecordPosition(d *Document) int { return d.recordPosition }
 
 // Unwrap returns the private snapshot and node represented by an immutable handle.
 func Unwrap(e Element) (*Document, *Node) { return e.doc, e.node }

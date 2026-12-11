@@ -260,7 +260,7 @@ func (p *streamForkInput) planAggregate(expr *xpath.Expression, call xpath.Funct
 
 	input := call.Args[0]
 	if wrapper, ok := forkFunctionCall(input); ok && len(wrapper.Args) == 1 {
-		if name, builtin := expr.StreamingFunction(wrapper); builtin && name == "outermost" {
+		if name, builtin := expr.StreamingFunction(wrapper); builtin && name == fnNameOutermost {
 			p.outermost = true
 			input = wrapper.Args[0]
 		}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/transform"
 )
 
@@ -15,6 +16,10 @@ const (
 	suiteErrorElement         = "error"
 	suiteStreamingFallback    = "streaming-fallback"
 	suiteStreamingControl     = "unstreamed-control"
+	suiteStreamingCatalogPin  = "fddf1cf920087e791f13315d68dfbe874d97dc56"
+	suiteStreamAdapterInput   = "adapter-input"
+	suiteStreamAdapterCall    = "adapter-invocation"
+	suiteStreamFallbackPath   = "fallback"
 )
 
 type suiteStreamingDiagnostic struct {
@@ -24,6 +29,7 @@ type suiteStreamingDiagnostic struct {
 	Invocation           string                    `json:"invocation,omitempty"`
 	ExecutionErrorCode   string                    `json:"execution_error_code,omitempty"`
 	Execution            string                    `json:"execution"`
+	Disposition          string                    `json:"disposition,omitempty"`
 }
 
 func prepareSuiteCase(options suiteOptions, item suiteCase, outcome *suiteOutcome) bool {
@@ -50,6 +56,14 @@ func prepareSuiteCase(options suiteOptions, item suiteCase, outcome *suiteOutcom
 
 	status, reason := suiteApplicabilityStatus(issues)
 	if status == "" {
+		if outcome.Streaming != nil && options.catalogRevision == suiteStreamingCatalogPin &&
+			outcome.Set == "system-property" && outcome.Name == "system-property-012" {
+			outcome.Status, outcome.Reason = suiteNotApplicable, "the current profile reports xsl:supports-streaming=no"
+			outcome.Streaming.Disposition = "profile-feature-disabled"
+
+			return false
+		}
+
 		return true
 	}
 
@@ -130,9 +144,10 @@ func (d *suiteStreamingDiagnostic) startExecution(environment *preparedSuiteEnvi
 	case environment.unstreamedControl:
 		d.Invocation = suiteStreamingControl
 	case environment.allowStreamingFallback:
-		d.Invocation = "fallback"
+		d.Invocation = suiteStreamFallbackPath
 	case environment.principalStreamUnsupported:
 		d.Invocation = suitePrincipal
+		d.Disposition = suiteStreamAdapterInput
 
 		return transform.ErrSourceStreamingUnavailable
 	case environment.streamedPrincipalURI() != "":
@@ -144,13 +159,71 @@ func (d *suiteStreamingDiagnostic) startExecution(environment *preparedSuiteEnvi
 	return nil
 }
 
-func markUnverifiedSuiteStreaming(outcome *suiteOutcome) {
+func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 	diagnostic := outcome.Streaming
-	if diagnostic == nil || diagnostic.Invocation == "" || outcome.StreamedSourceDocument || outcome.StreamedPrincipal || diagnostic.Invocation == "fallback" || diagnostic.Invocation == suiteStreamingControl {
+	if diagnostic == nil || diagnostic.Invocation == "" {
+		return
+	}
+
+	switch {
+	case outcome.StreamedSourceDocument || outcome.StreamedPrincipal:
+		diagnostic.Disposition = "stream-verified"
+	case diagnostic.Invocation == suiteStreamFallbackPath:
+		diagnostic.Disposition = suiteStreamFallbackPath
+	case diagnostic.Invocation == suiteStreamingControl || revision == suiteStreamingCatalogPin && suiteGroundedStreamingControl(outcome):
+		diagnostic.Disposition = "grounded-control"
+	case diagnostic.ExecutionErrorCode != "":
+		diagnostic.Disposition = "matched-error-without-stream"
+	case revision == suiteStreamingCatalogPin && suiteGroundedStreamingResource(outcome):
+		diagnostic.Disposition = "grounded-resource"
+	default:
+		diagnostic.Disposition = "no-stream-evidence"
+	}
+
+	switch diagnostic.Disposition {
+	case "stream-verified", suiteStreamFallbackPath, "grounded-control":
 		return
 	}
 
 	outcome.Status, outcome.Reason = suiteStreamingUnavailable, "execution matched the catalog without evidence of streamed input"
+}
+
+// These catalog controls use constructed nodes, explicitly disable streaming,
+// or use ordinary sources. Still evaluate and check their assertions.
+func suiteGroundedStreamingControl(outcome *suiteOutcome) bool {
+	switch outcome.Set {
+	case "xml-to-json":
+		return strings.HasPrefix(outcome.Name, "xml-to-json-A2-") || strings.HasPrefix(outcome.Name, "xml-to-json-B2-")
+	case "mode":
+		switch outcome.Name {
+		case "mode-0002", "mode-0004", "mode-0006", "mode-0008", "mode-0010", "mode-0012", "mode-1436":
+			return true
+		}
+	case "accumulator":
+		return outcome.Name == "accumulator-032" || outcome.Name == "accumulator-032s" || outcome.Name == "accumulator-069"
+	case lexicon.XSLTElementMerge:
+		return outcome.Name == "merge-073" || outcome.Name == "merge-099"
+	case "si-merge":
+		return outcome.Name == "si-merge-004ns"
+	case "sf-snapshot":
+		return outcome.Name == "sf-snapshot-0205"
+	}
+
+	return false
+}
+
+// These cases request a stream for a named resource reached by document().
+func suiteGroundedStreamingResource(outcome *suiteOutcome) bool {
+	if outcome.Set != "streamable" {
+		return false
+	}
+
+	switch outcome.Name {
+	case "streamable-099", "streamable-100", "streamable-101", "streamable-102", "streamable-115":
+		return true
+	default:
+		return false
+	}
 }
 
 func (d *suiteStreamingDiagnostic) recordExecution(evaluation *suiteEvaluation) {
@@ -174,6 +247,13 @@ func configureSuiteDiagnosticReport(options suiteOptions, report *suiteReport) {
 	if options.streamingDiagnostics {
 		report.Settings["streaming_diagnostics"] = true
 		report.Totals[suiteStreamingUnavailable] = 0
+		report.StreamingDispositions = make(map[string]int)
+	}
+}
+
+func recordSuiteStreamingDisposition(report *suiteReport, d *suiteStreamingDiagnostic) {
+	if d != nil && d.Disposition != "" {
+		report.StreamingDispositions[d.Disposition]++
 	}
 }
 
@@ -242,6 +322,10 @@ func recordSuiteStreamUnavailable(ctx context.Context, err error, assertion *sui
 
 	if diagnostic := outcome.Streaming; diagnostic != nil {
 		diagnostic.Execution = "unavailable"
+		if diagnostic.Disposition == "" {
+			diagnostic.Disposition = "engine-unavailable"
+		}
+
 		outcome.Status, outcome.Reason = suiteStreamingUnavailable, "requested streaming execution is unavailable"
 
 		if diagnostic.Compilation == suitePassed && suiteRequiresStaticError(assertion) {

@@ -133,6 +133,10 @@ func planGroupedSourceLoop(body []instruction) *documentSelectionPlan {
 }
 
 func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
+	if plan := planDirectStreamOutput(inst); plan != nil {
+		return plan
+	}
+
 	if plan := planSourceStreamConstructor(inst); plan != nil {
 		return plan
 	}
@@ -167,8 +171,6 @@ func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 	}
 
 	switch body := inst.Body[0].(type) {
-	case *copyOfInst:
-		return planStreamCopy(body.Select, body)
 	case *applyTemplatesInst:
 		return planStreamApplyTemplates(body.Select, body, false)
 	case *forEachInst:
@@ -181,15 +183,29 @@ func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 				return plan
 			}
 		}
+	}
+
+	return nil
+}
+
+// Prefer direct emission when the instruction has no enclosing constructor.
+func planDirectStreamOutput(inst *sourceDocumentInst) *sourceStreamPlan {
+	if len(inst.Body) != 1 || len(inst.UseAccumulators) != 0 || inst.Validation == validationLax {
+		return nil
+	}
+
+	switch body := inst.Body[0].(type) {
+	case *copyOfInst:
+		return planStreamCopy(body.Select, body)
 	case *xslSequenceInst:
 		if plan := planStreamAtomicProjection(body.Select); plan != nil {
 			return plan
 		}
 
 		return planStreamAggregate(body.Select)
+	default:
+		return nil
 	}
-
-	return nil
 }
 
 func planStreamForEach(loop *forEachInst) *sourceStreamPlan {
@@ -347,7 +363,7 @@ func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
 	return nil
 }
 
-func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceDocumentInst, fragment string) bool {
+func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceDocumentInst, resolvedURI, fragment string) bool {
 	validation := ec.effectiveValidation(inst.Validation)
 	if inst.StreamPlan == nil || fragment != "" || validation == validationLax {
 		return false
@@ -358,7 +374,7 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	if inst.StreamPlan.constructor != nil {
-		return validation != validationStrict && inst.TypeName == "" && ec.canExecuteStreamConstructor(inst)
+		return validation != validationStrict && inst.TypeName == "" && ec.canExecuteStreamConstructor(inst, resolvedURI)
 	}
 
 	if inst.StreamPlan.rootApply != nil {
@@ -507,9 +523,9 @@ func (ec *execContext) sourceRecordEmitter(ctx context.Context, plan *sourceStre
 }
 
 func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *sourceDocumentInst, plan *sourceStreamPlan, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {
-	emitter, err := ec.sourceRecordEmitter(ctx, plan, resolved)
-	if err != nil {
-		return errors.Join(err, reader.Close())
+	emitter, processingErr := ec.sourceRecordEmitter(ctx, plan, resolved)
+	if failure := preserveControlFailure(ctx, processingErr); failure != nil {
+		return errors.Join(failure, reader.Close())
 	}
 
 	var attributes int
@@ -527,26 +543,23 @@ func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *source
 		}
 	}
 
-	var processingErr error
-
 	var emit streamRecordEmitter
 
 	if emitter != nil {
 		emit = func(doc *tree.Document) error {
 			processingErr = emitter(doc)
 
-			return processingErr
+			return preserveControlFailure(ctx, processingErr)
 		}
 	}
 
-	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: int64(options.Limits.MaxBytes), ResolveXMLBase: xdm.BuildURI}
+	records := tree.RecordOptions{
+		Limits: options.Limits, MaxInputBytes: int64(options.Limits.MaxBytes), ResolveXMLBase: xdm.BuildURI,
+		StopSelection: func() bool { return processingErr != nil },
+	}
 	count, err := ec.readStreamSelection(ctx, options, input, records, plan, emit)
 
 	err = errors.Join(err, reader.Close(), ctx.Err())
-	if processingErr != nil {
-		return err
-	}
-
 	if err != nil {
 		if failure := preserveControlFailure(ctx, err); failure != nil {
 			return failure
@@ -555,11 +568,15 @@ func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *source
 		return documentParsingError(original, err)
 	}
 
+	markCompletedSourceStream(ctx)
+
+	if processingErr != nil {
+		return processingErr
+	}
+
 	if err := xpath.Charge(ctx, count); err != nil {
 		return err
 	}
-
-	markCompletedSourceStream(ctx)
 
 	return ec.finishStreamRecordPlan(ctx, inst, plan, count, attributes, original, resolved)
 }
@@ -734,6 +751,10 @@ func (ec *execContext) executeSourceDocumentSelection(ctx context.Context, inst 
 	defer func() { ec.selectionStream = saved }()
 
 	err := ec.executeSourceDocumentBody(ctx, inst, doc, original, "")
+	if stream.completed {
+		markCompletedSourceStream(ctx)
+	}
+
 	if err = errors.Join(err, reader.Close(), ctx.Err()); err != nil {
 		return err
 	}
@@ -741,8 +762,6 @@ func (ec *execContext) executeSourceDocumentSelection(ctx context.Context, inst 
 	if !stream.completed {
 		return ErrSourceStreamingUnavailable
 	}
-
-	markCompletedSourceStream(ctx)
 
 	return nil
 }

@@ -37,11 +37,9 @@ type streamForkBranch struct {
 	iteration *streamIteration
 	copies    xdm.ItemSlice
 	arguments streamedModeArguments
-	count     int
-	seen      int
-	total     float64
-	text      string
-	err       error
+	streamAggregate
+	seen int
+	err  error
 }
 
 // All branches subscribe to the same parser. An enclosing selected subtree
@@ -167,7 +165,7 @@ func (ec *execContext) openStreamFork(ctx context.Context, plan *streamForkPlan)
 	for i, input := range plan.inputs {
 		branch := &branches[i]
 		branch.plan = input
-		branch.total = math.Copysign(0, -1)
+		branch.streamAggregate = newStreamAggregate(input.aggregate)
 
 		if input.inst == nil {
 			continue
@@ -367,8 +365,19 @@ func (ec *execContext) pushForkRecordDispatch() func() {
 	}
 }
 
-func (b *streamForkBranch) addAggregate(ctx context.Context, node xdm.Node) error {
-	switch b.plan.aggregate {
+type streamAggregate struct {
+	operation string
+	count     int
+	total     float64
+	text      string
+}
+
+func newStreamAggregate(operation string) streamAggregate {
+	return streamAggregate{operation: operation, total: math.Copysign(0, -1)}
+}
+
+func (b *streamAggregate) addAggregate(ctx context.Context, node xdm.Node) error {
+	switch b.operation {
 	case fnNameString:
 		if b.count > 1 {
 			return dynamicError("XPTY0004", "string() requires at most one item")
@@ -391,8 +400,8 @@ func (b *streamForkBranch) addAggregate(ctx context.Context, node xdm.Node) erro
 	return nil
 }
 
-func (b *streamForkBranch) aggregateResult() xdm.Sequence {
-	switch b.plan.aggregate {
+func (b *streamAggregate) aggregateResult() xdm.Sequence {
+	switch b.operation {
 	case fnNameString:
 		return xdm.SingleString(b.text)
 	case sourceAggregateCount:

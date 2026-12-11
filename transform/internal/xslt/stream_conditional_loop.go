@@ -1,0 +1,98 @@
+package xslt
+
+import (
+	"context"
+	"io"
+
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
+	"github.com/skarm/xmlsec/internal/tree"
+)
+
+type streamConditionalLoop struct {
+	condition *xpath.Expression
+	whenTrue  documentSelectionPlan
+	whenFalse documentSelectionPlan
+}
+
+func planStreamConditionalLoop(expr *xpath.Expression, conditional xpath.IfExpr) *streamConditionalLoop {
+	condition, err := expr.CompileFragment(conditional.Cond)
+	if err != nil || !independentConstructorExpression(condition) {
+		return nil
+	}
+
+	plan := &streamConditionalLoop{condition: condition}
+	if !planLoopArm(&plan.whenTrue, expr, conditional.Then) || !planLoopArm(&plan.whenFalse, expr, conditional.Else) {
+		return nil
+	}
+
+	return plan
+}
+
+func planLoopArm(plan *documentSelectionPlan, expr *xpath.Expression, arm xpath.Expr) bool {
+	if empty, ok := arm.(xpath.SequenceExpr); ok && len(empty.Items) == 0 {
+		return true
+	}
+
+	selection, err := expr.CompileFragment(arm)
+
+	return err == nil && plan.planLoopPath(selection)
+}
+
+func (ec *execContext) readDocumentLoop(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
+	selection := plan
+
+	if conditional := plan.conditionalLoop; conditional != nil {
+		test, err := ec.evalXPathEBV(ctx, conditional.condition, ec.contextNode)
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return 0, failure
+		}
+
+		arm := &conditional.whenFalse
+		if test {
+			arm = &conditional.whenTrue
+		}
+
+		if err != nil || len(arm.path) == 0 {
+			// A grounded false arm still requires a well-formed source.
+			path := []tree.RecordStep{{AnyLocal: true, AnyNamespace: true}}
+
+			_, parseErr := readStreamRecords(ctx, options, input, records, path, true, plan.label, nil)
+			if parseErr != nil {
+				return 0, parseErr
+			}
+
+			plan.completed = true
+
+			return 0, err
+		}
+
+		active := *plan
+		active.path, active.filter, active.attribute = arm.path, arm.filter, arm.attribute
+		selection = &active
+	}
+
+	position := 0
+
+	var bodyErr error
+
+	records.StopSelection = func() bool { return bodyErr != nil }
+
+	count, parseErr := ec.readDocumentRecords(ctx, selection, options, input, records, func(node xdm.Node) error {
+		if bodyErr != nil {
+			return nil //nolint:nilerr // finish validating the input before replaying the body error
+		}
+
+		position++
+		bodyErr = ec.executeStreamLoopItem(ctx, plan.loop, node, position)
+
+		return preserveControlFailure(ctx, bodyErr)
+	})
+	if parseErr != nil {
+		return count, parseErr
+	}
+
+	plan.completed = true
+
+	return count, bodyErr
+}

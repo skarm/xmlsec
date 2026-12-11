@@ -116,7 +116,7 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 				}
 			}
 
-			return visit(node)
+			return visitDocumentRecord(ctx, node, plan.attribute, visit)
 		}
 
 		if plan.walkMatches {
@@ -125,6 +125,33 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 
 		return filteredVisit(node)
 	})
+}
+
+func visitDocumentRecord(ctx context.Context, node xdm.Node, attribute *tree.RecordStep, visit func(xdm.Node) error) error {
+	if attribute == nil {
+		return visit(node)
+	}
+
+	element, ok := node.(*xdm.Element)
+	if !ok {
+		return nil
+	}
+
+	attributes := element.Attributes()
+	if err := xpath.Charge(ctx, len(attributes)); err != nil {
+		return err
+	}
+
+	for _, item := range attributes {
+		name := tree.Name{Local: item.LocalName(), Space: item.URI()}
+		if streamStepMatches(*attribute, name) {
+			if err := visit(item); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func walkSelectedRecords(ctx context.Context, node xdm.Node, step tree.RecordStep, visit func(xdm.Node) error) error {

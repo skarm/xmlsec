@@ -35,6 +35,13 @@ type RecordOptions struct {
 	// ResolveXMLBase optionally resolves each ancestor's xml:base reference
 	// against its inherited base for records with exact attributes.
 	ResolveXMLBase func(reference, base string) string
+	// StopSelection ends record selection without ending XML parsing. It
+	// is checked before the next record so consumers can settle a result
+	// early and still validate the remainder of the input.
+	StopSelection func() bool
+	// TrackPosition stores the matching child position within its parent
+	// on each emitted snapshot, before any consumer-side predicate.
+	TrackPosition bool
 }
 
 // RecordStep matches an expanded child name. A nonzero Position selects one
@@ -189,6 +196,7 @@ func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, op
 		parser: &p, steps: steps, maxRecords: options.MaxRecords, emit: emit,
 		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, hooks: hooks, shallow: shallow,
 		omitAncestorContext: options.OmitAncestorContext, resolveXMLBase: options.ResolveXMLBase,
+		stopSelection: options.StopSelection, trackPosition: options.TrackPosition,
 	}
 	if slices.ContainsFunc(steps, func(step RecordStep) bool { return step.MatchAttributes != nil }) {
 		records.attributeMatches = make([]recordAttributeMatch, len(steps))
@@ -266,6 +274,8 @@ type recordState struct {
 	parent              *Node
 	textFilter          func(Name, bool, bool) bool
 	resolveXMLBase      func(reference, base string) string
+	stopSelection       func() bool
+	trackPosition       bool
 	baseURI             string
 	steps               []RecordStep
 	attributeMatches    []recordAttributeMatch
@@ -420,6 +430,10 @@ func (r *recordState) openRecord(token xml.Token, offset int64) error {
 			r.beginRecord(stack[len(stack)-1].node, offset, len(stack))
 		}
 
+		return nil
+	}
+
+	if r.stopSelection != nil && r.stopSelection() {
 		return nil
 	}
 
@@ -644,6 +658,10 @@ func (r *recordState) emitRecord(size int) error {
 	doc := &Document{root: node, children: []*Node{node}, limits: limits, inputBytes: size, xml11: r.parser.doc.xml11}
 
 	doc.recordParentPreservesSpace = preserveSpace
+	if r.trackPosition {
+		doc.recordPosition = r.position
+	}
+
 	if r.exactAttributes && base != "" {
 		SetBaseURI(doc, base)
 	}
@@ -721,19 +739,19 @@ func (r *recordState) matches() (bool, error) {
 		return false, err
 	}
 
-	if position := r.steps[len(r.steps)-1].Position; position > 0 {
+	if position := r.steps[len(r.steps)-1].Position; position > 0 || r.trackPosition {
 		parent := stack[len(stack)-1].node.Parent
 		if parent != r.parent {
 			r.parent, r.position = parent, 0
 		}
 
-		if r.position == position {
+		if position > 0 && r.position == position {
 			return false, nil
 		}
 
 		r.position++
 
-		return r.position == position, nil
+		return position == 0 || r.position == position, nil
 	}
 
 	return true, nil

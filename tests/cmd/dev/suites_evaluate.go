@@ -270,12 +270,12 @@ func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Styl
 	}
 
 	if environment.contextSpecified || initial != nil || test.child("initial-function") != nil {
-		return nil, transform.ErrSourceStreamingUnavailable
+		return nil, unavailableSuiteStreamingInvocation(environment)
 	}
 
 	if initial := test.child("initial-mode"); initial != nil {
 		if initial.attr(lexicon.AttrSelect) != "" {
-			return nil, transform.ErrSourceStreamingUnavailable
+			return nil, unavailableSuiteStreamingInvocation(environment)
 		}
 
 		if err := suiteInitialMode(ctx, environment, initial, &invocation); err != nil {
@@ -298,6 +298,14 @@ func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Styl
 	return result, errors.Join(err, reader.Close())
 }
 
+func unavailableSuiteStreamingInvocation(environment *preparedSuiteEnvironment) error {
+	if diagnostic := environment.streamingDiagnostic; diagnostic != nil {
+		diagnostic.Disposition = suiteStreamAdapterCall
+	}
+
+	return transform.ErrSourceStreamingUnavailable
+}
+
 // A named initial template has no initial match selection. It can still open
 // streamed secondary inputs. Keep that evidence separate from principal
 // streaming and report a required global context as unavailable.
@@ -311,6 +319,12 @@ func probeNamedSuiteSourceDocuments(ctx context.Context, compiled *transform.Sty
 
 	result, err := compiled.Execute(ctx, nil, invocation)
 	if detail, ok := errors.AsType[*transform.Error](err); ok && (detail.Code == "XPDY0002" || detail.Code == "XTDE3086") {
+		// The guarded call has no global context item. An error can also
+		// originate inside the template, so keep its code without assigning
+		// it to a particular adapter restriction.
+		environment.streamingDiagnostic.Disposition = "named-template-context-error"
+		environment.streamingDiagnostic.ExecutionErrorCode = detail.Code
+
 		return nil, transform.ErrSourceStreamingUnavailable
 	}
 

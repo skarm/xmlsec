@@ -118,6 +118,39 @@ independently for each outer record. The parser checks the entire XML source.
 During execution it retains the open ancestors, the current parser token and
 any subtree currently being grounded. The transform still retains its result.
 
+A constructor can use a supported count or existence test in
+`xsl:value-of`, or atomize a forward element selection with `data()`.
+An independent conditional can select that projection, a `copy-of()`
+projection or the empty sequence. In `xsl:value-of`, a simple map over
+a forward element selection can evaluate a record-local atomic expression
+for each matching element. A forward loop can project attributes from each
+matching element after applying a supported predicate to the element.
+An independent conditional can also choose between two forward paths for a
+loop or an aggregate. Numeric aggregates reduce untyped elements one record
+at a time. If the condition tests for the presence of elements and both
+arms are grounded, only start tags are needed for the test.
+General comparisons can read one forward element selection record by record
+against a grounded operand. An intermediate predicate can select the record
+whose remaining location steps are evaluated locally. Once a pair matches,
+the parser continues validating the XML without grounding further records.
+`some` and `every` can test a forward element selection, its string values
+or its typed values one record at a time. The test retains the source
+document focus and stops evaluating once the result is determined.
+Union, intersection and difference can combine two forward element paths
+from the same input. Counts and existence tests use start tags. Copying,
+atomizing and numeric aggregation ground the selected subtrees and visit
+each matching node once in document order.
+Set operations can also combine a forward `copy-of()` selection with a
+grounded operand. The XPath evaluator applies set membership, ordering
+and any supported filter or simple map to the resulting copies.
+A count or existence test can also combine a forward path with grounded
+nodes when the source has distinct identity. If the grounded operand can
+share the cached source document, evaluation uses the ordinary tree path.
+Computed elements, attributes, namespaces and processing instructions
+can use supported projections for their names or content. Documents and
+comments can wrap streamed results. The ordinary constructor still
+applies name, namespace and simple-content rules.
+
 `XSLTContext.RequireStreamedSourceDocuments` requires execution to reach a
 supported source and returns `ErrSourceStreamingUnavailable` if a streamed
 source needs another execution path. It covers validation of each selected

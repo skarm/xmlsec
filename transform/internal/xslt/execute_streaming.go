@@ -163,7 +163,7 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 		defer ec.withDeclaredStreamability(true)()
 	}
 
-	if ec.canExecuteSourceStream(ctx, inst, fragment) {
+	if ec.canExecuteSourceStream(ctx, inst, resolvedURI, fragment) {
 		path, err := ec.prepareSourceStreamPath(ctx, inst.StreamPlan)
 		switch {
 		case err == nil:
