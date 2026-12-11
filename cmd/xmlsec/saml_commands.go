@@ -32,7 +32,7 @@ const (
 
 func runSAML(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("saml "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupSAML+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "XML, POST form or raw Redirect query input")
@@ -58,7 +58,7 @@ func runSAML(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	switch cmd {
 	case namePostEncode:
 		specific = append(specific, flagNameKind, flagNameRelayState)
-	case "post-decode":
+	case namePostDecode:
 		specific = append(specific, flagNameKind)
 	case nameRedirectSign:
 		specific = append(specific, flagNameKey, flagNameCertificate, flagNameMethod, flagNameKind, flagNameRelayState)
@@ -70,15 +70,15 @@ func runSAML(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			flagNameOut, flagNameConfig, flagNameAt, flagNameAllowHTTP, flagNameMaxLifetime, flagNameKey,
 			flagNameCertificate, flagNameMethod,
 		}, privateKeyFlagNames()...)
-	case "metadata-verify":
+	case nameMetadataVerify:
 		specific = append(specific,
 			flagNameAt, flagNameAllowHTTP, flagNameMaxLifetime, flagNameTrustKey, flagNameDocumentSHA256,
 		)
-	case "request-build", "response-build":
+	case nameRequestBuild, nameResponseBuild:
 		specific = append([]string{
 			flagNameOut, flagNameConfig, flagNameKey, flagNameCertificate, flagNameMethod,
 		}, privateKeyFlagNames()...)
-	case "request-verify", "response-verify", nameRedirectRequestVerify:
+	case nameRequestVerify, nameResponseVerify, nameRedirectRequestVerify:
 		specific = append(specific, flagNameConfig, flagNameTrustKey)
 	}
 
@@ -129,13 +129,13 @@ type samlCommand struct {
 
 func (c samlCommand) run(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	switch c.command {
-	case namePostEncode, "post-decode":
+	case namePostEncode, namePostDecode:
 		return c.post(ctx, stdin, stdout)
 	case nameRedirectSign, nameRedirectVerify:
 		return c.redirect(ctx, stdin, stdout)
-	case nameMetadataBuild, "metadata-verify":
+	case nameMetadataBuild, nameMetadataVerify:
 		return c.metadata(ctx, stdin, stdout)
-	case "request-build":
+	case nameRequestBuild:
 		var spec protocol.AuthnRequest
 		if err := readJSONFile(ctx, c.config, &spec); err != nil {
 			return err
@@ -161,7 +161,7 @@ func (c samlCommand) run(ctx context.Context, stdin io.Reader, stdout io.Writer)
 		}
 
 		return documentOutput(ctx, c.output, stdout, doc)
-	case "response-build":
+	case nameResponseBuild:
 		var spec protocol.Response
 		if err := readJSONFile(ctx, c.config, &spec); err != nil {
 			return err
@@ -178,9 +178,9 @@ func (c samlCommand) run(ctx context.Context, stdin io.Reader, stdout io.Writer)
 		}
 
 		return documentOutput(ctx, c.output, stdout, doc)
-	case "request-verify", nameRedirectRequestVerify:
+	case nameRequestVerify, nameRedirectRequestVerify:
 		return c.verifyRequest(ctx, stdin, stdout)
-	case "response-verify":
+	case nameResponseVerify:
 		return c.verifyResponse(ctx, stdin, stdout)
 	}
 

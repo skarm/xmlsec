@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
+
 	"github.com/skarm/xmlsec/document"
 	norm "github.com/skarm/xmlsec/internal/normalization"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -84,7 +86,7 @@ func parseDecryptionFragment(ctx context.Context, raw []byte, parent *tree.Node,
 	}
 
 	root := tree.Root(parsed)
-	if typ == decryptionElementType && (len(root.Children) != 1 || root.Children[0].Kind != tree.ElementNode) {
+	if typ == lexicon.XMLEncElementType && (len(root.Children) != 1 || root.Children[0].Kind != tree.ElementNode) {
 		return nil, fmt.Errorf("%w: decrypted Element must contain exactly one element", ErrInput)
 	}
 

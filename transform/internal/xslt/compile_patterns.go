@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // XSLT 3.0 section 6.5 default pattern priority classes; explicit xsl:template priority remains independently parsed.
@@ -2423,10 +2423,10 @@ func checkPatternForbiddenFunctions(ast xpath.Expr, nsBindings map[string]string
 		}
 
 		switch local {
-		case nameCurrentMergeKey:
+		case lexicon.FnCurrentMergeKey:
 			walkErr = staticError(errCodeXTSE3500, "current-merge-key() must not be used within a pattern")
 			return false
-		case nameCurrentMergeGroup:
+		case lexicon.FnCurrentMergeGroup:
 			walkErr = staticError(errCodeXTSE3470, "current-merge-group() must not be used within a pattern")
 			return false
 		case lexicon.FnCurrentGroup:

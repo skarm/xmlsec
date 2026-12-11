@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // seqPlaceholderTarget is the PI target used to mark, within a

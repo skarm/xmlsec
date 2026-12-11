@@ -112,7 +112,7 @@ func graphEncrypted(node graphNode) (graphEncryptedFields, error) {
 	element := node.element()
 
 	key := element.Name() == elementName(Namespace, nameEncryptedKey)
-	if !key && element.Name() != elementName(Namespace, nameEncryptedData) || !graphAttributes(element, lexicon.SecurityAttrID, lexicon.SecurityAttrType, lexicon.SecurityAttrMimeType, lexicon.SecurityAttrEncoding, attrRecipient) || !key && graphHasAttribute(element, attrRecipient) {
+	if !key && element.Name() != elementName(Namespace, lexicon.XMLEncElementEncryptedData) || !graphAttributes(element, lexicon.SecurityAttrID, lexicon.SecurityAttrType, lexicon.SecurityAttrMimeType, lexicon.SecurityAttrEncoding, attrRecipient) || !key && graphHasAttribute(element, attrRecipient) {
 		return fields, ErrFormat
 	}
 

@@ -38,15 +38,41 @@ const (
 	PEMPublicKey = "PUBLIC KEY"
 )
 
+// HTTP fields, directives, codings and media types used by the protocol adapters.
 const (
 	// HeaderContentType is the canonical HTTP field name used for XML and evidence media types.
 	HeaderContentType = "Content-Type"
+	// HeaderCacheControl is the canonical HTTP field name for Cache-Control.
+	HeaderCacheControl = "Cache-Control"
+	// HeaderPragma is the canonical HTTP field name for Pragma.
+	HeaderPragma = "Pragma"
+	// HeaderAccept is the canonical HTTP field name for Accept.
+	HeaderAccept = "Accept"
+	// HeaderContentEncoding is the canonical HTTP field name for content codings.
+	HeaderContentEncoding = "Content-Encoding"
+	// HeaderContentLength is the canonical HTTP field name for Content-Length.
+	HeaderContentLength = "Content-Length"
+	// HeaderETag is the canonical HTTP field name for ETag.
+	HeaderETag = "ETag"
+	// HeaderLastModified is the canonical HTTP field name for Last-Modified.
+	HeaderLastModified = "Last-Modified"
+	// CacheDirectiveNoStore is the HTTP no-store cache directive.
+	CacheDirectiveNoStore = "no-store"
+	// CacheDirectiveNoCache is the HTTP no-cache cache directive.
+	CacheDirectiveNoCache = "no-cache"
+	// ContentCodingIdentity denotes an unencoded HTTP body.
+	ContentCodingIdentity = "identity"
+	// MediaTypeOCSPRequest identifies the DER body of an OCSP HTTP request.
+	MediaTypeOCSPRequest = "application/ocsp-request"
 	// MediaTypePAOS identifies PAOS content for SAML enhanced client/proxy exchanges.
 	MediaTypePAOS = "application/vnd.paos+xml"
 	// MediaTypeSOAP identifies the text/xml media type used by SOAP 1.1 bindings and proof parsing.
 	MediaTypeSOAP = "text/xml"
 	// MediaTypeXML identifies generic XML content accepted by the XML/SAML resource adapters.
 	MediaTypeXML = "application/xml"
+)
+
+const (
 	// NamespaceSAMLChannelBinding identifies the channel-binding extension shared by metadata and
 	// protocol processing.
 	NamespaceSAMLChannelBinding = "urn:oasis:names:tc:SAML:protocol:ext:channel-binding"
@@ -197,6 +223,21 @@ const (
 	DigestSHA512 = "http://www.w3.org/2001/04/xmlenc#sha512"
 	// TransformEnvelopedSignature is the XMLDSig enveloped-signature transform URI.
 	TransformEnvelopedSignature = "http://www.w3.org/2000/09/xmldsig#enveloped-signature"
+)
+
+// HMAC algorithm URIs used by XML signatures and PBKDF2 PRFs.
+const (
+	HMACSHA1   = NamespaceDSig + "hmac-sha1"
+	HMACSHA256 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha256"
+	HMACSHA384 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha384"
+	HMACSHA512 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha512"
+)
+
+// XML Encryption representation URIs and the shared ciphertext element name.
+const (
+	XMLEncElementType          = NamespaceXMLEnc + "Element"
+	XMLEncContentType          = NamespaceXMLEnc + "Content"
+	XMLEncElementEncryptedData = "EncryptedData"
 )
 
 // XMLDSig 1.1 named-curve identifiers are shared by signing and agreement.

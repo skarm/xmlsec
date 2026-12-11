@@ -4,9 +4,9 @@ import (
 	"math/big"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 const (

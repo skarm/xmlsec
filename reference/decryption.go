@@ -24,9 +24,6 @@ const (
 	// DecryptBinary concatenates decrypted payloads in document order.
 	DecryptBinary = DecryptionNamespace + "Binary"
 
-	encryptionNamespace     = "http://www.w3.org/2001/04/xmlenc#"
-	decryptionElementType   = encryptionNamespace + "Element"
-	decryptionContentType   = encryptionNamespace + "Content"
 	maximumDecryptionExcept = 128
 	maximumDecryptionURI    = 4096
 	maximumDecryptionCalls  = 128
@@ -127,16 +124,16 @@ func validateExceptionPointer(parts []pointerPart) error {
 
 	for _, part := range parts {
 		switch part.scheme {
-		case lexicon.PrefixXMLNS:
+		case pointerSchemeXMLNS:
 			p.bindNamespace(part.data)
-		case "element":
+		case pointerSchemeElement:
 			id, positions, err := elementPointer(part.data)
 			if err != nil {
 				return err
 			}
 
 			selectable = selectable || id != "" || len(positions) != 0
-		case "xpointer":
+		case pointerSchemeXPointer:
 			ok, err := p.checkExceptionPath(part.data)
 			if err != nil {
 				return err
@@ -169,7 +166,7 @@ func (p *pointerScope) checkExceptionPath(data string) (bool, error) {
 }
 
 func encryptedDataName() document.Name {
-	return document.Name{Space: encryptionNamespace, Local: "EncryptedData"}
+	return document.Name{Space: lexicon.NamespaceXMLEnc, Local: lexicon.XMLEncElementEncryptedData}
 }
 
 type decryptionState struct {
@@ -468,7 +465,7 @@ func (s *decryptionState) openXML(scope decryptionScope, n *tree.Node, depth int
 	}
 
 	typ, _ := tree.Wrap(scope.doc, n).Attribute(document.Name{Local: lexicon.SecurityAttrType})
-	if typ != decryptionElementType && typ != decryptionContentType {
+	if typ != lexicon.XMLEncElementType && typ != lexicon.XMLEncContentType {
 		return decryptionScope{}, fmt.Errorf("%w: encrypted XML Type", ErrInput)
 	}
 

@@ -168,9 +168,8 @@ func lookupPackageXSLTElement(name string) (elementDef, bool) {
 
 func lookupDeclarationXSLTElement(name string) (elementDef, bool) {
 	const (
-		nameAppliesTo     = "applies-to"
-		nameExport        = "export"
-		streamDeepDescent = "deep-descent"
+		nameAppliesTo = "applies-to"
+		nameExport    = "export"
 	)
 
 	switch name {
@@ -302,7 +301,7 @@ func lookupDeclarationXSLTElement(name string) (elementDef, bool) {
 				since30: true, eqnameOK: true,
 				values: []string{
 					lexicon.StreamUnclassified, lexicon.StreamAbsorbing, lexicon.StreamInspection,
-					lexicon.StreamFilter, lexicon.StreamShallowDescent, streamDeepDescent, lexicon.StreamAscent,
+					lexicon.StreamFilter, lexicon.StreamShallowDescent, lexicon.StreamDeepDescent, lexicon.StreamAscent,
 				},
 			},
 			// Reject the draft identity-sensitive attribute absent from §10.3.

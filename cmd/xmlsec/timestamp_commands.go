@@ -18,7 +18,7 @@ const (
 
 func runTimestamp(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("timestamp "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupTimestamp+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "data for request, request DER for issue, response/token DER for verify/inspect")

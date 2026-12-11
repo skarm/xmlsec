@@ -5,22 +5,20 @@ import (
 	"errors"
 	"maps"
 
-	helium "github.com/lestrrat-go/helium"
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 )
 
 // ValidateAttribute checks a standalone attribute against its global schema
 // declaration, including fixed-value constraints, and returns its typed value.
 func (s *Schema) ValidateAttribute(ctx context.Context, name document.Name, value string, namespaces map[string]string) (Annotation, error) {
-	if ctx == nil || s == nil || s.schema == nil {
+	if ctx == nil || s == nil || s.elements == nil {
 		return Annotation{}, ErrSchema
 	}
 
-	decl, ok := s.schema.LookupAttribute(name.Local, name.Space)
+	decl, ok := s.attributeDeclaration(name.Local, name.Space)
 	if !ok {
 		return Annotation{}, ErrSchema
 	}
@@ -35,17 +33,17 @@ func (s *Schema) ValidateAttribute(ctx context.Context, name document.Name, valu
 		return Annotation{}, err
 	}
 
-	var binding *helium.Namespace
+	var binding *xdm.Namespace
 	if name.Space != "" {
-		binding = helium.NewNamespace("", name.Space)
+		binding = xdm.NewNamespace("", name.Space)
 	}
 
 	if err := elem.SetAttributeNS(name.Local, value, binding); err != nil {
 		return Annotation{}, failedValidation(err)
 	}
 
-	container := &backend.TypeDef{IsComplex: true, ContentType: backend.ContentTypeEmpty, Attributes: []*backend.AttrUse{decl}}
-	err = container.ValidateElement(ctx, elem, s.schema)
+	container := &typeDefinition{IsComplex: true, ContentType: contentTypeEmpty, Attributes: []*attributeUse{decl}}
+	err = container.validateElement(ctx, elem, s)
 
 	if ctx.Err() != nil {
 		return Annotation{}, ctx.Err()
@@ -61,7 +59,7 @@ func (s *Schema) ValidateAttribute(ctx context.Context, name document.Name, valu
 	}
 
 	if td == nil {
-		td, _ = s.typeDef(xsdName("anySimpleType"))
+		td, _ = s.typeDef(xsdName(lexicon.TypeAnySimpleType))
 	}
 
 	return s.annotateAtomic(ctx, td, value, namespaces)
@@ -127,12 +125,12 @@ func (s *Schema) valueNamespaces(ctx context.Context, value string, namespaces m
 	return ns, nil
 }
 
-func (s *Schema) makeValueElement(ctx context.Context, value string, namespaces map[string]string) (*helium.Element, error) {
+func (s *Schema) makeValueElement(ctx context.Context, value string, namespaces map[string]string) (*xdm.Element, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	probe := helium.NewDocument("1.0", "UTF-8", helium.StandaloneImplicitNo)
+	probe := xdm.NewDocumentWithLexicalXMLID(lexicon.XMLVersion10, lexicon.EncodingUTF8U, xdm.StandaloneImplicitNo)
 
 	elem, err := probe.CreateElement("value")
 	if err != nil {
@@ -154,7 +152,7 @@ func (s *Schema) makeValueElement(ctx context.Context, value string, namespaces 
 	}
 
 	if value != "" {
-		if err := elem.AddChild(probe.CreateText([]byte(value))); err != nil {
+		if err := elem.AddChild(probe.CreateText(value)); err != nil {
 			return nil, failedValidation(err)
 		}
 	}
@@ -162,7 +160,7 @@ func (s *Schema) makeValueElement(ctx context.Context, value string, namespaces 
 	return elem, nil
 }
 
-func (s *Schema) annotateAtomic(ctx context.Context, td *backend.TypeDef, value string, namespaces map[string]string) (Annotation, error) {
+func (s *Schema) annotateAtomic(ctx context.Context, td *typeDefinition, value string, namespaces map[string]string) (Annotation, error) {
 	items, lexical, err := newValueTyper(ctx, s).values(td, value, namespaces)
 
 	return Annotation{Type: typeName(td), Values: items, Normalized: lexical, HasTypedValue: items != nil, HasNormalizedValue: items != nil}, err

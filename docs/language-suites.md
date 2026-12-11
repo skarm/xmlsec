@@ -120,12 +120,13 @@ queries, stylesheets and assertions are preserved by these dependency correction
 
 ## Reviewed expectations
 
-The default reports use the original publisher assertions. For the XPath 3.1
-and XSLT 3.0 runs with XSD 1.0, `-corrected-expectations` selects the exact
+The default reports use the original publisher assertions. For XPath 3.1
+and XSLT 3.0 runs, `-corrected-expectations` selects the matching
 case-level replacements in [w3c-expectations.json](../build/w3c-expectations.json).
 Each replacement names its case, explains the change and cites the relevant W3C
 recommendation. The runner requires the matching publisher revision.
-A correction with an explicit `xsd_version` applies only to that edition.
+Corrections default to XSD 1.0. An explicit `xsd_version` selects one edition or
+uses `"both"` for a correction that applies to XSD 1.0 and 1.1.
 A `strict_source` entry enables strict validation on the named context source
 in the schema-aware profile when the catalog omits its validation mode.
 Reports record the correction file's SHA-256 digest, mark replacement assertions

@@ -26,12 +26,6 @@ const (
 	maximumSOAPHeaders = 64
 )
 
-// Canonical HTTP field spelling shared by SOAP/URI transports; the associated cache directives keep protocol responses out of intermediary storage.
-const (
-	headerCacheControl = "Cache-Control"
-	headerPragma       = "Pragma"
-)
-
 // Outgoing fault messages and parsed fault message/actor text are bounded to 4096 UTF-8 bytes; remote diagnostics supply no trusted routing or identity.
 const (
 	maximumSOAPFaultTextBytes = 4096
@@ -66,8 +60,7 @@ const (
 
 // Transport cache directive for sensitive SAML responses; shared writers must retain the same no-store/HTTP compatibility behavior.
 const (
-	cacheControlNoStore = "no-cache, no-store"
-	cachePragma         = "no-cache"
+	cacheControlNoStore = lexicon.CacheDirectiveNoCache + ", " + lexicon.CacheDirectiveNoStore
 )
 
 const (
@@ -375,8 +368,8 @@ func (c SOAPClient) RoundTrip(ctx context.Context, endpoint string, envelope *do
 
 	req.Header.Set(lexicon.HeaderContentType, mediaTypeSOAPUTF8)
 	req.Header.Set(headerSOAPAction, samlSOAPAction)
-	req.Header.Set(headerCacheControl, cacheControlNoStore)
-	req.Header.Set(headerPragma, cachePragma)
+	req.Header.Set(lexicon.HeaderCacheControl, cacheControlNoStore)
+	req.Header.Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -450,9 +443,7 @@ func WriteSOAPResponse(ctx context.Context, w http.ResponseWriter, envelope *doc
 // extension headers and applies their configured XML/byte limits.
 func WriteSOAPResponseWithOptions(ctx context.Context, w http.ResponseWriter, envelope *document.Document, o SOAPOptions) error {
 	const (
-		cacheControlPrivate = "no-cache, no-store, must-revalidate, private"
-		headerETag          = "ETag"
-		headerLastModified  = "Last-Modified"
+		cacheControlPrivate = cacheControlNoStore + ", must-revalidate, private"
 	)
 
 	if ctx == nil || nilcheck.IsNil(w) || envelope == nil {
@@ -479,10 +470,10 @@ func WriteSOAPResponseWithOptions(ctx context.Context, w http.ResponseWriter, en
 	}
 
 	w.Header().Set(lexicon.HeaderContentType, mediaTypeSOAPUTF8)
-	w.Header().Set(headerCacheControl, cacheControlPrivate)
-	w.Header().Set(headerPragma, cachePragma)
-	w.Header().Del(headerETag)
-	w.Header().Del(headerLastModified)
+	w.Header().Set(lexicon.HeaderCacheControl, cacheControlPrivate)
+	w.Header().Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
+	w.Header().Del(lexicon.HeaderETag)
+	w.Header().Del(lexicon.HeaderLastModified)
 	w.WriteHeader(status)
 
 	n, err := w.Write(raw)

@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/signature"
 )
@@ -34,13 +35,13 @@ const (
 	// MGF1 is the generic MGF1 mask-generation URI.
 	MGF1 = PSSNamespace + "MGF1"
 	// HMACSHA1 is the legacy HMAC-SHA1 URI. It requires LegacyHMACPolicy or an explicit allowlist.
-	HMACSHA1 = Namespace + "hmac-sha1"
+	HMACSHA1 = lexicon.HMACSHA1
 	// HMACSHA256 is the HMAC-SHA-256 algorithm URI.
-	HMACSHA256 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha256"
+	HMACSHA256 = lexicon.HMACSHA256
 	// HMACSHA384 is the HMAC-SHA-384 algorithm URI.
-	HMACSHA384 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha384"
+	HMACSHA384 = lexicon.HMACSHA384
 	// HMACSHA512 is the HMAC-SHA-512 algorithm URI.
-	HMACSHA512 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha512"
+	HMACSHA512 = lexicon.HMACSHA512
 )
 
 // PSSParameters describes RFC 9231 parameterized RSA-PSS using SHA-2,

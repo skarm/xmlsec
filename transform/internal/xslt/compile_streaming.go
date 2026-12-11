@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 type iterateCompileState struct {
@@ -1267,7 +1267,7 @@ func accumulatorDependencies(ss *Stylesheet) map[string]map[string]struct{} {
 				}
 
 				uri, local := patternFunctionIdentity(call, bindings)
-				if uri != lexicon.NamespaceFn || (local != nameAccumulatorBefore && local != nameAccumulatorAfter) {
+				if uri != lexicon.NamespaceFn || (local != lexicon.FnAccumulatorBefore && local != lexicon.FnAccumulatorAfter) {
 					return true
 				}
 

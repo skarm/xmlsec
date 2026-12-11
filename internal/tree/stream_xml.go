@@ -265,13 +265,13 @@ func (w *xmlStream) normalized(s string, emit func(string)) {
 	var form norm.Form
 
 	switch w.options.Normalization {
-	case "NFC":
+	case lexicon.NormalizationFormNFC:
 		form = norm.NFC
-	case "NFD":
+	case lexicon.NormalizationFormNFD:
 		form = norm.NFD
-	case "NFKC":
+	case lexicon.NormalizationFormNFKC:
 		form = norm.NFKC
-	case "NFKD":
+	case lexicon.NormalizationFormNFKD:
 		form = norm.NFKD
 	default:
 		emit(s)

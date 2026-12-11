@@ -78,6 +78,115 @@ func TestSchemaForSchemasTypeUsesBuiltinBase(t *testing.T) {
 	}
 }
 
+func TestSubstitutionGroupMembershipIncludesAbstractMembers(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:element name="head" type="xs:string"/>
+		<xs:element name="abstract" substitutionGroup="head" abstract="true"/>
+		<xs:element name="leaf" substitutionGroup="abstract"/>
+		<xs:element name="unrelated" type="xs:string"/>
+	</xs:schema>`
+	s := schema(t, src, xsd.CompileOptions{})
+	head := document.Name{Local: "head"}
+
+	for _, local := range []string{"abstract", "leaf"} {
+		if !s.IsSubstitutionGroupMember(document.Name{Local: local}, head) {
+			t.Errorf("%s is missing from the substitution group", local)
+		}
+	}
+	if s.IsSubstitutionGroupMember(document.Name{Local: "unrelated"}, head) {
+		t.Error("sharing a type does not establish substitution group membership")
+	}
+}
+
+func TestIdentityConstraintXPathSubset(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:p="urn:rows">
+		<xs:element name="root">
+			<xs:complexType><xs:sequence>
+				<xs:element name="group"><xs:complexType><xs:sequence>
+					<xs:element name="row" type="xs:integer" maxOccurs="unbounded"/>
+				</xs:sequence></xs:complexType></xs:element>
+			</xs:sequence></xs:complexType>
+			<xs:unique name="rows"><xs:selector xpath=".//row | ./group/row/."/><xs:field xpath="."/></xs:unique>
+		</xs:element>
+	</xs:schema>`
+	s := schema(t, src, xsd.CompileOptions{})
+	valid := xml(t, `<root><group><row>1</row><row>2</row></group></root>`)
+	if _, err := s.Validate(t.Context(), valid); err != nil {
+		t.Fatal(err)
+	}
+
+	duplicate := xml(t, `<root><group><row>1</row><row>01</row></group></root>`)
+	if _, err := s.Validate(t.Context(), duplicate); !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("duplicate numeric field = %v, want ErrValidation", err)
+	}
+
+	legacy := strings.Replace(src, ".//row | ./group/row/.", ".//p:\u00a0row", 1)
+	schema(t, legacy, xsd.CompileOptions{})
+
+	for _, invalid := range []string{"Q{}row", "row union group", "group//row", "self::node()"} {
+		bad := strings.Replace(src, ".//row | ./group/row/.", invalid, 1)
+		if _, err := xsd.Compile(t.Context(), xml(t, bad), xsd.CompileOptions{}); !errors.Is(err, xsd.ErrSchema) {
+			t.Errorf("selector %q = %v, want ErrSchema", invalid, err)
+		}
+	}
+}
+
+func TestIdentityConstraintXPathDefaultNamespaces(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+		targetNamespace="urn:rows" elementFormDefault="qualified">
+		<xs:element name="root">
+			<xs:complexType><xs:sequence>
+				<xs:element name="row" maxOccurs="unbounded">
+					<xs:complexType><xs:sequence>
+						<xs:element name="value" type="xs:integer" form="unqualified"/>
+					</xs:sequence></xs:complexType>
+				</xs:element>
+			</xs:sequence></xs:complexType>
+			<xs:unique name="rows">
+				<xs:selector xpath="row" xpathDefaultNamespace="##targetNamespace"/>
+				<xs:field xpath="value" xpathDefaultNamespace="##local"/>
+			</xs:unique>
+		</xs:element>
+	</xs:schema>`
+	s := schema(t, src, xsd.CompileOptions{Version: xsd.Version11})
+
+	valid := xml(t, `<p:root xmlns:p="urn:rows"><p:row><value>1</value></p:row><p:row><value>2</value></p:row></p:root>`)
+	if _, err := s.Validate(t.Context(), valid); err != nil {
+		t.Fatal(err)
+	}
+
+	duplicate := xml(t, `<p:root xmlns:p="urn:rows"><p:row><value>1</value></p:row><p:row><value>01</value></p:row></p:root>`)
+	if _, err := s.Validate(t.Context(), duplicate); !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("duplicate numeric field = %v, want ErrValidation", err)
+	}
+}
+
+func TestAssertionPreservesXMLIDLexicalValue(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:element name="root"><xs:complexType>
+			<xs:anyAttribute processContents="skip"/>
+			<xs:assert test="string(@xml:id) = '  key  '"/>
+		</xs:complexType></xs:element>
+	</xs:schema>`
+	s := schema(t, src, xsd.CompileOptions{Version: xsd.Version11})
+
+	if _, err := s.Validate(t.Context(), xml(t, `<root xml:id="  key  "/>`)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Validate(t.Context(), xml(t, `<root xml:id="key"/>`)); !errors.Is(err, xsd.ErrValidation) {
+		t.Fatalf("assertion with different lexical value = %v, want ErrValidation", err)
+	}
+}
+
 func TestSchemaTracksImportedNoNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -110,6 +219,117 @@ func TestSchemaTracksImportedNoNamespace(t *testing.T) {
 
 	if _, ok := s.LookupElement(document.Name{Local: "unqualified"}); !ok {
 		t.Fatal("no-namespace import's declaration is missing")
+	}
+}
+
+func TestImportedAttributeDefaultIsVisibleDuringValidation(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:include schemaLocation="includeé.xsd"/>
+		<xs:element name="root" type="Included"/>
+	</xs:schema>`
+	const included = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:complexType name="Included">
+			<xs:attribute name="mode" default="on"/>
+			<xs:assert test="@mode = 'on'"/>
+		</xs:complexType>
+	</xs:schema>`
+	s := schema(t, src, xsd.CompileOptions{
+		Version: xsd.Version11,
+		BaseURI: "https://schemas.example/root.xsd",
+		Resolver: resource.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+			if uri != "https://schemas.example/include%C3%A9.xsd" {
+				t.Fatalf("unexpected schema load %q", uri)
+			}
+			return io.NopCloser(strings.NewReader(included)), nil
+		}),
+	})
+	input := xml(t, `<root/>`)
+	result, err := s.Validate(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mode := document.Name{Local: "mode"}
+	if _, ok := input.Root().Attribute(mode); ok {
+		t.Fatal("validation modified the original snapshot")
+	}
+	if got, ok := result.AugmentedDocument().Root().Attribute(mode); !ok || got != "on" {
+		t.Fatalf("augmented mode = %q, present = %t", got, ok)
+	}
+}
+
+func TestXSD11FacetValuePresence(t *testing.T) {
+	t.Parallel()
+
+	const start = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+		xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" xmlns:f="urn:foreign">
+		<xs:element name="root"><xs:simpleType><xs:restriction base="xs:string">`
+	const end = `</xs:restriction></xs:simpleType></xs:element></xs:schema>`
+	options := xsd.CompileOptions{Version: xsd.Version11}
+
+	for _, facet := range []string{`<xs:enumeration/>`, `<xs:enumeration values="yes"/>`, `<xs:pattern f:value=""/>`} {
+		s, err := xsd.Compile(t.Context(), xml(t, start+facet+end), options)
+		if s != nil || !errors.Is(err, xsd.ErrSchema) || !strings.Contains(err.Error(), "'value' is required") {
+			t.Errorf("Compile(%s) returned a schema: %t, error: %v, want a missing value error", facet, s != nil, err)
+		}
+	}
+
+	for _, facet := range []string{
+		`<xs:enumeration value=""/>`,
+		`<xs:enumeration vc:minVersion="1.2"/>`,
+		`<xs:assertion test="$value = ''"/>`,
+	} {
+		s := schema(t, start+facet+end, options)
+		if _, err := s.Validate(t.Context(), xml(t, "<root/>")); err != nil {
+			t.Errorf("Validate empty value with %s: %v", facet, err)
+		}
+	}
+}
+
+func TestSchemaPatternFacetsUseXMLSchemaGrammar(t *testing.T) {
+	t.Parallel()
+
+	s := schema(t, `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:element name="root">
+			<xs:simpleType>
+				<xs:restriction base="xs:string">
+					<xs:pattern value="[a-z-[aeiou]]{1001}"/>
+					<xs:pattern value="^literal$"/>
+				</xs:restriction>
+			</xs:simpleType>
+		</xs:element>
+	</xs:schema>`, xsd.CompileOptions{})
+	for _, value := range []string{strings.Repeat("b", 1001), "^literal$"} {
+		if _, err := s.Validate(t.Context(), xml(t, "<root>"+value+"</root>")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, value := range []string{strings.Repeat("b", 1000), strings.Repeat("a", 1001), "literal", "x^literal$"} {
+		if _, err := s.Validate(t.Context(), xml(t, "<root>"+value+"</root>")); !errors.Is(err, xsd.ErrValidation) {
+			t.Fatalf("pattern accepted an invalid value of length %d: %v", len(value), err)
+		}
+	}
+}
+
+func TestConditionalCompilationDoesNotPruneSourceSnapshot(t *testing.T) {
+	t.Parallel()
+
+	source := xml(t, `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+		xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning">
+		<xs:element name="always" type="xs:string"/>
+		<xs:element name="v11" type="xs:string" vc:minVersion="1.1"/>
+	</xs:schema>`)
+	name := document.Name{Local: "v11"}
+	for _, version := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s, err := xsd.Compile(t.Context(), source, xsd.CompileOptions{Version: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.LookupElement(name); ok != (version == xsd.Version11) {
+			t.Fatalf("v11 present = %t with version %v", ok, version)
+		}
 	}
 }
 
@@ -285,6 +505,65 @@ func TestAmbiguousAnonymousConditionalTypeDoesNotFabricateAnnotation(t *testing.
 
 	if a, exists := result.Annotation(d.Root().Node()); exists {
 		t.Fatalf("ambiguous anonymous type acquired guessed metadata: %+v", a)
+	}
+}
+
+func TestSchemaValidationOfExpandedEntities(t *testing.T) {
+	t.Parallel()
+
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="inventory">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="row" maxOccurs="unbounded">
+          <xs:complexType>
+            <xs:attribute name="id" type="xs:integer" use="required"/>
+            <xs:attribute name="file" type="xs:ENTITY" use="required"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:assert test="count(row) = 2"/>
+    </xs:complexType>
+    <xs:key name="unique-row"><xs:selector xpath="row"/><xs:field xpath="@id"/></xs:key>
+  </xs:element>
+</xs:schema>`
+	const declarations = `<!DOCTYPE inventory [
+  <!NOTATION csv SYSTEM "csv">
+  <!ENTITY data SYSTEM "data.csv" NDATA csv>
+  <!ENTITY first "<row id='1' file='data'/>">
+  <!ENTITY second "<row id='2' file='data'/>">
+  <!ENTITY missing "<row id='2' file='absent'/>">
+]>`
+
+	s := schema(t, src, xsd.CompileOptions{Version: xsd.Version11})
+	parser := document.ParseOptions{Profile: document.DTDProfile}
+
+	for _, tc := range []struct {
+		name, rows string
+		valid      bool
+	}{
+		{name: "expanded rows", rows: "&first;&second;", valid: true},
+		{name: "assertion sees expanded count", rows: "&first;"},
+		{name: "key sees expanded attributes", rows: "&first;&first;"},
+		{name: "ENTITY requires an unparsed declaration", rows: "&first;&missing;"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc, err := parser.ParseText(t.Context(), declarations+"<inventory>"+tc.rows+"</inventory>")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := s.Validate(t.Context(), doc)
+			if tc.valid {
+				if err != nil || result == nil {
+					t.Fatalf("validation = %v, %v; want a valid document", result, err)
+				}
+			} else if result != nil || !errors.Is(err, xsd.ErrValidation) {
+				t.Fatalf("validation = %v, %v; want invalid document", result, err)
+			}
+		})
 	}
 }
 

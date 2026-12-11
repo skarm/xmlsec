@@ -6,8 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/pki"
 )
+
+const headerExpires = "Expires"
 
 // Metadata describes HTTP cache hints from the server. These fields are
 // advisory and never extend the signed response's freshness.
@@ -27,15 +30,15 @@ func responseMetadata(header http.Header) Metadata {
 	m := Metadata{noReuse: len(header.Values("Vary")) != 0}
 	m.Date, _ = http.ParseTime(header.Get("Date"))
 
-	m.LastModified, _ = http.ParseTime(header.Get("Last-Modified"))
-	if expires := header.Values("Expires"); len(expires) != 0 {
+	m.LastModified, _ = http.ParseTime(header.Get(lexicon.HeaderLastModified))
+	if expires := header.Values(headerExpires); len(expires) != 0 {
 		m.hasExpires = true
 		if len(expires) == 1 {
 			m.Expires, _ = http.ParseTime(expires[0])
 		}
 	}
 
-	m.ETag = header.Get("ETag")
+	m.ETag = header.Get(lexicon.HeaderETag)
 
 	if ages := header.Values("Age"); len(ages) != 0 {
 		var ok bool
@@ -44,12 +47,12 @@ func responseMetadata(header http.Header) Metadata {
 		m.noReuse = m.noReuse || !ok || len(ages) != 1
 	}
 
-	for _, line := range header.Values("Cache-Control") {
+	for _, line := range header.Values(lexicon.HeaderCacheControl) {
 		for directive := range strings.SplitSeq(line, ",") {
 			name, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
 
 			switch strings.ToLower(strings.TrimSpace(name)) {
-			case "no-store", "no-cache":
+			case lexicon.CacheDirectiveNoStore, lexicon.CacheDirectiveNoCache:
 				m.noReuse = true
 			case "max-age":
 				seconds, ok := parseDeltaSeconds(strings.Trim(value, "\""))
@@ -59,9 +62,9 @@ func responseMetadata(header http.Header) Metadata {
 		}
 	}
 
-	for _, line := range header.Values("Pragma") {
+	for _, line := range header.Values(lexicon.HeaderPragma) {
 		for directive := range strings.SplitSeq(line, ",") {
-			m.noReuse = m.noReuse || strings.EqualFold(strings.TrimSpace(directive), "no-cache")
+			m.noReuse = m.noReuse || strings.EqualFold(strings.TrimSpace(directive), lexicon.CacheDirectiveNoCache)
 		}
 	}
 

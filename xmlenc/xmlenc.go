@@ -64,9 +64,9 @@ const (
 	// SHA512 is the SHA-512 digest algorithm URI.
 	SHA512 = lexicon.DigestSHA512
 	// ElementType identifies plaintext representing one XML element.
-	ElementType = Namespace + "Element"
+	ElementType = lexicon.XMLEncElementType
 	// ContentType identifies plaintext representing an XML element's content.
-	ContentType = Namespace + "Content"
+	ContentType = lexicon.XMLEncContentType
 	// EXIType identifies an already serialized Efficient XML Interchange stream.
 	EXIType = Namespace11 + "EXI"
 )

@@ -75,7 +75,6 @@ const (
 const (
 	suiteVersion10          = "1.0"
 	suiteVersion11          = "1.1"
-	suiteCatalog            = "catalog.xml"
 	suiteHarnessFailure     = "harness"
 	suiteResourceLimit      = "resource-limit"
 	suiteSecondary          = "secondary"

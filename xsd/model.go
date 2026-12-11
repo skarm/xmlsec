@@ -4,58 +4,75 @@ import (
 	"slices"
 	"strings"
 
-	helium "github.com/lestrrat-go/helium"
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/tree"
 )
 
 type elementModel struct {
-	declared map[document.Name]*backend.ElementDecl
-	wild     []*backend.Wildcard
-	content  *backend.TypeDef
+	declared map[document.Name]*elementDeclaration
+	wild     []*wildcard
+	content  *typeDefinition
 	hasSkip  bool
 }
 
-func (c *annotationCollector) recordChildren(elem *helium.Element, typ *backend.TypeDef) error {
+func (c *annotationCollector) recordChildren(elem *xdm.Element, original document.Element, typ *typeDefinition) error {
 	model := c.elementModelFor(typ)
+	children := xdm.ChildElements(elem)
+
+	var terms []particleTerm
 
 	if model.content != nil {
-		return c.recordMixedWildcardChildren(elem, model)
+		owned := slices.Collect(children)
+
+		var err error
+
+		terms, err = c.matchParticles(elem, original, owned, model.content)
+		if err != nil {
+			return err
+		}
+
+		children = slices.Values(owned)
 	}
 
-	for child := range helium.ChildElements(elem) {
+	// Validation may insert attributes but preserves the element children and
+	// their order. Follow their original handles without a document-wide map.
+	source, originalNode := tree.Unwrap(original)
+	originalChildren := originalNode.Children
+	i := 0
+
+	for child := range children {
 		if err := c.ctx.Err(); err != nil {
 			return err
 		}
 
-		decl, assess := c.assessedChild(model, child, elementName(child))
-
-		if !assess {
-			continue
+		for len(originalChildren) != 0 && originalChildren[0].Kind != tree.ElementNode {
+			originalChildren = originalChildren[1:]
 		}
 
-		if err := c.recordAssessedChild(child, decl); err != nil {
-			return err
+		name := elementName(child)
+		if len(originalChildren) == 0 || originalChildren[0].Name != name {
+			return document.ErrMalformed
 		}
-	}
 
-	return nil
-}
+		originalChild := tree.Wrap(source, originalChildren[0])
+		originalChildren = originalChildren[1:]
 
-func (c *annotationCollector) recordMixedWildcardChildren(elem *helium.Element, model elementModel) error {
-	children := slices.Collect(helium.ChildElements(elem))
+		var (
+			decl   *elementDeclaration
+			assess bool
+		)
+		if model.content != nil {
+			decl, assess = c.assessmentForTerm(model, terms[i], child, name)
+		} else {
+			decl, assess = c.assessedChild(model, child, name)
+		}
 
-	terms, err := c.matchParticles(elem, children, model.content)
-	if err != nil {
-		return err
-	}
+		i++
 
-	for i, child := range children {
-		decl, assess := c.assessmentForTerm(model, terms[i], child, elementName(child))
 		if assess {
-			if err := c.recordAssessedChild(child, decl); err != nil {
+			if err := c.recordAssessedChild(child, originalChild, decl); err != nil {
 				return err
 			}
 		}
@@ -64,13 +81,13 @@ func (c *annotationCollector) recordMixedWildcardChildren(elem *helium.Element, 
 	return nil
 }
 
-func (c *annotationCollector) assessmentForTerm(model elementModel, term backend.ParticleTerm, child *helium.Element, name document.Name) (*backend.ElementDecl, bool) {
+func (c *annotationCollector) assessmentForTerm(model elementModel, term particleTerm, child *xdm.Element, name document.Name) (*elementDeclaration, bool) {
 	switch term := term.(type) {
-	case *backend.ElementDecl:
-		if !term.IsRef && term.Name == (backend.QName{Local: name.Local, NS: name.Space}) {
+	case *elementDeclaration:
+		if !term.IsRef && term.Name == (schemaQName{Local: name.Local, NS: name.Space}) {
 			return term, true
 		}
-	case *backend.Wildcard:
+	case *wildcard:
 		if isSkipWildcard(term) {
 			return nil, false
 		}
@@ -78,23 +95,23 @@ func (c *annotationCollector) assessmentForTerm(model elementModel, term backend
 		return c.assessedChild(model, child, name)
 	}
 
-	decl, _ := c.schema.schema.LookupElement(name.Local, name.Space)
+	decl, _ := c.schema.elementDeclaration(name.Local, name.Space)
 
 	return decl, true
 }
 
-func (c *annotationCollector) assessedChild(model elementModel, child *helium.Element, name document.Name) (*backend.ElementDecl, bool) {
+func (c *annotationCollector) assessedChild(model elementModel, child *xdm.Element, name document.Name) (*elementDeclaration, bool) {
 	if decl := model.declared[name]; decl != nil {
 		return decl, !c.matchesInferredTypeUnderSkip(model, child, name)
 	}
 
-	decl, declared := c.schema.schema.LookupElement(name.Local, name.Space)
+	decl, declared := c.schema.elementDeclaration(name.Local, name.Space)
 
 	var assess, skip bool
 
 	for _, wild := range model.wild {
 		if wildcardAllows(wild, name, declared) {
-			if wild.ProcessContents == backend.ProcessSkip {
+			if wild.ProcessContents == processSkip {
 				skip = true
 			} else {
 				assess = true
@@ -108,7 +125,7 @@ func (c *annotationCollector) assessedChild(model elementModel, child *helium.El
 	return decl, assess && (!skip || declared && !explicit)
 }
 
-func (c *annotationCollector) matchesInferredTypeUnderSkip(model elementModel, child *helium.Element, name document.Name) bool {
+func (c *annotationCollector) matchesInferredTypeUnderSkip(model elementModel, child *xdm.Element, name document.Name) bool {
 	if !model.hasSkip {
 		return false
 	}
@@ -117,47 +134,47 @@ func (c *annotationCollector) matchesInferredTypeUnderSkip(model elementModel, c
 		return false
 	}
 
-	_, declared := c.schema.schema.LookupElement(name.Local, name.Space)
+	_, declared := c.schema.elementDeclaration(name.Local, name.Space)
 
-	return slices.ContainsFunc(model.wild, func(wild *backend.Wildcard) bool {
+	return slices.ContainsFunc(model.wild, func(wild *wildcard) bool {
 		return isSkipWildcard(wild) && wildcardAllows(wild, name, declared)
 	})
 }
 
-func (c *annotationCollector) recordAssessedChild(child *helium.Element, decl *backend.ElementDecl) error {
+func (c *annotationCollector) recordAssessedChild(child *xdm.Element, original document.Element, decl *elementDeclaration) error {
 	if decl == nil {
 		annotation := decodeName(c.raw[child])
-		if annotation.Local == "" || annotation == xsdName("untyped") {
+		if annotation.Local == "" || annotation == xsdName(lexicon.TypeUntyped) {
 			// A lax wildcard can assess known descendants even when it
 			// cannot determine a type for the wrapper itself.
 			if typ, ok := c.schema.typeDef(xsdName(lexicon.TypeAnyType)); ok {
-				return c.recordChildren(child, typ)
+				return c.recordChildren(child, original, typ)
 			}
 		}
 	}
 
-	return c.collect(child, decl, nil)
+	return c.collect(child, original, decl, nil)
 }
 
-func (c *annotationCollector) elementModelFor(typ *backend.TypeDef) elementModel {
+func (c *annotationCollector) elementModelFor(typ *typeDefinition) elementModel {
 	if model, ok := c.models[typ]; ok {
 		return model
 	}
 
-	model := elementModel{declared: make(map[document.Name]*backend.ElementDecl)}
-	c.indexGroup(&model, typ.ContentModel, make(map[*backend.ModelGroup]bool))
+	model := elementModel{declared: make(map[document.Name]*elementDeclaration)}
+	c.indexGroup(&model, typ.ContentModel, make(map[*modelGroup]bool))
 
 	if typ.OpenContent != nil && typ.OpenContent.Wildcard != nil {
 		model.wild = append(model.wild, typ.OpenContent.Wildcard)
 	}
 
 	if typeName(typ) == xsdName(lexicon.TypeAnyType) && typ.Name.Local == lexicon.TypeAnyType {
-		model.wild = append(model.wild, &backend.Wildcard{Namespace: backend.WildcardNSAny, ProcessContents: backend.ProcessLax})
+		model.wild = append(model.wild, &wildcard{Namespace: wildcardNSAny, ProcessContents: processLax})
 	}
 
 	model.hasSkip = slices.ContainsFunc(model.wild, isSkipWildcard)
 	if model.hasSkip &&
-		(len(model.declared) != 0 || slices.ContainsFunc(model.wild, func(w *backend.Wildcard) bool { return !isSkipWildcard(w) })) {
+		(len(model.declared) != 0 || slices.ContainsFunc(model.wild, func(w *wildcard) bool { return !isSkipWildcard(w) })) {
 		model.content = typ
 	}
 
@@ -166,9 +183,9 @@ func (c *annotationCollector) elementModelFor(typ *backend.TypeDef) elementModel
 	return model
 }
 
-func isSkipWildcard(w *backend.Wildcard) bool { return w.ProcessContents == backend.ProcessSkip }
+func isSkipWildcard(w *wildcard) bool { return w.ProcessContents == processSkip }
 
-func (c *annotationCollector) indexGroup(model *elementModel, group *backend.ModelGroup, visited map[*backend.ModelGroup]bool) {
+func (c *annotationCollector) indexGroup(model *elementModel, group *modelGroup, visited map[*modelGroup]bool) {
 	if group == nil || group.MaxOccurs == 0 || visited[group] {
 		return
 	}
@@ -181,29 +198,29 @@ func (c *annotationCollector) indexGroup(model *elementModel, group *backend.Mod
 		}
 
 		switch term := particle.Term.(type) {
-		case *backend.ElementDecl:
+		case *elementDeclaration:
 			name := document.Name{Space: term.Name.NS, Local: term.Name.Local}
 			if term.IsRef {
-				if global, ok := c.schema.schema.LookupElement(term.Name.Local, term.Name.NS); ok {
+				if global, ok := c.schema.elementDeclaration(term.Name.Local, term.Name.NS); ok {
 					term = global
 				}
 			}
 
 			model.declared[name] = term
-			for _, substitute := range c.schema.schema.SubstGroupMembers(term.Name) {
+			for _, substitute := range c.schema.substitutionMembers(term.Name) {
 				name := document.Name{Space: substitute.Name.NS, Local: substitute.Name.Local}
 				model.declared[name] = substitute
 			}
-		case *backend.ModelGroup:
+		case *modelGroup:
 			c.indexGroup(model, term, visited)
-		case *backend.Wildcard:
+		case *wildcard:
 			model.wild = append(model.wild, term)
 		}
 	}
 }
 
-func wildcardAllows(w *backend.Wildcard, name document.Name, global bool) bool {
-	qn := backend.QName{NS: name.Space, Local: name.Local}
+func wildcardAllows(w *wildcard, name document.Name, global bool) bool {
+	qn := schemaQName{NS: name.Space, Local: name.Local}
 	if w.NotQNameDefined && global || slices.Contains(w.NotQName, qn) ||
 		w.NotQNameDefinedSibling && slices.Contains(w.SiblingNames, qn) {
 		return false
@@ -217,21 +234,21 @@ func wildcardAllows(w *backend.Wildcard, name document.Name, global bool) bool {
 		return true
 	}
 
-	for _, item := range strings.Fields(w.Namespace) {
+	for item := range strings.FieldsSeq(w.Namespace) {
 		switch item {
-		case backend.WildcardNSAny:
+		case wildcardNSAny:
 			return true
-		case backend.WildcardNSOther:
+		case wildcardNSOther:
 			return name.Space != "" && name.Space != w.TargetNS
-		case backend.WildcardNSLocal:
+		case wildcardNSLocal:
 			if name.Space == "" {
 				return true
 			}
-		case backend.WildcardNSTargetNamespace:
+		case wildcardNSTargetNamespace:
 			if name.Space == w.TargetNS {
 				return true
 			}
-		case backend.WildcardNSNotAbsent:
+		case wildcardNSNotAbsent:
 			return name.Space != ""
 		default:
 			if item == name.Space {

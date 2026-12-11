@@ -425,16 +425,16 @@ func (c *conformanceCheck) proof(r normativeRequirement, proof normativeProof) {
 
 		p := proof.Catalog
 
-		c.choice(r.ID, p.Suite, "qt3", "xslt30")
-		c.choice(r.ID, p.Version, "2.0", "3.0", "3.1")
-		c.choice(r.ID, p.XSDVersion, "1.0", "1.1")
+		c.choice(r.ID, p.Suite, suiteQT3, suiteXSLT)
+		c.choice(r.ID, p.Version, suiteVersion20, suiteVersion30, suiteVersion31)
+		c.choice(r.ID, p.XSDVersion, suiteVersion10, suiteVersion11)
 		c.text(r.ID, p.Name, p.File)
 
 		if path.IsAbs(p.File) || strings.ContainsAny(p.File, "\\:") || path.Clean(p.File) != p.File || strings.HasPrefix(p.File, "../") {
 			c.problem(r.ID, "catalog evidence requires a portable relative file")
 		}
 
-		if p.Suite == "xslt30" && p.Version == "3.1" {
+		if p.Suite == suiteXSLT && p.Version == suiteVersion31 {
 			c.problem(r.ID, "XSLT has no 3.1 processor edition")
 		}
 
@@ -490,7 +490,7 @@ func (c *conformanceCheck) profile(profile conformanceProfile) {
 	c.profiles[profile.ID] = profile
 	c.text(profile.ID, profile.Title, profile.Role)
 	c.choice(profile.ID, profile.Claim, "restricted", "target", conformanceFull)
-	c.choice(profile.ID, profile.Inventory, conformancePartial, "complete")
+	c.choice(profile.ID, profile.Inventory, conformancePartial, conformanceComplete)
 	c.unique(profile.ID, profile.Modes)
 	c.unique(profile.ID, profile.Documents)
 	c.unique(profile.ID, profile.ScopeIDs)
@@ -961,8 +961,8 @@ func checkConformanceRegister(root string, data []byte) (int, []error, error) {
 		}
 
 		residuals[id] = struct{}{}
-		c.choice(id, residual.Suite, "qt3", "xslt30")
-		c.choice(id, residual.Disposition, "fixed", "resource-limit", "fixture", "environment", "optional-feature", "permitted-outcome")
+		c.choice(id, residual.Suite, suiteQT3, suiteXSLT)
+		c.choice(id, residual.Disposition, "fixed", suiteResourceLimit, "fixture", "environment", "optional-feature", "permitted-outcome")
 		c.text(id, residual.File, residual.Name, residual.Reason)
 
 		if len(residual.Checks) == 0 {

@@ -9,7 +9,7 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // StreamableStylesheet is a statically admitted XSLT 3.0 stylesheet. Its

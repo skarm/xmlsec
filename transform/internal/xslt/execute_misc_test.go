@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 func TestAnalyzeStringSetsSegmentFocusAndRestoresOuterFocus(t *testing.T) {

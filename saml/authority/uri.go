@@ -33,14 +33,11 @@ type URIHandler struct {
 // application/samlassertion+xml with no-store for an authorized exact-ID lookup.
 func (h URIHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const (
-		cacheControlNoStore = "no-cache, no-store"
-		cachePragma         = "no-cache"
-		headerCacheControl  = "Cache-Control"
-		headerPragma        = "Pragma"
+		cacheControlNoStore = lexicon.CacheDirectiveNoCache + ", " + lexicon.CacheDirectiveNoStore
 	)
 
-	w.Header().Set(headerCacheControl, cacheControlNoStore)
-	w.Header().Set(headerPragma, cachePragma)
+	w.Header().Set(lexicon.HeaderCacheControl, cacheControlNoStore)
+	w.Header().Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
 
 	id, err := binding.ReadAssertionID(r)
 	if err != nil {

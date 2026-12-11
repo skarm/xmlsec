@@ -7,7 +7,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // serializeJSONItems serializes a sequence of items as JSON output.

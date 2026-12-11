@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/tree"
 )
@@ -97,7 +98,7 @@ func graphGenerateDHKey(ctx context.Context, binding KeyGraphKey, raw []byte, op
 }
 
 func (b *graphSources) directDH(info document.Element) error {
-	if b.target.node.Name != elementName(Namespace, nameEncryptedData) {
+	if b.target.node.Name != elementName(Namespace, lexicon.XMLEncElementEncryptedData) {
 		return ErrFormat
 	}
 

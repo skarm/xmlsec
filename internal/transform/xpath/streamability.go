@@ -1,0 +1,1005 @@
+// Derived from lestrrat-go/helium at 7362c0a70122a757780f4d0b545a9b370dead6ab.
+// Copyright (c) 2015 lestrrat. MIT License; see licenses/MIT-helium.txt at the repository root.
+
+package xpath
+
+import (
+	"maps"
+	"math"
+	"math/big"
+	"slices"
+	"strings"
+
+	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/tree"
+)
+
+// StreamInfo exposes precomputed expression properties to internal consumers,
+// including XSLT pattern analysis. It grants no W3C streamability claim.
+type StreamInfo struct {
+	// UsedFunctions records lexical function names found in the compiled syntax.
+	UsedFunctions map[string]struct{}
+	// AxisUsed is a bit set of navigation axes used by the expression.
+	AxisUsed uint16
+	// HasDownwardStep reports child or descendant navigation in the syntax.
+	HasDownwardStep bool
+	// HasDescOrSelf reports use of the descendant-or-self axis.
+	HasDescOrSelf bool
+	// IsContextItem reports an expression representing the context item directly.
+	IsContextItem bool
+}
+
+// AST returns the root AST node of the compiled expression.
+// XSLT pattern analysis traverses it with WalkExpr.
+func (e *Expression) AST() Expr {
+	return e.astExpr()
+}
+
+// StreamInfo returns an independent snapshot of precomputed syntax properties. These
+// properties support internal analysis and do not establish W3C streamability.
+func (e *Expression) StreamInfo() StreamInfo {
+	if e == nil || e.program == nil {
+		return StreamInfo{}
+	}
+
+	s := e.program.stream
+
+	return StreamInfo{
+		AxisUsed:        s.axisUsed,
+		HasDownwardStep: s.hasDownwardStep,
+		HasDescOrSelf:   s.hasDescOrSelf,
+		UsedFunctions:   maps.Clone(s.usedFunctions),
+		IsContextItem:   s.isContextItem,
+	}
+}
+
+// StreamingChildPath identifies an element-only child path over the streamed
+// document node. A single terminal integer predicate is bounded per parent.
+func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := derefExpr(expression).(LocationPath)
+	if !ok || len(path.Steps) == 0 {
+		return nil, false
+	}
+
+	steps := make([]tree.RecordStep, 0, len(path.Steps))
+	for i, step := range path.Steps {
+		name, named := step.NodeTest.(xdm.NameTest)
+		if step.Axis != AxisChild || !named {
+			return nil, false
+		}
+
+		selected, ok := e.streamingName(name)
+		if !ok {
+			return nil, false
+		}
+
+		if len(step.Predicates) != 0 {
+			if i != len(path.Steps)-1 || len(step.Predicates) != 1 {
+				return nil, false
+			}
+
+			selected.Position = streamingPosition(step.Predicates[0])
+			if selected.Position == 0 {
+				return nil, false
+			}
+		}
+
+		steps = append(steps, selected)
+	}
+
+	return steps, true
+}
+
+// StreamingRecordFilter compiles a terminal, non-positional filter separately
+// from its child path, preserving its static XPath context.
+func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bool) {
+	return e.streamingRecordFilter(false)
+}
+
+// StreamingGroupedRecordFilter allows a filter to read the containing
+// grounded group, independently of the records of a nested source document.
+func (e *Expression) StreamingGroupedRecordFilter() ([]tree.RecordStep, *Expression, bool) {
+	return e.streamingRecordFilter(true)
+}
+
+func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Expression, bool) {
+	path, ok := derefExpr(e.AST()).(LocationPath)
+	if !ok || len(path.Steps) == 0 {
+		return nil, nil, false
+	}
+
+	last := len(path.Steps) - 1
+
+	predicates := path.Steps[last].Predicates
+	if len(predicates) != 1 {
+		return nil, nil, false
+	}
+
+	path.Steps = slices.Clone(path.Steps)
+	path.Steps[last].Predicates = nil
+
+	steps, ok := e.StreamingChildPath(path)
+	if grouped && !ok {
+		steps, ok = e.StreamingCountPath(path)
+	}
+
+	if !ok || grouped && steps[0].Descendants && len(steps) != 1 {
+		return nil, nil, false
+	}
+
+	filter, err := e.CompileFragment(predicates[0])
+	if err != nil {
+		return nil, nil, false
+	}
+
+	focus := StreamClass{Posture: StreamStriding, Kinds: StreamElement}
+
+	scope := StreamContext{Focus: focus, Current: focus}
+	if grouped {
+		scope.Group = StreamClass{Posture: StreamGrounded, Kinds: StreamNodes}
+	}
+
+	class := filter.ClassifyStream(scope)
+	if class.Unknown || class.Sweep != StreamMotionless || class.Kinds == 0 || class.Kinds&StreamNumeric != 0 {
+		return nil, nil, false
+	}
+
+	return steps, filter, true
+}
+
+// CompileFragment compiles part of this expression with the same static context.
+func (e *Expression) CompileFragment(fragment Expr) (*Expression, error) {
+	program, prefixes, err := compileVMProgram(fragment)
+	if err != nil {
+		return nil, err
+	}
+
+	result := *e
+	result.ast, result.program, result.prefixPlan = fragment, program, prefixes
+
+	return &result, nil
+}
+
+// StreamAttributeEquality is a general comparison between one untyped input
+// attribute and a variable outside the streamed source.
+type StreamAttributeEquality struct {
+	Step      int
+	Attribute tree.RecordStep
+	Variable  string
+	Collation string
+}
+
+// StreamingFilteredChildPath permits named attribute equality tests in an
+// otherwise ordinary child path.
+func (e *Expression) StreamingFilteredChildPath(expression Expr) ([]tree.RecordStep, []StreamAttributeEquality, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return nil, nil, false
+	}
+
+	path.Steps = slices.Clone(path.Steps)
+
+	var equality []StreamAttributeEquality
+
+	for i := range path.Steps {
+		step := &path.Steps[i]
+		if len(step.Predicates) == 1 && streamingPosition(step.Predicates[0]) == 0 {
+			test, ok := e.streamingAttributeEquality(step.Predicates[0])
+			if !ok {
+				return nil, nil, false
+			}
+
+			test.Step = i
+			equality = append(equality, test)
+			step.Predicates = nil
+		}
+	}
+
+	steps, ok := e.StreamingChildPath(path)
+
+	return steps, equality, ok
+}
+
+// StreamingFilteredCountPath also recognizes a descendant element test
+// restricted by a named attribute on its immediate parent.
+func (e *Expression) StreamingFilteredCountPath(expression Expr) ([]tree.RecordStep, []StreamAttributeEquality, bool) {
+	if steps, equality, ok := e.StreamingFilteredChildPath(expression); ok {
+		return steps, equality, true
+	}
+
+	selected, ok := streamSingleDescendantStep(expression)
+	if !ok || len(selected.Predicates) != 1 {
+		return nil, nil, false
+	}
+
+	parent, equality, ok := e.streamParentAttributeEquality(selected.Predicates[0])
+	if !ok {
+		return nil, nil, false
+	}
+
+	// A descendant E whose parent P satisfies the predicate is selected by
+	// a descendant P followed by the child E. Neither selection duplicates
+	// nodes because an element has only one immediate parent.
+	selected.Axis, selected.Predicates = AxisChild, nil
+	parent.Axis = AxisChild
+
+	path, ok := e.StreamingChildPath(LocationPath{Steps: []Step{parent, selected}})
+	if !ok {
+		return nil, nil, false
+	}
+
+	path[0].Descendants = true
+
+	return path, []StreamAttributeEquality{equality}, true
+}
+
+func streamSingleDescendantStep(expression Expr) (Step, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return Step{}, false
+	}
+
+	steps := path.Steps
+	if len(steps) > 0 && streamPlainNodeStep(steps[0], AxisSelf) {
+		steps = steps[1:]
+	}
+
+	if len(steps) == 1 && steps[0].Axis == AxisDescendant {
+		return steps[0], true
+	}
+
+	if len(steps) == 2 && streamPlainNodeStep(steps[0], AxisDescendantOrSelf) && steps[1].Axis == AxisChild {
+		return steps[1], true
+	}
+
+	return Step{}, false
+}
+
+func streamPlainNodeStep(step Step, axis AxisType) bool {
+	node, ok := step.NodeTest.(xdm.TypeTest)
+
+	return ok && node.Kind == xdm.NodeKindNode && step.Axis == axis && len(step.Predicates) == 0
+}
+
+func (e *Expression) streamParentAttributeEquality(expression Expr) (Step, StreamAttributeEquality, bool) {
+	comparison, ok := derefExpr(expression).(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return Step{}, StreamAttributeEquality{}, false
+	}
+
+	path, ok := derefExpr(comparison.Left).(LocationPath)
+	if !ok || path.Absolute || len(path.Steps) != 2 {
+		return Step{}, StreamAttributeEquality{}, false
+	}
+
+	parent := path.Steps[0]
+	if parent.Axis != AxisParent || len(parent.Predicates) != 0 {
+		return Step{}, StreamAttributeEquality{}, false
+	}
+
+	comparison.Left = LocationPath{Steps: path.Steps[1:]}
+	equality, ok := e.streamingAttributeEquality(comparison)
+
+	return parent, equality, ok
+}
+
+func (e *Expression) streamingAttributeEquality(expression Expr) (StreamAttributeEquality, bool) {
+	comparison, ok := derefExpr(expression).(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return StreamAttributeEquality{}, false
+	}
+
+	path, ok := derefExpr(comparison.Left).(LocationPath)
+	variable, variableOK := derefExpr(comparison.Right).(VariableExpr)
+
+	if !ok || !variableOK || path.Absolute || len(path.Steps) != 1 {
+		return StreamAttributeEquality{}, false
+	}
+
+	step := path.Steps[0]
+	name, named := step.NodeTest.(xdm.NameTest)
+
+	if step.Axis != AxisAttribute || !named || name.Local == "*" || len(step.Predicates) != 0 {
+		return StreamAttributeEquality{}, false
+	}
+
+	attr, ok := e.streamingAttributeName(name)
+	lexical := variable.Name
+
+	if variable.Prefix != "" {
+		lexical = variable.Prefix + ":" + lexical
+	}
+
+	return StreamAttributeEquality{Attribute: attr, Variable: VariableKey(lexical, e.staticNamespaces), Collation: e.staticCollation}, ok
+}
+
+// StreamingTextParentPath identifies a child path ending in an unfiltered
+// text() step. Only unfiltered element steps may precede it.
+func (e *Expression) StreamingTextParentPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, false
+	}
+
+	last := path.Steps[len(path.Steps)-1]
+
+	test, text := last.NodeTest.(xdm.TypeTest)
+	if last.Axis != AxisChild || !text || test.Kind != xdm.NodeKindText {
+		return nil, false
+	}
+
+	for _, step := range path.Steps {
+		if len(step.Predicates) != 0 {
+			return nil, false
+		}
+	}
+
+	path.Steps = path.Steps[:len(path.Steps)-1]
+
+	return e.StreamingCountPath(path)
+}
+
+// StreamingFilteredTextProjection separates a parent record path from its
+// terminal filtered text step. The latter runs against one complete parent.
+func (e *Expression) StreamingFilteredTextProjection(expression Expr) ([]tree.RecordStep, *Expression, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, nil, false
+	}
+
+	last := len(path.Steps) - 1
+
+	textStep := path.Steps[last]
+	if len(textStep.Predicates) == 0 {
+		return nil, nil, false
+	}
+
+	path.Steps = slices.Clone(path.Steps)
+	path.Steps[last].Predicates = nil
+
+	parents, ok := e.StreamingTextParentPath(path)
+	if !ok {
+		return nil, nil, false
+	}
+
+	projection, err := e.CompileFragment(LocationPath{Steps: []Step{textStep}})
+
+	return parents, projection, err == nil
+}
+
+// StreamingCountPath also permits a leading descendant search. Counting
+// matched start tags requires no grounding, even for nested matches.
+func (e *Expression) StreamingCountPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) == 0 {
+		return nil, false
+	}
+
+	steps := path.Steps
+	if first := steps[0]; first.Axis == AxisSelf && len(first.Predicates) == 0 {
+		if node, ok := first.NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
+			steps = steps[1:]
+		}
+	}
+
+	if len(steps) > 1 && steps[0].Axis == AxisDescendantOrSelf && len(steps[0].Predicates) == 0 {
+		if node, ok := steps[0].NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
+			path.Steps = steps[1:]
+			return e.descendantCountPath(path)
+		}
+	}
+
+	if len(steps) > 0 && steps[0].Axis == AxisDescendant {
+		path.Steps = slices.Clone(steps)
+		path.Steps[0].Axis = AxisChild
+
+		return e.descendantCountPath(path)
+	}
+
+	return e.StreamingChildPath(path)
+}
+
+func sourceLocationPath(expression Expr) (LocationPath, bool) {
+	switch path := derefExpr(expression).(type) {
+	case LocationPath:
+		return path, true
+	case PathExpr:
+		if _, contextItem := derefExpr(path.Filter).(ContextItemExpr); contextItem && path.Path != nil {
+			return *path.Path, true
+		}
+	}
+
+	return LocationPath{}, false
+}
+
+func (e *Expression) descendantCountPath(path LocationPath) ([]tree.RecordStep, bool) {
+	for _, step := range path.Steps {
+		if len(step.Predicates) != 0 {
+			return nil, false
+		}
+	}
+
+	result, ok := e.StreamingChildPath(path)
+	if ok {
+		result[0].Descendants = true
+	}
+
+	return result, ok
+}
+
+func (e *Expression) streamingName(name xdm.NameTest) (tree.RecordStep, bool) {
+	selected := tree.RecordStep{
+		Local: name.Local, Space: name.URI,
+		AnyLocal:     name.Local == "*",
+		AnyNamespace: name.Prefix == "*",
+	}
+	if name.URIQualified || name.URI != "" || selected.AnyNamespace {
+		return selected, true
+	}
+
+	if name.Prefix == "" {
+		selected.AnyNamespace = selected.AnyLocal
+		selected.Space = e.staticNamespaces[""]
+
+		return selected, true
+	}
+
+	var ok bool
+
+	selected.Space, ok = e.staticNamespaces[name.Prefix]
+
+	return selected, ok
+}
+
+func streamingPosition(expression Expr) int {
+	literal, _ := derefExpr(expression).(LiteralExpr)
+
+	integer, ok := literal.Value.(*big.Int)
+	if !ok || integer.Sign() <= 0 || !integer.IsInt64() || integer.Int64() > int64(math.MaxInt) {
+		return 0
+	}
+
+	return int(integer.Int64())
+}
+
+// StreamingFunction reports the expanded name of a static XPath function call.
+func (e *Expression) StreamingFunction(call FunctionCall) (string, bool) {
+	name := e.StreamingFunctionName(call)
+	return name.Name, name.URI == lexicon.NamespaceFn
+}
+
+// StreamingFunctionName resolves the static expanded name of a function call.
+func (e *Expression) StreamingFunctionName(call FunctionCall) QualifiedName {
+	return streamClassifier{namespaces: e.staticNamespaces}.qualifiedName(call.Prefix, call.Name, lexicon.NamespaceFn)
+}
+
+// StreamingContextProjection separates a streamable element selection and a
+// context-only function step. The caller decides which functions are admitted.
+func (e *Expression) StreamingContextProjection(expression Expr) ([]tree.RecordStep, FunctionCall, bool) {
+	step, ok := derefExpr(expression).(PathStepExpr)
+	if !ok || step.DescOrSelf {
+		return nil, FunctionCall{}, false
+	}
+
+	call, ok := derefExpr(step.Right).(FunctionCall)
+	if !ok || len(call.Args) != 1 {
+		return nil, FunctionCall{}, false
+	}
+
+	if _, ok := derefExpr(call.Args[0]).(ContextItemExpr); !ok {
+		return nil, FunctionCall{}, false
+	}
+
+	path, ok := e.StreamingCountPath(step.Left)
+
+	return path, call, ok && (!path[0].Descendants || len(path) == 1)
+}
+
+// StreamingAttributeParentPath separates a named attribute step from its
+// element-only parent path.
+func (e *Expression) StreamingAttributeParentPath(expression Expr) ([]tree.RecordStep, tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, tree.RecordStep{}, false
+	}
+
+	last := path.Steps[len(path.Steps)-1]
+	name, named := last.NodeTest.(xdm.NameTest)
+
+	if last.Axis != AxisAttribute || !named || len(last.Predicates) != 0 {
+		return nil, tree.RecordStep{}, false
+	}
+
+	attribute, ok := e.streamingAttributeName(name)
+	if !ok {
+		return nil, tree.RecordStep{}, false
+	}
+
+	path.Steps = path.Steps[:len(path.Steps)-1]
+	parents, ok := e.StreamingChildPath(path)
+
+	return parents, attribute, ok
+}
+
+func (e *Expression) streamingAttributeName(name xdm.NameTest) (tree.RecordStep, bool) {
+	attribute, ok := e.streamingName(name)
+	if name.Prefix == "" && !name.URIQualified && name.URI == "" {
+		attribute.Space = ""
+	}
+
+	return attribute, ok
+}
+
+// StreamingTypeName resolves an element type test in its expression's static namespace context.
+func (e *Expression) StreamingTypeName(lexical string) (tree.Name, bool) {
+	if lexical == "" {
+		return tree.Name{}, true
+	}
+
+	prefix, name := "", lexical
+	if !strings.HasPrefix(lexical, lexicon.EQNamePrefix) {
+		if p, local, found := strings.Cut(lexical, ":"); found {
+			prefix, name = p, local
+		}
+	}
+
+	resolved := streamClassifier{namespaces: e.staticNamespaces}.qualifiedName(prefix, name, e.staticNamespaces[""])
+
+	return tree.Name{Space: resolved.URI, Local: resolved.Name}, resolved.Name != "" && (prefix == "" || resolved.URI != "")
+}
+
+// WalkExpr visits the shared XPath syntax tree, calling fn for each expression.
+// Returning false skips that node's children.
+func WalkExpr(expr Expr, fn func(Expr) bool) {
+	if expr == nil {
+		return
+	}
+	// Dereference pointer types to value types so type switches work uniformly.
+	expr = derefExpr(expr)
+	if !fn(expr) {
+		return
+	}
+
+	walkChildren(expr, fn)
+}
+
+// computeStreamInfo collects navigation and function-use properties in one syntax-tree
+// walk.
+func computeStreamInfo(ast Expr) streamInfo {
+	si := streamInfo{
+		usedFunctions: make(map[string]struct{}),
+	}
+
+	switch v := derefExpr(ast).(type) {
+	case ContextItemExpr:
+		si.isContextItem = true
+	case vmLocationPathExpr:
+		// The direct compiler lowers "." to self::node(); recognize it.
+		computeStreamInfoAbsolute(&v, &si)
+	}
+
+	WalkExpr(ast, si.observe)
+
+	return si
+}
+
+func derefExpr(expr Expr) Expr {
+	switch e := expr.(type) {
+	case *LocationPath:
+		if e == nil {
+			return nil
+		}
+
+		return *e
+	case *BinaryExpr:
+		if e == nil {
+			return nil
+		}
+
+		return *e
+	case *FilterExpr:
+		if e == nil {
+			return nil
+		}
+
+		return *e
+	case *PathExpr:
+		if e == nil {
+			return nil
+		}
+
+		return *e
+	case *FunctionCall:
+		if e == nil {
+			return nil
+		}
+
+		return *e
+	default:
+		return expr
+	}
+}
+
+func walkChildren(expr Expr, fn func(Expr) bool) {
+	if walkPathChildren(expr, fn) {
+		return
+	}
+
+	if walkBindingChildren(expr, fn) {
+		return
+	}
+
+	walkValueChildren(expr, fn)
+}
+
+func walkPathChildren(expr Expr, fn func(Expr) bool) bool {
+	switch e := expr.(type) {
+	case LocationPath:
+		for _, step := range e.Steps {
+			for _, pred := range step.Predicates {
+				WalkExpr(pred, fn)
+			}
+		}
+
+		return true
+
+	case vmLocationPathExpr:
+		for _, step := range e.Steps {
+			for _, pred := range step.Predicates {
+				WalkExpr(pred, fn)
+			}
+		}
+
+		return true
+
+	case FilterExpr:
+		WalkExpr(e.Expr, fn)
+
+		for _, pred := range e.Predicates {
+			WalkExpr(pred, fn)
+		}
+
+		return true
+
+	case PathExpr:
+		WalkExpr(e.Filter, fn)
+
+		if e.Path != nil {
+			WalkExpr(*e.Path, fn)
+		}
+
+		return true
+
+	case vmPathExpr:
+		WalkExpr(e.Filter, fn)
+
+		if e.Path != nil {
+			WalkExpr(*e.Path, fn)
+		}
+
+		return true
+
+	case PathStepExpr:
+		WalkExpr(e.Left, fn)
+		WalkExpr(e.Right, fn)
+
+		return true
+
+	case LookupExpr:
+		WalkExpr(e.Expr, fn)
+		WalkExpr(e.Key, fn)
+
+		return true
+
+	case UnaryLookupExpr:
+		WalkExpr(e.Key, fn)
+
+		return true
+	}
+
+	return false
+}
+
+func walkBindingChildren(expr Expr, fn func(Expr) bool) bool {
+	switch e := expr.(type) {
+	case FLWORExpr:
+		for _, clause := range e.Clauses {
+			switch c := clause.(type) {
+			case ForClause:
+				WalkExpr(c.Expr, fn)
+			case LetClause:
+				WalkExpr(c.Expr, fn)
+			}
+		}
+
+		WalkExpr(e.Return, fn)
+
+		return true
+
+	case QuantifiedExpr:
+		for _, b := range e.Bindings {
+			WalkExpr(b.Domain, fn)
+		}
+
+		WalkExpr(e.Satisfies, fn)
+
+		return true
+
+	case IfExpr:
+		WalkExpr(e.Cond, fn)
+		WalkExpr(e.Then, fn)
+		WalkExpr(e.Else, fn)
+
+		return true
+
+	case TryCatchExpr:
+		WalkExpr(e.Try, fn)
+
+		for _, cc := range e.Catches {
+			WalkExpr(cc.Expr, fn)
+		}
+
+		return true
+
+	case InlineFunctionExpr:
+		WalkExpr(e.Body, fn)
+
+		return true
+	}
+
+	return false
+}
+
+func walkValueChildren(expr Expr, fn func(Expr) bool) {
+	switch e := expr.(type) {
+	case LiteralExpr, VariableExpr, RootExpr, ContextItemExpr, PlaceholderExpr:
+		// leaf nodes
+
+	case BinaryExpr:
+		WalkExpr(e.Left, fn)
+		WalkExpr(e.Right, fn)
+
+	case UnaryExpr:
+		WalkExpr(e.Operand, fn)
+
+	case ConcatExpr:
+		WalkExpr(e.Left, fn)
+		WalkExpr(e.Right, fn)
+
+	case SimpleMapExpr:
+		WalkExpr(e.Left, fn)
+		WalkExpr(e.Right, fn)
+
+	case RangeExpr:
+		WalkExpr(e.Start, fn)
+		WalkExpr(e.End, fn)
+
+	case UnionExpr:
+		WalkExpr(e.Left, fn)
+		WalkExpr(e.Right, fn)
+
+	case IntersectExceptExpr:
+		WalkExpr(e.Left, fn)
+		WalkExpr(e.Right, fn)
+
+	case InstanceOfExpr:
+		WalkExpr(e.Expr, fn)
+
+	case CastExpr:
+		WalkExpr(e.Expr, fn)
+
+	case CastableExpr:
+		WalkExpr(e.Expr, fn)
+
+	case TreatAsExpr:
+		WalkExpr(e.Expr, fn)
+
+	case FunctionCall:
+		for _, arg := range e.Args {
+			WalkExpr(arg, fn)
+		}
+
+	case DynamicFunctionCall:
+		WalkExpr(e.Func, fn)
+
+		for _, arg := range e.Args {
+			WalkExpr(arg, fn)
+		}
+
+	case NamedFunctionRef:
+		// leaf
+
+	case MapConstructorExpr:
+		for _, pair := range e.Pairs {
+			WalkExpr(pair.Key, fn)
+			WalkExpr(pair.Value, fn)
+		}
+
+	case ArrayConstructorExpr:
+		for _, item := range e.Items {
+			WalkExpr(item, fn)
+		}
+
+	case SequenceExpr:
+		for _, item := range e.Items {
+			WalkExpr(item, fn)
+		}
+	}
+}
+
+func stepSelectsAtomicNodes(step *Step) bool {
+	if step.Axis == AxisAttribute {
+		return true
+	}
+
+	switch v := step.NodeTest.(type) {
+	case xdm.TypeTest:
+		switch v.Kind {
+		case xdm.NodeKindText, xdm.NodeKindComment, xdm.NodeKindProcessingInstruction:
+			return true
+		}
+	case xdm.AttributeTest:
+		return true
+	case xdm.NamespaceNodeTest:
+		return true
+	case xdm.PITest:
+		return true
+	}
+
+	return false
+}
+
+func computeStreamInfoAbsolute(v *vmLocationPathExpr, si *streamInfo) {
+	if !v.Absolute && len(v.Steps) == 1 {
+		s := v.Steps[0]
+		if s.Axis == AxisSelf && len(s.Predicates) == 0 {
+			if tt, ok := s.NodeTest.(xdm.TypeTest); ok && tt.Kind == xdm.NodeKindNode {
+				si.isContextItem = true
+			}
+		}
+	}
+}
+
+func (si *streamInfo) observe(e Expr) bool {
+	switch v := e.(type) {
+	case LocationPath:
+		for _, step := range v.Steps {
+			si.observeStep(step.Axis)
+		}
+	case vmLocationPathExpr:
+		for _, step := range v.Steps {
+			si.observeStep(step.Axis)
+		}
+	case PathStepExpr:
+		if v.DescOrSelf {
+			si.hasDownwardStep = true
+			si.hasDescOrSelf = true
+		}
+	case FunctionCall:
+		if local, ok := streamFnLocalName(v); ok {
+			si.usedFunctions[local] = struct{}{}
+		}
+	}
+
+	return true
+}
+
+func (si *streamInfo) observeStep(axis AxisType) {
+	si.axisUsed |= 1 << uint(axis)
+	switch axis {
+	case AxisChild, AxisDescendant, AxisDescendantOrSelf:
+		si.hasDownwardStep = true
+	}
+}
+
+// streamFnLocalName resolves a FunctionCall to its streamability local name via
+// the lexicalFnLocalName helper, normalizing the EQName
+// (Q{...}local) spelling the parseOptions keeps in FunctionCall.Name.
+func streamFnLocalName(fc FunctionCall) (string, bool) {
+	return lexicalFnLocalName(fc.Name, fc.Prefix)
+}
+
+func inspectPredicateMotion(e, pred Expr, step *Step) (bool, bool) {
+	// These legacy motion-exclusion labels compare lexical function local names;
+	// retaining self/current here neither registers nor validates such functions.
+	const (
+		predicateMotionSelfName = "self"
+	)
+
+	switch v := e.(type) {
+	case LocationPath:
+		for _, step := range v.Steps {
+			switch step.Axis {
+			case AxisChild, AxisDescendant, AxisDescendantOrSelf:
+				return true, false
+			}
+		}
+	case vmLocationPathExpr:
+		for _, step := range v.Steps {
+			switch step.Axis {
+			case AxisChild, AxisDescendant, AxisDescendantOrSelf:
+				return true, false
+			}
+		}
+	case PathStepExpr:
+		if v.DescOrSelf {
+			return true, false
+		}
+	case FunctionCall:
+		local, isFn := streamFnLocalName(v)
+		if isFn && (local == lexicon.FnLast || local == lexicon.FnPosition) {
+			return true, false
+		}
+
+		if isFn {
+			switch local {
+			case lexicon.FnName, nameLocalName, nameNamespaceURI, nameNodeName,
+				predicateMotionSelfName, lexicon.FnGenerateID, fnNameBaseURI, fnNameDocumentURI,
+				fnNameNilled, nameHasChildren, nameStringLength, lexicon.FnCurrent:
+				return false, false
+			}
+		}
+	case LiteralExpr:
+		if e == pred {
+			switch v.Value.(type) {
+			case float64, *big.Int, *big.Rat:
+				return true, false
+			}
+		}
+	case InstanceOfExpr, CastableExpr:
+		return false, false
+	case ContextItemExpr:
+		if step != nil && stepSelectsAtomicNodes(step) {
+			return false, false
+		}
+
+		return true, false
+	}
+
+	return false, true
+}
+
+// isFnNamespacePrefix reports whether a function-call prefix names the XPath
+// functions namespace (http://www.w3.org/2005/xpath-functions) for the purpose
+// of streamability analysis. For function calls an empty prefix defaults to that
+// namespace, and "fn" is the conventional reserved prefix bound to it, so both
+// lexical forms name the same built-in. Streamability special-cases functions
+// such as position()/last() by (namespace, local-name) and must therefore treat
+// the unprefixed and "fn:"-prefixed spellings identically.
+//
+// This is a deliberately lexical check, not a namespace-resolved one: the
+// analysis runs over the static AST with no access to a prefix->URI map (the map
+// only exists at eval time, via the xpath evaluator's namespace bindings). We
+// make the same assumption the xpath evaluator's own static-shape recognition
+// already makes (eval_path.go positionCall: Prefix == "" || Prefix == "fn").
+// Edge case: a caller that rebinds "fn" to a custom namespace and then calls
+// fn:position() would have it resolve to a user function at eval time while
+// streamability still treats it as the built-in. Rebinding the reserved "fn"
+// prefix is pathological and unsupported here; consistency with the evaluator is
+// preferred.
+func isFnNamespacePrefix(prefix string) bool {
+	return prefix == "" || prefix == prefixFn
+}
+
+// lexicalFnLocalName resolves a function call's lexical (name, prefix) to its
+// local name for streamability analysis, reporting whether the call names the
+// XPath functions namespace.
+//
+// The parseOptions keeps an EQName function call's whole braced spelling in the name
+// (e.g. "Q{http://www.w3.org/2005/xpath-functions}position"), so a bare lexical
+// comparison against "position"/"last" would miss it. This normalizes that form
+// to its local part when the braced URI is the functions namespace. For the
+// lexical (unprefixed or "fn:") forms it defers to isFnNamespacePrefix and
+// returns name unchanged.
+func lexicalFnLocalName(name, prefix string) (string, bool) {
+	if strings.HasPrefix(name, lexicon.EQNamePrefix) {
+		if idx := strings.Index(name, "}"); idx >= 0 {
+			return name[idx+1:], name[2:idx] == lexicon.NamespaceFn
+		}
+
+		return name, false
+	}
+
+	return name, isFnNamespacePrefix(prefix)
+}

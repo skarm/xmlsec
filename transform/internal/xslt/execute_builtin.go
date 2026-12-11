@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // stripStackFrame is one entry of stripWhitespaceFromNodeInto's explicit

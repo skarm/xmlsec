@@ -104,7 +104,7 @@ func baseIDTypeName(name document.Name) bool {
 	}
 
 	switch name.Space {
-	case AssertionNamespace, ProtocolNamespace, lexicon.NamespaceXSI, "http://www.w3.org/2001/XMLSchema", tree.XMLNamespace, tree.XMLNSNamespace:
+	case AssertionNamespace, ProtocolNamespace, lexicon.NamespaceXSI, lexicon.NamespaceXSD, tree.XMLNamespace, tree.XMLNSNamespace:
 		return false
 	default:
 		return true

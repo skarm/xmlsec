@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 const (
@@ -23,7 +23,7 @@ func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesI
 		path, call, ok := selection.StreamingContextProjection(selection.AST())
 
 		name, builtin := selection.StreamingFunction(call)
-		if ok && builtin && name == fnNameCopyOf && streamModeArgumentsIndependent(inst.Params) {
+		if ok && builtin && name == lexicon.FnCopyOf && streamModeArgumentsIndependent(inst.Params) {
 			return &sourceStreamPlan{path: path, apply: inst, applyCopy: true, applyProjection: true}
 		}
 	}
@@ -91,7 +91,7 @@ func streamAppliesToCopy(expr *xpath.Expression) bool {
 	}
 
 	name, builtin := expr.StreamingFunction(call)
-	if !builtin || name != fnNameCopyOf {
+	if !builtin || name != lexicon.FnCopyOf {
 		return false
 	}
 
@@ -554,11 +554,11 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
 		return use.singleton || use.knownSize
-	case "current-group", "current-grouping-key":
+	case lexicon.FnCurrentGroup, lexicon.FnCurrentGroupingKey:
 		return use.grouped || use.absentGroup
 	case lexicon.FnGenerateID:
 		return use.localFork
-	case fnNameCopyOf, fnNameCurrent:
+	case lexicon.FnCopyOf, lexicon.FnCurrent:
 		return true
 	case nameBaseURI, "document-uri":
 		return use.detached

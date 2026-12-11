@@ -19,7 +19,7 @@ const (
 
 func runCMS(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("cms "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupCMS+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "content input for sign, CMS DER for inspect/verify")

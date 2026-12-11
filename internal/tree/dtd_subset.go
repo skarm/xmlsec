@@ -538,7 +538,7 @@ func (s *dtdScanner) entity() {
 			value, n, err := dtdCharacterReference(entity.value, s.state.xml11)
 			valid = err == nil && n == len(entity.value) && value == wanted
 		} else {
-			valid = valid && name != entityAmp && name != "lt" && entity.value == wanted
+			valid = valid && name != entityAmp && name != entityLt && entity.value == wanted
 		}
 
 		if !valid {

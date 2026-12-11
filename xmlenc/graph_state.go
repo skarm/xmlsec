@@ -746,7 +746,7 @@ func graphIDRules(extra []reference.IDAttributeRule) []reference.IDAttributeRule
 	rules := make([]reference.IDAttributeRule, 0, 2+len(extra))
 	rules = append(rules, reference.IDAttributeRule{
 		Attribute: document.Name{Local: lexicon.SecurityAttrID}, Elements: []document.Name{
-			elementName(Namespace, nameEncryptedData), elementName(Namespace, nameEncryptedKey), elementName(Namespace11, nameDerivedKey),
+			elementName(Namespace, lexicon.XMLEncElementEncryptedData), elementName(Namespace, nameEncryptedKey), elementName(Namespace11, nameDerivedKey),
 			elementName(Namespace, nameEncryptionProperties), elementName(Namespace, nameEncryptionProperty), elementName(SignatureNamespace, lexicon.DSigElementKeyInfo),
 			elementName(Namespace, nameOriginatorKeyInfo), elementName(Namespace, nameRecipientKeyInfo),
 		},

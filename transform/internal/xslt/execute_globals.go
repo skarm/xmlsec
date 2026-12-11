@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // Private construction wrapper or provisional prefix; existing ownership and namespace fixup decide which names can reach a result.

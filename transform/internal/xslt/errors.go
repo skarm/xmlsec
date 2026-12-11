@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // Exact diagnostic identifiers shared by these XSLT checks; naming a code does not change its selected error path or message.
@@ -24,7 +24,6 @@ const (
 	errCodeFOXT0002 = "FOXT0002" // fn:transform missing required option or resolver
 	errCodeFOXT0003 = "FOXT0003" // fn:transform stylesheet/package/serialization failure
 	errCodeFOXT0004 = "FOXT0004" // fn:transform recursion depth exceeded
-	errCodeFOXT0006 = "FOXT0006" // fn:transform output contains unsupported XML 1.1 characters
 
 	// SEPM/SERE/SESU — Serialization errors.
 	errCodeSEPM0004 = "SEPM0004" // version/standalone constraint violation
@@ -42,7 +41,6 @@ const (
 	errCodeXTDE0044 = "XTDE0044" // initial mode without an initial match selection
 	errCodeXTDE0045 = "XTDE0045" // initial mode is unavailable or ineligible
 	errCodeXTDE0050 = "XTDE0050" // required stylesheet parameter not supplied
-	errCodeXTDE0160 = "XTDE0160" // multiple output documents same URI
 	errCodeXTDE0410 = "XTDE0410" // attribute or namespace node after child content
 	errCodeXTDE0420 = "XTDE0420" // attribute/namespace inside document content
 	errCodeXTDE0430 = "XTDE0430" // conflicting bindings for one prefix
@@ -90,7 +88,6 @@ const (
 	errCodeXTDE1460 = "XTDE1460" // xsl:result-document format does not match any declared xsl:output
 	errCodeXTDE1480 = "XTDE1480" // xsl:result-document not allowed in temporary output state
 	errCodeXTDE1490 = "XTDE1490" // two result documents with same URI
-	errCodeXTDE1665 = "XTDE1665" // validation of copy fails
 	errCodeXTDE2210 = "XTDE2210" // merge input inconsistent or not sorted
 	errCodeXTDE2220 = "XTDE2220" // unsupported collation URI
 	errCodeXTDE3052 = "XTDE3052" // runtime: abstract component invoked
@@ -106,8 +103,6 @@ const (
 	errCodeXTDE3490 = "XTDE3490" // current-merge-group invalid source name
 	errCodeXTDE3510 = "XTDE3510" // current-merge-key unavailable outside merge-action
 	errCodeXTDE3530 = "XTDE3530" // xsl:try output cannot be rolled back
-	errCodeXTDE3630 = "XTDE3630" // source-document runtime error
-	errCodeXTDE3635 = "XTDE3635" // source-document URI resolution error
 
 	// XTMM — Message/Assert.
 	errCodeXTMM9000 = "XTMM9000" // xsl:message terminate default error code
@@ -142,7 +137,6 @@ const (
 	errCodeXTSE0545 = "XTSE0545" // conflicting xsl:mode declarations
 	errCodeXTSE0550 = "XTSE0550" // invalid mode name on xsl:template
 	errCodeXTSE0580 = "XTSE0580" // duplicate parameter name
-	errCodeXTSE0590 = "XTSE0590" // as= references undeclared schema type/element/attribute
 	errCodeXTSE0620 = "XTSE0620" // binding combines select and content
 	errCodeXTSE0630 = "XTSE0630" // duplicate global variable or parameter
 	errCodeXTSE0650 = "XTSE0650" // unavailable named template reference
@@ -156,7 +150,6 @@ const (
 	errCodeXTSE0740 = "XTSE0740" // function name has no namespace
 	errCodeXTSE0760 = "XTSE0760" // default value on function parameter
 	errCodeXTSE0770 = "XTSE0770" // duplicate function name/arity/precedence
-	errCodeXTSE0800 = "XTSE0800" // reserved namespace used as extension namespace
 	errCodeXTSE0805 = "XTSE0805" // disallowed XSLT attribute on LRE
 	errCodeXTSE0808 = "XTSE0808" // unbound excluded namespace prefix
 	errCodeXTSE0809 = "XTSE0809" // #default in exclude-result-prefixes with no default namespace
@@ -226,7 +219,6 @@ const (
 	errCodeXTSE3350 = "XTSE3350" // duplicate accumulator name
 	errCodeXTSE3430 = "XTSE3430" // non-streamable expression in streaming context
 	errCodeXTSE3440 = "XTSE3440" // override template in undeclared or private mode
-	errCodeXTSE3441 = "XTSE3441" // streamability error in accumulator
 	errCodeXTSE3450 = "XTSE3450" // conflicting static variable values
 	errCodeXTSE3460 = "XTSE3460" // apply-imports within an overriding template rule
 	errCodeXTSE3470 = "XTSE3470" // merge-key or merge-group disallowed in context

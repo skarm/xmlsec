@@ -17,10 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/pki"
 )
+
+const maximumResponderCertificateBytes = 1 << 20
 
 // StatusSource looks up a complete CertID in the application's authoritative
 // records. Return pki.OCSPUnauthorized when no authoritative record exists or
@@ -68,9 +71,11 @@ type Responder struct {
 
 // NewResponder snapshots configuration without querying status records.
 func NewResponder(c ResponderConfig) (*Responder, error) {
+	const maximumResponderCRLs = 32
+
 	if c.StatusSource == nil || nilcheck.IsNil(c.Signer) || len(c.ResponderCertificateDER) == 0 ||
-		len(c.ResponderCertificateDER) > 1<<20 || c.RequireSignature && c.AuthorizeRequester == nil ||
-		c.Profile != pki.OCSPRFC6960 && c.Profile != pki.OCSPRFC9919 || len(c.ResponderCRLs) > 32 {
+		len(c.ResponderCertificateDER) > maximumResponderCertificateBytes || c.RequireSignature && c.AuthorizeRequester == nil ||
+		c.Profile != pki.OCSPRFC6960 && c.Profile != pki.OCSPRFC9919 || len(c.ResponderCRLs) > maximumResponderCRLs {
 		return nil, pki.ErrPolicy
 	}
 
@@ -257,7 +262,7 @@ func (s *Responder) readGET(r *http.Request, segment string) ([]byte, int) {
 }
 
 func (s *Responder) readPOST(r *http.Request) ([]byte, int) {
-	if !hasMediaType(r.Header, requestType) || !identityEncoding(r.Header) {
+	if !hasMediaType(r.Header, lexicon.MediaTypeOCSPRequest) || !identityEncoding(r.Header) {
 		return nil, http.StatusUnsupportedMediaType
 	}
 
@@ -356,17 +361,19 @@ func statusExpired(now, next time.Time, profile pki.OCSPProfile) bool {
 }
 
 func (s *Responder) writeResponse(w http.ResponseWriter, r *http.Request, msg *pki.OCSPRequestMessage, response []byte, now, produced, next time.Time) {
+	const headerIfNoneMatch = "If-None-Match"
+
 	headers := w.Header()
-	headers.Set("Content-Type", responseType)
+	headers.Set(lexicon.HeaderContentType, ocspResponseMediaType)
 	headers.Set("X-Content-Type-Options", "nosniff")
 	headers.Set("Date", now.Format(http.TimeFormat))
-	headers.Set("Last-Modified", produced.Format(http.TimeFormat))
+	headers.Set(lexicon.HeaderLastModified, produced.Format(http.TimeFormat))
 
 	tag := fmt.Sprintf("\"%x\"", sha256.Sum256(response))
-	headers.Set("ETag", tag)
+	headers.Set(lexicon.HeaderETag, tag)
 
 	if !next.IsZero() {
-		headers.Set("Expires", next.UTC().Format(http.TimeFormat))
+		headers.Set(headerExpires, next.UTC().Format(http.TimeFormat))
 	}
 
 	cacheable := !s.config.RequireSignature && !msg.Signed() && next.After(now.Add(time.Second))
@@ -379,19 +386,19 @@ func (s *Responder) writeResponse(w http.ResponseWriter, r *http.Request, msg *p
 			scope = "public"
 		}
 
-		headers.Set("Cache-Control", fmt.Sprintf("max-age=%d, %s, no-transform, must-revalidate", maxAge, scope))
+		headers.Set(lexicon.HeaderCacheControl, fmt.Sprintf("max-age=%d, %s, no-transform, must-revalidate", maxAge, scope))
 	} else {
-		headers.Set("Cache-Control", "max-age=0, private, no-transform, must-revalidate")
+		headers.Set(lexicon.HeaderCacheControl, "max-age=0, private, no-transform, must-revalidate")
 	}
 
-	if r.Method == http.MethodGet && weakETagMatches(r.Header.Values("If-None-Match"), tag) {
-		headers.Del("Content-Type")
+	if r.Method == http.MethodGet && weakETagMatches(r.Header.Values(headerIfNoneMatch), tag) {
+		headers.Del(lexicon.HeaderContentType)
 		w.WriteHeader(http.StatusNotModified)
 
 		return
 	}
 
-	headers.Set("Content-Length", strconv.Itoa(len(response)))
+	headers.Set(lexicon.HeaderContentLength, strconv.Itoa(len(response)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(response) // #nosec G705 -- Bounded, signed OCSP DER served with its binary media type and nosniff.
 }
@@ -446,16 +453,16 @@ func (s *Responder) writeProtocolError(w http.ResponseWriter, status pki.OCSPRes
 	}
 
 	headers := w.Header()
-	headers.Set("Content-Type", responseType)
+	headers.Set(lexicon.HeaderContentType, ocspResponseMediaType)
 	headers.Set("X-Content-Type-Options", "nosniff")
-	headers.Set("Content-Length", strconv.Itoa(len(raw)))
-	headers.Set("Cache-Control", "no-store")
+	headers.Set(lexicon.HeaderContentLength, strconv.Itoa(len(raw)))
+	headers.Set(lexicon.HeaderCacheControl, lexicon.CacheDirectiveNoStore)
 	headers.Set("Date", s.config.Now().UTC().Format(http.TimeFormat))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw) // #nosec G705 -- Encodes one fixed OCSP status as binary DER with nosniff.
 }
 
 func writeHTTPError(w http.ResponseWriter, status int) {
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(lexicon.HeaderCacheControl, lexicon.CacheDirectiveNoStore)
 	http.Error(w, http.StatusText(status), status)
 }

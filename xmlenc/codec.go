@@ -26,7 +26,6 @@ const (
 	nameCipherValue = "CipherValue"
 	// Encrypted element/content wrapper; Type controls plaintext interpretation. Compare the expected
 	// XML Encryption namespace when matching it.
-	nameEncryptedData = "EncryptedData"
 	// On-wire cipher or key-transport declaration matched to configured algorithms. Compare the
 	// expected XML Encryption namespace when matching it.
 	nameEncryptionMethod = "EncryptionMethod"
@@ -66,7 +65,7 @@ func encodeCipherData(ctx context.Context, ciphertext []byte) (*tree.Node, error
 }
 
 func encodeProfile(ctx context.Context, wrapped, encrypted []byte, p profile, typ string) (*document.Document, error) {
-	root := encryptedElement(nameEncryptedData)
+	root := encryptedElement(lexicon.XMLEncElementEncryptedData)
 
 	method := encryptedElement(nameEncryptionMethod)
 	setAttribute(method, lexicon.SecurityAttrAlgorithm, p.options.DataAlgorithm)
@@ -249,7 +248,7 @@ func decodeBase64Text(ctx context.Context, element document.Element, maxBytes in
 }
 
 func decodeProfile(ctx context.Context, doc *document.Document, typ string, p profile) ([]byte, []byte, error) {
-	if doc == nil || doc.Root().Name() != elementName(Namespace, nameEncryptedData) {
+	if doc == nil || doc.Root().Name() != elementName(Namespace, lexicon.XMLEncElementEncryptedData) {
 		return nil, nil, ErrFormat
 	}
 

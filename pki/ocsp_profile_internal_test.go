@@ -140,7 +140,7 @@ func TestOCSPLightweightFreshness(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := singleResponse{this: this, next: tc.next, status: OCSPGood}
-			options := OCSPBatchVerifyOptions{Profile: OCSPRFC9919, OCSPOptions: OCSPOptions{ClockSkew: tc.skew, MaxAge: tc.maxAge}}
+			options := OCSPBatchVerifyOptions{Profile: OCSPRFC9919, ClockSkew: tc.skew, MaxAge: tc.maxAge}
 			err := validateOCSPProfileEntry(produced, tc.at, &entry, options)
 			if !errors.Is(err, tc.want) || errors.Is(err, ErrOCSPExpired) != errors.Is(tc.want, ErrOCSPExpired) {
 				t.Fatalf("validateOCSPProfileEntry = %v, want %v", err, tc.want)

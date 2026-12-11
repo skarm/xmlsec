@@ -159,7 +159,6 @@ func checkedStylesheet(ctx context.Context, t Transform) (*document.Document, er
 		// The XMLDSig XSLT profile requires the stylesheet's unqualified version
 		// attribute, independently of an XML declaration or output serialization.
 		stylesheetVersionAttribute = "version"
-		stylesheetVersion10        = "1.0"
 	)
 
 	if len(t.InclusivePrefixes) != 0 || len(t.XPath) != 0 || len(t.ExceptURIs) != 0 || len(t.Stylesheet) == 0 || len(t.Stylesheet) > maximumStylesheetBytes {
@@ -177,7 +176,7 @@ func checkedStylesheet(ctx context.Context, t Transform) (*document.Document, er
 	}
 
 	version, ok := doc.Root().Attribute(document.Name{Local: stylesheetVersionAttribute})
-	if !ok || version != stylesheetVersion10 {
+	if !ok || version != lexicon.XSLTVersion10 {
 		return nil, fmt.Errorf("%w: XSLT 1.0 required", ErrUnsupported)
 	}
 

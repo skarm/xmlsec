@@ -24,7 +24,7 @@ const (
 
 func runEncryption(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("encryption "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(nameEncryption+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "input XML or plaintext bytes")
@@ -52,7 +52,7 @@ func runEncryption(ctx context.Context, args []string, stdin io.Reader, stdout, 
 		flagNameIn, flagNameOut, flagNameID, flagNameIDAttr, flagNameIDNS, flagNameIndex, flagNameURI,
 		flagNameCipherOut,
 	}
-	if cmd != "externalize" {
+	if cmd != nameExternalize {
 		specific = []string{
 			flagNameIn, flagNameOut, flagNameKey, flagNameTransport, flagNameScope, flagNameAlgorithm,
 			flagNameAllowLegacyData, flagNameWrapAlgorithm, flagNameKeyName, flagNameOAEPHash, flagNameOAEPLabelFile,
@@ -147,7 +147,7 @@ func (c encryptionCommand) run(ctx context.Context, stdin io.Reader, stdout io.W
 		return usageError("-index must be nonnegative when supplied")
 	}
 
-	if c.command == "externalize" {
+	if c.command == nameExternalize {
 		return c.externalize(ctx, stdin, stdout)
 	}
 

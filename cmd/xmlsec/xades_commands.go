@@ -40,7 +40,7 @@ type xadesConfig struct {
 
 func runXAdES(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("xades "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupXAdES+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "input XML")
@@ -73,17 +73,17 @@ func runXAdES(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 			flagNameIn, flagNameOut, flagNameKey, flagNameCertificate, flagNameMethod, flagNameAt, flagNameIDAttr,
 			flagNameIDNS, flagNameSignatureID, flagNamePropertiesID, flagNameReferenceID, flagNameMimeType,
 		}, privateKeyFlagNames()...)
-	case "timestamp":
+	case nameTimestamp:
 		specific = append(specific, flagNameTSATrust, flagNameToken, flagNameC14N)
 	case nameTimestampRequest:
 		specific = append(specific, flagNameTSATrust, flagNameC14N)
-	case "archive":
+	case nameArchive:
 		specific = append(specific, flagNameTrust, flagNameToken, flagNameC14N)
-	case "archive-request":
+	case nameArchiveRequest:
 		specific = append(specific, flagNameTrust, flagNameC14N)
-	case "material":
+	case nameMaterial:
 		specific = append(specific, flagNameTrust)
-	case "validate":
+	case nameValidate:
 		specific = append(specific, flagNameTrust, flagNameValidationProfile)
 	}
 
@@ -154,7 +154,7 @@ func runXAdES(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	}
 
 	operation := xadesOperation{doc: doc, selected: selected, certificate: cert.Raw, basic: basic, at: at, output: *out}
-	if cmd == "timestamp" || cmd == nameTimestampRequest {
+	if cmd == nameTimestamp || cmd == nameTimestampRequest {
 		return operation.timestamp(ctx, cmd, *tsaFile, *canonical, *tokenFile, stdout)
 	}
 
@@ -245,7 +245,7 @@ func (o xadesOperation) withTime(ctx context.Context, cmd string, cfg xadesConfi
 		return usageError("with-time profile requires level B-T; it cannot satisfy other configured levels")
 	}
 
-	if cmd != "validate" {
+	if cmd != nameValidate {
 		return usageError("with-time profile is for validation only")
 	}
 
@@ -278,7 +278,7 @@ func runXAdESCurrent(ctx context.Context, o xadesOperation, cmd string, cfg xade
 		return err
 	}
 
-	if cmd == "material" {
+	if cmd == nameMaterial {
 		result, _, err := validator.EmbedValidationMaterial(ctx, o.doc, o.selected, o.certificate, o.at, evidence)
 		if err != nil {
 			return err
@@ -287,7 +287,7 @@ func runXAdESCurrent(ctx context.Context, o xadesOperation, cmd string, cfg xade
 		return documentOutput(ctx, o.output, stdout, result)
 	}
 
-	if cmd == "archive-request" {
+	if cmd == nameArchiveRequest {
 		var request []byte
 
 		sentinel := errors.New("request captured")
@@ -303,7 +303,7 @@ func runXAdESCurrent(ctx context.Context, o xadesOperation, cmd string, cfg xade
 		return writeOutputContext(ctx, o.output, stdout, request)
 	}
 
-	if cmd == "archive" {
+	if cmd == nameArchive {
 		token, err := readInputContext(ctx, tokenFile, nil, execution(ctx).xml.MaxBytes)
 		if err != nil {
 			return err

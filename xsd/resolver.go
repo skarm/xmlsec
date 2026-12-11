@@ -1,60 +1,45 @@
 package xsd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/url"
 	"strings"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/streamio"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
 	"github.com/skarm/xmlsec/resource"
 )
 
-// Helium retains this FS in its compiled schema for instance hints. Seal it
-// after compilation so the compiled object never retains fetch authority.
+// schemaLoader enforces the resource budgets for one compilation.
 type schemaLoader struct {
-	ctx        context.Context
-	resolver   resource.Resolver
-	limits     document.Limits
-	namespaces *schemaNamespaces
-	remaining  int
-	documents  int
-	version    Version
+	resolver          resource.Resolver
+	limits            document.Limits
+	namespaces        *schemaNamespaces
+	remaining         int
+	documents         int
+	version           Version
+	attributeDefaults bool
 }
 
-func (l *schemaLoader) seal() {
-	l.ctx = nil
-	l.resolver = nil
-}
-
-type schemaLoadError struct{ error }
-
-func (e schemaLoadError) Unwrap() error       { return e.error }
-func (schemaLoadError) FatalSchemaLoad() bool { return true }
-
-func (l *schemaLoader) Open(uri string) (fs.File, error) {
-	f, err := l.open(uri)
+func (l *schemaLoader) load(ctx context.Context, uri string) (*xdm.Document, error) {
+	doc, err := l.parse(ctx, uri)
 	if err != nil {
-		return nil, schemaLoadError{fmt.Errorf("schemaLocation %q: %w", uri, err)}
+		return nil, fmt.Errorf("schemaLocation %q: %w", uri, err)
 	}
 
-	return f, nil
+	return doc, nil
 }
 
-func (l *schemaLoader) open(uri string) (fs.File, error) {
-	if l.ctx == nil || l.resolver == nil {
-		return nil, resource.ErrPolicy
-	}
-
-	if err := l.ctx.Err(); err != nil {
+func (l *schemaLoader) parse(ctx context.Context, uri string) (*xdm.Document, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -67,7 +52,7 @@ func (l *schemaLoader) open(uri string) (fs.File, error) {
 		return nil, ErrLimit
 	}
 
-	r, err := l.resolver.Resolve(l.ctx, uri)
+	r, err := l.resolver.Resolve(ctx, uri)
 	if !nilcheck.IsNil(r) {
 		defer func() { _ = r.Close() }()
 	}
@@ -76,41 +61,46 @@ func (l *schemaLoader) open(uri string) (fs.File, error) {
 		return nil, errors.Join(resource.ErrResource, err)
 	}
 
-	limit := min(l.remaining, l.limits.MaxBytes)
-
-	raw, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
-	if err != nil {
-		return nil, err
+	bounded := &streamio.Reader{
+		Context: ctx, Source: r, Limit: int64(min(l.remaining, l.limits.MaxBytes)), LimitError: ErrLimit,
 	}
 
-	if len(raw) > limit {
-		return nil, ErrLimit
-	}
-
-	// Run repository parser policy before handing a fetched document to the
-	// schema backend. Re-encode validated XML so both parsers see the same tree.
-	parsed, err := document.Parse(l.ctx, raw, l.limits)
+	parsed, err := document.ParseReader(ctx, bounded, l.limits)
 	if err != nil {
 		return nil, errors.Join(ErrSchema, err)
 	}
 
 	if l.version == Version10 {
-		if err := checkFacetValues(l.ctx, parsed); err != nil {
+		if err := checkFacetValues(ctx, parsed); err != nil {
 			return nil, err
 		}
 	}
 
-	var clean bytes.Buffer
+	if !l.attributeDefaults {
+		_, root := tree.Unwrap(parsed.Root())
 
-	if _, err := parsed.WriteXML(l.ctx, &clean, l.limits.MaxBytes); err != nil {
+		l.attributeDefaults, err = hasAttributeDefaults(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Preserve the normalized size cap without constructing a second XML input.
+	const maxNestedSchemaBytes = 10 << 20
+	if _, err := parsed.WriteXML(ctx, io.Discard, min(l.limits.MaxBytes, maxNestedSchemaBytes)); err != nil {
 		return nil, err
 	}
 
-	l.remaining -= len(raw)
+	doc, err := xdm.WrapDocument(ctx, parsed)
+	if err != nil {
+		return nil, err
+	}
+
+	l.remaining -= int(bounded.ReadBytes)
 	l.documents--
 	l.namespaces.record(parsed, base, false)
 
-	return schemaFile{Reader: bytes.NewReader(clean.Bytes())}, nil
+	return doc, nil
 }
 
 type schemaNamespaces struct {
@@ -172,9 +162,3 @@ func (n *schemaNamespaces) result() map[string]struct{} {
 
 	return n.names
 }
-
-// The backend only reads and closes the file; resource metadata is unknown.
-type schemaFile struct{ *bytes.Reader }
-
-func (schemaFile) Close() error               { return nil }
-func (schemaFile) Stat() (fs.FileInfo, error) { return nil, fs.ErrInvalid }

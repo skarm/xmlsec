@@ -58,3 +58,22 @@ func (d *Document) DTD() (DocumentType, bool) {
 
 	return out, true
 }
+
+// HasDTD reports whether a snapshot has parsed DTD declarations without copying them.
+func HasDTD(d *Document) bool { return d != nil && d.dtdInfo != nil }
+
+// SetDraftDTD attaches caller-owned declarations to a private draft.
+func SetDraftDTD(d *Document, info DocumentType) {
+	d.dtdInfo = &info
+}
+
+// HasUnparsedEntity reports whether the parsed DTD declares name as unparsed.
+func HasUnparsedEntity(d *Document, name string) bool {
+	if d == nil || d.dtdInfo == nil {
+		return false
+	}
+
+	_, ok := d.dtdInfo.UnparsedEntities[name]
+
+	return ok
+}

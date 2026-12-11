@@ -3,7 +3,7 @@ package xslt
 import (
 	"fmt"
 
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 func (s streamScope) instruction(inst instruction) xpath.StreamClass {

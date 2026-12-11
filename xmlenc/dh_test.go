@@ -148,7 +148,7 @@ func TestDHIndependentDecryption(t *testing.T) {
 	// using a deterministic modulus-width shared secret starting with zero.
 	const concatStart = `<xenc11:KeyDerivationMethod Algorithm="` + ConcatKDF + `"><xenc11:ConcatKDFParams AlgorithmID="006669787475726520616c676f726974686d"><ds:DigestMethod Algorithm="` + SHA256 + `"/></xenc11:ConcatKDFParams></xenc11:KeyDerivationMethod>`
 	const legacyStart = `<xenc:KA-Nonce>Zml4dHVyZSBub25jZQ==</xenc:KA-Nonce><ds:DigestMethod Algorithm="` + SHA256 + `"/>`
-	const pbkdfStart = `<xenc11:KeyDerivationMethod Algorithm="` + PBKDF2 + `"><xenc11:PBKDF2-params><xenc11:Salt><xenc11:Specified>Zml4dHVyZSB0ZXN0IHNhbHQ=</xenc11:Specified></xenc11:Salt><xenc11:IterationCount>100</xenc11:IterationCount><xenc11:KeyLength>32</xenc11:KeyLength><xenc11:PRF Algorithm="` + pbkdf2PRFSHA256 + `"/></xenc11:PBKDF2-params></xenc11:KeyDerivationMethod>`
+	const pbkdfStart = `<xenc11:KeyDerivationMethod Algorithm="` + PBKDF2 + `"><xenc11:PBKDF2-params><xenc11:Salt><xenc11:Specified>Zml4dHVyZSB0ZXN0IHNhbHQ=</xenc11:Specified></xenc11:Salt><xenc11:IterationCount>100</xenc11:IterationCount><xenc11:KeyLength>32</xenc11:KeyLength><xenc11:PRF Algorithm="http://www.w3.org/2001/04/xmldsig-more#hmac-sha256"/></xenc11:PBKDF2-params></xenc11:KeyDerivationMethod>`
 
 	for _, fixture := range []struct {
 		name      string

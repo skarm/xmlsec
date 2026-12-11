@@ -21,6 +21,37 @@ const (
 	cliExitCanceled = 130
 )
 
+// Command groups and action names are shared by registration and dispatch.
+const (
+	groupCMS           = "cms"
+	groupKey           = "key"
+	groupKeyInfo       = "keyinfo"
+	groupPKI           = "pki"
+	groupSAML          = "saml"
+	groupSignature     = "signature"
+	groupTimestamp     = "timestamp"
+	groupTransform     = "transform"
+	groupXAdES         = "xades"
+	nameArchive        = "archive"
+	nameArchiveRequest = "archive-request"
+	nameBuild          = "build"
+	nameConvert        = "convert"
+	nameExternalize    = "externalize"
+	nameGenerate       = "generate"
+	nameMaterial       = "material"
+	nameMetadataVerify = "metadata-verify"
+	nameOCSPIssue      = "ocsp-issue"
+	nameOCSPRequest    = "ocsp-request"
+	nameOCSPVerify     = "ocsp-verify"
+	namePostDecode     = "post-decode"
+	nameRequestBuild   = "request-build"
+	nameRequestVerify  = "request-verify"
+	nameResponseBuild  = "response-build"
+	nameResponseVerify = "response-verify"
+	nameTimestamp      = "timestamp"
+	nameValidate       = "validate"
+)
+
 type (
 	commandHandler func(context.Context, []string, io.Reader, io.Writer, io.Writer) error
 
@@ -33,57 +64,57 @@ type (
 
 func commands() []commandSpec {
 	return []commandSpec{
-		{"signature sign", "Sign a root-enveloped XML document", runXML},
-		{"signature verify", "Verify a root-enveloped signature with an explicit key pin", runXML},
-		{"signature build", "Build an unsigned XMLDSig template from trusted JSON", runSignatureBuild},
-		{"signature sign-template", "Sign a selected template, preserving explicitly trusted signatures", runCore},
-		{"signature verify-keyinfo", "Verify a selected KeyInfo candidate against an explicit external key pin", runCore},
-		{"signature verify-core", "Verify a selected signature, references, coverage and Manifests", runCore},
-		{"signature sign-detached", "Sign exact external resources from a local manifest", runDetached},
-		{"signature verify-detached", "Verify the exact resource set in a local manifest", runDetached},
-		{"signature inspect", "List untrusted signatures, algorithms, references and IDs", runInspect},
+		{groupSignature + " " + nameSign, "Sign a root-enveloped XML document", runXML},
+		{groupSignature + " " + nameVerify, "Verify a root-enveloped signature with an explicit key pin", runXML},
+		{groupSignature + " " + nameBuild, "Build an unsigned XMLDSig template from trusted JSON", runSignatureBuild},
+		{groupSignature + " " + nameSignTemplate, "Sign a selected template, preserving explicitly trusted signatures", runCore},
+		{groupSignature + " " + nameVerifyKeyInfo, "Verify a selected KeyInfo candidate against an explicit external key pin", runCore},
+		{groupSignature + " " + nameVerifyCore, "Verify a selected signature, references, coverage and Manifests", runCore},
+		{groupSignature + " " + nameSignDetached, "Sign exact external resources from a local manifest", runDetached},
+		{groupSignature + " " + nameVerifyDetached, "Verify the exact resource set in a local manifest", runDetached},
+		{groupSignature + " " + nameInspect, "List untrusted signatures, algorithms, references and IDs", runInspect},
 		{nameC14N, "Canonicalize XML, an element or an XPath node set", runXML},
-		{"encryption encrypt", "Encrypt bytes, a document, an element or element content", runEncryption},
-		{"encryption decrypt", "Authenticate and decrypt explicitly selected XML ciphertext", runEncryption},
-		{"encryption externalize", "Extract selected ciphertext into a CipherReference", runEncryption},
-		{"key generate", "Generate RSA, ECDSA, Ed25519 or a random symmetric key", runKey},
-		{"key public", "Export a public key from a private key or certificate", runKey},
-		{"key convert", "Export plain/encrypted PKCS#8 or PKCS#12", runKey},
-		{"key inspect", "Inspect public metadata without printing private material", runKey},
-		{"keyinfo build", "Build untrusted XML KeyInfo descriptions", runKeyInfo},
-		{"keyinfo inspect", "Inspect bounded KeyInfo candidates and references", runKeyInfo},
-		{"transform xpath", "Evaluate XPath 1.0, 2.0, 3.0 or 3.1", runTransform},
-		{"transform xslt", "Run XSLT 1.0 or Basic XSLT 2.0/3.0", runTransform},
-		{"pki verify", "Verify a certificate with explicit offline trust and time", runPKI},
-		{"pki ocsp-request", "Build an OCSP request for a certificate and issuer", runPKI},
-		{"pki ocsp-verify", "Verify an offline OCSP response", runPKI},
-		{"pki ocsp-issue", "Issue an OCSP response from explicit trusted configuration", runPKI},
-		{"cms sign", "Create CMS SignedData with explicit signers", runCMS},
-		{"cms verify", "Verify all CMS signers against explicit certificate pins", runCMS},
-		{"cms inspect", "Inspect unauthenticated CMS container metadata", runCMS},
-		{"timestamp request", "Create an RFC 3161 request with a random nonce", runTimestamp},
-		{"timestamp inspect", "Inspect an unauthenticated RFC 3161 request, response or token", runTimestamp},
-		{"timestamp issue", "Issue a response with explicit time, serial and policy", runTimestamp},
-		{"timestamp verify", "Verify a response or token with explicit TSA trust", runTimestamp},
-		{"xades sign", "Create a basic enveloped XAdES signature", runXAdES},
-		{"xades verify", "Verify basic XAdES with a certificate pin", runXAdES},
-		{"xades timestamp-request", "Create an offline TSA request for SignatureValue", runXAdES},
-		{"xades archive-request", "Create an offline TSA request for an archive timestamp", runXAdES},
-		{"xades timestamp", "Attach and verify a supplied signature timestamp token", runXAdES},
-		{"xades material", "Attach validation material to a verified signature", runXAdES},
-		{"xades archive", "Attach and verify an archive timestamp", runXAdES},
-		{"xades validate", "Validate B-B/B-T/B-LT/B-LTA or the with-time profile", runXAdES},
-		{"saml post-encode", "Encode a SAML POST form (no authentication)", runSAML},
-		{"saml post-decode", "Decode an unauthenticated SAML POST form", runSAML},
-		{"saml redirect-sign", "Sign a SAML Redirect query", runSAML},
-		{"saml redirect-verify", "Authenticate a SAML Redirect query before inflation", runSAML},
-		{"saml metadata-build", "Build SP or IdP metadata from trusted JSON", runSAML},
-		{"saml metadata-verify", "Read metadata with explicit signature trust or document pin", runSAML},
-		{"saml request-build", "Build a SAML AuthnRequest", runSAML},
-		{"saml redirect-request-verify", "Validate an authenticated Redirect AuthnRequest offline", runSAML},
-		{"saml request-verify", "Validate an AuthnRequest against explicit expectations", runSAML},
-		{"saml response-build", "Create a signed solicited WebSSO response", runSAML},
-		{"saml response-verify", "Validate a solicited WebSSO response offline", runSAML},
+		{nameEncryption + " " + nameEncrypt, "Encrypt bytes, a document, an element or element content", runEncryption},
+		{nameEncryption + " " + nameDecrypt, "Authenticate and decrypt explicitly selected XML ciphertext", runEncryption},
+		{nameEncryption + " " + nameExternalize, "Extract selected ciphertext into a CipherReference", runEncryption},
+		{groupKey + " " + nameGenerate, "Generate RSA, ECDSA, Ed25519 or a random symmetric key", runKey},
+		{groupKey + " " + namePublic, "Export a public key from a private key or certificate", runKey},
+		{groupKey + " " + nameConvert, "Export plain/encrypted PKCS#8 or PKCS#12", runKey},
+		{groupKey + " " + nameInspect, "Inspect public metadata without printing private material", runKey},
+		{groupKeyInfo + " " + nameBuild, "Build untrusted XML KeyInfo descriptions", runKeyInfo},
+		{groupKeyInfo + " " + nameInspect, "Inspect bounded KeyInfo candidates and references", runKeyInfo},
+		{groupTransform + " " + nameXPath, "Evaluate XPath 1.0, 2.0, 3.0 or 3.1", runTransform},
+		{groupTransform + " " + nameXSLT, "Run XSLT 1.0 or Basic XSLT 2.0/3.0", runTransform},
+		{groupPKI + " " + nameVerify, "Verify a certificate with explicit offline trust and time", runPKI},
+		{groupPKI + " " + nameOCSPRequest, "Build an OCSP request for a certificate and issuer", runPKI},
+		{groupPKI + " " + nameOCSPVerify, "Verify an offline OCSP response", runPKI},
+		{groupPKI + " " + nameOCSPIssue, "Issue an OCSP response from explicit trusted configuration", runPKI},
+		{groupCMS + " " + nameSign, "Create CMS SignedData with explicit signers", runCMS},
+		{groupCMS + " " + nameVerify, "Verify all CMS signers against explicit certificate pins", runCMS},
+		{groupCMS + " " + nameInspect, "Inspect unauthenticated CMS container metadata", runCMS},
+		{groupTimestamp + " " + nameRequest, "Create an RFC 3161 request with a random nonce", runTimestamp},
+		{groupTimestamp + " " + nameInspect, "Inspect an unauthenticated RFC 3161 request, response or token", runTimestamp},
+		{groupTimestamp + " " + nameIssue, "Issue a response with explicit time, serial and policy", runTimestamp},
+		{groupTimestamp + " " + nameVerify, "Verify a response or token with explicit TSA trust", runTimestamp},
+		{groupXAdES + " " + nameSign, "Create a basic enveloped XAdES signature", runXAdES},
+		{groupXAdES + " " + nameVerify, "Verify basic XAdES with a certificate pin", runXAdES},
+		{groupXAdES + " " + nameTimestampRequest, "Create an offline TSA request for SignatureValue", runXAdES},
+		{groupXAdES + " " + nameArchiveRequest, "Create an offline TSA request for an archive timestamp", runXAdES},
+		{groupXAdES + " " + nameTimestamp, "Attach and verify a supplied signature timestamp token", runXAdES},
+		{groupXAdES + " " + nameMaterial, "Attach validation material to a verified signature", runXAdES},
+		{groupXAdES + " " + nameArchive, "Attach and verify an archive timestamp", runXAdES},
+		{groupXAdES + " " + nameValidate, "Validate B-B/B-T/B-LT/B-LTA or the with-time profile", runXAdES},
+		{groupSAML + " " + namePostEncode, "Encode a SAML POST form (no authentication)", runSAML},
+		{groupSAML + " " + namePostDecode, "Decode an unauthenticated SAML POST form", runSAML},
+		{groupSAML + " " + nameRedirectSign, "Sign a SAML Redirect query", runSAML},
+		{groupSAML + " " + nameRedirectVerify, "Authenticate a SAML Redirect query before inflation", runSAML},
+		{groupSAML + " " + nameMetadataBuild, "Build SP or IdP metadata from trusted JSON", runSAML},
+		{groupSAML + " " + nameMetadataVerify, "Read metadata with explicit signature trust or document pin", runSAML},
+		{groupSAML + " " + nameRequestBuild, "Build a SAML AuthnRequest", runSAML},
+		{groupSAML + " " + nameRedirectRequestVerify, "Validate an authenticated Redirect AuthnRequest offline", runSAML},
+		{groupSAML + " " + nameRequestVerify, "Validate an AuthnRequest against explicit expectations", runSAML},
+		{groupSAML + " " + nameResponseBuild, "Create a signed solicited WebSSO response", runSAML},
+		{groupSAML + " " + nameResponseVerify, "Validate a solicited WebSSO response offline", runSAML},
 	}
 }
 
@@ -185,7 +216,19 @@ func writeCommandList(dst io.Writer, path string) error {
 }
 
 func expandAlias(args []string) []string {
-	aliases := map[string]string{nameSign: "signature sign", nameVerify: "signature verify", nameSignTemplate: "signature sign-template", nameVerifyCore: "signature verify-core", nameSignDetached: "signature sign-detached", nameVerifyDetached: "signature verify-detached", nameInspect: "signature inspect", nameEncrypt: "encryption encrypt", nameDecrypt: "encryption decrypt", nameXPath: "transform xpath", nameXSLT: "transform xslt"}
+	aliases := map[string]string{
+		nameSign:           groupSignature + " " + nameSign,
+		nameVerify:         groupSignature + " " + nameVerify,
+		nameSignTemplate:   groupSignature + " " + nameSignTemplate,
+		nameVerifyCore:     groupSignature + " " + nameVerifyCore,
+		nameSignDetached:   groupSignature + " " + nameSignDetached,
+		nameVerifyDetached: groupSignature + " " + nameVerifyDetached,
+		nameInspect:        groupSignature + " " + nameInspect,
+		nameEncrypt:        nameEncryption + " " + nameEncrypt,
+		nameDecrypt:        nameEncryption + " " + nameDecrypt,
+		nameXPath:          groupTransform + " " + nameXPath,
+		nameXSLT:           groupTransform + " " + nameXSLT,
+	}
 	if path, ok := aliases[args[0]]; ok {
 		return append(strings.Fields(path), args[1:]...)
 	}

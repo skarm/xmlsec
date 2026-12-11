@@ -1,8 +1,6 @@
 package xsd
 
 import (
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 )
@@ -20,7 +18,7 @@ type StreamDocumentModel struct {
 // attributes on the envelope are outside this model.
 func (s *Schema) PlanStreamDocument(root, namedType document.Name) (StreamDocumentModel, bool) {
 	var model StreamDocumentModel
-	if s == nil || s.schema == nil {
+	if s == nil || s.elements == nil {
 		return model, false
 	}
 
@@ -30,18 +28,18 @@ func (s *Schema) PlanStreamDocument(root, namedType document.Name) (StreamDocume
 	}
 
 	group := typ.ContentModel
-	if group == nil || group.Compositor != backend.CompositorSequence || group.MinOccurs != 1 || group.MaxOccurs != 1 || len(group.Particles) != 1 {
+	if group == nil || group.Compositor != compositorSequence || group.MinOccurs != 1 || group.MaxOccurs != 1 || len(group.Particles) != 1 {
 		return model, false
 	}
 
 	particle := group.Particles[0]
 
-	ref, ok := particle.Term.(*backend.ElementDecl)
-	if !ok || !ref.IsRef || len(s.schema.SubstGroupMembers(ref.Name)) != 0 {
+	ref, ok := particle.Term.(*elementDeclaration)
+	if !ok || !ref.IsRef || len(s.substitutionMembers(ref.Name)) != 0 {
 		return model, false
 	}
 
-	child, ok := s.schema.LookupElement(ref.Name.Local, ref.Name.NS)
+	child, ok := s.elementDeclaration(ref.Name.Local, ref.Name.NS)
 	if !ok || !streamElementDeclaration(child) || !streamSimpleType(s.effectiveElementType(child)) {
 		return model, false
 	}
@@ -52,14 +50,14 @@ func (s *Schema) PlanStreamDocument(root, namedType document.Name) (StreamDocume
 	}, true
 }
 
-func (s *Schema) streamRootType(root, namedType document.Name) *backend.TypeDef {
+func (s *Schema) streamRootType(root, namedType document.Name) *typeDefinition {
 	if namedType.Local != "" {
 		typ, _ := s.typeDef(namedType)
 
 		return typ
 	}
 
-	decl, known := s.schema.LookupElement(root.Local, root.Space)
+	decl, known := s.elementDeclaration(root.Local, root.Space)
 	if !known || !streamElementDeclaration(decl) || decl.Nillable || decl.Default != nil || decl.Fixed != nil {
 		return nil
 	}
@@ -67,12 +65,12 @@ func (s *Schema) streamRootType(root, namedType document.Name) *backend.TypeDef 
 	return s.effectiveElementType(decl)
 }
 
-func streamElementDeclaration(decl *backend.ElementDecl) bool {
+func streamElementDeclaration(decl *elementDeclaration) bool {
 	return !decl.Abstract && len(decl.Alternatives) == 0 && len(decl.IDCs) == 0
 }
 
-func streamEnvelopeType(typ *backend.TypeDef) bool {
-	if typ == nil || typ.Abstract || typ.ContentType != backend.ContentTypeElementOnly || len(typ.Attributes) != 0 || typ.AnyAttribute != nil || typ.OpenContent != nil {
+func streamEnvelopeType(typ *typeDefinition) bool {
+	if typ == nil || typ.Abstract || typ.ContentType != contentTypeElementOnly || len(typ.Attributes) != 0 || typ.AnyAttribute != nil || typ.OpenContent != nil {
 		return false
 	}
 
@@ -85,7 +83,7 @@ func streamEnvelopeType(typ *backend.TypeDef) bool {
 	return true
 }
 
-func streamSimpleType(typ *backend.TypeDef) bool {
+func streamSimpleType(typ *typeDefinition) bool {
 	if typ == nil || typ.IsComplex || typ.Name.NS != Namespace {
 		return false
 	}

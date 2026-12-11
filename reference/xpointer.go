@@ -19,7 +19,14 @@ const (
 	maximumPointerSteps        = 64
 	maximumPointerVisits       = 200_000
 	maximumSchemeNesting       = 64
-	pointerWhitespace          = " \t\r\n"
+	pointerWhitespace          = lexicon.XMLWhitespace
+)
+
+// Scheme names in XPointer framework fragments.
+const (
+	pointerSchemeElement  = "element"
+	pointerSchemeXPointer = "xpointer"
+	pointerSchemeXMLNS    = "xmlns"
 )
 
 type pointerPart struct {
@@ -151,9 +158,9 @@ func (p *pointerScope) resolve(ctx context.Context, parts []pointerPart) ([]*tre
 		}
 
 		switch part.scheme {
-		case lexicon.PrefixXMLNS:
+		case pointerSchemeXMLNS:
 			p.bindNamespace(part.data)
-		case "element":
+		case pointerSchemeElement:
 			element, err := p.element(ctx, part.data)
 			if err != nil {
 				return nil, false, err
@@ -162,7 +169,7 @@ func (p *pointerScope) resolve(ctx context.Context, parts []pointerPart) ([]*tre
 			if element != nil {
 				return []*tree.Node{element}, false, nil
 			}
-		case "xpointer":
+		case pointerSchemeXPointer:
 			if part.data == "/" {
 				return nil, true, nil
 			}

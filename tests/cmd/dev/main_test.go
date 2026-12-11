@@ -532,7 +532,7 @@ func TestLanguageProofEvents(t *testing.T) {
 		{"exact pass", []languageProofEvent{pass}, true},
 		{"missing", nil, false},
 		{"parent only", []languageProofEvent{{Package: pass.Package, Test: "TestXPath/numeric", Action: "pass"}}, false},
-		{"different package", []languageProofEvent{{Package: "other/transform/internal/xpath", Test: pass.Test, Action: "pass"}}, false},
+		{"different package", []languageProofEvent{{Package: "other/internal/transform/xpath", Test: pass.Test, Action: "pass"}}, false},
 		{"skip below passing parent", []languageProofEvent{pass, {Package: pass.Package, Test: pass.Test + "/control", Action: "skip"}}, false},
 		{"failed rerun", []languageProofEvent{pass, {Package: pass.Package, Test: pass.Test, Action: "fail"}}, false},
 	} {

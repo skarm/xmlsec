@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // Absent package-version selects lexical package version 1; it is independent of the stylesheet language version.

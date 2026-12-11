@@ -8,8 +8,8 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
 )
 
 // Document is an immutable XML snapshot shared by XPath and XSLT.

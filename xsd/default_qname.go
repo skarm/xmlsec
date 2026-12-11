@@ -20,7 +20,7 @@ func (r *Result) rewriteExistingQNames(target *tree.Node, element document.Eleme
 		updated, prefixes := qualifyExistingQNames(target, annotation, oldDefault)
 		if len(prefixes) == 0 && attr.Name == (document.Name{Space: InstanceNamespace, Local: "type"}) &&
 			xmlchar.IsValidNCName(xmlchar.CollapseSpace(attr.Value)) {
-			// xsi:type is intrinsically a QName even when the schema backend
+			// xsi:type is intrinsically a QName even when the validator
 			// does not expose a typed attribute annotation for it.
 			prefixes = map[int]string{0: bindPrefix(target, oldDefault, "")}
 		}
@@ -107,8 +107,10 @@ func insertQNamePrefixes(parts []string, prefixes map[int]string) error {
 	insideToken := false
 	rewritten := 0
 
-	for i := 0; i < len(parts); i++ {
-		part := parts[i]
+	for i := range parts {
+		slot := &parts[i]
+
+		part := *slot
 		if part == "" {
 			continue
 		}
@@ -137,7 +139,7 @@ func insertQNamePrefixes(parts []string, prefixes map[int]string) error {
 
 		if output.Len() != 0 {
 			output.WriteString(part[last:])
-			parts[i] = output.String()
+			*slot = output.String()
 		}
 	}
 

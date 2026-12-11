@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	htmlpkg "github.com/skarm/xmlsec/internal/transform/xdm/html"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmloutput"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	htmlpkg "github.com/skarm/xmlsec/transform/internal/xdm/html"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func streamHTMLValue(ctx context.Context, w io.Writer, result ValueResult, definition *OutputDef) error {

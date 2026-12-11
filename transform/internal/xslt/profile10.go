@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // XPath10FunctionArity reports the shared XPath core or XSLT 1.0 host arity.
@@ -507,7 +507,7 @@ func contains10Word(words, word string) bool {
 
 func lookupXSLT10FunctionArity(key string) ([2]int, bool) {
 	switch key {
-	case fnNameCurrent:
+	case lexicon.FnCurrent:
 		return [2]int{0, 0}, true
 	case fnNameDocument:
 		return [2]int{1, 2}, true

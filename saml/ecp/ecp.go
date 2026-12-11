@@ -66,7 +66,6 @@ const (
 
 // PAOS negotiation evaluates HTTP media ranges and quality values; advertisement or a matching Accept header is not proof of possession.
 const (
-	headerAccept              = "Accept"
 	unmatchedMediaSpecificity = -1
 )
 
@@ -106,7 +105,7 @@ func Advertise(h http.Header) {
 		paosVersionQuotedParameter = paosVersionParameter + `"`
 	)
 
-	h.Add(headerAccept, MediaType)
+	h.Add(lexicon.HeaderAccept, MediaType)
 	h.Set(headerPAOS, paosVersionQuotedParameter+PAOSNamespace+paosServiceDelimiter+Namespace+`"`)
 }
 
@@ -115,7 +114,7 @@ func acceptsPAOS(h http.Header) bool {
 	specificity := unmatchedMediaSpecificity
 	accepted := false
 
-	for _, line := range h.Values(headerAccept) {
+	for _, line := range h.Values(lexicon.HeaderAccept) {
 		for part := range acceptMediaRanges(line) {
 			part = strings.TrimSpace(part)
 			if part == "" {

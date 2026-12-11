@@ -1,5 +1,8 @@
+// Compiled schema data is adapted from lestrrat-go/helium v0.12.0.
+// Copyright (c) 2015 lestrrat. MIT License; see licenses/MIT-helium.txt.
+
 // Package xsd validates immutable XML snapshots against explicitly selected XML
-// Schema documents. It supports the XSD 1.0 and opt-in XSD 1.1 engines of Helium.
+// Schema documents. It supports XSD 1.0 and opt-in XSD 1.1 validation.
 package xsd
 
 import (
@@ -8,10 +11,8 @@ import (
 	"fmt"
 	"io"
 
-	helium "github.com/lestrrat-go/helium"
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/uriref"
@@ -20,9 +21,9 @@ import (
 
 const (
 	// Namespace is the XML Schema vocabulary namespace.
-	Namespace = "http://www.w3.org/2001/XMLSchema"
+	Namespace = lexicon.NamespaceXSD
 	// InstanceNamespace contains attributes such as xsi:nil and xsi:type.
-	InstanceNamespace = "http://www.w3.org/2001/XMLSchema-instance"
+	InstanceNamespace = lexicon.NamespaceXSI
 
 	maxSchemaDocuments = 128
 	maxSchemaBytes     = 64 << 20
@@ -68,10 +69,37 @@ type CompileOptions struct {
 
 // Schema is an immutable compiled schema, safe to validate concurrently.
 type Schema struct {
-	schema     *backend.Schema
-	namespaces map[string]struct{}
-	limits     document.Limits
-	version    Version
+	namespaces        map[string]struct{}
+	limits            document.Limits
+	version           Version
+	attributeDefaults bool
+
+	targetNamespace   string
+	elemFormQualified bool // elementFormDefault="qualified"
+	attrFormQualified bool // attributeFormDefault="qualified"
+	// hasAssertions reports that some component carries an xs:assert or an
+	// xs:assertion facet (set by parseAssertion, OR-ed in from imported schemas). Only those assertions read the PSVI annotations a
+	// 1.1 validation run records for them (validationContext.assertAnnotations),
+	// so a run against a schema without assertions records none.
+	hasAssertions     bool
+	blockDefault      blockFlags
+	finalDefault      finalFlags
+	defaultAttributes schemaQName
+	defaultAttrsSet   bool
+	defaultAttrsSrc   attrGroupRefUseSource
+	elements          map[schemaQName]*elementDeclaration
+	types             map[schemaQName]*typeDefinition
+	groups            map[schemaQName]*modelGroup
+	attrGroups        map[schemaQName][]*attributeUse
+	globalAttrs       map[schemaQName]*attributeUse
+	substGroups       map[schemaQName][]*elementDeclaration // head QName → member element declarations
+	// substClosures is the precomputed substitution-group closure of every
+	// global element declaration with a non-empty closure, keyed by the head's
+	// QName. nil until buildSubstClosures runs (at the end of compileSchema);
+	// substitutableMembersFor falls back to the uncached walk while it is nil,
+	// so every compile-time caller (which runs before this field is built) is
+	// unaffected. See subst_closure.go.
+	substClosures map[schemaQName]*substClosure
 }
 
 // Compile compiles a schema and its explicitly authorized imports and
@@ -103,16 +131,15 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 		return nil, errors.Join(ErrSchema, err)
 	}
 
-	parser := helium.NewParser().AllowNetwork(false).LoadExternalDTD(false).
-		SubstituteEntities(false).MaxDepth(options.XMLLimits.MaxDepth).
-		MaxNodeContentSize(options.XMLLimits.MaxBytes)
-	compiler := backend.NewCompiler().Version(backend.Version10).Parser(parser).ErrorHandler(&diagnostic)
-
-	if options.Version == Version11 {
-		compiler = compiler.Version(backend.Version11)
+	compiler := schemaCompileOptions{
+		Version: options.Version, Diagnostics: &diagnostic,
 	}
 
-	input, err := makeBridge(ctx, schema, options.XMLLimits, false)
+	if err := checkInput(ctx, schema, options.XMLLimits); err != nil {
+		return nil, errors.Join(ErrSchema, err)
+	}
+
+	input, err := schemaDocument(ctx, schema)
 	if err != nil {
 		return nil, errors.Join(ErrSchema, err)
 	}
@@ -124,26 +151,32 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 	}
 
 	if base != nil {
-		input.doc.SetURL(base.String())
-		compiler = compiler.BaseDir(base.String())
+		input.SetURL(base.String())
 	}
 
 	namespaces := newSchemaNamespaces()
 	namespaces.record(schema, base, true)
 
-	if !nilcheck.IsNil(options.Resolver) {
-		loader := &schemaLoader{
-			ctx: ctx, resolver: options.Resolver, limits: options.XMLLimits,
-			remaining: options.MaxSchemaBytes - int(size), documents: options.MaxSchemaDocuments - 1,
-			version:    options.Version,
-			namespaces: namespaces,
-		}
-		defer loader.seal()
+	_, root := tree.Unwrap(schema.Root())
 
-		compiler = compiler.FS(loader)
+	attributeDefaults, err := hasAttributeDefaults(ctx, root)
+	if err != nil {
+		return nil, err
 	}
 
-	compiled, err := compiler.Compile(ctx, input.doc)
+	var loader *schemaLoader
+	if !nilcheck.IsNil(options.Resolver) {
+		loader = &schemaLoader{
+			resolver: options.Resolver, limits: options.XMLLimits,
+			remaining: options.MaxSchemaBytes - int(size), documents: options.MaxSchemaDocuments - 1,
+			version:           options.Version,
+			namespaces:        namespaces,
+			attributeDefaults: attributeDefaults,
+		}
+		compiler.LoadSchema = loader.load
+	}
+
+	compiled, err := compileSchema(ctx, input, compiler)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -152,11 +185,49 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 		return nil, errors.Join(ErrSchema, err, diagnostic.err)
 	}
 
-	return &Schema{schema: compiled, namespaces: namespaces.result(), limits: options.XMLLimits, version: options.Version}, nil
+	if loader != nil {
+		attributeDefaults = loader.attributeDefaults
+	}
+
+	compiled.namespaces = namespaces.result()
+	compiled.limits = options.XMLLimits
+	compiled.attributeDefaults = attributeDefaults
+
+	return compiled, nil
+}
+
+// hasAttributeDefaults detects declarations that can make instance validation
+// write attributes or namespace bindings. References inherit these constraints
+// from declarations in the same schema graph. Element defaults are collected
+// separately and do not write to the validator's instance tree.
+func hasAttributeDefaults(ctx context.Context, node *tree.Node) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	if node.Kind != tree.ElementNode {
+		return false, nil
+	}
+
+	if node.Name == (document.Name{Space: Namespace, Local: "attribute"}) {
+		for _, attribute := range node.Attrs {
+			if attribute.Name.Space == "" && (attribute.Name.Local == "default" || attribute.Name.Local == "fixed") {
+				return true, nil
+			}
+		}
+	}
+
+	for _, child := range node.Children {
+		if found, err := hasAttributeDefaults(ctx, child); found || err != nil {
+			return found, err
+		}
+	}
+
+	return false, nil
 }
 
 // Every XSD 1.0 constraining facet must provide its value. Validate this
-// before the backend can interpret a missing value as an empty string.
+// before the compiler can interpret a missing value as an empty string.
 func checkFacetValues(ctx context.Context, schema *document.Document) error {
 	_, root := tree.Unwrap(schema.Root())
 	return checkFacetElement(ctx, root)
@@ -171,10 +242,9 @@ func checkFacetElement(ctx context.Context, elem *tree.Node) error {
 		return nil
 	}
 
-	switch elem.Name.Local {
-	case "length", "minLength", "maxLength", "pattern", "enumeration", "whiteSpace", "maxInclusive", "maxExclusive", "minInclusive", "minExclusive", "totalDigits", "fractionDigits":
+	if isSimpleTypeFacetElement(elem.Name.Local, false) {
 		for _, attr := range elem.Attrs {
-			if attr.Name.Space == "" && attr.Name.Local == "value" {
+			if attr.Name.Space == "" && attr.Name.Local == attrValue {
 				return nil
 			}
 		}
@@ -194,6 +264,11 @@ func checkFacetElement(ctx context.Context, elem *tree.Node) error {
 }
 
 func normalizeOptions(options *CompileOptions) error {
+	const (
+		defaultSchemaDocuments = 32
+		defaultSchemaBytes     = 16 << 20
+	)
+
 	if options.XMLLimits == (document.Limits{}) {
 		options.XMLLimits = document.DefaultLimits()
 	}
@@ -203,11 +278,11 @@ func normalizeOptions(options *CompileOptions) error {
 	}
 
 	if options.MaxSchemaDocuments == 0 {
-		options.MaxSchemaDocuments = 32
+		options.MaxSchemaDocuments = defaultSchemaDocuments
 	}
 
 	if options.MaxSchemaBytes == 0 {
-		options.MaxSchemaBytes = 16 << 20
+		options.MaxSchemaBytes = defaultSchemaBytes
 	}
 
 	if options.MaxSchemaDocuments < 1 || options.MaxSchemaDocuments > maxSchemaDocuments ||
@@ -220,11 +295,11 @@ func normalizeOptions(options *CompileOptions) error {
 
 // TargetNamespace returns the compiled root schema's target namespace.
 func (s *Schema) TargetNamespace() string {
-	if s == nil || s.schema == nil {
+	if s == nil || s.elements == nil {
 		return ""
 	}
 
-	return s.schema.TargetNamespace()
+	return s.targetNamespace
 }
 
 // HasNamespace reports whether the compiled schema graph contains the

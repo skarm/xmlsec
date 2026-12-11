@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/transform"
 )
@@ -80,39 +81,49 @@ func TestXSLTLimitsAndContext(t *testing.T) {
 		requireInvalidReferenceResult(t, out)
 	}
 
-	recursive := style(`<xsl:template match="/"><xsl:call-template name="loop"/></xsl:template><xsl:template name="loop"><xsl:call-template name="loop"/></xsl:template>`)
+	for _, tt := range []struct {
+		name, suffix string
+		limits       transform.Limits
+		cause        error
+	}{
+		{name: "non-tail call depth", suffix: `<out/>`, limits: transform.Limits{MaxDepth: 4}, cause: xpath.ErrRecursionLimit},
+		{name: "tail call work", limits: transform.Limits{MaxDepth: 4, MaxOperations: 128}, cause: xpath.ErrBudget},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			recursive := style(`<xsl:template match="/"><xsl:call-template name="loop"/></xsl:template><xsl:template name="loop"><xsl:call-template name="loop"/>` + tt.suffix + `</xsl:template>`)
+			p, err := transform.NewEngine(transform.Config{AllowedPrograms: []reference.Transform{recursive}, Limits: tt.limits})
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	p, err := transform.NewEngine(transform.Config{AllowedPrograms: []reference.Transform{recursive}, Limits: transform.Limits{MaxDepth: 4}})
-	if err != nil {
-		t.Fatal(err)
+			out, err := p.Apply(t.Context(), recursive, reference.Octets([]byte(`<r/>`)), reference.ExtensionContext{})
+			if !errors.Is(err, reference.ErrLimit) || !errors.Is(err, tt.cause) {
+				t.Fatalf("recursion: %v, %v, want %v", out, err, tt.cause)
+			}
+			requireInvalidReferenceResult(t, out)
+		})
 	}
 
-	out, err := p.Apply(ctx, recursive, reference.Octets([]byte(`<r/>`)), reference.ExtensionContext{})
-	if !errors.Is(err, reference.ErrLimit) {
-		t.Fatalf("recursion: %v, %v", out, err)
-	}
-	requireInvalidReferenceResult(t, out)
-
-	p = newProcessor(t, text)
+	p := newProcessor(t, text)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 
-	if _, err = p.Apply(cancelled, text, reference.Octets([]byte(`<r/>`)), reference.ExtensionContext{}); !errors.Is(err, context.Canceled) {
+	if _, err := p.Apply(cancelled, text, reference.Octets([]byte(`<r/>`)), reference.ExtensionContext{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 
 	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer cancel()
 
-	if _, err = p.Apply(expired, text, reference.Octets([]byte(`<r/>`)), reference.ExtensionContext{}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := p.Apply(expired, text, reference.Octets([]byte(`<r/>`)), reference.ExtensionContext{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 
-	if err = p.Validate(nil, text); !errors.Is(err, reference.ErrInput) {
+	if err := p.Validate(nil, text); !errors.Is(err, reference.ErrInput) {
 		t.Fatal(err)
 	}
 
-	if _, err = p.Apply(ctx, text, input(t, parse(t, `<r/>`)), reference.ExtensionContext{}); !errors.Is(err, reference.ErrInput) {
+	if _, err := p.Apply(ctx, text, input(t, parse(t, `<r/>`)), reference.ExtensionContext{}); !errors.Is(err, reference.ErrInput) {
 		t.Fatal(err)
 	}
 }

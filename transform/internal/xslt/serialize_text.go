@@ -6,8 +6,8 @@ import (
 	"unicode/utf8"
 
 	norm "github.com/skarm/xmlsec/internal/normalization"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // serializeEncodedText writes an already normalized document through the same

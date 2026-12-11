@@ -269,6 +269,30 @@ func TestSuiteCorrectedExpectations(t *testing.T) {
 	})
 }
 
+func TestSuiteExpectationXSDEdition(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		correction, edition string
+		selected            bool
+	}{
+		{"", "1.0", true},
+		{"", "1.1", false},
+		{"1.1", "1.0", false},
+		{"1.1", "1.1", true},
+		{"both", "", true},
+		{"both", "1.0", true},
+		{"both", "1.1", true},
+	} {
+		options := suiteOptions{kind: suiteXSLT, version: suiteVersion30, xsdVersion: tc.edition}
+		entry := suiteExpectation{Suite: options.kind, Version: options.version, XSDVersion: tc.correction}
+		got, err := selectedSuiteExpectation(options, entry)
+		if err != nil || got != tc.selected {
+			t.Errorf("correction %q with XSD %q = %t, %v, want %t", tc.correction, tc.edition, got, err, tc.selected)
+		}
+	}
+}
+
 func fixtureSuiteExpectations(t *testing.T, root string, pin suitePin, options suiteOptions, entry suiteExpectation) suiteExpectations {
 	t.Helper()
 

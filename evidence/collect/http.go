@@ -41,10 +41,6 @@ const (
 	maximumURIBytes             = 8192
 )
 
-const (
-	ocspRequestMediaType = "application/ocsp-request"
-)
-
 // Limits bounds one complete collection call. Zero fields select their documented
 // defaults, except MaxRedirects: zero denies redirects.
 type Limits struct {
@@ -377,7 +373,7 @@ func fetch[T collected](s *collection, ctx context.Context, input Request, read 
 	}
 
 	if input.Method == http.MethodPost {
-		request.Header.Set(lexicon.HeaderContentType, ocspRequestMediaType)
+		request.Header.Set(lexicon.HeaderContentType, lexicon.MediaTypeOCSPRequest)
 	}
 
 	response, err := client.Do(request)

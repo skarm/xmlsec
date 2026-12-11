@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // Modern XSLT shadow-attribute local names are distinct from their evaluated target attributes; support and namespace checks remain unchanged.
@@ -370,7 +370,7 @@ func (c *compiler) compileCopy(ctx context.Context, elem *xdm.Element) (*copyIns
 	}
 
 	inst := &copyInst{
-		sourceInfo:        sourceInfo{StaticBaseURI: stylesheetBaseURI(elem, c.baseURI, c.moduleRoot)},
+		StaticBaseURI:     stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
 		CopyNamespaces:    true,
 		InheritNamespaces: true,
 	}
@@ -465,7 +465,7 @@ func (c *compiler) compileCopyOf(_ context.Context, elem *xdm.Element) (*copyOfI
 	}
 
 	inst := &copyOfInst{
-		sourceInfo:     sourceInfo{StaticBaseURI: stylesheetBaseURI(elem, c.baseURI, c.moduleRoot)},
+		StaticBaseURI:  stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
 		Select:         expr,
 		CopyNamespaces: true,
 	}

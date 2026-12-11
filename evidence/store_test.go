@@ -1,6 +1,7 @@
 package evidence_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,7 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,5 +232,342 @@ func TestRecordCopiesShareClose(t *testing.T) {
 	}
 	if err := replacement.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEvidenceStore(t *testing.T) {
+	parent := t.TempDir()
+	store, err := evidence.NewStore(parent, 2<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	raw := bytes.Repeat([]byte("exact signed bytes"), 1024)
+	provenance := evidence.Provenance{URI: "https://evidence.test/crl", Redirects: []string{"https://evidence.test/final"}}
+	item, err := store.PutReader(t.Context(), evidence.CRL, bytes.NewReader(raw), provenance, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provenance.Redirects[0] = "changed"
+	if item.Size() != len(raw) || item.Kind() != evidence.CRL || item.DigestSHA256() != sha256.Sum256(raw) || item.Provenance().Redirects[0] != "https://evidence.test/final" {
+		t.Fatal("metadata ownership")
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			reader, err := item.Open(t.Context())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			got, err := io.ReadAll(reader)
+			err = errors.Join(err, reader.Close())
+			if err != nil || !bytes.Equal(got, raw) {
+				t.Errorf("repeatable read: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	canceled, cancel := context.WithCancel(t.Context())
+	reader, err := item.Open(canceled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := item.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := item.Open(t.Context()); !errors.Is(err, os.ErrClosed) {
+		t.Fatal(err)
+	}
+	if err := item.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("x"), evidence.Provenance{}, 1); !errors.Is(err, os.ErrClosed) {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(parent)
+	if err != nil || len(files) != 0 {
+		t.Fatal("store retained files", err)
+	}
+}
+
+func TestEvidenceStoreFailures(t *testing.T) {
+	store, err := evidence.NewStore(t.TempDir(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	late := errors.New("late source error")
+	for _, tc := range []struct {
+		name    string
+		reader  io.Reader
+		maximum int
+		want    error
+	}{
+		{"empty", strings.NewReader(""), 4, evidence.ErrInput},
+		{"overflow", strings.NewReader("12345"), 4, evidence.ErrLimit},
+		{"late", &callbackBody{read: func(p []byte) (int, error) { return copy(p, "1234"), late }}, 4, late},
+		{"no progress", &callbackBody{read: func([]byte) (int, error) { return 0, nil }}, 4, io.ErrNoProgress},
+		{"invalid count", &callbackBody{read: func(p []byte) (int, error) { return len(p) + 1, nil }}, 4, io.ErrShortBuffer},
+		{"budget", strings.NewReader("a"), 5, evidence.ErrLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := store.PutReader(t.Context(), evidence.CRL, tc.reader, evidence.Provenance{}, tc.maximum)
+			if got != nil || !errors.Is(err, tc.want) {
+				t.Fatal(got, err)
+			}
+			// Every failed write must release its reservation and file.
+			good, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("1234"), evidence.Provenance{}, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := good.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	first, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("1234"), evidence.Provenance{}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("a"), evidence.Provenance{}, 1); got != nil || !errors.Is(err, evidence.ErrLimit) {
+		t.Fatal(got, err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkEvidenceStorage(b *testing.B) {
+	for _, size := range []int{256, 16 << 10, 8 << 20} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			raw := bytes.Repeat([]byte("x"), size)
+			store, err := evidence.NewStore(b.TempDir(), 64<<20)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer store.Close()
+			for _, mode := range []string{"memory", "file", "memory_then_file"} {
+				b.Run(mode, func(b *testing.B) {
+					b.ReportAllocs()
+					b.SetBytes(int64(size))
+					for b.Loop() {
+						var source io.Reader = struct{ io.Reader }{bytes.NewReader(raw)}
+						if mode == "memory" {
+							item, err := evidence.ReadObservation(b.Context(), evidence.CRL, source, evidence.Provenance{}, size)
+							if err != nil || item.Size() != size {
+								b.Fatal(err)
+							}
+							continue
+						}
+						if mode == "memory_then_file" {
+							item, err := evidence.ReadObservation(b.Context(), evidence.CRL, source, evidence.Provenance{}, size)
+							if err != nil {
+								b.Fatal(err)
+							}
+							source = bytes.NewReader(item.Bytes())
+						}
+						record, err := store.PutReader(b.Context(), evidence.CRL, source, evidence.Provenance{}, size)
+						if err != nil || record.Size() != size {
+							b.Fatal(err)
+						}
+						if err := record.Close(); err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestEvidenceStoreShutdownDuringWrite(t *testing.T) {
+	parent := t.TempDir()
+	store, err := evidence.NewStore(parent, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := true
+	var shutdownError error
+	input := &callbackBody{read: func(p []byte) (int, error) {
+		if first {
+			first = false
+			shutdownError = store.Close()
+			return copy(p, "bytes"), nil
+		}
+		return 0, io.EOF
+	}}
+	if got, err := store.PutReader(t.Context(), evidence.CRL, input, evidence.Provenance{}, 8); got != nil || !errors.Is(err, os.ErrClosed) {
+		t.Fatal(got, err)
+	}
+	if shutdownError != nil && !errors.Is(shutdownError, evidence.ErrResource) {
+		t.Fatal(shutdownError)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(parent)
+	if err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+}
+
+func TestEvidenceStoreConcurrentLifecycle(t *testing.T) {
+	store, err := evidence.NewStore(t.TempDir(), 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var wg sync.WaitGroup
+	for worker := range 16 {
+		wg.Go(func() {
+			raw := strings.Repeat(strconv.Itoa(worker)+"bytes", 256)
+			for range 8 {
+				item, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader(raw), evidence.Provenance{}, 8<<10)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				reader, err := item.Open(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				data, err := io.ReadAll(reader)
+				err = errors.Join(err, reader.Close(), item.Close())
+				if err != nil || string(data) != raw {
+					t.Errorf("concurrent replay %v", err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	// A full-budget reservation is possible after all workers release records.
+	item, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("x"), evidence.Provenance{}, 64<<20)
+	if err != nil {
+		t.Fatal("reservation leak", err)
+	}
+	if err := item.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEvidenceStoreRecordLimitAndCancellation(t *testing.T) {
+	store, err := evidence.NewStore(t.TempDir(), 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	items := make([]*evidence.Record, 0, 64)
+	for range 64 {
+		item, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("x"), evidence.Provenance{}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, item)
+	}
+	if item, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("x"), evidence.Provenance{}, 1); item != nil || !errors.Is(err, evidence.ErrLimit) {
+		t.Fatal(item, err)
+	}
+	for _, item := range items {
+		if err := item.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, terminal := range []error{nil, io.EOF} {
+		ctx, cancel := context.WithCancel(t.Context())
+		input := &callbackBody{read: func(p []byte) (int, error) { cancel(); return copy(p, "x"), terminal }}
+		if item, err := store.PutReader(ctx, evidence.CRL, input, evidence.Provenance{}, 1); item != nil || !errors.Is(err, context.Canceled) {
+			t.Fatal(item, err)
+		}
+	}
+}
+
+func TestEvidenceStoreFailedCleanupStopsAcquisition(t *testing.T) {
+	parent := t.TempDir()
+	store, err := evidence.NewStore(parent, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directories, err := os.ReadDir(parent)
+	if err != nil || len(directories) != 1 {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(parent, directories[0].Name())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	late := errors.New("read failed")
+	var blocker *os.File
+	t.Cleanup(func() {
+		if blocker != nil {
+			if err := blocker.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	input := &callbackBody{read: func(p []byte) (int, error) {
+		files, err := os.ReadDir(directory)
+		if err != nil || len(files) != 1 {
+			t.Fatal(err)
+		}
+		path := filepath.Join(directory, files[0].Name())
+		// Force a real cleanup failure under each platform's file semantics.
+		if runtime.GOOS == "windows" {
+			blocker, err = os.Open(path) // An additional Windows handle denies deletion.
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			// A nonempty directory cannot be unlinked even by privileged test users.
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "occupied"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return copy(p, "x"), late
+	}}
+	item, err := store.PutReader(t.Context(), evidence.CRL, input, evidence.Provenance{}, 4)
+	var cleanup *os.PathError
+	if item != nil || !errors.Is(err, late) || !errors.As(err, &cleanup) || cleanup.Op != "remove" {
+		t.Fatal(item, err)
+	}
+	if item, err := store.PutReader(t.Context(), evidence.CRL, strings.NewReader("x"), evidence.Provenance{}, 1); item != nil || !errors.Is(err, os.ErrClosed) {
+		t.Fatal("failed cleanup permitted another acquisition", item, err)
+	}
+	if blocker != nil {
+		if err := blocker.Close(); err != nil {
+			t.Fatal(err)
+		}
+		blocker = nil
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	directories, err = os.ReadDir(parent)
+	if err != nil || len(directories) != 0 {
+		t.Fatal("close did not retry cleanup", directories, err)
 	}
 }

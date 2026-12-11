@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/skarm/xmlsec/document"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 

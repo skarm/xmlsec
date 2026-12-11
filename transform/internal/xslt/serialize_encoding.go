@@ -10,9 +10,9 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/streamio"
+	xdmencoding "github.com/skarm/xmlsec/internal/transform/encoding"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	xdmencoding "github.com/skarm/xmlsec/transform/internal/encoding"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"

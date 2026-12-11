@@ -7,9 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/transform/internal/schematypes"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // CheckStreamability applies static streamability rules to declarations in an
@@ -218,7 +219,7 @@ func (c *streamCheck) function(f *xslFunction) {
 	}
 
 	scope := c.scope(xpath.StreamInvalid(), "")
-	if f.Streamability == "" || f.Streamability == "unclassified" || len(f.Params) == 0 {
+	if f.Streamability == "" || f.Streamability == lexicon.StreamUnclassified || len(f.Params) == 0 {
 		scope.body(f.Body)
 		return
 	}
@@ -226,7 +227,7 @@ func (c *streamCheck) function(f *xslFunction) {
 	label := fmt.Sprintf("streamable function %s#%d", f.Name.Name, len(f.Params))
 
 	binding := xpath.StreamClass{Posture: xpath.StreamStriding, Kinds: xpath.StreamAll}
-	if f.Streamability == "ascent" {
+	if f.Streamability == lexicon.StreamAscent {
 		binding.Posture = xpath.StreamClimbing
 	}
 
@@ -236,7 +237,7 @@ func (c *streamCheck) function(f *xslFunction) {
 	}
 
 	many := first == nil || first.Occurrence == xdm.OccurrenceOneOrMore || first.Occurrence == xdm.OccurrenceZeroOrMore
-	if many && f.Streamability != "absorbing" && binding.Kinds&xpath.StreamNodes != 0 {
+	if many && f.Streamability != lexicon.StreamAbsorbing && binding.Kinds&xpath.StreamNodes != 0 {
 		c.err = staticError(errCodeXTSE3430, "%s: streaming parameter permits multiple nodes", label)
 		return
 	}
@@ -256,15 +257,15 @@ func (c *streamCheck) function(f *xslFunction) {
 	posture, sweep := xpath.StreamGrounded, xpath.StreamConsuming
 
 	switch f.Streamability {
-	case "inspection":
+	case lexicon.StreamInspection:
 		sweep = xpath.StreamMotionless
 	case "filter":
 		posture, sweep = xpath.StreamStriding, xpath.StreamMotionless
-	case "shallow-descent":
+	case lexicon.StreamShallowDescent:
 		posture = xpath.StreamStriding
-	case "deep-descent":
+	case lexicon.StreamDeepDescent:
 		posture = xpath.StreamCrawling
-	case "ascent":
+	case lexicon.StreamAscent:
 		sweep = xpath.StreamMotionless
 
 		if result.Posture == xpath.StreamClimbing {

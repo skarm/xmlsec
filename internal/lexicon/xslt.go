@@ -128,11 +128,19 @@ const (
 	StreamFilter         = "filter"
 	StreamAscent         = "ascent"
 	StreamShallowDescent = "shallow-descent"
+	StreamDeepDescent    = "deep-descent"
 	StreamUnclassified   = "unclassified"
 )
 
-// XSLT grouping function names.
+// XSLT functions recognized by both the XPath classifier and XSLT runtime.
 const (
+	FnCurrent            = "current"
+	FnAccumulatorBefore  = "accumulator-before"
+	FnAccumulatorAfter   = "accumulator-after"
+	FnCopyOf             = "copy-of"
+	FnSnapshot           = "snapshot"
+	FnCurrentMergeGroup  = "current-merge-group"
+	FnCurrentMergeKey    = "current-merge-key"
 	FnCurrentGroup       = "current-group"
 	FnCurrentGroupingKey = "current-grouping-key"
 )

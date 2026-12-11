@@ -33,6 +33,8 @@ const (
 	suiteQTNamespace = "http://www.w3.org/2010/09/qt-fots-catalog"
 )
 
+const suiteCatalog = "catalog.xml"
+
 func BenchmarkSuiteReport(b *testing.B) {
 	for _, size := range []int{32, 31821} {
 		report := &suiteReport{Suite: suiteQT3, Language: suiteVersion31, Totals: map[string]int{suitePassed: size}}

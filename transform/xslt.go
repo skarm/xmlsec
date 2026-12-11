@@ -6,7 +6,7 @@ import (
 	"io"
 
 	"github.com/skarm/xmlsec/internal/nilcheck"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/transform/internal/xslt"
 )
 

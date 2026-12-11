@@ -4,8 +4,8 @@
 package xslt
 
 import (
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 
@@ -73,7 +73,6 @@ const (
 	// XSLT/XPath function names referenced in multiple places.
 	funcSystemProperty            = "system-property"
 	funcAvailableSystemProperties = "available-system-properties"
-	funcSnapshot                  = "snapshot"
 )
 
 // Stylesheet retains compiled templates, expressions and static context. Compilation

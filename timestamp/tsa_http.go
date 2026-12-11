@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/skarm/xmlsec/internal/lexicon"
 )
 
 const (
@@ -23,7 +25,7 @@ func (s *TSA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(lexicon.HeaderCacheControl, lexicon.CacheDirectiveNoStore)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	if s == nil || s.cert == nil {
@@ -49,8 +51,7 @@ func (s *TSA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := http.StatusBadRequest
 
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			status = http.StatusRequestEntityTooLarge
 		}
 
@@ -74,8 +75,8 @@ func (s *TSA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", timestampReplyMediaType)
-	w.Header().Set("Content-Length", strconv.Itoa(len(reply)))
+	w.Header().Set(lexicon.HeaderContentType, timestampReplyMediaType)
+	w.Header().Set(lexicon.HeaderContentLength, strconv.Itoa(len(reply)))
 	_, _ = w.Write(reply)
 }
 
@@ -84,7 +85,7 @@ func checkTSAHTTPRequest(r *http.Request, maxBytes int) int {
 		return http.StatusMethodNotAllowed
 	}
 
-	types := r.Header.Values("Content-Type")
+	types := r.Header.Values(lexicon.HeaderContentType)
 	if len(types) != 1 {
 		return http.StatusUnsupportedMediaType
 	}
@@ -94,8 +95,8 @@ func checkTSAHTTPRequest(r *http.Request, maxBytes int) int {
 		return http.StatusUnsupportedMediaType
 	}
 
-	codings := r.Header.Values("Content-Encoding")
-	if len(codings) > 1 || len(codings) == 1 && !strings.EqualFold(strings.TrimSpace(codings[0]), "identity") {
+	codings := r.Header.Values(lexicon.HeaderContentEncoding)
+	if len(codings) > 1 || len(codings) == 1 && !strings.EqualFold(strings.TrimSpace(codings[0]), lexicon.ContentCodingIdentity) {
 		return http.StatusUnsupportedMediaType
 	}
 

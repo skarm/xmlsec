@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // Implicit xsl:catch variable local names in the errors namespace; static scope visibility and runtime bindings must agree.
@@ -131,7 +131,7 @@ func (ec *execContext) messageDocument(ctx context.Context, inst *messageInst) (
 	body := inst.Body
 	if inst.Select != nil {
 		selected := &copyOfInst{
-			sourceInfo:     sourceInfo{StaticBaseURI: ec.effectiveStaticBaseURI()},
+			StaticBaseURI:  ec.effectiveStaticBaseURI(),
 			Select:         inst.Select,
 			CopyNamespaces: true,
 		}

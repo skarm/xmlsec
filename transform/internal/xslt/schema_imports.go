@@ -8,17 +8,18 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/resource"
 	"github.com/skarm/xmlsec/transform/internal/schematypes"
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 
@@ -81,10 +82,8 @@ func (c *compiler) initializeSchemaImports(ctx context.Context) error {
 type schemaImportSet map[string][]*xsd.Schema
 
 func (s schemaImportSet) add(namespace string, schema *xsd.Schema) {
-	for _, existing := range s[namespace] {
-		if existing == schema {
-			return
-		}
+	if slices.Contains(s[namespace], schema) {
+		return
 	}
 
 	s[namespace] = append(s[namespace], schema)

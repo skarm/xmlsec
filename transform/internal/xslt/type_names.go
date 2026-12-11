@@ -4,7 +4,7 @@
 package xslt
 
 import (
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // isBuiltinSubtypeOf delegates to the xpath built-in type hierarchy.

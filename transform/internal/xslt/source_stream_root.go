@@ -6,9 +6,9 @@ import (
 	"io"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func (ec *execContext) canApplyStreamedRootMode(inst *sourceDocumentInst, apply *applyTemplatesInst) bool {
@@ -513,7 +513,7 @@ func rootStreamFunction(ref xpath.FunctionNameRef) bool {
 	switch ref.URI {
 	case xpath.NSFn:
 		switch ref.Name {
-		case fnNameCurrent, "not", lexicon.ValueTrue, lexicon.ValueFalse, "boolean", fnNameString, fnNameData, "key", "matches", nameAccumulatorBefore:
+		case lexicon.FnCurrent, "not", lexicon.ValueTrue, lexicon.ValueFalse, "boolean", fnNameString, fnNameData, "key", "matches", lexicon.FnAccumulatorBefore:
 			return true
 		}
 	case lexicon.NamespaceMap:

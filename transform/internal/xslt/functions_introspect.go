@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func (ec *execContext) fnElementAvailable(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
@@ -140,13 +140,13 @@ func (ec *execContext) fnCurrentMergeKey(_ context.Context, _ []xdm.Sequence) (x
 }
 
 func (ec *execContext) fnAccumulatorBefore(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	return ec.accumulatorLookup(ctx, args, nameAccumulatorBefore, func() (map[xdm.Node]map[string]xdm.Sequence, map[xdm.Node]map[string]error) {
+	return ec.accumulatorLookup(ctx, args, lexicon.FnAccumulatorBefore, func() (map[xdm.Node]map[string]xdm.Sequence, map[xdm.Node]map[string]error) {
 		return ec.accumulatorBeforeByNode, ec.accumulatorBeforeErrorByNode
 	})
 }
 
 func (ec *execContext) fnAccumulatorAfter(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	return ec.accumulatorLookup(ctx, args, nameAccumulatorAfter, func() (map[xdm.Node]map[string]xdm.Sequence, map[xdm.Node]map[string]error) {
+	return ec.accumulatorLookup(ctx, args, lexicon.FnAccumulatorAfter, func() (map[xdm.Node]map[string]xdm.Sequence, map[xdm.Node]map[string]error) {
 		return ec.accumulatorAfterByNode, ec.accumulatorAfterErrorByNode
 	})
 }

@@ -6,11 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	helium "github.com/lestrrat-go/helium"
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm/lexical"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 )
 
@@ -76,7 +75,7 @@ func (r *Result) AugmentedDocument() *document.Document {
 
 // Annotation returns an owned annotation for an explicitly validated node.
 // If distinct anonymous XSD 1.1 conditional types share the same named
-// ancestor, the backend leaves their exact identity unresolved. Annotation
+// ancestor, the validator leaves their exact identity unresolved. Annotation
 // returns false for that subtree rather than reporting guessed typed values.
 func (r *Result) Annotation(node document.Node) (Annotation, bool) {
 	if r == nil || node.Document() != r.doc && node.Document() != r.augmented {
@@ -154,7 +153,7 @@ func (s *Schema) ValidateType(ctx context.Context, instance *document.Document, 
 	return s.validate(ctx, instance, td, ValidationLimits{}, true)
 }
 
-func (s *Schema) validate(ctx context.Context, instance *document.Document, selected *backend.TypeDef, limits ValidationLimits, detached bool) (*Result, error) {
+func (s *Schema) validate(ctx context.Context, instance *document.Document, selected *typeDefinition, limits ValidationLimits, detached bool) (*Result, error) {
 	r, err := s.validateInstance(ctx, instance, selected, limits, detached)
 	if err != nil {
 		return nil, err
@@ -179,8 +178,8 @@ func (s *Schema) validate(ctx context.Context, instance *document.Document, sele
 	return r, nil
 }
 
-func (s *Schema) validateInstance(ctx context.Context, instance *document.Document, selected *backend.TypeDef, limits ValidationLimits, detached bool) (*Result, error) {
-	if ctx == nil || s == nil || s.schema == nil || instance == nil {
+func (s *Schema) validateInstance(ctx context.Context, instance *document.Document, selected *typeDefinition, limits ValidationLimits, detached bool) (*Result, error) {
+	if ctx == nil || s == nil || s.elements == nil || instance == nil {
 		return nil, ErrValidation
 	}
 
@@ -188,21 +187,33 @@ func (s *Schema) validateInstance(ctx context.Context, instance *document.Docume
 		return nil, ErrLimit
 	}
 
-	owned, err := makeBridge(ctx, instance, s.limits, true)
+	if err := checkInput(ctx, instance, s.limits); err != nil {
+		return nil, errors.Join(ErrValidation, err)
+	}
+
+	owned, err := s.validationDocument(ctx, instance)
 	if err != nil {
 		return nil, errors.Join(ErrValidation, err)
 	}
 
-	var raw backend.TypeAnnotations
+	var raw typeAnnotations
 
-	var nilled backend.NilledElements
+	var nilled nilledElements
 
 	var diag firstDiagnostic
+
+	root := owned.DocumentElement()
+
 	if selected == nil {
-		err = backend.NewValidator(s.schema).Annotations(&raw).NilledElements(&nilled).
-			SkipDatatypeIntegrityChecks(detached).ErrorHandler(&diag).Validate(ctx, owned.doc)
+		options := instanceValidationOptions{
+			Annotations: &raw, NilledElements: &nilled,
+			SkipDatatypeIntegrity: detached,
+		}
+		if !validateDocument(ctx, owned, s, &options, &diag) {
+			err = errValidationFailed
+		}
 	} else {
-		err = selected.ValidateElementAnnotated(ctx, owned.root, s.schema, &raw)
+		err = selected.validateElementAnnotated(ctx, root, s, &raw)
 	}
 
 	if ctx.Err() != nil {
@@ -228,18 +239,18 @@ func (s *Schema) validateInstance(ctx context.Context, instance *document.Docume
 	}
 
 	c := annotationCollector{
-		ctx: ctx, schema: s, bridge: owned, result: r, raw: raw, nilled: nilled,
-		models: make(map[*backend.TypeDef]elementModel), typer: typer,
+		ctx: ctx, schema: s, result: r, raw: raw, nilled: nilled,
+		models: make(map[*typeDefinition]elementModel), typer: typer,
 	}
 
-	var decl *backend.ElementDecl
+	var decl *elementDeclaration
 
 	if selected == nil {
-		name := elementName(owned.root)
-		decl, _ = s.schema.LookupElement(name.Local, name.Space)
+		name := elementName(root)
+		decl, _ = s.elementDeclaration(name.Local, name.Space)
 	}
 
-	if err := c.collect(owned.root, decl, selected); err != nil {
+	if err := c.collect(root, instance.Root(), decl, selected); err != nil {
 		return nil, err
 	}
 
@@ -249,22 +260,21 @@ func (s *Schema) validateInstance(ctx context.Context, instance *document.Docume
 type annotationCollector struct {
 	ctx    context.Context
 	schema *Schema
-	bridge *bridge
 	result *Result
-	raw    backend.TypeAnnotations
-	nilled backend.NilledElements
-	models map[*backend.TypeDef]elementModel
-	scopes map[*helium.Element]*backend.TypeDef
+	raw    typeAnnotations
+	nilled nilledElements
+	models map[*typeDefinition]elementModel
+	scopes map[*xdm.Element]*typeDefinition
 	typer  *valueTyper
 }
 
-func (c *annotationCollector) collect(elem *helium.Element, decl *backend.ElementDecl, selected *backend.TypeDef) error {
+func (c *annotationCollector) collect(elem *xdm.Element, original document.Element, decl *elementDeclaration, selected *typeDefinition) error {
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
 
 	name := decodeName(c.raw[elem])
-	if selected == nil && (name.Local == "" || name == xsdName("untyped")) {
+	if selected == nil && (name.Local == "" || name == xsdName(lexicon.TypeUntyped)) {
 		return nil
 	}
 
@@ -273,16 +283,11 @@ func (c *annotationCollector) collect(elem *helium.Element, decl *backend.Elemen
 		return nil
 	}
 
-	original := c.bridge.nodes[elem]
-	if !original.Valid() {
-		return document.ErrMalformed
-	}
-
 	_, isNil := c.nilled[elem]
 	if c.nilled == nil && selected == nil && decl != nil && decl.Nillable {
 		nilValue, _ := elem.GetAttributeNS("nil", InstanceNamespace)
 		nilValue = xmlchar.CollapseSpace(nilValue)
-		isNil = nilValue == "true" || nilValue == "1"
+		isNil = nilValue == attrValTrue || nilValue == "1"
 	}
 
 	annotation, err := c.elementAnnotation(elem, td, decl, isNil)
@@ -298,17 +303,17 @@ func (c *annotationCollector) collect(elem *helium.Element, decl *backend.Elemen
 
 	if c.schema.version == Version11 {
 		if c.scopes == nil {
-			c.scopes = make(map[*helium.Element]*backend.TypeDef)
+			c.scopes = make(map[*xdm.Element]*typeDefinition)
 		}
 
 		c.scopes[elem] = td
 		defer delete(c.scopes, elem)
 	}
 
-	return c.recordChildren(elem, td)
+	return c.recordChildren(elem, original, td)
 }
 
-func (c *annotationCollector) elementType(elem *helium.Element, decl *backend.ElementDecl, selected *backend.TypeDef, name document.Name) *backend.TypeDef {
+func (c *annotationCollector) elementType(elem *xdm.Element, decl *elementDeclaration, selected *typeDefinition, name document.Name) *typeDefinition {
 	if selected != nil {
 		return selected
 	}
@@ -322,8 +327,8 @@ func (c *annotationCollector) elementType(elem *helium.Element, decl *backend.El
 	return td
 }
 
-func (c *annotationCollector) matchDeclaredType(decl *backend.ElementDecl, name document.Name) *backend.TypeDef {
-	var matched *backend.TypeDef
+func (c *annotationCollector) matchDeclaredType(decl *elementDeclaration, name document.Name) *typeDefinition {
+	var matched *typeDefinition
 
 	if effective := c.schema.effectiveElementType(decl); effective != nil && typeName(effective) == name {
 		matched = effective
@@ -353,7 +358,7 @@ func (c *annotationCollector) matchDeclaredType(decl *backend.ElementDecl, name 
 	return td
 }
 
-func (c *annotationCollector) elementAnnotation(elem *helium.Element, td *backend.TypeDef, decl *backend.ElementDecl, nilled bool) (Annotation, error) {
+func (c *annotationCollector) elementAnnotation(elem *xdm.Element, td *typeDefinition, decl *elementDeclaration, nilled bool) (Annotation, error) {
 	a := Annotation{Type: typeName(td), Nilled: nilled}
 	if nilled {
 		a.HasTypedValue = true
@@ -371,7 +376,7 @@ func (c *annotationCollector) elementAnnotation(elem *helium.Element, td *backen
 	case ContentMixed:
 		a.HasTypedValue = true
 
-		a.Normalized = string(elem.Content())
+		a.Normalized = xdm.StringValue(elem)
 		if err := c.typer.charge(1, len(a.Normalized)); err != nil {
 			return Annotation{}, err
 		}
@@ -381,7 +386,7 @@ func (c *annotationCollector) elementAnnotation(elem *helium.Element, td *backen
 		return a, nil
 	}
 
-	value := helium.CharacterData(elem)
+	value := xdm.DirectCharacterData(elem)
 
 	var namespaces map[string]string
 
@@ -394,10 +399,10 @@ func (c *annotationCollector) elementAnnotation(elem *helium.Element, td *backen
 	}
 
 	if namespaces == nil {
-		namespaces = inScopeNamespaces(elem)
+		namespaces = instanceNamespaceBindings(elem)
 	}
 
-	values, normalized, err := c.typer.values(td.EffectiveContentSimpleType(), value, namespaces)
+	values, normalized, err := c.typer.values(effectiveContentSimpleType(td), value, namespaces)
 	a.Values, a.Normalized = values, normalized
 	a.HasTypedValue = a.Values != nil
 	a.HasNormalizedValue = a.HasTypedValue
@@ -405,7 +410,7 @@ func (c *annotationCollector) elementAnnotation(elem *helium.Element, td *backen
 	return a, err
 }
 
-func (c *annotationCollector) recordAttributes(elem *helium.Element, original document.Element, td *backend.TypeDef) error {
+func (c *annotationCollector) recordAttributes(elem *xdm.Element, original document.Element, td *typeDefinition) error {
 	for _, a := range elem.Attributes() {
 		if err := c.ctx.Err(); err != nil {
 			return err
@@ -416,17 +421,17 @@ func (c *annotationCollector) recordAttributes(elem *helium.Element, original do
 
 		decl := localAttributeUse(td, name)
 
-		assessed := encoded.Local != "" && encoded != xsdName("untyped") && encoded != xsdName("untypedAtomic")
+		assessed := encoded.Local != "" && encoded != xsdName(lexicon.TypeUntyped) && encoded != xsdName(lexicon.TypeUntypedAtomic)
 		if decl == nil && assessed {
-			decl, _ = c.schema.schema.LookupAttribute(name.Local, name.Space)
+			decl, _ = c.schema.attributeDeclaration(name.Local, name.Space)
 		}
 
-		if encoded.Local == "" || encoded == xsdName("untyped") {
+		if encoded.Local == "" || encoded == xsdName(lexicon.TypeUntyped) {
 			if decl == nil {
 				continue
 			}
 
-			encoded = xsdName("anySimpleType")
+			encoded = xsdName(lexicon.TypeAnySimpleType)
 		}
 
 		attributeType, _ := c.schema.typeDef(encoded)
@@ -439,7 +444,7 @@ func (c *annotationCollector) recordAttributes(elem *helium.Element, original do
 		}
 
 		_, present := original.Attribute(name)
-		namespaces := inScopeNamespaces(elem)
+		namespaces := instanceNamespaceBindings(elem)
 
 		value := a.Value()
 
@@ -465,9 +470,9 @@ func (c *annotationCollector) recordAttributes(elem *helium.Element, original do
 	return nil
 }
 
-func localAttributeUse(td *backend.TypeDef, name document.Name) *backend.AttrUse {
+func localAttributeUse(td *typeDefinition, name document.Name) *attributeUse {
 	for _, use := range td.Attributes {
-		if use.Name == (backend.QName{Local: name.Local, NS: name.Space}) {
+		if use.Name == (schemaQName{Local: name.Local, NS: name.Space}) {
 			return use
 		}
 	}
@@ -475,35 +480,28 @@ func localAttributeUse(td *backend.TypeDef, name document.Name) *backend.AttrUse
 	return nil
 }
 
-func inScopeNamespaces(e *helium.Element) map[string]string {
-	ns := map[string]string{lexicon.PrefixXML: document.XMLNamespace}
-
-	for current := e; current != nil; {
-		for _, binding := range current.Namespaces() {
-			if _, found := ns[binding.Prefix()]; !found {
-				ns[binding.Prefix()] = binding.URI()
-			}
-		}
-
-		current, _ = current.Parent().(*helium.Element)
-	}
+// Instance values include the implicit XML binding. Keep explicit
+// undeclarations in the lexical map used for QName validation.
+func instanceNamespaceBindings(elem *xdm.Element) map[string]string {
+	ns := xdm.LexicalNamespaceBindings(elem)
+	ns[lexicon.PrefixXML] = document.XMLNamespace
 
 	return ns
 }
 
 func xsdName(local string) document.Name { return document.Name{Space: Namespace, Local: local} }
 
-func elementName(elem *helium.Element) document.Name {
+func elementName(elem *xdm.Element) document.Name {
 	return document.Name{Space: elem.URI(), Local: elem.LocalName()}
 }
 
 func untypedValue(s string) []AtomicValue {
-	name := xsdName("untypedAtomic")
+	name := xsdName(lexicon.TypeUntypedAtomic)
 
 	return []AtomicValue{{Type: name, Primitive: name, Lexical: s}}
 }
 
-func normalizedValue(td *backend.TypeDef, builtin, value string) string {
+func normalizedValue(td *typeDefinition, builtin, value string) string {
 	for cur := td; cur != nil; cur = cur.BaseType {
 		if cur.Facets != nil && cur.Facets.WhiteSpace != nil {
 			return normalizeWhitespace(*cur.Facets.WhiteSpace, value)
@@ -511,20 +509,18 @@ func normalizedValue(td *backend.TypeDef, builtin, value string) string {
 	}
 
 	switch builtin {
-	case "string", "anySimpleType", "untypedAtomic":
+	case lexicon.TypeString, lexicon.TypeAnySimpleType, lexicon.TypeUntypedAtomic:
 		return value
-	case "normalizedString":
-		return normalizeWhitespace("replace", value)
 	default:
-		return xmlchar.CollapseSpace(value)
+		return normalizeWhitespace(lexical.WhiteSpace(builtin), value)
 	}
 }
 
 func normalizeWhitespace(mode, value string) string {
 	switch mode {
-	case "preserve":
+	case lexical.WhiteSpacePreserve:
 		return value
-	case "replace":
+	case lexical.WhiteSpaceReplace:
 		return strings.NewReplacer("\t", " ", "\r", " ", "\n", " ").Replace(value)
 	default:
 		return xmlchar.CollapseSpace(value)
@@ -562,7 +558,7 @@ func (t *valueTyper) charge(items, bytes int) error {
 	return nil
 }
 
-func (t *valueTyper) values(td *backend.TypeDef, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]string) ([]AtomicValue, string, error) {
 	if err := t.ctx.Err(); err != nil {
 		return nil, value, err
 	}
@@ -573,8 +569,8 @@ func (t *valueTyper) values(td *backend.TypeDef, value string, ns map[string]str
 			return t.listValues(base.ItemType, value, ns)
 		case len(base.MemberTypes) != 0:
 			return t.unionValues(td, value, ns)
-		case base.Name.NS == Namespace && builtinValueType(base.Name.Local, t.schema.version):
-			if itemName := builtinListItemType(base.Name.Local); itemName != "" {
+		case base.Name.NS == Namespace && builtinTypeAvailable(base.Name.Local, t.schema.version):
+			if itemName := builtinListItem(base.Name.Local); itemName != "" {
 				item, ok := t.schema.typeDef(xsdName(itemName))
 				if !ok {
 					return nil, value, ErrSchema
@@ -596,27 +592,7 @@ func (t *valueTyper) values(td *backend.TypeDef, value string, ns map[string]str
 
 // A schema-for-schemas defines types in the XML Schema namespace in addition
 // to the processor's built-in types. Follow their actual base declarations.
-func builtinValueType(local string, version Version) bool {
-	switch local {
-	case lexicon.TypeAnyAtomicType, lexicon.TypeError, lexicon.TypeDateTimeStamp, lexicon.TypeDayTimeDuration, lexicon.TypeYearMonthDuration:
-		return version == Version11
-	case lexicon.TypeAnyType, lexicon.TypeAnySimpleType,
-		lexicon.TypeString, lexicon.TypeBoolean, lexicon.TypeDecimal, lexicon.TypeFloat, lexicon.TypeDouble,
-		lexicon.TypeInteger, lexicon.TypeNonPositiveInteger, lexicon.TypeNegativeInteger, lexicon.TypeLong, lexicon.TypeInt,
-		lexicon.TypeShort, lexicon.TypeByte, lexicon.TypeNonNegativeInteger, lexicon.TypeUnsignedLong, lexicon.TypeUnsignedInt,
-		lexicon.TypeUnsignedShort, lexicon.TypeUnsignedByte, lexicon.TypePositiveInteger,
-		lexicon.TypeNormalizedString, lexicon.TypeToken, lexicon.TypeLanguage, lexicon.TypeName, lexicon.TypeNCName,
-		lexicon.TypeID, lexicon.TypeIDREF, lexicon.TypeIDREFS, lexicon.TypeENTITY, lexicon.TypeENTITIES, lexicon.TypeNMToken, lexicon.TypeNMTokens,
-		lexicon.TypeDate, lexicon.TypeDateTime, lexicon.TypeTime, lexicon.TypeDuration, lexicon.TypeGYear, lexicon.TypeGYearMonth,
-		lexicon.TypeGMonth, lexicon.TypeGDay, lexicon.TypeGMonthDay, lexicon.TypeHexBinary,
-		lexicon.TypeBase64Binary, lexicon.TypeAnyURI, lexicon.TypeQName, lexicon.TypeNotation:
-		return true
-	default:
-		return false
-	}
-}
-
-func (t *valueTyper) listValues(itemType *backend.TypeDef, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) listValues(itemType *typeDefinition, value string, ns map[string]string) ([]AtomicValue, string, error) {
 	normalized := xmlchar.CollapseSpace(value)
 	if err := t.charge(0, len(normalized)); err != nil {
 		return nil, value, err
@@ -635,8 +611,8 @@ func (t *valueTyper) listValues(itemType *backend.TypeDef, value string, ns map[
 	return values, normalized, nil
 }
 
-func (t *valueTyper) unionValues(td *backend.TypeDef, value string, ns map[string]string) ([]AtomicValue, string, error) {
-	for _, member := range td.ResolveUnionMembers() {
+func (t *valueTyper) unionValues(td *typeDefinition, value string, ns map[string]string) ([]AtomicValue, string, error) {
+	for _, member := range resolveUnionMembers(td) {
 		if err := t.ctx.Err(); err != nil {
 			return nil, value, err
 		}
@@ -649,21 +625,21 @@ func (t *valueTyper) unionValues(td *backend.TypeDef, value string, ns map[strin
 	return nil, value, nil
 }
 
-func (t *valueTyper) acceptsMember(member *backend.TypeDef, value string, ns map[string]string) bool {
+func (t *valueTyper) acceptsMember(member *typeDefinition, value string, ns map[string]string) bool {
 	if member.Name.Local != "" {
 		return t.schema.validateCast(t.ctx, typeName(member), value, ns) == nil
 	}
 
 	if t.schema.version == Version10 {
-		return member.Validate(t.ctx, value, ns) == nil
+		return member.validateLexicalValue(t.ctx, value, ns) == nil
 	}
 
 	probe, err := t.schema.makeValueElement(t.ctx, value, ns)
 
-	return err == nil && member.ValidateElement(t.ctx, probe, t.schema.schema) == nil
+	return err == nil && member.validateElement(t.ctx, probe, t.schema) == nil
 }
 
-func (t *valueTyper) atomicValue(td *backend.TypeDef, builtin, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns map[string]string) ([]AtomicValue, string, error) {
 	normalized := normalizedValue(td, builtin, value)
 	if err := t.charge(1, len(normalized)); err != nil {
 		return nil, normalized, err

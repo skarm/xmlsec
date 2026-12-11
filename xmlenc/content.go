@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
 )
 
@@ -90,7 +91,7 @@ func contentParent(doc *document.Document, parent document.Element) (*tree.Node,
 		return nil, err
 	}
 
-	if node.Name.Space == Namespace && (node.Name.Local == nameEncryptedData || node.Name.Local == nameEncryptedKey) {
+	if node.Name.Space == Namespace && (node.Name.Local == lexicon.XMLEncElementEncryptedData || node.Name.Local == nameEncryptedKey) {
 		return nil, ErrFormat
 	}
 

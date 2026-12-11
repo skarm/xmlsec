@@ -4,7 +4,7 @@ import (
 	"math/big"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // An iteration has a positive position. A sole conditional whose test can

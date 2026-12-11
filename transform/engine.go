@@ -10,11 +10,11 @@ import (
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/transform/pattern"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/resource"
-	"github.com/skarm/xmlsec/transform/internal/pattern"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 

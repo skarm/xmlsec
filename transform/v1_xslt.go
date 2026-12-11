@@ -8,10 +8,10 @@ import (
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/reference"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/transform/internal/xslt"
 )
 
@@ -21,7 +21,6 @@ const (
 	maximumV1XPathBytes          = 16 << 10
 	stylesheetVersionAttribute   = "version"
 	stylesheetNamespaceAttribute = "namespace"
-	v1StylesheetLanguageVersion  = "1.0"
 )
 
 func compileV1Stylesheet(e *Engine, source []byte) (*xslt.Stylesheet, error) {
@@ -298,7 +297,7 @@ func checkStylesheetProfileAttribute(a tree.Attribute, name tree.Name) error {
 		return nil
 	}
 
-	if a.Name.Local == stylesheetVersionAttribute && (name.Local == lexicon.XSLTElementStylesheet || name.Local == lexicon.XSLTElementTransform || a.Name.Space == lexicon.NamespaceXSLT) && a.Value != v1StylesheetLanguageVersion {
+	if a.Name.Local == stylesheetVersionAttribute && (name.Local == lexicon.XSLTElementStylesheet || name.Local == lexicon.XSLTElementTransform || a.Name.Space == lexicon.NamespaceXSLT) && a.Value != lexicon.XSLTVersion10 {
 		return fmt.Errorf("%w: XSLT 1.0 required", reference.ErrUnsupported)
 	}
 

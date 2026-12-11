@@ -3,6 +3,8 @@ package xmlenc
 import (
 	"context"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
+
 	"github.com/skarm/xmlsec/document"
 )
 
@@ -25,7 +27,7 @@ func DecryptForSignatureWithKey(ctx context.Context, selected document.Element, 
 		return nil, ErrPolicy
 	}
 
-	if selected.Name() != elementName(Namespace, nameEncryptedData) {
+	if selected.Name() != elementName(Namespace, lexicon.XMLEncElementEncryptedData) {
 		return nil, ErrFormat
 	}
 

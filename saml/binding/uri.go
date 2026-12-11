@@ -85,8 +85,8 @@ func WriteAssertion(ctx context.Context, w http.ResponseWriter, d *document.Docu
 	}
 
 	w.Header().Set(lexicon.HeaderContentType, AssertionMediaType)
-	w.Header().Set(headerCacheControl, cacheControlNoStore)
-	w.Header().Set(headerPragma, cachePragma)
+	w.Header().Set(lexicon.HeaderCacheControl, cacheControlNoStore)
+	w.Header().Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
 	w.WriteHeader(http.StatusOK)
 
 	n, err := w.Write(raw)
@@ -119,7 +119,7 @@ type URIClient struct {
 func (c URIClient) Resolve(ctx context.Context, endpoint, id string) (message *document.Document, err error) {
 	const (
 		defaultAssertionResponseBytes = 2 << 20
-		headerAccept                  = "Accept"
+
 		maximumAssertionResponseBytes = 16 << 20
 	)
 
@@ -147,7 +147,7 @@ func (c URIClient) Resolve(ctx context.Context, endpoint, id string) (message *d
 		return nil, err
 	}
 
-	r.Header.Set(headerAccept, AssertionMediaType)
+	r.Header.Set(lexicon.HeaderAccept, AssertionMediaType)
 
 	response, err := client.Do(r)
 	if err != nil {

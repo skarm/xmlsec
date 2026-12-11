@@ -5,9 +5,9 @@ import (
 	"errors"
 
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/transform/internal/schematypes"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 

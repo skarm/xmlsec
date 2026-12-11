@@ -8,10 +8,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	lexicalpkg "github.com/skarm/xmlsec/internal/transform/xdm/lexical"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	lexicalpkg "github.com/skarm/xmlsec/transform/internal/xdm/lexical"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // Go reports zone offsets in seconds. XML Schema timezones use whole minutes

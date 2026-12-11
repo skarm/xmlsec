@@ -15,7 +15,10 @@ import (
 	"strings"
 )
 
-const suiteExpectationsPath = "build/w3c-expectations.json"
+const (
+	suiteExpectationsPath = "build/w3c-expectations.json"
+	suiteBothXSDEditions  = "both"
+)
 
 type suiteExpectationKey struct {
 	file string
@@ -120,7 +123,7 @@ func selectedSuiteExpectation(options suiteOptions, entry suiteExpectation) (boo
 		xsdVersion = suiteVersion10
 	}
 
-	if xsdVersion != suiteVersion10 && xsdVersion != suiteVersion11 {
+	if xsdVersion != suiteVersion10 && xsdVersion != suiteVersion11 && xsdVersion != suiteBothXSDEditions {
 		return false, fmt.Errorf("invalid XSD edition for suite expectation %s/%s", entry.File, entry.Name)
 	}
 
@@ -129,7 +132,8 @@ func selectedSuiteExpectation(options suiteOptions, entry suiteExpectation) (boo
 		selectedXSD = suiteVersion10
 	}
 
-	return entry.Suite == options.kind && entry.Version == options.version && xsdVersion == selectedXSD &&
+	return entry.Suite == options.kind && entry.Version == options.version &&
+		(xsdVersion == selectedXSD || xsdVersion == suiteBothXSDEditions) &&
 		(entry.SchemaAware == nil || *entry.SchemaAware == options.schemaAware), nil
 }
 
@@ -222,10 +226,8 @@ func validateCorrectedErrors(node *suiteNode) error {
 			return errors.New("corrected error assertion requires a named error code")
 		}
 
-		for _, code := range codes {
-			if code == "*" {
-				return errors.New("wildcard error codes are unavailable in corrected expectations")
-			}
+		if slices.Contains(codes, "*") {
+			return errors.New("wildcard error codes are unavailable in corrected expectations")
 		}
 	}
 

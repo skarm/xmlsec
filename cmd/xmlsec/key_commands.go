@@ -34,7 +34,7 @@ const (
 
 func runKey(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("key "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupKey+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, "", "input key/certificate/CRL file")
@@ -58,14 +58,14 @@ func runKey(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	specific := append([]string{flagNameIn, flagNameOut, flagNameKind}, privateKeyFlagNames()...)
 
 	switch cmd {
-	case "generate":
+	case nameGenerate:
 		specific = []string{
 			flagNameOut, flagNameAlgorithm, flagNameBits, flagNameOutputFormat, flagNameOutputPasswordFile,
 			flagNamePEM, flagNameCertificate, flagNameExtraCertificate, flagNameIterations, flagNameHash,
 			flagNameEncryptionBits, flagNameClassicMAC, flagNameKeyMaxKDFWork, flagNameKeyMinIterations,
 			flagNameKeyMaxIterations,
 		}
-	case "convert":
+	case nameConvert:
 		specific = append([]string{
 			flagNameIn, flagNameOut, flagNameOutputFormat, flagNameOutputPasswordFile, flagNamePEM,
 			flagNameCertificate, flagNameExtraCertificate, flagNameIterations, flagNameHash, flagNameEncryptionBits,
@@ -131,7 +131,7 @@ func (c keyCommand) run(ctx context.Context, stdout io.Writer) error {
 		err    error
 	)
 
-	if c.command == "generate" {
+	if c.command == nameGenerate {
 		var secret []byte
 
 		signer, secret, err = c.generate()

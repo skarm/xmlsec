@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/saml/internal/channelbinding"
 	"github.com/skarm/xmlsec/saml/internal/expiry"
 	"github.com/skarm/xmlsec/saml/internal/profile"
-	"github.com/skarm/xmlsec/saml/protocol"
 )
 
 // Store only the fixed 32-byte SHA-256 browser-secret digest; the original unpredictable browser secret is never retained in pending state.
@@ -31,6 +31,9 @@ var (
 	// ErrCapacity reports SAML request state capacity reached.
 	ErrCapacity = errors.New("SAML request state capacity reached")
 )
+
+// ChannelBinding carries the transport bytes retained for a pending request.
+type ChannelBinding = channelbinding.ChannelBinding
 
 // Pending retains a solicited request, its browser-secret digest, requested
 // authentication conditions and expiration.
@@ -56,7 +59,7 @@ type Pending struct {
 	NameIDFormat string
 	// ChannelBindings retains the actual SP channel data sent in the signed ECP
 	// request, so a missing or mismatched assertion signal cannot downgrade it.
-	ChannelBindings []protocol.ChannelBinding
+	ChannelBindings []ChannelBinding
 	// RequestedContexts contains the authentication context class URIs requested with exact
 	// comparison.
 	RequestedContexts []string
@@ -71,7 +74,7 @@ type Pending struct {
 // Clone returns an owned copy of the request state and its context list.
 func (p Pending) Clone() Pending {
 	p.RequestedContexts = append([]string(nil), p.RequestedContexts...)
-	p.ChannelBindings = protocol.CloneChannelBindings(p.ChannelBindings)
+	p.ChannelBindings = channelbinding.Clone(p.ChannelBindings)
 
 	return p
 }
@@ -310,7 +313,7 @@ func valid(p Pending, at time.Time, maxTTL time.Duration) bool {
 		return false
 	}
 
-	if protocol.ValidateChannelBindings(p.ChannelBindings, false) != nil || len(p.ChannelBindings) != 0 && p.ResponseBinding != paosBinding {
+	if !channelbinding.Valid(p.ChannelBindings, false) || len(p.ChannelBindings) != 0 && p.ResponseBinding != paosBinding {
 		return false
 	}
 

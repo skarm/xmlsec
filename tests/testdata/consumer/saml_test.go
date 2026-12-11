@@ -35,6 +35,20 @@ import (
 	"github.com/skarm/xmlsec/xmldsig"
 )
 
+func TestSAMLChannelBindingAliases(t *testing.T) {
+	input := []protocol.ChannelBinding{{Type: "tls-exporter", Data: []byte("channel")}}
+	snapshot := (state.Pending{ChannelBindings: input}).Clone()
+	var public []state.ChannelBinding = snapshot.ChannelBindings
+	if err := protocol.ValidateChannelBindings(public, false); err != nil {
+		t.Fatal(err)
+	}
+
+	input[0].Data[0] = 'X'
+	if got := string(public[0].Data); got != "channel" {
+		t.Fatalf("state shared binding storage with caller: %q", got)
+	}
+}
+
 func TestSAMLStoresReleaseExpiredCapacity(t *testing.T) {
 	const stateStore = "State"
 

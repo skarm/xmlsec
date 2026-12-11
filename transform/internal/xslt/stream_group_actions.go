@@ -2,8 +2,8 @@ package xslt
 
 import (
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 func boundedNestedGroup(inst *forEachGroupInst, use streamModeUse) bool {
@@ -245,7 +245,7 @@ func streamGroupCopiesTextOwner(expr *xpath.Expression) bool {
 
 	name, builtin := expr.StreamingFunction(call)
 
-	return builtin && name == "snapshot" && streamCurrentGroupCall(expr, call.Args[0])
+	return builtin && name == lexicon.FnSnapshot && streamCurrentGroupCall(expr, call.Args[0])
 }
 
 func streamGroupCountsTextOwners(expr *xpath.Expression) bool {
@@ -284,7 +284,7 @@ func streamCurrentGroupCall(expr *xpath.Expression, ast xpath.Expr) bool {
 
 	name, builtin := expr.StreamingFunction(call)
 
-	return builtin && name == "current-group"
+	return builtin && name == lexicon.FnCurrentGroup
 }
 
 func streamGroupRecordNavigation(expr *xpath.Expression, use streamModeUse) bool {

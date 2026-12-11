@@ -9,9 +9,9 @@ import (
 	"sync"
 
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/resource"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // Only consecutive zero-byte/no-error reads count as stalled; progress resets the counter before the normal close/error path reports io.ErrNoProgress.

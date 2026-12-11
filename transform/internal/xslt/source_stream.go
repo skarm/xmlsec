@@ -8,9 +8,10 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/streamio"
+	"github.com/skarm/xmlsec/internal/transform/unparsedtext"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 
@@ -397,7 +398,7 @@ func (ec *execContext) canValidateSourceStream(ctx context.Context, inst *source
 func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocumentInst, path []tree.RecordStep, original, resolved string) error {
 	reader, err := ec.retrieveDocumentReader(ctx, resolved)
 	if err != nil {
-		if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+		if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 			return err
 		}
 

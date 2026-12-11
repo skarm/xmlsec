@@ -14,16 +14,16 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/pki"
 )
 
 const (
-	requestType     = "application/ocsp-request"
-	responseType    = "application/ocsp-response"
-	getURLLimit     = 255
-	maximumURLBytes = 8192
-	maximumRequest  = 64 << 10
-	maximumResponse = 8 << 20
+	ocspResponseMediaType = "application/ocsp-response"
+	getURLLimit           = 255
+	maximumURLBytes       = 8192
+	maximumRequest        = 64 << 10
+	maximumResponse       = 8 << 20
 )
 
 var (
@@ -89,10 +89,10 @@ func newRequest(ctx context.Context, endpoint *url.URL, raw []byte, profile pki.
 	}
 
 	if method == http.MethodPost {
-		req.Header.Set("Content-Type", requestType)
+		req.Header.Set(lexicon.HeaderContentType, lexicon.MediaTypeOCSPRequest)
 	}
 
-	req.Header.Set("Accept", responseType)
+	req.Header.Set(lexicon.HeaderAccept, ocspResponseMediaType)
 	req.Header.Set("Accept-Encoding", "identity")
 
 	return req, nil
@@ -124,8 +124,11 @@ func endpointURL(raw string) (*url.URL, error) {
 // certificate that exactly matches the application allowlist. It performs no
 // lookup or network access. The caller separately controls use of plain HTTP.
 func SelectAIAEndpoint(certificateDER []byte, allowedEndpoints []string) (string, error) {
-	const maxEndpoints = 256
-	if len(certificateDER) == 0 || len(certificateDER) > 1<<20 || len(allowedEndpoints) == 0 || len(allowedEndpoints) > maxEndpoints {
+	const (
+		maxEndpoints        = 256
+		maxCertificateBytes = 1 << 20
+	)
+	if len(certificateDER) == 0 || len(certificateDER) > maxCertificateBytes || len(allowedEndpoints) == 0 || len(allowedEndpoints) > maxEndpoints {
 		return "", ErrEndpoint
 	}
 
@@ -153,7 +156,7 @@ func SelectAIAEndpoint(certificateDER []byte, allowedEndpoints []string) (string
 }
 
 func hasMediaType(header http.Header, want string) bool {
-	values := header.Values("Content-Type")
+	values := header.Values(lexicon.HeaderContentType)
 	if len(values) != 1 {
 		return false
 	}

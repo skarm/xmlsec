@@ -14,11 +14,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	htmlpkg "github.com/skarm/xmlsec/internal/transform/xdm/html"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmloutput"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	htmlpkg "github.com/skarm/xmlsec/transform/internal/xdm/html"
 	stream "github.com/skarm/xmlsec/transform/internal/xmlwriter"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 
 	"golang.org/x/text/unicode/norm"
 )

@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func (c *compiler) compileGlobalContextItem(ctx context.Context, elem *xdm.Element) error {
@@ -507,21 +507,7 @@ func canonicalSequenceTypeKey(as string, resolve nsResolver, defaultElemNS strin
 // namespace scoping. This reflects the namespaces actually written on the
 // element and its ancestors, independent of any mutable compiler state.
 func inScopeNamespaces(elem *xdm.Element) map[string]string {
-	bindings := make(map[string]string)
-
-	for cur := xdm.Node(elem); cur != nil; cur = cur.Parent() {
-		ce, ok := cur.(*xdm.Element)
-		if !ok {
-			continue
-		}
-		// Closer declarations win: only record a prefix not already seen on a
-		// nearer (already-visited) element.
-		for _, ns := range ce.Namespaces() {
-			if _, seen := bindings[ns.Prefix()]; !seen {
-				bindings[ns.Prefix()] = ns.URI()
-			}
-		}
-	}
+	bindings := xdm.LexicalNamespaceBindings(elem)
 	// The xml prefix is implicitly in scope on every element (XML Namespaces
 	// spec), so it must resolve even without an explicit xmlns:xml declaration.
 	// An explicit declaration recorded above takes precedence over this default.

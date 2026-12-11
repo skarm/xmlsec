@@ -4,9 +4,10 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 func streamForkGroup(inst *forkInst) *forEachGroupInst {
@@ -196,7 +197,7 @@ func (p *documentSelectionPlan) planFilteredGroupText(expr *xpath.Expression, se
 	}
 
 	for _, ref := range projection.StaticReferences(nil).FunctionNames {
-		if ref.URI == xpath.NSFn && ref.Name == fnNameCurrent {
+		if ref.URI == xpath.NSFn && ref.Name == lexicon.FnCurrent {
 			return false
 		}
 	}
@@ -438,7 +439,7 @@ func streamGroupCopySelection(expr *xpath.Expression) xpath.Expr {
 func streamIsCopyFunction(expr *xpath.Expression, call xpath.FunctionCall) bool {
 	name, builtin := expr.StreamingFunction(call)
 
-	return builtin && name == fnNameCopyOf
+	return builtin && name == lexicon.FnCopyOf
 }
 
 func streamGroupSupported(inst *forEachGroupInst, inFork bool, input streamGroupInput) bool {

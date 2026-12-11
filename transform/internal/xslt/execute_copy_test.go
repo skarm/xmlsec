@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 func TestExecCopy(t *testing.T) {

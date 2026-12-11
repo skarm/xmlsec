@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 type contractPackageResolver func(context.Context, string, string) (io.ReadCloser, string, error)

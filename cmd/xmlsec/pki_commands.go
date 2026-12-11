@@ -21,7 +21,7 @@ const (
 
 func runPKI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("pki "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupPKI+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "OCSP request/response input")
@@ -44,14 +44,14 @@ func runPKI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	switch cmd {
 	case nameVerify:
 		specific = append(specific, flagNameTrust, flagNameAt)
-	case "ocsp-request":
+	case nameOCSPRequest:
 		specific = append(specific, flagNameIssuer, flagNameHash, flagNameNonceFile)
-	case "ocsp-verify":
+	case nameOCSPVerify:
 		specific = append(specific,
 			flagNameIn, flagNameIssuer, flagNameAt, flagNameNonceFile, flagNameTrust, flagNameMaxAge,
 			flagNameClockSkew,
 		)
-	case "ocsp-issue":
+	case nameOCSPIssue:
 		specific = append(specific, flagNameIn, flagNameIssuer, flagNameResponder, flagNameKey, flagNameConfig)
 		specific = append(specific, privateKeyFlagNames()...)
 	}
@@ -91,7 +91,7 @@ func runPKI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		}
 	}
 
-	if cmd == "ocsp-request" {
+	if cmd == nameOCSPRequest {
 		hash, err := parseHash(*hashName)
 		if err != nil {
 			return err
@@ -117,7 +117,7 @@ func runPKI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return err
 	}
 
-	if cmd == "ocsp-verify" {
+	if cmd == nameOCSPVerify {
 		return verifyOCSPCLI(ctx, raw, cert.Raw, issuerCert.Raw, nonce, *atValue, *trustFile, *out, *maxAge, *skew, stdout)
 	}
 

@@ -13,11 +13,12 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/transform/unparsedtext"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // XPath function local names used by XSLT expression/pattern handling, distinct from identically spelled XML attributes.
@@ -50,16 +51,12 @@ const (
 // alongside lookupXSLTFunctionArity (the single source of truth for arities) so the
 // repeated literals stay consistent across the package.
 const (
-	fnNameCurrent            = "current"
-	fnNameDocument           = "document"
-	fnNameElementAvailable   = "element-available"
-	fnNameFunctionAvailable  = "function-available"
-	fnNameTypeAvailable      = "type-available"
-	fnNameCurrentGroup       = "current-group"
-	fnNameCurrentGroupingKey = "current-grouping-key"
-	fnNameCopyOf             = "copy-of"
-	fnNameTransform          = "transform"
-	fnNameCurrentOutputURI   = "current-output-uri"
+	fnNameDocument          = "document"
+	fnNameElementAvailable  = "element-available"
+	fnNameFunctionAvailable = "function-available"
+	fnNameTypeAvailable     = "type-available"
+	fnNameTransform         = "transform"
+	fnNameCurrentOutputURI  = "current-output-uri"
 )
 
 // xsltFunctions returns the XSLT-specific functions that need to be
@@ -73,7 +70,7 @@ func (ec *execContext) xsltFunctions() map[string]xpath.Function {
 	ec.cachedFnsPackage = ec.effectiveStylesheet()
 
 	ec.cachedFns = map[string]xpath.Function{
-		fnNameCurrent:                 &xsltFunc{min: 0, max: 0, fn: ec.fnCurrent, noDynRef: true, dynRefError: errCodeXTDE1360},
+		lexicon.FnCurrent:             &xsltFunc{min: 0, max: 0, fn: ec.fnCurrent, noDynRef: true, dynRefError: errCodeXTDE1360},
 		fnNameDocument:                &xsltFunc{min: 1, max: 2, fn: ec.fnDocument},
 		keyLocalName:                  &keyFunction{ec: ec, scope: ec.effectiveStylesheet()},
 		lexicon.FnGenerateID:          xpath.HostBuiltin(ec.stylesheet.xpathVersion(), lexicon.FnGenerateID),
@@ -83,12 +80,12 @@ func (ec *execContext) xsltFunctions() map[string]xpath.Function {
 		fnNameElementAvailable:        newIntrospectionFunc(fnNameElementAvailable, ec.fnElementAvailable),
 		fnNameFunctionAvailable:       newIntrospectionFunc(fnNameFunctionAvailable, ec.fnFunctionAvailable),
 		fnNameTypeAvailable:           newIntrospectionFunc(fnNameTypeAvailable, ec.fnTypeAvailable),
-		fnNameCurrentGroup:            &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroup, noDynRef: true, dynRefError: errCodeXTDE1061},
-		fnNameCurrentGroupingKey:      &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroupingKey, noDynRef: true, dynRefError: errCodeXTDE1071},
-		nameAccumulatorBefore:         &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorBefore},
-		nameAccumulatorAfter:          &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorAfter},
-		fnNameCopyOf:                  &xsltFunc{min: 0, max: 1, fn: ec.fnCopyOf},
-		funcSnapshot:                  &xsltFunc{min: 0, max: 1, fn: ec.fnSnapshot},
+		lexicon.FnCurrentGroup:        &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroup, noDynRef: true, dynRefError: errCodeXTDE1061},
+		lexicon.FnCurrentGroupingKey:  &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroupingKey, noDynRef: true, dynRefError: errCodeXTDE1071},
+		lexicon.FnAccumulatorBefore:   &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorBefore},
+		lexicon.FnAccumulatorAfter:    &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorAfter},
+		lexicon.FnCopyOf:              &xsltFunc{min: 0, max: 1, fn: ec.fnCopyOf},
+		lexicon.FnSnapshot:            &xsltFunc{min: 0, max: 1, fn: ec.fnSnapshot},
 		nameRegexGroup:                &xsltFunc{min: 1, max: 1, fn: ec.fnRegexGroup},
 		fnNameTransform:               &xsltFunc{min: 1, max: 1, fn: ec.fnTransform},
 		funcAvailableSystemProperties: &xsltFunc{min: 0, max: 0, fn: fnAvailableSystemProperties},
@@ -390,7 +387,7 @@ func (ec *execContext) loadDocument(ctx context.Context, uri string, baseDir str
 
 	resolvedURI := ec.resolveDocumentURI(cleanURI, baseDir)
 	if err := ec.CheckRead(ctx, resolvedURI); err != nil {
-		return nil, &xdm.ResourceAccessError{Cause: err}
+		return nil, &unparsedtext.ResourceAccessError{Cause: err}
 	}
 
 	// If the resolved URI matches the source document, return it directly
@@ -474,7 +471,7 @@ func (ec *execContext) retrieveDocumentSnapshot(ctx context.Context, uri string)
 
 	doc.SetURL(uri)
 
-	validated, err := xdm.ValidateResolvedDocument(ctx, ec.transformConfig.uriResolver, uripath.EscapeResourceReference(uri), doc)
+	validated, err := xpath.ValidateResolvedDocument(ctx, ec.transformConfig.uriResolver, uripath.EscapeResourceReference(uri), doc)
 	if err != nil {
 		return nil, documentSnapshotFailure(ctx, err, true)
 	}
@@ -520,7 +517,7 @@ func (ec *execContext) existingDocumentRead(ctx context.Context, doc *xdm.Docume
 
 	if doc != nil && !doc.HasProperty(xdm.DocInternal) {
 		if err := ec.RecordRead(ctx, doc.URL()); err != nil {
-			return nil, &xdm.ResourceAccessError{Cause: err}
+			return nil, &unparsedtext.ResourceAccessError{Cause: err}
 		}
 	}
 
@@ -529,7 +526,7 @@ func (ec *execContext) existingDocumentRead(ctx context.Context, doc *xdm.Docume
 
 func (ec *execContext) cachedDocumentRead(ctx context.Context, uri string, doc *xdm.Document) (*xdm.Document, error) {
 	if err := ec.RecordRead(ctx, uri); err != nil {
-		return nil, &xdm.ResourceAccessError{Cause: err}
+		return nil, &unparsedtext.ResourceAccessError{Cause: err}
 	}
 
 	return ec.existingDocumentRead(ctx, doc)
@@ -537,7 +534,7 @@ func (ec *execContext) cachedDocumentRead(ctx context.Context, uri string, doc *
 
 func (ec *execContext) retrieveDocumentReader(ctx context.Context, uri string) (io.ReadCloser, error) {
 	if err := ec.CheckRead(ctx, uri); err != nil {
-		return nil, &xdm.ResourceAccessError{Cause: err}
+		return nil, &unparsedtext.ResourceAccessError{Cause: err}
 	}
 
 	if ec.transformConfig == nil {
@@ -558,7 +555,7 @@ func (ec *execContext) retrieveDocumentReader(ctx context.Context, uri string) (
 	}
 
 	if err := ec.RecordRead(ctx, uri); err != nil {
-		return nil, errors.Join(&xdm.ResourceAccessError{Cause: err}, reader.Close())
+		return nil, errors.Join(&unparsedtext.ResourceAccessError{Cause: err}, reader.Close())
 	}
 
 	return reader, nil
@@ -693,9 +690,9 @@ func newLegacyFormatFunction(version int, name string) xpath.Function {
 
 func xslt30Function(name string) bool {
 	switch name {
-	case nameAccumulatorBefore, nameAccumulatorAfter, fnNameCopyOf, funcSnapshot,
+	case lexicon.FnAccumulatorBefore, lexicon.FnAccumulatorAfter, lexicon.FnCopyOf, lexicon.FnSnapshot,
 		fnNameTransform, funcAvailableSystemProperties, nameStreamAvailable,
-		fnNameCurrentOutputURI, nameCurrentMergeGroup, nameCurrentMergeKey:
+		fnNameCurrentOutputURI, lexicon.FnCurrentMergeGroup, lexicon.FnCurrentMergeKey:
 		return true
 	default:
 		return false
@@ -713,18 +710,18 @@ func (e *documentSnapshotError) Unwrap() error { return e.err }
 
 func documentSnapshotFailure(ctx context.Context, err error, parsing bool) error {
 	if failure := preserveControlFailure(ctx, err); failure != nil {
-		return &xdm.ResourceAccessError{Cause: failure}
+		return &unparsedtext.ResourceAccessError{Cause: failure}
 	}
 
 	if errors.Is(err, tree.ErrLimit) {
-		return &xdm.ResourceAccessError{Cause: err}
+		return &unparsedtext.ResourceAccessError{Cause: err}
 	}
 
 	return &documentSnapshotError{err: err, parsing: parsing}
 }
 
 func documentParsingError(uri string, err error) error {
-	if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+	if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 		return err
 	}
 
@@ -732,7 +729,7 @@ func documentParsingError(uri string, err error) error {
 }
 
 func documentRetrievalError(uri string, err error) error {
-	if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+	if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 		return err
 	}
 
@@ -752,7 +749,7 @@ func (r resourceURIResolver) Resolve(ctx context.Context, reference string) (io.
 }
 
 func (r resourceURIResolver) ValidateResolvedDocument(ctx context.Context, reference string, doc *xdm.Document) (*xdm.Document, error) {
-	return xdm.ValidateResolvedDocument(ctx, r.URIResolver, uripath.EscapeResourceReference(reference), doc)
+	return xpath.ValidateResolvedDocument(ctx, r.URIResolver, uripath.EscapeResourceReference(reference), doc)
 }
 
 // A document loaded by xsl:evaluate also requires the stylesheet's input
@@ -830,13 +827,13 @@ func escapeResourceBase(base string) string {
 // against drift.
 func lookupXSLTFunctionArity(key string) ([2]int, bool) {
 	switch key {
-	case lexicon.FnGenerateID, nameCurrentMergeGroup, fnNameCopyOf, funcSnapshot:
+	case lexicon.FnGenerateID, lexicon.FnCurrentMergeGroup, lexicon.FnCopyOf, lexicon.FnSnapshot:
 		return [2]int{0, 1}, true
-	case fnNameCurrent, fnNameCurrentGroup, fnNameCurrentGroupingKey, nameCurrentMergeKey, funcAvailableSystemProperties, fnNameCurrentOutputURI:
+	case lexicon.FnCurrent, lexicon.FnCurrentGroup, lexicon.FnCurrentGroupingKey, lexicon.FnCurrentMergeKey, funcAvailableSystemProperties, fnNameCurrentOutputURI:
 		return [2]int{0, 0}, true
 	case fnNameDocument, nameUnparsedEntityURI, nameUnparsedEntityPublicID, fnNameFunctionAvailable:
 		return [2]int{1, 2}, true
-	case nameDoc, funcSystemProperty, fnNameElementAvailable, fnNameTypeAvailable, nameAccumulatorBefore, nameAccumulatorAfter, nameRegexGroup, fnNameTransform, nameStreamAvailable:
+	case nameDoc, funcSystemProperty, fnNameElementAvailable, fnNameTypeAvailable, lexicon.FnAccumulatorBefore, lexicon.FnAccumulatorAfter, nameRegexGroup, fnNameTransform, nameStreamAvailable:
 		return [2]int{1, 1}, true
 	case keyLocalName:
 		return [2]int{2, 3}, true

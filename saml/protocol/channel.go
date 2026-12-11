@@ -5,10 +5,10 @@ import (
 	"encoding/base64"
 	"strings"
 
-	"github.com/skarm/xmlsec/internal/lexicon"
-
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/saml/internal/channelbinding"
 	"github.com/skarm/xmlsec/saml/internal/xmlutil"
 )
 
@@ -23,56 +23,23 @@ const (
 	channelTypeAttribute = "Type"
 )
 
-// Channel bindings have fixed profile ceilings for alternatives and decoded
-// transport bytes; these are not configurable zero-value defaults.
-const (
-	maximumChannelBindings  = 8
-	maximumChannelDataBytes = 4096
-)
-
 // ChannelBindingNamespace identifies the OASIS Channel Binding Extensions 1.0.
 const ChannelBindingNamespace = lexicon.NamespaceSAMLChannelBinding
 
-// ChannelBinding carries raw channel bytes, not their base64 representation.
-// Empty Data is a verification signal in Advice; requests require actual data.
-// The application must obtain these bytes from its authenticated transport.
-type ChannelBinding struct {
-	// Type identifies the channel binding method. Empty requires an out-of-band
-	// agreement.
-	Type string
-	// Data contains raw transport-derived binding bytes. Empty is allowed only as
-	// an Advice verification signal.
-	Data []byte
-}
+// ChannelBinding carries raw bytes obtained from the authenticated transport.
+// Empty data is a verification signal in Advice. Requests require actual data.
+type ChannelBinding = channelbinding.ChannelBinding
 
 // CloneChannelBindings returns independently owned channel binding data.
 func CloneChannelBindings(in []ChannelBinding) []ChannelBinding {
-	out := make([]ChannelBinding, len(in))
-	for i, b := range in {
-		out[i] = ChannelBinding{Type: strings.Clone(b.Type), Data: bytes.Clone(b.Data)}
-	}
-
-	return out
+	return channelbinding.Clone(in)
 }
 
 // ValidateChannelBindings bounds a set and rejects ambiguous duplicate types.
 // An empty Type is allowed when its meaning is established out of band.
 func ValidateChannelBindings(in []ChannelBinding, allowEmpty bool) error {
-	const (
-		maximumChannelTypeBytes = 256
-	)
-
-	if len(in) > maximumChannelBindings {
+	if !channelbinding.Valid(in, allowEmpty) {
 		return ErrProfile
-	}
-
-	seen := map[string]bool{}
-	for _, b := range in {
-		if len(b.Type) > maximumChannelTypeBytes || strings.ContainsAny(b.Type, lexicon.XMLWhitespace) || seen[b.Type] || len(b.Data) > maximumChannelDataBytes || !allowEmpty && len(b.Data) == 0 {
-			return ErrProfile
-		}
-
-		seen[b.Type] = true
 	}
 
 	return nil
@@ -140,7 +107,7 @@ func readChannelContainer(e document.Element, allowEmpty bool) ([]ChannelBinding
 	}
 
 	children, err := xmlutil.Children(e)
-	if err != nil || len(children) == 0 || len(children) > maximumChannelBindings {
+	if err != nil || len(children) == 0 || len(children) > channelbinding.MaxBindings {
 		return nil, ErrProfile
 	}
 
@@ -178,7 +145,7 @@ func decodeChannelData(value string) ([]byte, error) {
 	}, value)
 
 	data, err := base64.StdEncoding.Strict().DecodeString(value)
-	if err != nil || len(data) > maximumChannelDataBytes {
+	if err != nil || len(data) > channelbinding.MaxDataBytes {
 		return nil, ErrProfile
 	}
 

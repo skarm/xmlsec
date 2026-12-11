@@ -11,9 +11,10 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/unparsedtext"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // Implicit accumulator $value is unqualified and shared by declaration-scope visibility and rule evaluation; xsl:catch variables and XML value attributes use separate names.
@@ -109,7 +110,7 @@ func (ec *execContext) cachedAccumulatorResource(ctx context.Context, key accumu
 	doc := ec.accumulatorResourceDocs[key]
 	if doc != nil {
 		if err := ec.RecordRead(ctx, key.uri); err != nil {
-			return nil, &xdm.ResourceAccessError{Cause: err}
+			return nil, &unparsedtext.ResourceAccessError{Cause: err}
 		}
 	}
 
@@ -189,7 +190,7 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	if doc == nil {
 		reader, err := ec.retrieveDocumentReader(ctx, resolvedURI)
 		if err != nil {
-			if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+			if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 				return err
 			}
 
@@ -762,28 +763,28 @@ func (ec *execContext) installMergeFunctions(ctx context.Context, sources []*mer
 		}
 	}
 
-	savedGroup := ec.cachedFns[nameCurrentMergeGroup]
-	savedKey := ec.cachedFns[nameCurrentMergeKey]
-	groupName := xpath.QualifiedName{URI: lexicon.NamespaceFn, Name: nameCurrentMergeGroup}
-	keyName := xpath.QualifiedName{URI: lexicon.NamespaceFn, Name: nameCurrentMergeKey}
+	savedGroup := ec.cachedFns[lexicon.FnCurrentMergeGroup]
+	savedKey := ec.cachedFns[lexicon.FnCurrentMergeKey]
+	groupName := xpath.QualifiedName{URI: lexicon.NamespaceFn, Name: lexicon.FnCurrentMergeGroup}
+	keyName := xpath.QualifiedName{URI: lexicon.NamespaceFn, Name: lexicon.FnCurrentMergeKey}
 	savedGroupNS, savedKeyNS := ec.cachedFnsNS[groupName], ec.cachedFnsNS[keyName]
-	ec.cachedFns[nameCurrentMergeGroup] = &xsltFunc{min: 0, max: 1, fn: state.currentGroup}
-	ec.cachedFns[nameCurrentMergeKey] = &xsltFunc{min: 0, max: 0, fn: state.currentKey}
-	ec.cachedFnsNS[groupName] = ec.cachedFns[nameCurrentMergeGroup]
-	ec.cachedFnsNS[keyName] = ec.cachedFns[nameCurrentMergeKey]
+	ec.cachedFns[lexicon.FnCurrentMergeGroup] = &xsltFunc{min: 0, max: 1, fn: state.currentGroup}
+	ec.cachedFns[lexicon.FnCurrentMergeKey] = &xsltFunc{min: 0, max: 0, fn: state.currentKey}
+	ec.cachedFnsNS[groupName] = ec.cachedFns[lexicon.FnCurrentMergeGroup]
+	ec.cachedFnsNS[keyName] = ec.cachedFns[lexicon.FnCurrentMergeKey]
 
 	return state, func() {
 		ec.cachedFnsNS[groupName], ec.cachedFnsNS[keyName] = savedGroupNS, savedKeyNS
 		if savedGroup != nil {
-			ec.cachedFns[nameCurrentMergeGroup] = savedGroup
+			ec.cachedFns[lexicon.FnCurrentMergeGroup] = savedGroup
 		} else {
-			delete(ec.cachedFns, nameCurrentMergeGroup)
+			delete(ec.cachedFns, lexicon.FnCurrentMergeGroup)
 		}
 
 		if savedKey != nil {
-			ec.cachedFns[nameCurrentMergeKey] = savedKey
+			ec.cachedFns[lexicon.FnCurrentMergeKey] = savedKey
 		} else {
-			delete(ec.cachedFns, nameCurrentMergeKey)
+			delete(ec.cachedFns, lexicon.FnCurrentMergeKey)
 		}
 	}
 }
@@ -1359,7 +1360,7 @@ func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *m
 
 	reader, err := ec.retrieveDocumentReader(ctx, resolvedURI)
 	if err != nil {
-		if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+		if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 			return nil, err
 		}
 

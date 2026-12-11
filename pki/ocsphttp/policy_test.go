@@ -165,7 +165,7 @@ func TestClientExpectedResponder(t *testing.T) {
 		t.Fatalf("conflicting signer = %+v, %v, %d network calls", got, err, calls)
 	}
 
-	invalid := pki.OCSPBatchVerifyOptions{OCSPOptions: pki.OCSPOptions{MaxAge: -time.Second}}
+	invalid := pki.OCSPBatchVerifyOptions{MaxAge: -time.Second}
 	if got, err := client.Fetch(t.Context(), msg, targets, now, invalid); got != nil || !errors.Is(err, pki.ErrPolicy) || calls != 2 {
 		t.Fatalf("invalid local policy = %+v, %v, %d network calls", got, err, calls)
 	}

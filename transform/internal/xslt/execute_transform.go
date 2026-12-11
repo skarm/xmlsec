@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // remapValidationNode resolves a node from the original (validated) source tree to
@@ -952,7 +952,7 @@ func (ec *execContext) checkInitialMode(mode string) error {
 // declaration exists, the namespace is one the XPath axis SYNTHESIZES, and none
 // stored in Namespaces() — most notably the implicit `xml` binding, which the
 // namespace axis fabricates and which never appears in any element's declarations
-// (see transform/internal/xpath/axes.go CollectNamespaceNodes). For those, synthesize an
+// (see internal/transform/xpath/axes.go CollectNamespaceNodes). For those, synthesize an
 // equivalent Namespace bound to the copied owner, mirroring the axis, so the
 // wrapper still points into the stripped copy instead of falling back to the
 // unstripped original.

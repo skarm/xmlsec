@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -40,13 +38,13 @@ type StreamAttribute struct {
 // PlanStreamEnvelope returns a model (when possible) composed of ordered,
 // distinct global particles and independently assessable record parts.
 func (s *Schema) PlanStreamEnvelope(root, namedType document.Name) (*StreamEnvelope, bool) {
-	if s == nil || s.schema == nil {
+	if s == nil || s.elements == nil {
 		return nil, false
 	}
 
 	planner := envelopePlanner{
-		schema: s, active: make(map[*backend.TypeDef]bool),
-		standalone: make(map[*backend.TypeDef]bool), records: make(map[*backend.TypeDef]bool), models: make(map[*backend.TypeDef]*StreamEnvelope),
+		schema: s, active: make(map[*typeDefinition]bool),
+		standalone: make(map[*typeDefinition]bool), records: make(map[*typeDefinition]bool), models: make(map[*typeDefinition]*StreamEnvelope),
 	}
 
 	return planner.envelope(s.streamRootType(root, namedType))
@@ -54,13 +52,13 @@ func (s *Schema) PlanStreamEnvelope(root, namedType document.Name) (*StreamEnvel
 
 type envelopePlanner struct {
 	schema     *Schema
-	active     map[*backend.TypeDef]bool
-	standalone map[*backend.TypeDef]bool
-	records    map[*backend.TypeDef]bool
-	models     map[*backend.TypeDef]*StreamEnvelope
+	active     map[*typeDefinition]bool
+	standalone map[*typeDefinition]bool
+	records    map[*typeDefinition]bool
+	models     map[*typeDefinition]*StreamEnvelope
 }
 
-func (p envelopePlanner) envelope(typ *backend.TypeDef) (*StreamEnvelope, bool) {
+func (p envelopePlanner) envelope(typ *typeDefinition) (*StreamEnvelope, bool) {
 	if typ == nil || typ.Abstract || p.active[typ] || typ.AnyAttribute != nil || typ.OpenContent != nil || !independentStreamType(typ, false) {
 		return nil, false
 	}
@@ -72,11 +70,11 @@ func (p envelopePlanner) envelope(typ *backend.TypeDef) (*StreamEnvelope, bool) 
 	p.models[typ] = nil
 
 	group := typ.ContentModel
-	if group == nil || group.Compositor != backend.CompositorSequence || len(group.Particles) == 0 {
+	if group == nil || group.Compositor != compositorSequence || len(group.Particles) == 0 {
 		return nil, false
 	}
 
-	if typ.ContentType != backend.ContentTypeElementOnly && typ.ContentType != backend.ContentTypeMixed {
+	if typ.ContentType != contentTypeElementOnly && typ.ContentType != contentTypeMixed {
 		return nil, false
 	}
 
@@ -93,24 +91,24 @@ func (p envelopePlanner) envelope(typ *backend.TypeDef) (*StreamEnvelope, bool) 
 		return nil, false
 	}
 
-	model := &StreamEnvelope{Type: typeName(typ), Children: children, Attributes: attributes, Mixed: typ.ContentType == backend.ContentTypeMixed, SharedIDOwners: p.schema.version == Version11}
+	model := &StreamEnvelope{Type: typeName(typ), Children: children, Attributes: attributes, Mixed: typ.ContentType == contentTypeMixed, SharedIDOwners: p.schema.version == Version11}
 	p.models[typ] = model
 
 	return model, true
 }
 
-func (p envelopePlanner) sequence(group *backend.ModelGroup) ([]StreamParticle, bool) {
+func (p envelopePlanner) sequence(group *modelGroup) ([]StreamParticle, bool) {
 	groupRepeats := group.MinOccurs != 1 || group.MaxOccurs != 1
 	particles := make([]StreamParticle, 0, len(group.Particles))
 	seen := make(map[document.Name]bool, len(group.Particles))
 
 	for _, particle := range group.Particles {
-		ref, ok := particle.Term.(*backend.ElementDecl)
-		if !ok || !ref.IsRef || len(p.schema.schema.SubstGroupMembers(ref.Name)) != 0 {
+		ref, ok := particle.Term.(*elementDeclaration)
+		if !ok || !ref.IsRef || len(p.schema.substitutionMembers(ref.Name)) != 0 {
 			return nil, false
 		}
 
-		decl, known := p.schema.schema.LookupElement(ref.Name.Local, ref.Name.NS)
+		decl, known := p.schema.elementDeclaration(ref.Name.Local, ref.Name.NS)
 		if !known || !streamElementDeclaration(decl) {
 			return nil, false
 		}
@@ -148,7 +146,7 @@ func (p envelopePlanner) sequence(group *backend.ModelGroup) ([]StreamParticle, 
 	return particles, true
 }
 
-func streamEnvelopeAttributes(uses []*backend.AttrUse) ([]StreamAttribute, bool) {
+func streamEnvelopeAttributes(uses []*attributeUse) ([]StreamAttribute, bool) {
 	allowed := make([]StreamAttribute, 0, len(uses))
 	for _, use := range uses {
 		if use.Prohibited {
@@ -173,7 +171,7 @@ func streamEnvelopeAttributes(uses []*backend.AttrUse) ([]StreamAttribute, bool)
 	return allowed, true
 }
 
-func independentStreamType(typ *backend.TypeDef, rejectAssertions bool) bool {
+func independentStreamType(typ *typeDefinition, rejectAssertions bool) bool {
 	for base := typ; base != nil; base = base.BaseType {
 		if rejectAssertions && len(base.Assertions) != 0 ||
 			base.Name.NS == Namespace && (base.Name.Local == lexicon.TypeENTITY || base.Name.Local == lexicon.TypeENTITIES) {
@@ -195,7 +193,7 @@ func independentStreamType(typ *backend.TypeDef, rejectAssertions bool) bool {
 // general validator.
 var streamCountAssertion = regexp.MustCompile(`^[\t\n\r ]*count[\t\n\r ]*\([\t\n\r ]*([^\s()]+)[\t\n\r ]*\)[\t\n\r ]*(le|<=)[\t\n\r ]*([0-9]+)[\t\n\r ]*$`)
 
-func applyStreamCountAssertions(typ *backend.TypeDef, children []StreamParticle) bool {
+func applyStreamCountAssertions(typ *typeDefinition, children []StreamParticle) bool {
 	for base := typ; base != nil; base = base.BaseType {
 		for _, assertion := range base.Assertions {
 			match := streamCountAssertion.FindStringSubmatch(assertion.Test)
@@ -235,7 +233,7 @@ func streamAssertionName(input string, namespaces map[string]string) (document.N
 	return document.Name{Space: namespaces[""], Local: input}, tree.NCName(input)
 }
 
-func (p envelopePlanner) independentRecord(typ *backend.TypeDef) bool {
+func (p envelopePlanner) independentRecord(typ *typeDefinition) bool {
 	if typ == nil {
 		return false
 	}
@@ -257,24 +255,24 @@ func (p envelopePlanner) independentRecord(typ *backend.TypeDef) bool {
 	return safe
 }
 
-func (p envelopePlanner) independentGroup(group *backend.ModelGroup) bool {
+func (p envelopePlanner) independentGroup(group *modelGroup) bool {
 	if group == nil {
 		return true
 	}
 
 	for _, particle := range group.Particles {
 		switch term := particle.Term.(type) {
-		case *backend.ModelGroup:
+		case *modelGroup:
 			if !p.independentGroup(term) {
 				return false
 			}
-		case *backend.ElementDecl:
+		case *elementDeclaration:
 			decl := term
 			if term.IsRef {
 				var found bool
 
-				decl, found = p.schema.schema.LookupElement(term.Name.Local, term.Name.NS)
-				if !found || len(p.schema.schema.SubstGroupMembers(term.Name)) != 0 {
+				decl, found = p.schema.elementDeclaration(term.Name.Local, term.Name.NS)
+				if !found || len(p.schema.substitutionMembers(term.Name)) != 0 {
 					return false
 				}
 			}

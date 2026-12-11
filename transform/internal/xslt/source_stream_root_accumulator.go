@@ -4,7 +4,7 @@ import (
 	"context"
 	"maps"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // A root stream keeps one accumulator value per declaration. Per-node state is

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/transform"
@@ -105,12 +106,12 @@ func compileStreamingDiagnostic(ctx context.Context, environment *preparedSuiteE
 
 	sheet, err := environment.engine.CompileXSLT(ctx, raw, options)
 	if err == nil {
-		diagnostic.Compilation = "passed"
+		diagnostic.Compilation = suitePassed
 
 		return sheet, nil
 	}
 
-	diagnostic.Compilation = "failed"
+	diagnostic.Compilation = suiteFailed
 	if detail, ok := errors.AsType[*transform.Error](err); ok {
 		diagnostic.CompilationErrorCode = detail.Code
 	}
@@ -243,7 +244,7 @@ func recordSuiteStreamUnavailable(ctx context.Context, err error, assertion *sui
 		diagnostic.Execution = "unavailable"
 		outcome.Status, outcome.Reason = suiteStreamingUnavailable, "requested streaming execution is unavailable"
 
-		if diagnostic.Compilation == "passed" && suiteRequiresStaticError(assertion) {
+		if diagnostic.Compilation == suitePassed && suiteRequiresStaticError(assertion) {
 			outcome.Status, outcome.Kind, outcome.Reason = suiteFailed, "assertion", "compilation succeeded but the catalog requires a static error"
 		}
 
@@ -286,10 +287,8 @@ func suiteRequiresStaticError(assertion *suiteNode) bool {
 
 		return true
 	case suiteResultVariable, "all-of":
-		for _, child := range assertion.Children {
-			if suiteRequiresStaticError(child) {
-				return true
-			}
+		if slices.ContainsFunc(assertion.Children, suiteRequiresStaticError) {
+			return true
 		}
 	}
 

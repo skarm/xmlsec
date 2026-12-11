@@ -114,7 +114,7 @@ func namespaces(values []string) (map[string]string, error) {
 
 func runTransform(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("transform "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupTransform+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "source XML; empty string for a context-free expression/template")
@@ -240,7 +240,7 @@ func runTransform(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		return usageError("-stylesheet is required")
 	}
 
-	versions := map[string]transform.XSLTVersion{"": 0, version10: transform.XSLT10, version20: transform.XSLT20, version30: transform.XSLT30}
+	versions := map[string]transform.XSLTVersion{"": 0, lexicon.XSLTVersion10: transform.XSLT10, lexicon.XSLTVersion20: transform.XSLT20, lexicon.XSLTVersion30: transform.XSLT30}
 
 	v, ok := versions[*version]
 	if !ok {

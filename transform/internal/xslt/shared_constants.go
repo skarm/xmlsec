@@ -84,15 +84,11 @@ const (
 	nameOriginal                       = "original"
 	processorProductName               = "xmlsec"
 	nameProductName                    = "product-name"
-	nameAccumulatorAfter               = "accumulator-after"
-	nameAccumulatorBefore              = "accumulator-before"
 	nameAttributeSet                   = lexicon.XSLTElementAttributeSet
 	nameCaseOrder                      = "case-order"
 	nameCollation                      = "collation"
 	nameComposite                      = "composite"
 	nameContextItem                    = lexicon.XSLTElementContextItem
-	nameCurrentMergeGroup              = "current-merge-group"
-	nameCurrentMergeKey                = "current-merge-key"
 	nameDataType                       = "data-type"
 	nameDecimalSeparator               = lexicon.DecimalFormatDecimalSeparator
 	nameDefaultCollation               = "default-collation"

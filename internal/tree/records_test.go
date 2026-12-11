@@ -79,12 +79,12 @@ func TestCountDescendantRecordsCachesAttributeFilterPerOpenParent(t *testing.T) 
 		<part id="skip"><other/></part></root>`
 	var checks []string
 	steps := []tree.RecordStep{
-		{Name: tree.Name{Local: "part"}, Descendants: true, MatchAttributes: func(attrs []tree.Attribute) (bool, error) {
+		{Local: "part", Descendants: true, MatchAttributes: func(attrs []tree.Attribute) (bool, error) {
 			checks = append(checks, attrs[0].Value)
 
 			return attrs[0].Value == "keep", nil
 		}},
-		{Name: tree.Name{Local: "measure"}},
+		{Local: "measure"},
 	}
 
 	count, err := (tree.ParseOptions{}).ReadSelectedRecords(t.Context(), strings.NewReader(source), tree.RecordOptions{}, steps, false, nil)

@@ -18,11 +18,6 @@ import (
 const PBKDF2 = Namespace11 + "pbkdf2"
 
 const (
-	pbkdf2PRFSHA1           = SignatureNamespace + "hmac-sha1"
-	pbkdf2PRFSHA224         = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha224"
-	pbkdf2PRFSHA256         = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha256"
-	pbkdf2PRFSHA384         = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha384"
-	pbkdf2PRFSHA512         = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha512"
 	minimumPBKDF2SaltBytes  = 8
 	maximumPBKDF2SaltBytes  = 64
 	maximumPBKDF2NumberText = 32
@@ -100,6 +95,8 @@ func DerivePBKDF2Key(ctx context.Context, password []byte, parameters PBKDF2Para
 }
 
 func (p PBKDF2Parameters) validate() (crypto.Hash, int, error) {
+	const pbkdf2PRFSHA224 = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha224"
+
 	if !sessionKeySize(p.KeyBytes) || p.Iterations < 1 || p.Iterations > maximumPBKDF2Iterations ||
 		len(p.Salt) < minimumPBKDF2SaltBytes || len(p.Salt) > maximumPBKDF2SaltBytes ||
 		fips140.Enforced() && len(p.Salt) < minimumFIPSOnlySalt {
@@ -109,7 +106,7 @@ func (p PBKDF2Parameters) validate() (crypto.Hash, int, error) {
 	var hash crypto.Hash
 
 	switch p.prfURI() {
-	case pbkdf2PRFSHA1:
+	case lexicon.HMACSHA1:
 		if !p.AllowLegacy || fips140.Enabled() {
 			return 0, 0, ErrPolicy
 		}
@@ -117,11 +114,11 @@ func (p PBKDF2Parameters) validate() (crypto.Hash, int, error) {
 		hash = crypto.SHA1
 	case pbkdf2PRFSHA224:
 		hash = crypto.SHA224
-	case pbkdf2PRFSHA256:
+	case lexicon.HMACSHA256:
 		hash = crypto.SHA256
-	case pbkdf2PRFSHA384:
+	case lexicon.HMACSHA384:
 		hash = crypto.SHA384
-	case pbkdf2PRFSHA512:
+	case lexicon.HMACSHA512:
 		hash = crypto.SHA512
 	default:
 		return 0, 0, ErrPolicy
@@ -139,7 +136,7 @@ func (p PBKDF2Parameters) validate() (crypto.Hash, int, error) {
 
 func (p PBKDF2Parameters) prfURI() string {
 	if p.PRF == "" {
-		return pbkdf2PRFSHA256
+		return lexicon.HMACSHA256
 	}
 
 	return p.PRF
@@ -234,7 +231,7 @@ func decodePBKDF2Parameters(ctx context.Context, method document.Element) (PBKDF
 		// In the XML grammar PRF is required but its Algorithm is optional.
 		// Its omitted algorithm takes the PKCS #5 SHA-1 default, which still
 		// requires explicit authorization and parameter matching by the caller.
-		parameters.PRF = pbkdf2PRFSHA1
+		parameters.PRF = lexicon.HMACSHA1
 	}
 
 	return parameters, ctx.Err()

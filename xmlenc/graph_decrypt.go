@@ -116,7 +116,7 @@ func graphPlainError(ctx context.Context) error {
 
 func decryptGraph(ctx context.Context, doc *document.Document, selected document.Element, options KeyGraphOptions, typ string) ([]byte, profile, error) {
 	node, err := selectedNode(doc, selected)
-	if err != nil || node.Name != elementName(Namespace, nameEncryptedData) {
+	if err != nil || node.Name != elementName(Namespace, lexicon.XMLEncElementEncryptedData) {
 		return nil, profile{}, ErrFormat
 	}
 

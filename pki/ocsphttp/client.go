@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/pki"
@@ -24,6 +25,10 @@ const (
 	defaultCacheEntries  = 32
 	defaultCacheBytes    = 8 << 20
 	defaultTimeout       = 10 * time.Second
+	maximumCacheEntries  = 128
+	maximumCacheBytes    = 64 << 20
+	minimumTimeout       = time.Millisecond
+	maximumTimeout       = 2 * time.Minute
 )
 
 // ClientConfig defines the application's exact endpoint and HTTP transport.
@@ -90,7 +95,7 @@ func NewClient(c ClientConfig) (*Client, error) {
 	}
 
 	responder := c.ExpectedResponderCertificateDER
-	if len(responder) > 1<<20 {
+	if len(responder) > maximumResponderCertificateBytes {
 		return nil, pki.ErrLimit
 	}
 
@@ -122,8 +127,8 @@ func NewClient(c ClientConfig) (*Client, error) {
 	}
 
 	if c.MaxResponseBytes < 1 || c.MaxResponseBytes > maximumResponse || c.MaxCacheEntries < 1 ||
-		c.MaxCacheEntries > 128 || c.MaxCacheBytes < 1 || c.MaxCacheBytes > 64<<20 ||
-		c.Timeout < time.Millisecond || c.Timeout > 2*time.Minute {
+		c.MaxCacheEntries > maximumCacheEntries || c.MaxCacheBytes < 1 || c.MaxCacheBytes > maximumCacheBytes ||
+		c.Timeout < minimumTimeout || c.Timeout > maximumTimeout {
 		return nil, pki.ErrPolicy
 	}
 
@@ -305,7 +310,7 @@ func (c *Client) exchange(ctx context.Context, der []byte, maxBytes int, bypass 
 	}
 
 	if bypass {
-		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set(lexicon.HeaderCacheControl, lexicon.CacheDirectiveNoCache)
 	}
 
 	started := c.now()
@@ -326,7 +331,7 @@ func (c *Client) exchange(ctx context.Context, der []byte, maxBytes int, bypass 
 	switch {
 	case resp.StatusCode != http.StatusOK:
 		err = fmt.Errorf("%w: status %d", ErrHTTP, resp.StatusCode)
-	case !hasMediaType(resp.Header, responseType) || resp.Uncompressed || !identityEncoding(resp.Header):
+	case !hasMediaType(resp.Header, ocspResponseMediaType) || resp.Uncompressed || !identityEncoding(resp.Header):
 		err = fmt.Errorf("%w: invalid OCSP response media type or encoding", ErrHTTP)
 	case resp.ContentLength > int64(maxBytes):
 		err = pki.ErrLimit
@@ -345,8 +350,8 @@ func (c *Client) exchange(ctx context.Context, der []byte, maxBytes int, bypass 
 }
 
 func identityEncoding(header http.Header) bool {
-	values := header.Values("Content-Encoding")
-	return len(values) == 0 || len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), "identity")
+	values := header.Values(lexicon.HeaderContentEncoding)
+	return len(values) == 0 || len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), lexicon.ContentCodingIdentity)
 }
 
 type responseTransport struct{ base http.RoundTripper }

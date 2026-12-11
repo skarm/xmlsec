@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 )
@@ -35,11 +33,11 @@ type TypeInfo struct {
 // LookupElement returns an annotation name for a global element declaration.
 // An anonymous type uses its closest named base.
 func (s *Schema) LookupElement(name document.Name) (document.Name, bool) {
-	if s == nil || s.schema == nil {
+	if s == nil || s.elements == nil {
 		return document.Name{}, false
 	}
 
-	decl, ok := s.schema.LookupElement(name.Local, name.Space)
+	decl, ok := s.elementDeclaration(name.Local, name.Space)
 	if !ok {
 		return document.Name{}, false
 	}
@@ -49,8 +47,8 @@ func (s *Schema) LookupElement(name document.Name) (document.Name, bool) {
 
 // Substitution group members without an explicit type inherit the type from
 // their first affiliation, including anonymous types needed for their PSVI.
-func (s *Schema) effectiveElementType(decl *backend.ElementDecl) *backend.TypeDef {
-	var seen map[*backend.ElementDecl]struct{}
+func (s *Schema) effectiveElementType(decl *elementDeclaration) *typeDefinition {
+	var seen map[*elementDeclaration]struct{}
 
 	for decl != nil {
 		if decl.Type != nil {
@@ -71,11 +69,11 @@ func (s *Schema) effectiveElementType(decl *backend.ElementDecl) *backend.TypeDe
 		}
 
 		if seen == nil {
-			seen = make(map[*backend.ElementDecl]struct{})
+			seen = make(map[*elementDeclaration]struct{})
 		}
 
 		seen[decl] = struct{}{}
-		decl, _ = s.schema.LookupElement(head.Local, head.NS)
+		decl, _ = s.elementDeclaration(head.Local, head.NS)
 	}
 
 	return nil
@@ -84,11 +82,11 @@ func (s *Schema) effectiveElementType(decl *backend.ElementDecl) *backend.TypeDe
 // ElementProperties returns the abstract and nillable properties of a global
 // element declaration.
 func (s *Schema) ElementProperties(name document.Name) (abstract, nillable, declared bool) {
-	if s == nil || s.schema == nil {
+	if s == nil || s.elements == nil {
 		return false, false, false
 	}
 
-	element, ok := s.schema.LookupElement(name.Local, name.Space)
+	element, ok := s.elementDeclaration(name.Local, name.Space)
 	if !ok {
 		return false, false, false
 	}
@@ -98,11 +96,11 @@ func (s *Schema) ElementProperties(name document.Name) (abstract, nillable, decl
 
 // LookupAttribute returns an annotation name for a global attribute declaration.
 func (s *Schema) LookupAttribute(name document.Name) (document.Name, bool) {
-	if s == nil || s.schema == nil {
+	if s == nil || s.elements == nil {
 		return document.Name{}, false
 	}
 
-	typ, ok := s.schema.Declarations().LookupSchemaAttribute(name.Local, name.Space)
+	typ, ok := s.declarations().LookupSchemaAttribute(name.Local, name.Space)
 
 	return decodeName(typ), ok
 }
@@ -114,18 +112,18 @@ func (s *Schema) LookupType(name document.Name) (TypeInfo, bool) {
 		return TypeInfo{}, false
 	}
 
-	d := s.schema.Declarations()
+	d := s.declarations()
 	encoded := encodeName(name)
 	item, _ := d.ListItemType(encoded)
 
 	out := TypeInfo{
 		Item: decodeName(item), Complex: td.IsComplex, Content: contentKind(td.ContentType),
-		PlainUnion: td.Variety == backend.TypeVarietyUnion && td.Facets == nil,
+		PlainUnion: td.Variety == typeVarietyUnion && td.Facets == nil,
 	}
 	if out.Item.Local == "" {
 		for base := td; base != nil; base = base.BaseType {
 			if base.Name.NS == Namespace {
-				if listItem := builtinListItemType(base.Name.Local); listItem != "" {
+				if listItem := builtinListItem(base.Name.Local); listItem != "" {
 					out.Item = xsdName(listItem)
 				}
 
@@ -145,20 +143,6 @@ func (s *Schema) LookupType(name document.Name) (TypeInfo, bool) {
 	return out, true
 }
 
-// Helium represents the three built-in list types without an ItemType link.
-func builtinListItemType(local string) string {
-	switch local {
-	case lexicon.TypeNMTokens:
-		return lexicon.TypeNMToken
-	case lexicon.TypeIDREFS:
-		return lexicon.TypeIDREF
-	case lexicon.TypeENTITIES:
-		return lexicon.TypeENTITY
-	default:
-		return ""
-	}
-}
-
 // IsSubtypeOf reports whether the named type is derived from or identical to base.
 func (s *Schema) IsSubtypeOf(derived, base document.Name) bool {
 	d, ok := s.typeDef(derived)
@@ -170,7 +154,7 @@ func (s *Schema) IsSubtypeOf(derived, base document.Name) bool {
 		return false
 	}
 
-	declarations := s.schema.Declarations()
+	declarations := s.declarations()
 
 	target := encodeName(base)
 	if declarations.IsSubtypeOf(encodeName(derived), target) {
@@ -191,8 +175,13 @@ func (s *Schema) IsSubtypeOf(derived, base document.Name) bool {
 // IsSubstitutionGroupMember reports effective membership of a global element
 // in the substitution group headed by head.
 func (s *Schema) IsSubstitutionGroupMember(member, head document.Name) bool {
-	return s != nil && s.schema != nil &&
-		s.schema.Declarations().IsSubstitutionGroupMember(member.Local, member.Space, head.Local, head.Space)
+	if s == nil || s.elements == nil {
+		return false
+	}
+
+	decl, ok := s.elementDeclaration(head.Local, head.Space)
+
+	return ok && substMemberFor(decl, s, schemaQName{Local: member.Local, NS: member.Space}) != nil
 }
 
 // ValidateCast validates value against the selected named simple type with
@@ -212,7 +201,7 @@ func (s *Schema) ValidateCast(ctx context.Context, name document.Name, value str
 }
 
 func (s *Schema) validateCast(ctx context.Context, name document.Name, value string, namespaces map[string]string) error {
-	err := s.schema.Declarations().ValidateCastWithNS(ctx, value, encodeName(name), namespaces)
+	err := s.declarations().ValidateCastWithNS(ctx, value, encodeName(name), namespaces)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -224,15 +213,15 @@ func (s *Schema) validateCast(ctx context.Context, name document.Name, value str
 	return nil
 }
 
-func (s *Schema) typeDef(name document.Name) (*backend.TypeDef, bool) {
-	if s == nil || s.schema == nil || name.Local == "" {
+func (s *Schema) typeDef(name document.Name) (*typeDefinition, bool) {
+	if s == nil || s.elements == nil || name.Local == "" {
 		return nil, false
 	}
 
-	return s.schema.LookupType(name.Local, name.Space)
+	return s.typeDeclaration(name.Local, name.Space)
 }
 
-func typeName(td *backend.TypeDef) document.Name {
+func typeName(td *typeDefinition) document.Name {
 	for ; td != nil; td = td.BaseType {
 		if td.Name.Local != "" {
 			return document.Name{Space: td.Name.NS, Local: td.Name.Local}
@@ -264,13 +253,13 @@ func decodeName(s string) document.Name {
 	return document.Name{Local: s}
 }
 
-func contentKind(kind backend.ContentTypeKind) ContentKind {
+func contentKind(kind contentTypeKind) ContentKind {
 	switch kind {
-	case backend.ContentTypeSimple:
+	case contentTypeSimple:
 		return ContentSimple
-	case backend.ContentTypeElementOnly:
+	case contentTypeElementOnly:
 		return ContentElementOnly
-	case backend.ContentTypeMixed:
+	case contentTypeMixed:
 		return ContentMixed
 	default:
 		return ContentEmpty

@@ -11,10 +11,10 @@ import (
 	"maps"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // String keys of the fn:transform options map; required-type conversion and present-versus-empty semantics are enforced separately.
@@ -232,16 +232,16 @@ func (ec *execContext) xsltFunctionsNS(ctx context.Context) map[xpath.QualifiedN
 	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameElementAvailable}] = newIntrospectionFunc(fnNameElementAvailable, ec.fnElementAvailable)
 	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameFunctionAvailable}] = newIntrospectionFunc(fnNameFunctionAvailable, ec.fnFunctionAvailable)
 	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameTypeAvailable}] = newIntrospectionFunc(fnNameTypeAvailable, ec.fnTypeAvailable)
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameCurrent}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrent, noDynRef: true, dynRefError: errCodeXTDE1360}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameCurrentGroup}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroup, noDynRef: true, dynRefError: errCodeXTDE1061}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameCurrentGroupingKey}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroupingKey, noDynRef: true, dynRefError: errCodeXTDE1071}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: nameCurrentMergeGroup}] = &xsltFunc{min: 0, max: 1, fn: ec.fnCurrentMergeGroup}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: nameCurrentMergeKey}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentMergeKey}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnCurrent}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrent, noDynRef: true, dynRefError: errCodeXTDE1360}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnCurrentGroup}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroup, noDynRef: true, dynRefError: errCodeXTDE1061}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnCurrentGroupingKey}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentGroupingKey, noDynRef: true, dynRefError: errCodeXTDE1071}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnCurrentMergeGroup}] = &xsltFunc{min: 0, max: 1, fn: ec.fnCurrentMergeGroup}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnCurrentMergeKey}] = &xsltFunc{min: 0, max: 0, fn: ec.fnCurrentMergeKey}
 	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: nameRegexGroup}] = &xsltFunc{min: 1, max: 1, fn: ec.fnRegexGroup}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: nameAccumulatorBefore}] = &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorBefore}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: nameAccumulatorAfter}] = &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorAfter}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameCopyOf}] = &xsltFunc{min: 0, max: 1, fn: ec.fnCopyOf}
-	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: funcSnapshot}] = &xsltFunc{min: 0, max: 1, fn: ec.fnSnapshot}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnAccumulatorBefore}] = &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorBefore}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnAccumulatorAfter}] = &xsltFunc{min: 1, max: 1, fn: ec.fnAccumulatorAfter}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnCopyOf}] = &xsltFunc{min: 0, max: 1, fn: ec.fnCopyOf}
+	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: lexicon.FnSnapshot}] = &xsltFunc{min: 0, max: 1, fn: ec.fnSnapshot}
 	ec.cachedFnsNS[xpath.QualifiedName{URI: xpath.NSFn, Name: fnNameTransform}] = &xsltFunc{min: 1, max: 1, fn: ec.fnTransform}
 
 	// Dynamic lookup sees declarations in the calling package, excluding

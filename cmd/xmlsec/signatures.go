@@ -113,7 +113,7 @@ type templateConfig struct {
 }
 
 func runSignatureBuild(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("signature build", flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupSignature+" "+nameBuild, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	config := fs.String(flagNameConfig, "", "trusted JSON template specification (paths relative to its directory)")
@@ -225,7 +225,7 @@ func localPath(base, path string) string {
 }
 
 func runInspect(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("signature inspect", flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupSignature+" "+nameInspect, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "input XML")

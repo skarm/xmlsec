@@ -7,14 +7,15 @@ import (
 	"context"
 	"io"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/unparsedtext"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/xsd"
 )
 
 // URIResolver resolves URIs to readable content. Used for xsl:import
 // and xsl:include during compilation.
-type URIResolver = xdm.URIResolver
+type URIResolver = unparsedtext.URIResolver
 
 // PackageResolver resolves package name URIs to file paths or readers.
 // Used during compilation when xsl:use-package is encountered.

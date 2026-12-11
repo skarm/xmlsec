@@ -690,25 +690,35 @@ func selectionXPath(r canonicalRequest, markers bool) string {
 	return strings.Join(terms, " | ")
 }
 
+const (
+	lineProcessRoleEnv  = "XMLSEC_LINE_PROCESS_DIAGNOSTIC_ROLE"
+	lineProcessModeEnv  = "XMLSEC_LINE_PROCESS_DIAGNOSTIC_MODE"
+	lineProcessPeer     = "peer"
+	lineProcessCaller   = "caller"
+	lineProcessEOF      = "eof"
+	lineProcessReply    = "reply"
+	lineProcessTestFlag = "-test.run=^TestLineProcessDiagnosticsProcess$"
+)
+
 // TestLineProcessDiagnosticsProcess is only entered by the bounded lifecycle
 // test below. The peer deliberately stays alive after stdout closes; production
 // cleanup must release it through stdin EOF, without waiting in call().
 func TestLineProcessDiagnosticsProcess(t *testing.T) {
-	switch os.Getenv("XMLSEC_LINE_PROCESS_DIAGNOSTIC_ROLE") {
-	case "peer":
+	switch os.Getenv(lineProcessRoleEnv) {
+	case lineProcessPeer:
 		_, _ = io.WriteString(os.Stderr, "ordinary helper diagnostic\n")
 		_, _ = io.WriteString(os.Stdout, "ready\n")
 		input := bufio.NewReader(os.Stdin)
 		_, _ = input.ReadString('\n')
-		if os.Getenv("XMLSEC_LINE_PROCESS_DIAGNOSTIC_MODE") == "eof" {
+		if os.Getenv(lineProcessModeEnv) == lineProcessEOF {
 			_ = os.Stdout.Close()
 		} else {
 			_, _ = io.WriteString(os.Stdout, "ok\n")
 		}
 		_, _ = input.ReadString('\n')
-	case "caller":
-		t.Setenv("XMLSEC_LINE_PROCESS_DIAGNOSTIC_ROLE", "peer")
-		p := lines(t, &interopFixture{root: t.TempDir()}, os.Args[0], "-test.run=^TestLineProcessDiagnosticsProcess$")
+	case lineProcessCaller:
+		t.Setenv(lineProcessRoleEnv, lineProcessPeer)
+		p := lines(t, &interopFixture{root: t.TempDir()}, os.Args[0], lineProcessTestFlag)
 		ready, err := p.output.ReadString('\n')
 		if err != nil || ready != "ready\n" {
 			t.Fatalf("helper readiness: %q: %v", ready, err)
@@ -722,17 +732,17 @@ func TestLineProcessDiagnosticsProcess(t *testing.T) {
 }
 
 func TestLineProcessDiagnostics(t *testing.T) {
-	for _, mode := range []string{"reply", "eof"} {
+	for _, mode := range []string{lineProcessReply, lineProcessEOF} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLineProcessDiagnosticsProcess$")
-			command.Env = append(os.Environ(), "XMLSEC_LINE_PROCESS_DIAGNOSTIC_ROLE=caller", "XMLSEC_LINE_PROCESS_DIAGNOSTIC_MODE="+mode)
+			command := exec.CommandContext(ctx, os.Args[0], lineProcessTestFlag)
+			command.Env = append(os.Environ(), lineProcessRoleEnv+"="+lineProcessCaller, lineProcessModeEnv+"="+mode)
 			output, err := command.CombinedOutput()
 			if ctx.Err() != nil || bytes.Contains(output, []byte("DATA RACE")) {
 				t.Fatalf("helper lifecycle: %v: %s", ctx.Err(), output)
 			}
-			if mode == "reply" {
+			if mode == lineProcessReply {
 				if err != nil {
 					t.Fatalf("successful helper reply: %v: %s", err, output)
 				}

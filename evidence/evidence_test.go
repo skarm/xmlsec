@@ -150,3 +150,107 @@ func stringSize(size int) string {
 		return "1MiB"
 	}
 }
+
+func TestEvidenceObservationOwnership(t *testing.T) {
+	input := []byte("unverified certificate")
+	want := bytes.Clone(input)
+	redirects := []string{"https://evidence.test/final"}
+	when := time.Date(2026, 10, 1, 12, 0, 0, 0, time.FixedZone("host", 7200))
+	item, err := evidence.NewObservation(t.Context(), evidence.Certificate, input, evidence.Provenance{URI: "https://evidence.test/cert", Redirects: redirects, RetrievedAt: when})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(input)
+	redirects[0] = "https://attacker.test/"
+	clear(item.Bytes())
+	item.Provenance().Redirects[0] = "https://attacker.test/"
+	if !item.Valid() || item.Size() != len(want) || item.Kind() != evidence.Certificate || !bytes.Equal(item.Bytes(), want) || item.DigestSHA256() != sha256.Sum256(want) || item.Provenance().Redirects[0] != "https://evidence.test/final" || !item.Provenance().RetrievedAt.Equal(when) || item.Provenance().RetrievedAt.Location() != time.UTC {
+		t.Fatal("observation did not preserve its owned bytes and metadata")
+	}
+	for _, zero := range []*evidence.Observation{nil, {}} {
+		if zero.Valid() || zero.Size() != 0 || zero.Kind() != "" || zero.Bytes() != nil || zero.DigestSHA256() != [32]byte{} || zero.FingerprintSHA256() != "" || zero.Provenance().URI != "" {
+			t.Fatal("zero observation is usable")
+		}
+	}
+	for _, raw := range []string{"relative", "https://user:password@evidence.test/", "https://evidence.test/\x01"} {
+		if _, err := evidence.NewObservation(t.Context(), evidence.CRL, want, evidence.Provenance{URI: raw}); !errors.Is(err, evidence.ErrInput) {
+			t.Fatal(raw, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := evidence.NewObservation(ctx, evidence.CRL, want, evidence.Provenance{}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestReadObservation(t *testing.T) {
+	input := []byte("unverified")
+	want := bytes.Clone(input)
+	redirects := []string{"https://evidence.test/final"}
+	source := bytes.NewReader(input)
+	closed := false
+	reader := &callbackBody{read: func(p []byte) (int, error) {
+		redirects[0] = "https://attacker.test/"
+		return source.Read(p)
+	}, close: func() error { closed = true; return nil }}
+	item, err := evidence.ReadObservation(t.Context(), evidence.CRL, reader, evidence.Provenance{Redirects: redirects}, len(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(input)
+	clear(item.Bytes())
+	if closed || !bytes.Equal(item.Bytes(), want) || item.DigestSHA256() != sha256.Sum256(want) || item.Provenance().Redirects[0] != "https://evidence.test/final" {
+		t.Fatal("reader observation lost ownership")
+	}
+	failure := errors.New("source failed")
+	for _, tc := range []struct {
+		name  string
+		src   io.Reader
+		limit int
+		want  error
+	}{
+		{"empty", strings.NewReader(""), 1, evidence.ErrInput},
+		{"overflow", strings.NewReader("ab"), 1, evidence.ErrLimit},
+		{"zero limit", strings.NewReader("a"), 0, evidence.ErrLimit},
+		{"large limit", strings.NewReader("a"), 64<<20 + 1, evidence.ErrLimit},
+		{"nil", nil, 1, evidence.ErrInput},
+		{"typed nil", (*bytes.Reader)(nil), 1, evidence.ErrInput},
+		{"terminal failure", &callbackBody{read: func(p []byte) (int, error) { p[0] = 'a'; return 1, failure }}, 1, failure},
+		{"joined EOF", &callbackBody{read: func(p []byte) (int, error) { p[0] = 'a'; return 1, errors.Join(io.EOF, failure) }}, 1, failure},
+		{"invalid count", &callbackBody{read: func(p []byte) (int, error) { return len(p) + 1, nil }}, 1, io.ErrShortBuffer},
+		{"stalled", &callbackBody{read: func([]byte) (int, error) { return 0, nil }}, 1, io.ErrNoProgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := evidence.ReadObservation(t.Context(), evidence.CRL, tc.src, evidence.Provenance{}, tc.limit); got != nil || !errors.Is(err, tc.want) {
+				t.Fatal(got, err)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	reader.read = func(p []byte) (int, error) { cancel(); p[0] = 'a'; return 1, io.EOF }
+	if got, err := evidence.ReadObservation(ctx, evidence.CRL, reader, evidence.Provenance{}, 1); got != nil || !errors.Is(err, context.Canceled) || closed {
+		t.Fatal(got, err, closed)
+	}
+	reader.read = func([]byte) (int, error) { t.Fatal("invalid metadata consumed source"); return 0, nil }
+	for _, p := range []evidence.Provenance{{URI: "relative"}, {Redirects: []string{"relative"}}, {Redirects: make([]string, 11)}} {
+		if got, err := evidence.ReadObservation(t.Context(), evidence.CRL, reader, p, 1); got != nil || err == nil {
+			t.Fatal(got, err)
+		}
+	}
+	if got, err := evidence.ReadObservation(nil, evidence.CRL, reader, evidence.Provenance{}, 1); got != nil || !errors.Is(err, evidence.ErrInput) {
+		t.Fatal(got, err)
+	}
+	if got, err := evidence.ReadObservation(t.Context(), "invalid", reader, evidence.Provenance{}, 1); got != nil || !errors.Is(err, evidence.ErrInput) {
+		t.Fatal(got, err)
+	}
+}
+
+type callbackBody struct {
+	read  func([]byte) (int, error)
+	close func() error
+}
+
+func (r *callbackBody) Read(p []byte) (int, error) { return r.read(p) }
+
+func (r *callbackBody) Close() error { return r.close() }

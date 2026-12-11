@@ -72,7 +72,7 @@ func ExternalizeCiphertext(ctx context.Context, doc *document.Document, selected
 	}
 
 	node, err := selectedNode(doc, selected)
-	if err != nil || selected.Name() != elementName(Namespace, nameEncryptedData) {
+	if err != nil || selected.Name() != elementName(Namespace, lexicon.XMLEncElementEncryptedData) {
 		return nil, document.Element{}, nil, ErrFormat
 	}
 

@@ -550,6 +550,7 @@
       "file": "tests/attr/validation/_validation-test-set.xml",
       "name": "validation-0006",
       "version": "3.0",
+      "xsd_version": "both",
       "result": "<error code=\"XTTE1540\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1540",
       "reason": "The parentless attribute receives an empty string, which is not valid for its explicit xs:integer type. XTTE1555 is reserved for document-level validation constraints."
@@ -559,6 +560,7 @@
       "file": "tests/decl/import-schema/_import-schema-test-set.xml",
       "name": "import-schema-137",
       "version": "3.0",
+      "xsd_version": "both",
       "result": "<error code=\"XTTE1512\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1512",
       "reason": "The imported schema061.xsd has no top-level declaration for the independently constructed z:familyname element, so its strict validation raises the specific missing-declaration error."
@@ -568,6 +570,7 @@
       "file": "tests/decl/import-schema/_import-schema-test-set.xml",
       "name": "import-schema-203",
       "version": "3.0",
+      "xsd_version": "both",
       "result": "<error code=\"XTSE0220\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0220",
       "reason": "The imported schema002.xsd has a different target namespace from the explicit import namespace. XTSE0220 identifies the invalid synthetic schema; XXXX9999 is a publisher placeholder."
@@ -577,6 +580,7 @@
       "file": "tests/attr/validation/_validation-test-set.xml",
       "name": "validation-1702",
       "version": "3.0",
+      "xsd_version": "both",
       "result": "<error code=\"XTTE1515\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1515",
       "reason": "The invalid xsi:type fails schema validity assessment under the case's explicit lax validation mode. XTTE1510 applies to a strict assessment."
@@ -670,6 +674,7 @@
       "file": "tests/attr/validation/_validation-test-set.xml",
       "name": "validation-0201",
       "version": "3.0",
+      "xsd_version": "both",
       "result": "<serialization-matches><![CDATA[^<\\?xml version=\"1\\.0\" encoding=\"iso-8859-1\"\\?><html xmlns=\"http://www\\.w3\\.org/1999/xhtml\">(\\n[ \\t]*)*<head>(\\n[ \\t]*)*<meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\" />(\\n[ \\t]*)*<style type=\"text/css\">\n\n\tH1 \\{\n\t    font-family: Verdana, Helvetica, sans-serif;\n\t    font-size: 18pt;\n\t    font-weight: bold;\n\t    color: \"#FF0080\"\n\t\\}\n\n\tH2 \\{\n\t    font-family: Verdana, Helvetica, sans-serif;\n\t    font-size: 14pt;\n\t    font-weight: bold;\n\t    color: black;\n\t\\}\n\n\tH3 \\{\n\t    font-family: Lucida Sans, Helvetica, sans-serif;\n\t    font-size: 11pt;\n\t    font-weight: bold;\n\t    color: black;\n\t\\}\n\n\tSPAN\\.surname \\{\n\t    font-weight: bold;\n        text-decoration: underline;\n\t\\}\n\n\tSPAN\\.label \\{\n\t    font-family: Lucida Sans, Helvetica, sans-serif;\n\t    font-size: 10pt;\n\t    font-weight: normal;\n        font-style: italic;\n\t    color: black;\n\t\\}\n\n    P,LI,TD \\{\n\t    font-family: Lucida Sans, Helvetica, sans-serif;\n\t    font-size: 10pt;\n\t    font-weight: normal;\n\t    color: black;       \n\t\\}\n\n    P\\.text \\{\n\t    font-family: Comic Sans MS, Helvetica, sans-serif;\n\t    font-size: 10pt;\n\t    font-weight: normal;\n\t    color: black;       \n\t\\}\n\n    </style>(\\n[ \\t]*)*<title>John Fitzgerald  Kennedy </title>(\\n[ \\t]*)*</head>(\\n[ \\t]*)*<body bgcolor=\"cyan\">(\\n[ \\t]*)*<h1>John Fitzgerald  <span class=\"surname\">Kennedy</span> (\\n[ \\t]*)*</h1>(\\n[ \\t]*)*<p><span class=\"label\">Father: </span><a href=\"I8\\.html\">Joseph Patrick  <span class=\"surname\">Kennedy</span> </a>\u00a0(\\n[ \\t]*)*<span class=\"label\">Mother: </span><a href=\"I9\\.html\">Rose Elizabeth  <span class=\"surname\">Fitzgerald</span> </a><a href=\"I9\\.html\"> <span class=\"surname\">Kennedy</span> </a>\u00a0 (\\n[ \\t]*)*</p>(\\n[ \\t]*)*<hr />(\\n[ \\t]*)*<table>(\\n[ \\t]*)*<tr>(\\n[ \\t]*)*<td width=\"50%\" valign=\"top\">(\\n[ \\t]*)*<h3>Birth</h3>(\\n[ \\t]*)*<p><span class=\"label\">Date: </span>29 May 1917<br /><span class=\"label\">Place: </span>Brookline, MA, USA<br /></p>(\\n[ \\t]*)*<h3>Marriage</h3>(\\n[ \\t]*)*<p><span class=\"label\">Wife: </span><a href=\"I2\\.html\">Jaqueline Lee  <span class=\"surname\">Bouvier</span> </a><br /><span class=\"label\">Date: </span>12 September 1953<br /><span class=\"label\">Place: </span>Newport, RI, USA<br /></p>(\\n[ \\t]*)*<h3>Death</h3>(\\n[ \\t]*)*<p><span class=\"label\">Date: </span>22 November 1963<br /><span class=\"label\">Place: </span>Dallas, TX, USA<br /></p>(\\n[ \\t]*)*<p class=\"text\">Assassinated by Lee Harvey Oswald\\.</p>(\\n[ \\t]*)*</td>(\\n[ \\t]*)*<td width=\"20%\"></td>(\\n[ \\t]*)*<td width=\"30%\" valign=\"top\">(\\n[ \\t]*)*<h2>Partner </h2>(\\n[ \\t]*)*<p><a href=\"I2\\.html\">Jaqueline Lee  <span class=\"surname\">Bouvier</span> </a></p>(\\n[ \\t]*)*<h3>Children:</h3>(\\n[ \\t]*)*<p> 1957 <a href=\"I5\\.html\">Caroline Bouvier  <span class=\"surname\">Kennedy</span> </a><br /> 1960 <a href=\"I6\\.html\">John Fitzgerald  <span class=\"surname\">Kennedy</span> </a><br /> 1963 <a href=\"I7\\.html\">Patrick Bouvier  <span class=\"surname\">Kennedy</span> </a><br /></p>(\\n[ \\t]*)*</td>(\\n[ \\t]*)*</tr>(\\n[ \\t]*)*</table>(\\n[ \\t]*)*<hr />(\\n[ \\t]*)*<p class=\"text\">Educated at Harvard University\\. Elected Congressman in 1945<br />aged 29; served three terms in the House of Representatives\\.<br />Elected Senator in 1952\\. Elected President in 1960, the<br />youngest ever President of the United States\\.(\\n[ \\t]*)*</p>(\\n[ \\t]*)*<hr />(\\n[ \\t]*)*</body>\n</html>$]]></serialization-matches>",
       "reference": "https://www.w3.org/TR/xslt-xquery-serialization-31/#xhtml-indent",
       "reason": "XHTML indent=yes permits indentation that preserves rendering. The complete publisher document is matched in its declared ISO-8859-1 encoding, allowing line indentation only at verified layout positions while preserving tags, attributes, textual content and all nonbreaking spaces."

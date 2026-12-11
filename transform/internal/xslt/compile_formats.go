@@ -16,10 +16,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/unparsedtext"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 type characterMapDeclaration struct {
@@ -1141,7 +1142,7 @@ func loadParameterDocumentRoot(ctx context.Context, injected *xdm.ParseOptions, 
 }
 
 func parameterDocumentLoadError(err error, href string, runtime bool) error {
-	if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+	if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 		return err
 	}
 	// Runtime failures are dynamic, while their raw cause survives the wrapper.

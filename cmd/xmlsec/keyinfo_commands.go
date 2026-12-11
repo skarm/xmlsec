@@ -12,7 +12,7 @@ import (
 
 func runKeyInfo(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := args[0]
-	fs := flag.NewFlagSet("keyinfo "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet(groupKeyInfo+" "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	exec := registerExecutionFlags(fs)
 	input := fs.String(flagNameIn, stdioPath, "XML input for inspect")
@@ -34,7 +34,7 @@ func runKeyInfo(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		flagNameIn, flagNameOut, flagNameID, flagNameIndex, flagNameResources, flagNameConfig, flagNameBaseURI,
 		flagNameAllowedPrograms,
 	}
-	if cmd == "build" {
+	if cmd == nameBuild {
 		specific = []string{
 			flagNameOut, flagNameID, flagNameFormat, flagNameName, flagNameKey, flagNameCertificate, flagNameReference,
 		}
@@ -53,7 +53,7 @@ func runKeyInfo(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	}
 	defer cancel()
 
-	if cmd == "build" {
+	if cmd == nameBuild {
 		return buildKeyInfoCLI(ctx, stdout, *output, keyinfo.Template{ID: *id, Names: names, KeyInfoReferences: refs}, keys, certs, *format)
 	}
 

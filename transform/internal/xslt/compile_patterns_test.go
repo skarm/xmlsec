@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 func TestMatchPatternResolvesExpandedKindTestNames(t *testing.T) {

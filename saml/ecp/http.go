@@ -16,12 +16,6 @@ import (
 	"github.com/skarm/xmlsec/saml/internal/httpclient"
 )
 
-// Canonical HTTP field spellings shared by the PAOS challenge and SP delivery writers; cache directives keep the ECP protocol responses out of intermediary storage.
-const (
-	headerCacheControl = "Cache-Control"
-	headerPragma       = "Pragma"
-)
-
 // The ECP HTTP writer declares its serialized SOAP bytes as UTF-8; this is an output media parameter, not a parser permission.
 const (
 	charsetUTF8Parameter = "; charset=" + lexicon.EncodingUTF8
@@ -29,8 +23,7 @@ const (
 
 // Transport cache directive for sensitive SAML responses; shared writers must retain the same no-store/HTTP compatibility behavior.
 const (
-	cacheControlNoStore = "no-cache, no-store"
-	cachePragma         = "no-cache"
+	cacheControlNoStore = lexicon.CacheDirectiveNoCache + ", " + lexicon.CacheDirectiveNoStore
 )
 
 // WriteChallenge returns the negotiated ECP challenge as HTTP 200 PAOS content.
@@ -50,8 +43,8 @@ func WriteChallenge(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	}
 
 	w.Header().Set(lexicon.HeaderContentType, MediaType+charsetUTF8Parameter)
-	w.Header().Set(headerCacheControl, cacheControlNoStore)
-	w.Header().Set(headerPragma, cachePragma)
+	w.Header().Set(lexicon.HeaderCacheControl, cacheControlNoStore)
+	w.Header().Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
 	w.WriteHeader(http.StatusOK)
 
 	n, err := w.Write(raw)
@@ -124,8 +117,8 @@ func (x *Exchange) Deliver(ctx context.Context, idpResponse []byte, client *http
 
 	req.Header.Set(lexicon.HeaderContentType, MediaType+charsetUTF8Parameter)
 	req.Header.Set(headerSOAPAction, samlSOAPAction)
-	req.Header.Set(headerCacheControl, cacheControlNoStore)
-	req.Header.Set(headerPragma, cachePragma)
+	req.Header.Set(lexicon.HeaderCacheControl, cacheControlNoStore)
+	req.Header.Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
 
 	c, err := httpclient.WithoutRedirects(client, ErrECP)
 	if err != nil {

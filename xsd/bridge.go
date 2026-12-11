@@ -4,46 +4,92 @@ import (
 	"context"
 	"errors"
 
-	helium "github.com/lestrrat-go/helium"
-	"github.com/lestrrat-go/helium/enum"
-
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/tree"
 )
 
-type bridge struct {
-	doc   *helium.Document
+type draftCopy struct {
+	doc   *xdm.Document
 	input *document.Document
-	root  *helium.Element
-	nodes map[*helium.Element]document.Element
 }
 
-func makeBridge(ctx context.Context, input *document.Document, limits document.Limits, instance bool) (*bridge, error) {
+func checkInput(ctx context.Context, input *document.Document, limits document.Limits) error {
 	if ctx == nil || !input.Root().Valid() {
-		return nil, document.ErrMalformed
+		return document.ErrMalformed
 	}
 
 	if err := tree.CheckSnapshotLimits(ctx, input, limits); err != nil {
 		if errors.Is(err, document.ErrLimit) {
-			return nil, errors.Join(ErrLimit, err)
+			return errors.Join(ErrLimit, err)
 		}
 
+		return err
+	}
+
+	return nil
+}
+
+func mustCopySnapshot(input *document.Document) bool {
+	_, root := tree.Unwrap(input.Root())
+	return root.Parent != nil || tree.HasDTD(input)
+}
+
+func schemaDocument(ctx context.Context, input *document.Document) (*xdm.Document, error) {
+	if mustCopySnapshot(input) {
+		return copyDocument(ctx, input, false)
+	}
+
+	// The compiler takes its own copy when conditional inclusion needs pruning.
+	return readDocument(ctx, input)
+}
+
+func (s *Schema) validationDocument(ctx context.Context, input *document.Document) (*xdm.Document, error) {
+	if s.attributeDefaults || mustCopySnapshot(input) {
+		return copyDocument(ctx, input, true)
+	}
+
+	// A validation view has no retrieval URI. Match the private drafts by
+	// leaving parser-side base metadata off the borrowed nodes.
+	view := tree.FromNodes(tree.Children(input), tree.DefaultLimits())
+	tree.SetDraftXMLVersion(view, input.Version())
+
+	return readDocument(ctx, view)
+}
+
+func readDocument(ctx context.Context, input *document.Document) (*xdm.Document, error) {
+	_, root := tree.Unwrap(input.Root())
+
+	for _, top := range tree.Children(input) {
+		if top.Kind == tree.ElementNode && top != root {
+			return nil, document.ErrMalformed
+		}
+	}
+
+	doc, err := xdm.WrapDocumentWithLexicalXMLID(ctx, input)
+	if err != nil {
 		return nil, err
 	}
 
-	b := &bridge{input: input, doc: helium.NewDocument(input.Version(), "UTF-8", helium.StandaloneImplicitNo)}
-	if instance {
-		b.nodes = make(map[*helium.Element]document.Element)
+	doc.Freeze()
 
+	return doc, nil
+}
+
+func copyDocument(ctx context.Context, input *document.Document, includeDTD bool) (*xdm.Document, error) {
+	b := draftCopy{input: input, doc: xdm.NewDocumentWithLexicalXMLID(input.Version(), lexicon.EncodingUTF8U, xdm.StandaloneImplicitNo)}
+	if includeDTD {
 		if err := transferDTD(ctx, b.doc, input); err != nil {
 			return nil, err
 		}
 	}
 
+	var root *xdm.Element
+
 	for _, source := range tree.Children(input) {
 		if source.Kind == tree.ElementNode {
-			if b.root != nil {
+			if root != nil {
 				return nil, document.ErrMalformed
 			}
 
@@ -52,7 +98,7 @@ func makeBridge(ctx context.Context, input *document.Document, limits document.L
 				return nil, err
 			}
 
-			b.root = elem
+			root = elem
 
 			if err := b.doc.SetDocumentElement(elem); err != nil {
 				return nil, err
@@ -62,58 +108,39 @@ func makeBridge(ctx context.Context, input *document.Document, limits document.L
 		}
 	}
 
-	if b.root == nil {
+	if root == nil {
 		return nil, document.ErrMalformed
 	}
 
-	return b, nil
+	return b.doc, nil
 }
 
-func transferDTD(ctx context.Context, dst *helium.Document, src *document.Document) error {
+func transferDTD(ctx context.Context, dst *xdm.Document, src *document.Document) error {
 	info, exists := src.DTD()
 	if !exists {
 		return nil
 	}
 
-	// Only the already-read declarations travel to the isolated validation
-	// document. No schema operation uses the DTD's external subset identifier.
-	dtd, err := dst.CreateInternalSubset(info.Name, "", "")
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	for name, notation := range info.Notations {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if _, err := dtd.AddNotation(name, notation.PublicID, notation.SystemID); err != nil {
-			return err
-		}
-	}
-
-	for name, entity := range info.UnparsedEntities {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if _, err := dtd.AddEntity(name, enum.ExternalGeneralUnparsedEntity, entity.PublicID, entity.SystemID, entity.Notation); err != nil {
-			return err
-		}
-	}
+	// Carry the declarations already read by the XML parser into the draft.
+	info.PublicID, info.SystemID = "", ""
+	tree.SetDraftDTD(dst.Snapshot(), info)
 
 	return nil
 }
 
-func (b *bridge) copyElement(ctx context.Context, source *tree.Node, root bool) (*helium.Element, error) {
+func (b *draftCopy) copyElement(ctx context.Context, source *tree.Node, root bool) (*xdm.Element, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	var binding *helium.Namespace
+	var binding *xdm.Namespace
 
 	if source.Name.Space != "" {
-		binding = helium.NewNamespace(source.Prefix, source.Name.Space)
+		binding = xdm.NewNamespace(source.Prefix, source.Name.Space)
 	}
 
 	e, err := b.doc.CreateElementNS(source.Name.Local, binding)
@@ -121,12 +148,7 @@ func (b *bridge) copyElement(ctx context.Context, source *tree.Node, root bool) 
 		return nil, err
 	}
 
-	original := tree.Wrap(b.input, source)
-	if b.nodes != nil {
-		b.nodes[e] = original
-	}
-
-	if err := copyNamespaces(e, source, original, root && source.Parent != nil); err != nil {
+	if err := copyNamespaces(e, source, tree.Wrap(b.input, source), root && source.Parent != nil); err != nil {
 		return nil, err
 	}
 
@@ -158,7 +180,7 @@ func (b *bridge) copyElement(ctx context.Context, source *tree.Node, root bool) 
 	return e, nil
 }
 
-func copyNamespaces(dst *helium.Element, source *tree.Node, original document.Element, inherit bool) error {
+func copyNamespaces(dst *xdm.Element, source *tree.Node, original document.Element, inherit bool) error {
 	if inherit {
 		for _, ns := range original.NamespaceNodes() {
 			if ns.Name().Local == lexicon.PrefixXML {
@@ -180,11 +202,11 @@ func copyNamespaces(dst *helium.Element, source *tree.Node, original document.El
 	return nil
 }
 
-func copyAttributes(dst *helium.Element, attrs []tree.Attribute) error {
+func copyAttributes(dst *xdm.Element, attrs []tree.Attribute) error {
 	for _, a := range attrs {
-		var ns *helium.Namespace
+		var ns *xdm.Namespace
 		if a.Name.Space != "" {
-			ns = helium.NewNamespace(a.Prefix, a.Name.Space)
+			ns = xdm.NewNamespace(a.Prefix, a.Name.Space)
 		}
 
 		if err := dst.SetAttributeNS(a.Name.Local, a.Value, ns); err != nil {
@@ -196,15 +218,15 @@ func copyAttributes(dst *helium.Element, attrs []tree.Attribute) error {
 }
 
 type childOwner interface {
-	AddChild(helium.Node) error
+	AddChild(xdm.Node) error
 }
 
-func (b *bridge) copyLeaf(dst childOwner, source *tree.Node) error {
+func (b *draftCopy) copyLeaf(dst childOwner, source *tree.Node) error {
 	switch source.Kind {
 	case tree.TextNode:
-		return dst.AddChild(b.doc.CreateText([]byte(source.Data)))
+		return dst.AddChild(b.doc.CreateText(source.Data))
 	case tree.CommentNode:
-		return dst.AddChild(b.doc.CreateComment([]byte(source.Data)))
+		return dst.AddChild(b.doc.CreateComment(source.Data))
 	case tree.PINode:
 		return dst.AddChild(b.doc.CreatePI(source.Name.Local, source.Data))
 	default:

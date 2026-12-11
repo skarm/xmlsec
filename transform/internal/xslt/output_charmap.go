@@ -12,8 +12,8 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	norm "github.com/skarm/xmlsec/internal/normalization"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
 
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/unicode"

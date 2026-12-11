@@ -11,8 +11,16 @@ APIs by format or protocol; `internal` packages provide shared implementation.
 - `document`: immutable XML snapshots, selections and record parsing.
 - `c14n`: canonical serialization of documents, subtrees and node sets.
 - `reference`: reference resolution and approved transform pipelines.
-- `transform`: public XPath/XSLT engine and immutable XDM values. Its private
-  `xdm`, `xpath`, `xslt` and `pattern` packages implement language processing;
+- `xsd`: compiles and validates XML Schema against immutable document snapshots.
+  The compiler and validator work on the same `Schema` in the package and
+  use the shared XML tree and XPath evaluator, datatype routines and pattern
+  matcher. The resource resolver
+  supplies parsed trees during compilation. Validation uses the compiled
+  schema and has no resource loader. Private instance drafts isolate default
+  insertion, DTD handling and the inherited namespace scope of detached records.
+- `transform`: public XPath/XSLT engine and immutable XDM values. Shared XPath,
+  XDM and supporting packages live in `internal/transform`. The XSLT compiler and
+  runtime live in `transform/internal/xslt`;
   [source notices](engine-origin.md) record their origins.
 
 The private `encoding` and `uripath` packages serve language components directly.
@@ -20,11 +28,12 @@ They handle character encodings and language resource URI/path rules without
 depending on the XDM model. The private `xmlwriter` package writes incremental
 XML for XSLT output and likewise operates independently of XDM.
 
-`transform/internal/unparsedtext` owns bounded resource reading and text decoding
-shared by XPath retrieval functions and XSLT text-error handling. It consumes
-resolver and optional media-type methods without importing the public filesystem
-or HTTP adapters. The public `transform` package wires application resolvers
-into the language processors and applies aggregate invocation budgets.
+`internal/transform/unparsedtext` owns bounded resource reading and text decoding
+shared by XPath retrieval functions and XSLT text-error handling. It defines the
+stream resolver, read policy and host error used by both processors. XPath applies
+optional schema processing to retrieved XML documents and shares this step with XSLT.
+The public `transform` package wires application resolvers into the language
+processors and applies aggregate invocation budgets.
 
 ## Signatures, encryption and trust
 
@@ -51,6 +60,8 @@ Packages under `saml/` separate transport, protocol validation and stateful flow
 - `session`: logout and NameID management with application-owned session state.
 - `authority`: queries, assertion-ID/URI retrieval and NameID Mapping.
 - `state` and `replay`: pending WebSSO requests and atomic replay rejection.
+  The pending store and protocol share the decoded channel binding value and
+  its validation rules through `saml/internal/channelbinding`.
 
 The supplied memory stores coordinate one process. Multiple instances need
 shared atomic storage. Authentication, cookies and HTTP handlers belong to callers.

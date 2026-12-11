@@ -5,25 +5,24 @@ import (
 	"sort"
 	"strings"
 
-	helium "github.com/lestrrat-go/helium"
-	backend "github.com/lestrrat-go/helium/xsd"
-
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
 
 // particleMatch recovers the consuming leaf for already validated elements.
-// Helium's public annotations include xsi:type hints from skipped content as
+// The validator's raw annotations include xsi:type hints from skipped content as
 // well as actual assessment results. Only the consuming leaf distinguishes
 // those cases. This pass matches names and occurrences, without validating
 // values, evaluating assertions, or interpreting xsi:type.
 type particleMatch struct {
 	collector         *annotationCollector
+	original          document.Element
 	nodes             []particleNode
-	terms             []backend.ParticleTerm
-	emptiable         map[*backend.ModelGroup]bool
-	members           map[*backend.ElementDecl]map[document.Name]bool
-	leaders           map[*backend.Particle][]document.Name
-	choices           map[*backend.ModelGroup]*directChoice
+	terms             []particleTerm
+	emptiable         map[*modelGroup]bool
+	members           map[*elementDeclaration]map[document.Name]bool
+	leaders           map[*particle][]document.Name
+	choices           map[*modelGroup]*directChoice
 	names             map[document.Name]bool
 	positions         map[document.Name][]int
 	reservedPositions map[sequencePosition][]int
@@ -34,24 +33,31 @@ type particleMatch struct {
 type particleNode struct {
 	name   document.Name
 	index  int
-	global *backend.ElementDecl
+	global *elementDeclaration
 }
 
-func (c *annotationCollector) matchParticles(parent *helium.Element, children []*helium.Element, typ *backend.TypeDef) ([]backend.ParticleTerm, error) {
+func (c *annotationCollector) matchParticles(parent *xdm.Element, original document.Element, children []*xdm.Element, typ *typeDefinition) ([]particleTerm, error) {
+	const (
+		minimumMatchSteps       = 1 << 16
+		matchStepsPerChild      = 32
+		maximumBudgetedChildren = 1 << 19
+	)
+
 	m := particleMatch{
 		collector: c,
+		original:  original,
 		nodes:     make([]particleNode, len(children)),
-		terms:     make([]backend.ParticleTerm, len(children)),
-		emptiable: make(map[*backend.ModelGroup]bool),
-		members:   make(map[*backend.ElementDecl]map[document.Name]bool),
-		leaders:   make(map[*backend.Particle][]document.Name),
-		choices:   make(map[*backend.ModelGroup]*directChoice),
+		terms:     make([]particleTerm, len(children)),
+		emptiable: make(map[*modelGroup]bool),
+		members:   make(map[*elementDeclaration]map[document.Name]bool),
+		leaders:   make(map[*particle][]document.Name),
+		choices:   make(map[*modelGroup]*directChoice),
 		names:     make(map[document.Name]bool),
-		steps:     max(1<<16, 32*min(len(children), 1<<19)),
+		steps:     max(minimumMatchSteps, matchStepsPerChild*min(len(children), maximumBudgetedChildren)),
 	}
 	for i, child := range children {
 		name := elementName(child)
-		global, _ := c.schema.schema.LookupElement(name.Local, name.Space)
+		global, _ := c.schema.elementDeclaration(name.Local, name.Space)
 		m.nodes[i] = particleNode{name: name, index: i, global: global}
 		m.names[name] = true
 	}
@@ -87,14 +93,14 @@ func (m *particleMatch) step() bool {
 	return m.err == nil
 }
 
-func (m *particleMatch) group(group *backend.ModelGroup, from, end int) (int, bool) {
+func (m *particleMatch) group(group *modelGroup, from, end int) (int, bool) {
 	if group == nil || group.MaxOccurs == 0 {
 		return from, true
 	}
 
 	pos := from
 
-	for count := 0; group.MaxOccurs == backend.Unbounded || count < group.MaxOccurs; count++ {
+	for count := 0; group.MaxOccurs == unbounded || count < group.MaxOccurs; count++ {
 		if !m.step() {
 			return pos, false
 		}
@@ -120,20 +126,20 @@ func (m *particleMatch) group(group *backend.ModelGroup, from, end int) (int, bo
 	return pos, true
 }
 
-func (m *particleMatch) groupOnce(group *backend.ModelGroup, pos, end int) (int, bool) {
+func (m *particleMatch) groupOnce(group *modelGroup, pos, end int) (int, bool) {
 	switch group.Compositor {
-	case backend.CompositorSequence:
+	case compositorSequence:
 		return m.sequence(group, pos, end)
-	case backend.CompositorChoice:
+	case compositorChoice:
 		return m.choice(group, pos, end)
-	case backend.CompositorAll:
+	case compositorAll:
 		return m.all(group, pos, end)
 	default:
 		return pos, false
 	}
 }
 
-func (m *particleMatch) sequence(group *backend.ModelGroup, pos, end int) (int, bool) {
+func (m *particleMatch) sequence(group *modelGroup, pos, end int) (int, bool) {
 	for i, p := range group.Particles {
 		limit := end
 		if m.collector.schema.version == Version11 && firstMayBeWildcard(p) {
@@ -151,14 +157,14 @@ func (m *particleMatch) sequence(group *backend.ModelGroup, pos, end int) (int, 
 	return pos, true
 }
 
-func (m *particleMatch) choice(group *backend.ModelGroup, pos, end int) (int, bool) {
+func (m *particleMatch) choice(group *modelGroup, pos, end int) (int, bool) {
 	if len(group.Particles) > 16 {
 		return m.matchIndexedChoice(m.indexChoice(group), pos, end)
 	}
 
 	particles := group.Particles
 	preferElement := m.collector.schema.version == Version11 && pos < end &&
-		slices.ContainsFunc(particles, func(p *backend.Particle) bool {
+		slices.ContainsFunc(particles, func(p *particle) bool {
 			return m.first(p, m.nodes[pos]) == firstElement
 		})
 	empty := false
@@ -181,17 +187,17 @@ func (m *particleMatch) choice(group *backend.ModelGroup, pos, end int) (int, bo
 	return pos, empty
 }
 
-func (m *particleMatch) particle(p *backend.Particle, pos, end int) (int, bool) {
+func (m *particleMatch) particle(p *particle, pos, end int) (int, bool) {
 	if !m.step() {
 		return pos, false
 	}
 
-	if group, ok := p.Term.(*backend.ModelGroup); ok {
+	if group, ok := p.Term.(*modelGroup); ok {
 		return m.group(group, pos, end)
 	}
 
 	from := pos
-	for pos < end && (p.MaxOccurs == backend.Unbounded || pos-from < p.MaxOccurs) && m.matches(p.Term, m.nodes[pos]) {
+	for pos < end && (p.MaxOccurs == unbounded || pos-from < p.MaxOccurs) && m.matches(p.Term, m.nodes[pos]) {
 		m.terms[m.nodes[pos].index] = p.Term
 		pos++
 	}
@@ -205,33 +211,33 @@ func (m *particleMatch) clear(from, end int) {
 	}
 }
 
-func (m *particleMatch) matches(term backend.ParticleTerm, node particleNode) bool {
+func (m *particleMatch) matches(term particleTerm, node particleNode) bool {
 	if !m.step() {
 		return false
 	}
 
 	switch term := term.(type) {
-	case *backend.ElementDecl:
-		if term.Name == (backend.QName{Local: node.name.Local, NS: node.name.Space}) {
+	case *elementDeclaration:
+		if term.Name == (schemaQName{Local: node.name.Local, NS: node.name.Space}) {
 			return !term.Abstract
 		}
 
 		return node.global != nil && !node.global.Abstract && term.IsRef && m.substitutes(term)[node.name]
-	case *backend.Wildcard:
+	case *wildcard:
 		return wildcardAllows(term, node.name, node.global != nil)
 	default:
 		return false
 	}
 }
 
-func (m *particleMatch) substitutes(decl *backend.ElementDecl) map[document.Name]bool {
+func (m *particleMatch) substitutes(decl *elementDeclaration) map[document.Name]bool {
 	if names, ok := m.members[decl]; ok {
 		return names
 	}
 
 	names := make(map[document.Name]bool)
 
-	for _, member := range m.collector.schema.schema.SubstGroupMembers(decl.Name) {
+	for _, member := range m.collector.schema.substitutionMembers(decl.Name) {
 		if !m.step() {
 			break
 		}
@@ -254,33 +260,33 @@ const (
 	firstElement
 )
 
-func (m *particleMatch) first(p *backend.Particle, child particleNode) firstConsumer {
+func (m *particleMatch) first(p *particle, child particleNode) firstConsumer {
 	if p.MaxOccurs == 0 || !m.step() {
 		return firstNone
 	}
 
 	switch term := p.Term.(type) {
-	case *backend.ElementDecl:
+	case *elementDeclaration:
 		if m.matches(term, child) {
 			return firstElement
 		}
-	case *backend.Wildcard:
+	case *wildcard:
 		if m.matches(term, child) {
 			return firstWildcard
 		}
-	case *backend.ModelGroup:
+	case *modelGroup:
 		return m.groupFirst(term, child)
 	}
 
 	return firstNone
 }
 
-func (m *particleMatch) groupFirst(group *backend.ModelGroup, child particleNode) firstConsumer {
+func (m *particleMatch) groupFirst(group *modelGroup, child particleNode) firstConsumer {
 	if group.MaxOccurs == 0 {
 		return firstNone
 	}
 
-	if group.Compositor == backend.CompositorChoice && len(group.Particles) > 16 {
+	if group.Compositor == compositorChoice && len(group.Particles) > 16 {
 		choice := m.indexChoice(group)
 
 		var best firstConsumer
@@ -303,7 +309,7 @@ func (m *particleMatch) groupFirst(group *backend.ModelGroup, child particleNode
 
 	for _, member := range group.Particles {
 		found := m.first(member, child)
-		if group.Compositor == backend.CompositorSequence {
+		if group.Compositor == compositorSequence {
 			if found != firstNone || !m.nullable(member) {
 				return found
 			}
@@ -317,21 +323,21 @@ func (m *particleMatch) groupFirst(group *backend.ModelGroup, child particleNode
 	return best
 }
 
-func firstMayBeWildcard(p *backend.Particle) bool {
+func firstMayBeWildcard(p *particle) bool {
 	switch p.Term.(type) {
-	case *backend.Wildcard, *backend.ModelGroup:
+	case *wildcard, *modelGroup:
 		return true
 	default:
 		return false
 	}
 }
 
-func (m *particleMatch) nullable(p *backend.Particle) bool {
+func (m *particleMatch) nullable(p *particle) bool {
 	if p.MinOccurs == 0 || p.MaxOccurs == 0 {
 		return true
 	}
 
-	group, ok := p.Term.(*backend.ModelGroup)
+	group, ok := p.Term.(*modelGroup)
 	if !ok {
 		return false
 	}
@@ -342,7 +348,7 @@ func (m *particleMatch) nullable(p *backend.Particle) bool {
 
 	m.emptiable[group] = false // A cycle does not provide an empty derivation.
 
-	empty := group.Compositor != backend.CompositorChoice
+	empty := group.Compositor != compositorChoice
 	for _, member := range group.Particles {
 		if m.nullable(member) != empty {
 			empty = !empty
@@ -356,7 +362,7 @@ func (m *particleMatch) nullable(p *backend.Particle) bool {
 }
 
 type sequencePosition struct {
-	group *backend.ModelGroup
+	group *modelGroup
 	index int
 }
 
@@ -368,8 +374,8 @@ func (m *particleMatch) reserveForElements(key sequencePosition, from, end int) 
 
 	limit := end
 
-	wildcard, direct := p.Term.(*backend.Wildcard)
-	if direct && p.MaxOccurs != backend.Unbounded {
+	wildcard, direct := p.Term.(*wildcard)
+	if direct && p.MaxOccurs != unbounded {
 		limit = from + min(end-from, p.MaxOccurs)
 	}
 
@@ -398,7 +404,7 @@ func (m *particleMatch) reserveForElements(key sequencePosition, from, end int) 
 	return end
 }
 
-func (m *particleMatch) reservations(key sequencePosition, p *backend.Particle, later []*backend.Particle) []int {
+func (m *particleMatch) reservations(key sequencePosition, p *particle, later []*particle) []int {
 	if m.positions == nil {
 		m.positions = make(map[document.Name][]int)
 		m.reservedPositions = make(map[sequencePosition][]int)
@@ -441,7 +447,7 @@ func (m *particleMatch) reservations(key sequencePosition, p *backend.Particle, 
 	return reserved
 }
 
-func (m *particleMatch) reserved(p *backend.Particle, later []*backend.Particle, node particleNode) bool {
+func (m *particleMatch) reserved(p *particle, later []*particle, node particleNode) bool {
 	for _, next := range later {
 		if m.first(next, node) == firstElement {
 			return m.first(p, node) != firstElement
@@ -457,7 +463,7 @@ func (m *particleMatch) reserved(p *backend.Particle, later []*backend.Particle,
 
 // Only an explicit element name (or permitted substitution) can reserve a
 // position. Cache its possible names without scanning the remaining children.
-func (m *particleMatch) leadingElementNames(p *backend.Particle) []document.Name {
+func (m *particleMatch) leadingElementNames(p *particle) []document.Name {
 	if names, ok := m.leaders[p]; ok {
 		return names
 	}
@@ -470,7 +476,7 @@ func (m *particleMatch) leadingElementNames(p *backend.Particle) []document.Name
 	var names []document.Name
 
 	switch term := p.Term.(type) {
-	case *backend.ElementDecl:
+	case *elementDeclaration:
 		if !term.Abstract {
 			name := document.Name{Space: term.Name.NS, Local: term.Name.Local}
 			if m.names[name] {
@@ -485,10 +491,10 @@ func (m *particleMatch) leadingElementNames(p *backend.Particle) []document.Name
 				}
 			}
 		}
-	case *backend.ModelGroup:
+	case *modelGroup:
 		for _, member := range term.Particles {
 			names = append(names, m.leadingElementNames(member)...)
-			if term.Compositor == backend.CompositorSequence && !m.nullable(member) {
+			if term.Compositor == compositorSequence && !m.nullable(member) {
 				break
 			}
 		}
@@ -499,7 +505,7 @@ func (m *particleMatch) leadingElementNames(p *backend.Particle) []document.Name
 	return names
 }
 
-func (m *particleMatch) all(group *backend.ModelGroup, from, end int) (int, bool) {
+func (m *particleMatch) all(group *modelGroup, from, end int) (int, bool) {
 	members := allMembers(group, nil)
 	index := m.allMemberIndex(members)
 	counts := make([]int, len(members))
@@ -529,15 +535,15 @@ func (m *particleMatch) all(group *backend.ModelGroup, from, end int) (int, bool
 	return pos, true
 }
 
-func allMembers(group *backend.ModelGroup, members []*backend.Particle) []*backend.Particle {
+func allMembers(group *modelGroup, members []*particle) []*particle {
 	for _, p := range group.Particles {
 		if p.MaxOccurs == 0 {
 			continue
 		}
 
 		switch part := p.Term.(type) {
-		case *backend.ModelGroup:
-			if part.Compositor == backend.CompositorAll && p.MinOccurs == 1 && p.MaxOccurs == 1 {
+		case *modelGroup:
+			if part.Compositor == compositorAll && p.MinOccurs == 1 && p.MaxOccurs == 1 {
 				members = allMembers(part, members)
 			}
 		default:
@@ -556,13 +562,13 @@ type allParticleIndex struct {
 
 type directChoice struct {
 	index   allParticleIndex
-	members []*backend.Particle
+	members []*particle
 	counts  []int // A choice starts a new branch at each repetition.
 	nested  []int
 	empty   bool
 }
 
-func (m *particleMatch) indexChoice(group *backend.ModelGroup) *directChoice {
+func (m *particleMatch) indexChoice(group *modelGroup) *directChoice {
 	if choice, exists := m.choices[group]; exists {
 		return choice
 	}
@@ -570,7 +576,7 @@ func (m *particleMatch) indexChoice(group *backend.ModelGroup) *directChoice {
 	choice := &directChoice{members: group.Particles}
 	for i, member := range choice.members {
 		choice.empty = choice.empty || m.nullable(member)
-		if _, nested := member.Term.(*backend.ModelGroup); nested && member.MaxOccurs != 0 {
+		if _, nested := member.Term.(*modelGroup); nested && member.MaxOccurs != 0 {
 			choice.nested = append(choice.nested, i)
 		}
 	}
@@ -627,7 +633,7 @@ func (m *particleMatch) matchIndexedChoice(choice *directChoice, pos, end int) (
 	return pos, choice.empty
 }
 
-func (m *particleMatch) allMemberIndex(members []*backend.Particle) allParticleIndex {
+func (m *particleMatch) allMemberIndex(members []*particle) allParticleIndex {
 	index := allParticleIndex{
 		elements:  make(map[document.Name]int),
 		wildcards: make(map[string][]int),
@@ -639,7 +645,7 @@ func (m *particleMatch) allMemberIndex(members []*backend.Particle) allParticleI
 		}
 
 		switch term := member.Term.(type) {
-		case *backend.ElementDecl:
+		case *elementDeclaration:
 			if !term.Abstract {
 				index.addElement(document.Name{Space: term.Name.NS, Local: term.Name.Local}, i)
 			}
@@ -649,7 +655,7 @@ func (m *particleMatch) allMemberIndex(members []*backend.Particle) allParticleI
 					index.addElement(name, i)
 				}
 			}
-		case *backend.Wildcard:
+		case *wildcard:
 			if namespaces := finiteWildcardNamespaces(term); len(namespaces) != 0 {
 				for _, ns := range namespaces {
 					index.wildcards[ns] = append(index.wildcards[ns], i)
@@ -669,7 +675,7 @@ func (index allParticleIndex) addElement(name document.Name, i int) {
 	}
 }
 
-func finiteWildcardNamespaces(wildcard *backend.Wildcard) []string {
+func finiteWildcardNamespaces(wildcard *wildcard) []string {
 	if wildcard.NotNamespace != nil {
 		return nil
 	}
@@ -677,11 +683,11 @@ func finiteWildcardNamespaces(wildcard *backend.Wildcard) []string {
 	namespaces := strings.Fields(wildcard.Namespace)
 	for i, ns := range namespaces {
 		switch ns {
-		case backend.WildcardNSAny, backend.WildcardNSOther, backend.WildcardNSNotAbsent:
+		case wildcardNSAny, wildcardNSOther, wildcardNSNotAbsent:
 			return nil
-		case backend.WildcardNSLocal:
+		case wildcardNSLocal:
 			namespaces[i] = ""
-		case backend.WildcardNSTargetNamespace:
+		case wildcardNSTargetNamespace:
 			namespaces[i] = wildcard.TargetNS
 		}
 	}
@@ -689,8 +695,8 @@ func finiteWildcardNamespaces(wildcard *backend.Wildcard) []string {
 	return namespaces
 }
 
-func (m *particleMatch) allMember(index allParticleIndex, members []*backend.Particle, counts []int, node particleNode) int {
-	if i, ok := index.elements[node.name]; ok && (members[i].MaxOccurs == backend.Unbounded || counts[i] < members[i].MaxOccurs) {
+func (m *particleMatch) allMember(index allParticleIndex, members []*particle, counts []int, node particleNode) int {
+	if i, ok := index.elements[node.name]; ok && (members[i].MaxOccurs == unbounded || counts[i] < members[i].MaxOccurs) {
 		return i
 	}
 
@@ -704,13 +710,13 @@ func (m *particleMatch) allMember(index allParticleIndex, members []*backend.Par
 	return best
 }
 
-func (m *particleMatch) availableWildcard(indices []int, members []*backend.Particle, counts []int, node particleNode, best int) int {
+func (m *particleMatch) availableWildcard(indices []int, members []*particle, counts []int, node particleNode, best int) int {
 	for _, i := range indices {
 		if i >= best {
 			break
 		}
 
-		if (members[i].MaxOccurs == backend.Unbounded || counts[i] < members[i].MaxOccurs) && m.matches(members[i].Term, node) {
+		if (members[i].MaxOccurs == unbounded || counts[i] < members[i].MaxOccurs) && m.matches(members[i].Term, node) {
 			return i
 		}
 	}
@@ -718,9 +724,9 @@ func (m *particleMatch) availableWildcard(indices []int, members []*backend.Part
 	return best
 }
 
-func (m *particleMatch) open(parent *helium.Element, typ *backend.TypeDef) {
+func (m *particleMatch) open(parent *xdm.Element, typ *typeDefinition) {
 	group, open := typ.ContentModel, typ.OpenContent
-	if open.Mode != backend.OpenContentSuffix {
+	if open.Mode != openContentSuffix {
 		m.interleave(parent, typ)
 
 		return
@@ -728,7 +734,7 @@ func (m *particleMatch) open(parent *helium.Element, typ *backend.TypeDef) {
 
 	end, ok := m.group(group, 0, len(m.nodes))
 	if !ok {
-		// The backend can repartition repetitions of a wildcard-free prefix.
+		// The validator can repartition repetitions of a wildcard-free prefix.
 		// A name admitted by that prefix cannot be assigned to suffix content.
 		clear(m.terms)
 
@@ -748,7 +754,7 @@ func (m *particleMatch) open(parent *helium.Element, typ *backend.TypeDef) {
 	}
 }
 
-func (m *particleMatch) interleave(parent *helium.Element, typ *backend.TypeDef) {
+func (m *particleMatch) interleave(parent *xdm.Element, typ *typeDefinition) {
 	group, wildcard := typ.ContentModel, typ.OpenContent.Wildcard
 	m.nodes = slices.DeleteFunc(m.nodes, func(node particleNode) bool {
 		if m.findTerm(group, node, true) != nil || !m.matches(wildcard, node) {
@@ -773,7 +779,7 @@ func (m *particleMatch) interleave(parent *helium.Element, typ *backend.TypeDef)
 		end, ok := m.group(group, 0, len(m.nodes))
 		structuralSpill := end != len(m.nodes)
 
-		if group != nil && group.Compositor == backend.CompositorAll {
+		if group != nil && group.Compositor == compositorAll {
 			if failure := m.firstInvalidClaim(parent, typ, end, &probe, true); failure < end {
 				end, structuralSpill = failure, false
 			} else if !structuralSpill {
@@ -782,7 +788,7 @@ func (m *particleMatch) interleave(parent *helium.Element, typ *backend.TypeDef)
 		} else if !structuralSpill {
 			end = m.interleaveSpill(parent, typ, ok, &probe)
 		} else {
-			// The backend already assessed the prefix before it moved
+			// The validator already assessed the prefix before it moved
 			// the structural blocker to open content.
 			m.firstInvalidClaim(parent, typ, end, &probe, false)
 		}
@@ -799,7 +805,7 @@ func (m *particleMatch) interleave(parent *helium.Element, typ *backend.TypeDef)
 	}
 }
 
-func (m *particleMatch) markOpen(from int, wildcard *backend.Wildcard, includeEqualNames bool) {
+func (m *particleMatch) markOpen(from int, wildcard *wildcard, includeEqualNames bool) {
 	end := from + 1
 	if includeEqualNames {
 		// Equal-name siblings do not change the structural blocker.
@@ -816,7 +822,7 @@ func (m *particleMatch) markOpen(from int, wildcard *backend.Wildcard, includeEq
 	m.positions = nil
 }
 
-func (m *particleMatch) findTerm(group *backend.ModelGroup, node particleNode, wildcards bool) backend.ParticleTerm {
+func (m *particleMatch) findTerm(group *modelGroup, node particleNode, wildcards bool) particleTerm {
 	if group == nil || group.MaxOccurs == 0 || !m.step() {
 		return nil
 	}
@@ -826,11 +832,11 @@ func (m *particleMatch) findTerm(group *backend.ModelGroup, node particleNode, w
 			continue
 		}
 
-		if sub, ok := member.Term.(*backend.ModelGroup); ok {
+		if sub, ok := member.Term.(*modelGroup); ok {
 			if term := m.findTerm(sub, node, wildcards); term != nil {
 				return term
 			}
-		} else if _, wildcard := member.Term.(*backend.Wildcard); (!wildcard || wildcards) && m.matches(member.Term, node) {
+		} else if _, wildcard := member.Term.(*wildcard); (!wildcard || wildcards) && m.matches(member.Term, node) {
 			return member.Term
 		}
 	}

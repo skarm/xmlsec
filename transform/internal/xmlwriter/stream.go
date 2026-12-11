@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/encoding"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/internal/xmloutput"
-	"github.com/skarm/xmlsec/transform/internal/encoding"
 )
 
 // Writer defaults and reserved XML syntax keep quote selection separate from PI

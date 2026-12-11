@@ -11,10 +11,11 @@ import (
 	"slices"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/unparsedtext"
+	"github.com/skarm/xmlsec/internal/transform/uripath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/xmlchar"
-	"github.com/skarm/xmlsec/transform/internal/uripath"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 // Local names of system-property and available-system-properties QNames in the XSLT namespace; output serialization parameters use their own vocabulary.
@@ -217,7 +218,7 @@ func (ec *execContext) fnStreamAvailable(ctx context.Context, args []xdm.Sequenc
 			return nil, failure
 		}
 
-		if _, hostFailure := errors.AsType[*xdm.ResourceAccessError](err); hostFailure {
+		if _, hostFailure := errors.AsType[*unparsedtext.ResourceAccessError](err); hostFailure {
 			return nil, err
 		}
 

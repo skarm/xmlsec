@@ -3,8 +3,8 @@ package xslt
 import (
 	"fmt"
 
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 func (s streamScope) sort(selection xpath.StreamClass, keys []*sortKey) xpath.StreamClass {

@@ -5,10 +5,11 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"slices"
 
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
 )
 
 type documentStreamEvent struct {
@@ -313,8 +314,8 @@ func (s *documentStreamDispatch) ancestorChain() []*tree.Node {
 }
 
 func (s *documentStreamDispatch) nestedSnapshot(root *tree.Node, ancestors []*tree.Node, version string) *tree.Document {
-	for i := len(ancestors) - 1; i >= 0; i-- {
-		parent := *ancestors[i]
+	for _, ancestor := range slices.Backward(ancestors) {
+		parent := *ancestor
 		parent.Parent = nil
 		parent.Children = []*tree.Node{root}
 		root.Parent = &parent

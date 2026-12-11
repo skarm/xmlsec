@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	"github.com/skarm/xmlsec/transform/internal/xpath"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // Invocation-local canonical key encoding: family tags retain broad typed-comparison candidates, NUL separates components, and table identity includes the document and owning package. These bytes are not an external wire format.

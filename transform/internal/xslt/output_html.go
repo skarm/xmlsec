@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/transform/internal/xdm"
-	htmlpkg "github.com/skarm/xmlsec/transform/internal/xdm/html"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
+	htmlpkg "github.com/skarm/xmlsec/internal/transform/xdm/html"
 )
 
 // Default HTML/XHTML Content-Type emission: the media type and charset delimiter describe serialized bytes, not XML parser permissions.
