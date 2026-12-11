@@ -180,6 +180,7 @@ type execContext struct {
 	accumulatorGrants            map[xdm.Node]map[*accumulatorDef]struct{} // absent root means unrestricted
 	accumulatorResourceDocs      map[accumulatorResourceKey]*xdm.Document
 	accumulatorCopies            map[xdm.Node]accumulatorCopy
+	streamMergeAccumulatorTrees  map[xdm.Node]struct{}
 	accumulatorEvaluationTree    accumulatorTreeKey
 	evaluatingMergeKey           bool
 	regexGroups                  []string                // captured groups for regex-group() inside xsl:matching-substring

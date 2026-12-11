@@ -85,6 +85,57 @@ func TestXSLTStaticStreamability(t *testing.T) {
 	}
 }
 
+func TestXSLTStaticMergeAccumulators(t *testing.T) {
+	t.Parallel()
+
+	const start = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:p="urn:acc">
+		<xsl:accumulator name="p:ok" streamable="yes" initial-value="0"><xsl:accumulator-rule match="*" select="1"/></xsl:accumulator>
+		<xsl:accumulator name="plain" streamable="yes" initial-value="0"><xsl:accumulator-rule match="*" select="1"/></xsl:accumulator>
+		<xsl:accumulator name="ordinary" initial-value="0"><xsl:accumulator-rule match="*" select="1"/></xsl:accumulator>
+		<xsl:template name="start"><xsl:merge><xsl:merge-source select="r/i" %s>
+			<xsl:merge-key select="@id"/>
+		</xsl:merge-source><xsl:merge-action/></xsl:merge></xsl:template>
+	</xsl:stylesheet>`
+	const streamed = `for-each-source="'input.xml'" streamable="yes" use-accumulators=`
+
+	e := engine(t, transform.Config{})
+	for _, test := range []struct{ name, attributes, code string }{
+		{"qualified name", streamed + `"p:ok"`, ""},
+		{"unprefixed name", streamed + `"plain"`, ""},
+		{"empty namespace name", streamed + `"Q{}plain"`, ""},
+		{"URI qualified name", streamed + `"Q{urn:acc}ok"`, ""},
+		{"all", streamed + `"#all"`, ""},
+		{"empty list", streamed + `""`, ""},
+		{"missing declaration", streamed + `"missing"`, "XTSE3300"},
+		{"non-streamable declaration", streamed + `"ordinary"`, "XTSE3300"},
+		{"unknown prefix", streamed + `"q:ok"`, "XTSE3300"},
+		{"invalid lexical form", streamed + `"{urn:acc}ok"`, "XTSE3300"},
+		{"duplicate token", streamed + `"p:ok p:ok"`, "XTSE3300"},
+		{"all with a name", streamed + `"p:ok #all"`, "XTSE3300"},
+		{"empty streamability attribute", `for-each-source="'input.xml'" streamable=""`, "XTSE0020"},
+		{"non-XML whitespace around boolean", `for-each-source="'input.xml'" streamable="&#xA0;yes"`, "XTSE0020"},
+		{"streamable no with items", `for-each-item="()" streamable="no"`, "XTSE3195"},
+		{"empty list with items", `for-each-item="()" use-accumulators=""`, "XTSE3195"},
+		{"accumulator list without URIs", `use-accumulators="ordinary"`, "XTSE3195"},
+		{"ordinary source with named non-streamable accumulator", `for-each-source="'input.xml'" use-accumulators="ordinary"`, "XTSE3300"},
+		{"ordinary source with all", `for-each-source="'input.xml'" use-accumulators="#all"`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			style := []byte(fmt.Sprintf(start, test.attributes))
+			_, err := e.CompileXSLT(t.Context(), style, transform.XSLTOptions{CheckStreamability: true})
+			if test.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != test.code {
+				t.Fatalf("checked compile = %v; want %s", err, test.code)
+			}
+		})
+	}
+}
+
 func TestXSLTSourceAppliesBoundedMode(t *testing.T) {
 	t.Parallel()
 
@@ -702,6 +753,57 @@ func TestXSLTStreamedProjectionAndFilteredCopy(t *testing.T) {
 			}
 			if string(output.Primary) != trial.expected {
 				t.Errorf("rendered result = %q, want %q", output.Primary, trial.expected)
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedConstructorCopiesSequenceContent(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">%s</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const item = `<row ok="yes"><value xmlns:p="urn:p" p:a="A">one</value></row>`
+	input := `<root>` + item + strings.Repeat("<row><value>skip</value></row>", 256) + `</root>`
+	for _, trial := range []struct {
+		name, body, expected string
+	}{
+		{"relative child path", `<out><xsl:sequence select="./root/row[1]/value"/></out>`, `<out><value xmlns:p="urn:p" p:a="A">one</value></out>`},
+		{"intermediate attribute predicate", `<xsl:element name="out"><xsl:sequence select="root/row[@ok='yes']/value"/></xsl:element>`, `<out><value xmlns:p="urn:p" p:a="A">one</value></out>`},
+		{"intermediate positional predicate", `<out><xsl:sequence select="/root/row[position() eq 1]/value"/></out>`, `<out><value xmlns:p="urn:p" p:a="A">one</value></out>`},
+		{"empty selection in document", `<xsl:document><out><xsl:sequence select="root/absent/value"/></out></xsl:document>`, `<out/>`},
+		{"empty selection in where-populated", `<out><xsl:where-populated><inner><xsl:sequence select="root/absent/value"/></inner></xsl:where-populated></out>`, `<out/>`},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			resolve := transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(input)), nil
+			})
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 48}, Resolver: resolve})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.body)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := result.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.StreamedSourceDocument() || string(output.Primary) != trial.expected {
+				t.Errorf("streamed=%t output=%s, want %s", result.StreamedSourceDocument(), output.Primary, trial.expected)
 			}
 		})
 	}

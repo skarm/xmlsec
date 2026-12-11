@@ -43,6 +43,7 @@ const (
 )
 
 type keyTable struct {
+	documentID       uint64
 	entries          map[string][]keyEntry          // canonicalKey -> entries (non-composite)
 	compositeEntry   map[string][]compositeKeyEntry // compositeCanonical -> entries (composite)
 	collationKey     func(string) string            // collation key function (nil = codepoint)
@@ -283,7 +284,9 @@ func (ec *execContext) buildKeyTable(ctx context.Context, name string, root xdm.
 		return nil, err
 	}
 
+	table.documentID = xdm.NodeIdentity(root)
 	ec.keyTables[cacheKey] = table
+
 	defer ec.pushAbsentGroupingContext()()
 
 	ctx = xpath.WithoutDynamicCall(ctx)

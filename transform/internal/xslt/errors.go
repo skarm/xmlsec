@@ -213,9 +213,10 @@ const (
 	errCodeXTSE3155 = "XTSE3155" // xsl:function with streamability but no params
 	errCodeXTSE3185 = "XTSE3185" // xsl:sequence with select has non-fallback content
 	errCodeXTSE3190 = "XTSE3190" // duplicate xsl:merge-source name
-	errCodeXTSE3195 = "XTSE3195" // xsl:merge-source has both for-each-source and for-each-item
+	errCodeXTSE3195 = "XTSE3195" // incompatible xsl:merge-source attributes
 	errCodeXTSE3200 = "XTSE3200" // xsl:merge-key has both select and sequence constructor
 	errCodeXTSE3280 = "XTSE3280" // xsl:map-entry select/body exclusivity
+	errCodeXTSE3300 = "XTSE3300" // invalid use-accumulators list
 	errCodeXTSE3350 = "XTSE3350" // duplicate accumulator name
 	errCodeXTSE3430 = "XTSE3430" // non-streamable expression in streaming context
 	errCodeXTSE3440 = "XTSE3440" // override template in undeclared or private mode

@@ -42,6 +42,9 @@ type RecordOptions struct {
 	// TrackPosition stores the matching child position within its parent
 	// on each emitted snapshot, before any consumer-side predicate.
 	TrackPosition bool
+	// KeepAncestorChain wraps each emitted record in shallow copies of its
+	// ancestors. Their attributes and namespace declarations are preserved.
+	KeepAncestorChain bool
 }
 
 // RecordStep matches an expanded child name. A nonzero Position selects one
@@ -197,6 +200,7 @@ func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, op
 		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, hooks: hooks, shallow: shallow,
 		omitAncestorContext: options.OmitAncestorContext, resolveXMLBase: options.ResolveXMLBase,
 		stopSelection: options.StopSelection, trackPosition: options.TrackPosition,
+		keepAncestorChain: options.KeepAncestorChain,
 	}
 	if slices.ContainsFunc(steps, func(step RecordStep) bool { return step.MatchAttributes != nil }) {
 		records.attributeMatches = make([]recordAttributeMatch, len(steps))
@@ -276,6 +280,7 @@ type recordState struct {
 	resolveXMLBase      func(reference, base string) string
 	stopSelection       func() bool
 	trackPosition       bool
+	keepAncestorChain   bool
 	baseURI             string
 	steps               []RecordStep
 	attributeMatches    []recordAttributeMatch
@@ -639,7 +644,7 @@ func (r *recordState) emitRecord(size int) error {
 	limits := r.parser.doc.limits
 
 	base := r.baseURI
-	if !r.omitAncestorContext {
+	if !r.omitAncestorContext && !r.keepAncestorChain {
 		var err error
 
 		base, err = r.inheritRecordContext(node)
@@ -653,7 +658,11 @@ func (r *recordState) emitRecord(size int) error {
 	}
 
 	preserveSpace := preservedRecordSpace(node.Parent)
-	node.Parent = nil
+	if r.keepAncestorChain {
+		node = wrapRecordAncestors(node)
+	} else {
+		node.Parent = nil
+	}
 
 	doc := &Document{root: node, children: []*Node{node}, limits: limits, inputBytes: size, xml11: r.parser.doc.xml11}
 
@@ -667,6 +676,21 @@ func (r *recordState) emitRecord(size int) error {
 	}
 
 	return r.emit(doc)
+}
+
+func wrapRecordAncestors(node *Node) *Node {
+	parent := node.Parent
+	node.Parent = nil
+
+	for parent != nil {
+		shell := *parent
+		shell.Parent, shell.Children = nil, []*Node{node}
+		shell.Attrs, shell.NS = slices.Clone(shell.Attrs), slices.Clone(shell.NS)
+		node.Parent = &shell
+		node, parent = &shell, parent.Parent
+	}
+
+	return node
 }
 
 func (r *recordState) inheritRecordContext(node *Node) (string, error) {

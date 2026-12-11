@@ -2496,6 +2496,450 @@ func TestStreamingMergeOrderAndGroups(t *testing.T) {
 	}
 }
 
+func TestStreamingMergeXMLCursors(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:template name="start">
+	  <xsl:merge>
+	    <xsl:merge-source name="left" for-each-source="('left.xml', 'third.xml')" select="/r/d/v" streamable="yes">
+	      <xsl:merge-key select="xs:integer(@k)"/>
+	    </xsl:merge-source>
+	    <xsl:merge-source name="right" for-each-source="'right.xml'" select="/r/d/v" streamable="yes">
+	      <xsl:merge-key select="xs:integer(@k)"/>
+	    </xsl:merge-source>
+	    <xsl:merge-action>
+	      <xsl:value-of select="concat(position(), ':', current-merge-key(), ':', count(current-merge-group('left')),
+	        ':', count(current-merge-group('right')), ':', ../@label, ':', count(../v), ':', empty(document-uri(root(.))), ';')"/>
+	    </xsl:merge-action>
+	  </xsl:merge>
+	</xsl:template>`
+
+	inputs := map[string]string{
+		"https://example.test/left.xml":  `<r><d label="A"><v k="1"/><v k="3"/></d></r>`,
+		"https://example.test/third.xml": `<r><d label="C"><v k="2"/><v k="3"/></d></r>`,
+		"https://example.test/right.xml": `<r><d label="B"><v k="2"/><v k="4"/></d></r>`,
+	}
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+		if input, ok := inputs[uri]; ok {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}
+
+		return nil, transform.ErrResource
+	})})
+	s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, body)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "1:1:1:0:A:1:true;2:2:1:1:C:1:true;3:3:2:0:A:1:true;4:4:0:1:B:1:true;"; !result.StreamedSourceDocument() || string(output.Primary) != want {
+		t.Fatalf("streamed=%t output=%q, want %q", result.StreamedSourceDocument(), output.Primary, want)
+	}
+}
+
+func TestStreamingMergeAccumulatorState(t *testing.T) {
+	t.Parallel()
+
+	const report = `<xsl:value-of select="concat(@k, ':', accumulator-before('n'), ':', accumulator-after('n'),
+	        ':', ../accumulator-before('n'), ';')"/>`
+	const body = `<xsl:accumulator name="n" as="xs:integer" initial-value="0" streamable="yes">
+	  <xsl:accumulator-rule match="*" select="$value + 1"/>
+	</xsl:accumulator>
+	<xsl:template name="start">
+	  <xsl:merge>
+	    <xsl:merge-source for-each-source="('one.xml', 'two.xml')" select="/r/wrapper/branch/v"
+	      streamable="yes" use-accumulators="n">
+	      <xsl:merge-key select="xs:integer(@k)"/>
+	    </xsl:merge-source>
+	    <xsl:merge-action>
+	      ` + report + `
+	    </xsl:merge-action>
+	  </xsl:merge>
+	</xsl:template>`
+
+	inputs := map[string]string{
+		"https://example.test/one.xml": `<r><header/><wrapper><branch><v k="1"><detail/></v><skip><leaf/></skip><v k="3"/></branch></wrapper></r>`,
+		"https://example.test/two.xml": `<r><wrapper><branch><v k="2"/></branch></wrapper></r>`,
+	}
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+		if input, ok := inputs[uri]; ok {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}
+
+		return nil, transform.ErrResource
+	})})
+	s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, body)), transform.XSLTOptions{
+		BaseURI: "https://example.test/style.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "1:5:6:4;2:4:4:3;3:9:9:4;"; !result.StreamedSourceDocument() || string(output.Primary) != want {
+		t.Fatalf("streamed=%t output=%q, want %q", result.StreamedSourceDocument(), output.Primary, want)
+	}
+
+	for _, unavailable := range []string{"../accumulator-after('n')", "snapshot(.)/accumulator-before('n')"} {
+		source := strings.Replace(body, "../accumulator-before('n')", unavailable, 1)
+		compiled, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, source)), transform.XSLTOptions{
+			BaseURI: "https://example.test/style.xsl", CheckStreamability: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = compiled.Execute(t.Context(), nil, transform.XSLTContext{
+			Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+		})
+		if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+			t.Fatalf("%s returned %v, want ErrSourceStreamingUnavailable", unavailable, err)
+		}
+	}
+
+	for _, trial := range []struct{ name, source, method string }{
+		{"raw rows", strings.Replace(body, report, `<xsl:sequence select="current-merge-group()"/>`, 1), "text"},
+		{"copies with an empty grant", strings.Replace(strings.Replace(body, ` use-accumulators="n"`, "", 1),
+			report, `<xsl:value-of select="count(copy-of(.))"/>`, 1), "text"},
+		{"map copied into a variable", strings.NewReplacer(
+			"<xsl:merge>", `<xsl:variable name="values" as="map(*)*"><xsl:merge>`,
+			"</xsl:merge>", `</xsl:merge></xsl:variable><xsl:value-of select="count($values)"/>`,
+			report, `<xsl:copy-of select="map{'row': current-merge-group()}"/>`,
+		).Replace(body), "text"},
+		{"adaptive output with a copied map", strings.Replace(body, report,
+			`<out><xsl:copy-of select="map{'row': current-merge-group()}"/></out>`, 1), "adaptive"},
+		{"growing untyped accumulator", strings.NewReplacer(
+			` as="xs:integer" initial-value="0"`, ` initial-value="()"`,
+			"$value + 1", "($value treat as xs:integer*, 1)",
+			report, `<xsl:value-of select="count(accumulator-before('n'))"/>`,
+		).Replace(body), "text"},
+		{"ancestor accumulator in merge key", strings.Replace(body,
+			"xs:integer(@k)", "xs:integer(../accumulator-before('n'))", 1), "text"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			style := strings.Replace(sheet(version30, trial.source), `method="text"`, `method="`+trial.method+`"`, 1)
+			compiled, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+				BaseURI: "https://example.test/style.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = compiled.Execute(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+			})
+			if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+				t.Fatalf("guarded merge returned %v, want ErrSourceStreamingUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestStreamingMergeWithGroundedSources(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:template name="start">
+	  <xsl:merge>
+	    <xsl:merge-source name="ground" select="(3, 1, 2)" sort-before-merge="yes">
+	      <xsl:merge-key select="xs:integer(.)"/>
+	    </xsl:merge-source>
+	    <xsl:merge-source name="file" for-each-source="'input.xml'" select="/r/v" streamable="yes">
+	      <xsl:merge-key select="xs:integer(@k)"/>
+	    </xsl:merge-source>
+	    <xsl:merge-action>
+	      <xsl:value-of select="concat(current-merge-key(), ':', count(current-merge-group('ground')),
+	        ':', count(current-merge-group('file')), ':', . instance of element(), ';')"/>
+	    </xsl:merge-action>
+	  </xsl:merge>
+	</xsl:template>`
+
+	input := `<r><v k="2"/><v k="4"/></r>`
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	})})
+	s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, body)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, streamed := range []bool{false, true} {
+		result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+			Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: streamed,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		output, err := result.Serialize(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if want := "1:1:0:false;2:1:1:false;3:1:0:false;4:0:1:true;"; result.StreamedSourceDocument() != streamed || string(output.Primary) != want {
+			t.Fatalf("streamed=%t output=%q, want %q", result.StreamedSourceDocument(), output.Primary, want)
+		}
+	}
+
+	// With no streamed rows, an uninstantiated text key cannot constrain the
+	// grounded sequence's numeric comparison mode.
+	empty := strings.Replace(body, "'input.xml'", "()", 1)
+	empty = strings.Replace(empty, "xs:integer(@k)", "@k", 1)
+
+	s, err = e.CompileXSLT(t.Context(), []byte(sheet(version30, empty)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := result.Serialize(t.Context())
+	if err != nil || result.StreamedSourceDocument() || string(out.Primary) != "1:1:0:false;2:1:0:false;3:1:0:false;" {
+		t.Fatalf("grounded-only execution: output=%v error=%v streamed=%t", out, err, result.StreamedSourceDocument())
+	}
+
+	// A grounded float fixes the numeric promotion rank before further rows
+	// are read. The integer row rounds to the same float key.
+	input = `<r><v k="16777217"/></r>`
+	numeric := strings.Replace(body, "(3, 1, 2)", "xs:float(16777216)", 1)
+	numeric = strings.Replace(numeric, "xs:integer(.)", ".", 1)
+
+	s, err = e.CompileXSLT(t.Context(), []byte(sheet(version30, numeric)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err = s.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err = result.Serialize(t.Context())
+	if err != nil || !result.StreamedSourceDocument() || strings.Count(string(out.Primary), ";") != 1 ||
+		!strings.HasSuffix(string(out.Primary), ":1:1:false;") {
+		t.Fatalf("numeric promotion: output=%v error=%v streamed=%t", out, err, result.StreamedSourceDocument())
+	}
+}
+
+func TestStreamingMergeRecordsCompletedSourceBeforeCaughtError(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:template name="start">
+	  <xsl:try>
+	    <xsl:merge>
+	      <xsl:merge-source for-each-source="'input.xml'" select="/r/v" streamable="yes">
+	        <xsl:merge-key select="xs:integer(@k)"/>
+	      </xsl:merge-source>
+	      <xsl:merge-source select="'bad'"><xsl:merge-key select="xs:integer(.)"/></xsl:merge-source>
+	      <xsl:merge-action><xsl:value-of select="current-merge-key()"/></xsl:merge-action>
+	    </xsl:merge>
+	    <xsl:catch>caught</xsl:catch>
+	  </xsl:try>
+	</xsl:template>`
+
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(`<r><v k="1"/><v k="2"/></r>`)), nil
+	})})
+	s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, body)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := result.Serialize(t.Context())
+	if err != nil || !result.StreamedSourceDocument() || string(out.Primary) != "caught" {
+		t.Fatalf("caught key error: output=%v error=%v streamed=%t", out, err, result.StreamedSourceDocument())
+	}
+}
+
+func TestStreamingMergeFromPrincipalURI(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:mode streamable="yes"/>
+	  <xsl:template match="/">
+	    <out><xsl:variable name="uri" select="base-uri()"/>
+	      <xsl:merge>
+	        <xsl:merge-source name="a" for-each-source="$uri" select="/r/a/v" streamable="yes">
+	          <xsl:merge-key select="@k"/>
+	        </xsl:merge-source>
+	        <xsl:merge-source name="b" for-each-source="$uri" select="/r/b/v" streamable="yes">
+	          <xsl:merge-key select="@k"/>
+	        </xsl:merge-source>
+	        <xsl:merge-action>
+	          <xsl:value-of select="concat(current-merge-key(), ':', count(current-merge-group()), ';')"/>
+	        </xsl:merge-action>
+	      </xsl:merge>
+	    </out>
+	  </xsl:template>`
+	const uri = "https://example.test/input.xml"
+
+	input := `<r><a><v k="1"/><v k="3"/></a>` + strings.Repeat("<ignored/>", 256) + `<b><v k="1"/><v k="2"/></b></r>`
+	opened := 0
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}, Resolver: transform.ResolverFunc(func(_ context.Context, resolved string) (io.ReadCloser, error) {
+		if resolved != uri {
+			return nil, transform.ErrResource
+		}
+
+		opened++
+
+		return io.NopCloser(strings.NewReader(input)), nil
+	})})
+	s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, body)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := transform.XSLTContext{DisallowStreamedResourceFallback: true}
+
+	result, err := s.ExecuteStream(t.Context(), strings.NewReader(input), uri, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := result.Serialize(t.Context())
+	if err != nil || opened != 2 || !result.StreamedSourceDocument() || string(out.Primary) != "1:2;2:1;3:1;" {
+		t.Fatalf("output=%v error=%v opened=%d streamed=%t", out, err, opened, result.StreamedSourceDocument())
+	}
+
+	_, err = s.ExecuteStream(t.Context(), strings.NewReader("<r></wrong>"), uri, options)
+	detail, ok := errors.AsType[*transform.Error](err)
+	if !ok || detail.Code != "FODC0002" || opened != 2 {
+		t.Fatalf("malformed principal input returned %v with %d resource opens", err, opened)
+	}
+
+	globalBody := `<xsl:variable name="setup" select="1 idiv 0"/>` + body
+	global, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, globalBody)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = global.ExecuteStream(t.Context(), strings.NewReader("<r></wrong>"), uri, options)
+	detail, ok = errors.AsType[*transform.Error](err)
+	if !ok || detail.Code != "FODC0002" || opened != 2 {
+		t.Fatalf("global setup masked malformed principal input: returned %v with %d resource opens", err, opened)
+	}
+}
+
+func TestStreamingMergeWorkingSetAndErrors(t *testing.T) {
+	t.Parallel()
+
+	const body = `<xsl:template name="start"><xsl:merge>
+	  <xsl:merge-source for-each-source="'input.xml'" select="/r/v" streamable="yes">
+	    <xsl:merge-key select="@k" data-type="number"/>
+	  </xsl:merge-source>
+	  <xsl:merge-action><xsl:if test="position() = 200"><xsl:value-of select="current-merge-key(), current-merge-key() instance of xs:string"/></xsl:if></xsl:merge-action>
+	</xsl:merge></xsl:template>`
+
+	var different strings.Builder
+	different.WriteString("<r>")
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(&different, `<v k="%d"/>`, i)
+	}
+
+	different.WriteString("</r>")
+
+	for _, trial := range []struct {
+		name, input, want, key, uris string
+	}{
+		{"many small groups", different.String(), "200 true", "", ""},
+		{"one oversized group", "<r>" + strings.Repeat(`<v k="1"/>`, 200) + "</r>", "limit", "", ""},
+		{"unsorted source", `<r><v k="2"/><v k="1"/></r>`, "XTDE2220", "", ""},
+		{"malformed tail takes precedence over order", `<r><v k="2"/><v k="1"/></bad>`, "FODC0002", "", ""},
+		{"later key expression error takes precedence over order", `<r><v k="2"/><v k="1"/><v k="bad"/></r>`, "FORG0001", "xs:integer(@k)", ""},
+		{"DTD requires ordinary parsing", `<!DOCTYPE r [<!ENTITY key '1'>]><r><v k="&key;"/></r>`, "unavailable", "", ""},
+		{"empty URI sequence proves no streamed read", "", "no read", "", "()"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}, Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(trial.input)), nil
+			})})
+			source := body
+			if trial.key != "" {
+				source = strings.Replace(source, `select="@k"`, `select="`+trial.key+`"`, 1)
+			}
+
+			if trial.uris != "" {
+				source = strings.Replace(source, "'input.xml'", trial.uris, 1)
+			}
+
+			s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, source)), transform.XSLTOptions{BaseURI: "https://example.test/style.xsl"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+			})
+			switch trial.want {
+			case "no read":
+				if err != nil || result.StreamedSourceDocument() {
+					t.Fatalf("empty uri sequence returned result=%v error=%v", result, err)
+				}
+			case "unavailable":
+				if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+					t.Fatalf("returned %v, want the ordinary parser to be required", err)
+				}
+			case "limit":
+				if !errors.Is(err, transform.ErrLimit) {
+					t.Fatalf("returned %v, want the working-set limit", err)
+				}
+			case "200 true":
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				output, err := result.Serialize(t.Context())
+				if err != nil || string(output.Primary) != trial.want {
+					t.Fatalf("output=%v error=%v, want %q", output, err, trial.want)
+				}
+			default:
+				detail, ok := errors.AsType[*transform.Error](err)
+				if !ok || detail.Code != trial.want {
+					t.Fatalf("returned %v, want %s", err, trial.want)
+				}
+			}
+		})
+	}
+}
+
 func mergeFocusCases() []dynamicXPathCase {
 	return []dynamicXPathCase{
 		{"atomic action focus", "", `<xsl:for-each select="99"><xsl:merge><xsl:merge-source select="(1,2)"><xsl:merge-key select="."/></xsl:merge-source><xsl:merge-action><xsl:value-of select="concat(.,':',current(),':',position(),':',last(),';')"/></xsl:merge-action></xsl:merge><xsl:value-of select="."/></xsl:for-each>`, "1:1:1:2;2:2:2:2;99"},

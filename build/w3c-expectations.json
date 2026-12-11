@@ -6,6 +6,68 @@
   "corrections": [
     {
       "suite": "xslt30",
+      "file": "tests/insn/merge/_merge-test-set.xml",
+      "name": "merge-073",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3195\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
+      "reason": "Both merge sources declare for-each-item and explicitly set streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/merge/_merge-test-set.xml",
+      "name": "merge-077",
+      "version": "3.0",
+      "result": "<any-of><error code=\"XTDE3490\"/><error code=\"XTDE2220\"/></any-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-key",
+      "reason": "The city input is sorted using normalized names, but this stylesheet uses the original names as keys without sort-before-merge. The processor may reject that input before the merge action invokes current-merge-group with its undeclared source name."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/merge/_merge-test-set.xml",
+      "name": "merge-081",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3195\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
+      "reason": "The weather source declares for-each-item and explicitly sets streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/merge/_merge-test-set.xml",
+      "name": "merge-082",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<any-of><error code=\"XTSE3300\"/><error code=\"XTSE3195\"/></any-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#applicability-of-accumulators",
+      "reason": "The declared-streamable cities source explicitly names a non-streamable accumulator. The weather source combines for-each-item with streamable and use-accumulators, which is independently forbidden by section 15.3."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/insn/merge/_merge-test-set.xml",
+      "name": "merge-084",
+      "version": "3.0",
+      "result": "<error code=\"XPDY0002\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-action",
+      "reason": "XSLT 3.0 §15.7 leaves the merge-action context size absent if any source is streamable. The result element evaluates last() in that focus."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/si-merge/_si-merge-test-set.xml",
+      "name": "si-merge-004ns",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3195\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
+      "reason": "The merge source declares for-each-item and explicitly sets streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
+    },
+    {
+      "suite": "xslt30",
       "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
       "name": "sf-snapshot-0205",
       "version": "3.0",

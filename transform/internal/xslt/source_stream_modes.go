@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	fnNameData   = "data"
-	fnNameString = "string"
+	fnNameData       = "data"
+	fnNameString     = "string"
+	fnNameStringJoin = "string-join"
 )
 
 func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesInst, copyInput bool) *sourceStreamPlan {
@@ -568,8 +569,8 @@ func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
 
 func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
-	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, "string-join", "number", fnNameData, "concat",
-		"normalize-space", "string-length", lexicon.FnName, "local-name", "node-name", "namespace-uri", "true", "false",
+	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
+		"normalize-space", "string-length", lexicon.FnName, "local-name", "node-name", "namespace-uri", lexicon.ValueTrue, lexicon.ValueFalse,
 		"upper-case", "lower-case", sourceAggregateSum, "min", "max", sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
 		"insert-before", "tail", "tokenize", "ends-with", "round", "distinct-values",
 		"string-to-codepoints", "codepoints-to-string", "contains", "substring-after", "matches", "replace",

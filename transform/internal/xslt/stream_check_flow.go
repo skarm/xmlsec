@@ -189,7 +189,9 @@ func (s streamScope) mapEntries(body []instruction) xpath.StreamClass {
 
 func (s streamScope) merge(inst *mergeInst) xpath.StreamClass {
 	var ops []xpath.StreamOperand
+
 	for _, source := range inst.Sources {
+		s.check.mergeAccumulators(source)
 		ops = append(ops, streamOperand(s.expression(source.ForEachSource), xpath.StreamAbsorption),
 			streamOperand(s.expression(source.ForEachItem), xpath.StreamNavigation))
 
@@ -234,6 +236,32 @@ func (s streamScope) merge(inst *mergeInst) xpath.StreamClass {
 	ops = append(ops, streamOperand(action.body(inst.Action), xpath.StreamTransmission))
 
 	return xpath.CombineStreamOperands(ops...)
+}
+
+func (c *streamCheck) mergeAccumulators(source *mergeSource) {
+	if c.failure() != nil {
+		return
+	}
+
+	if source.invalidSourceAttributes {
+		c.err = staticError(errCodeXTSE3195, "incompatible attributes on xsl:merge-source %q", source.Name)
+
+		return
+	}
+
+	if token := source.invalidAccumulatorToken; token != "" {
+		c.err = staticError(errCodeXTSE3300, "invalid accumulator token %q on xsl:merge-source %q", token, source.Name)
+
+		return
+	}
+
+	for _, name := range source.UseAccumulators {
+		if def := c.sheet.accumulators[name]; name != modeAll && (def == nil || !def.Streamable) {
+			c.err = staticError(errCodeXTSE3300, "accumulator %q on xsl:merge-source %q must be visible and streamable", name, source.Name)
+
+			return
+		}
+	}
 }
 
 func streamPatternKinds(pattern *pattern) xpath.StreamKinds {

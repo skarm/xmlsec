@@ -26,16 +26,17 @@ type suiteExpectationKey struct {
 }
 
 type suiteExpectation struct {
-	Suite        string `json:"suite"`
-	Version      string `json:"version"`
-	File         string `json:"file"`
-	Name         string `json:"name"`
-	Reference    string `json:"reference"`
-	Reason       string `json:"reason"`
-	Result       string `json:"result,omitempty"`
-	StrictSource string `json:"strict_source,omitempty"`
-	SchemaAware  *bool  `json:"schema_aware,omitempty"`
-	XSDVersion   string `json:"xsd_version,omitempty"`
+	Suite                string `json:"suite"`
+	Version              string `json:"version"`
+	File                 string `json:"file"`
+	Name                 string `json:"name"`
+	Reference            string `json:"reference"`
+	Reason               string `json:"reason"`
+	Result               string `json:"result,omitempty"`
+	StrictSource         string `json:"strict_source,omitempty"`
+	SchemaAware          *bool  `json:"schema_aware,omitempty"`
+	XSDVersion           string `json:"xsd_version,omitempty"`
+	StreamingDiagnostics bool   `json:"streaming_diagnostics,omitempty"`
 }
 
 type suiteExpectationFile struct {
@@ -134,7 +135,8 @@ func selectedSuiteExpectation(options suiteOptions, entry suiteExpectation) (boo
 
 	return entry.Suite == options.kind && entry.Version == options.version &&
 		(xsdVersion == selectedXSD || xsdVersion == suiteBothXSDEditions) &&
-		(entry.SchemaAware == nil || *entry.SchemaAware == options.schemaAware), nil
+		(entry.SchemaAware == nil || *entry.SchemaAware == options.schemaAware) &&
+		(!entry.StreamingDiagnostics || options.streamingDiagnostics), nil
 }
 
 func (e suiteExpectations) has(key suiteExpectationKey) bool {

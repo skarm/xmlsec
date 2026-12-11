@@ -56,7 +56,7 @@ const (
 	suiteStressTimeout         = 30 * time.Second
 	// Schema-aware self-checks validate the entire publisher catalog and its
 	// referenced test sets in one case.
-	suiteSchemaOperations = 137_200_000
+	suiteSchemaOperations = 138_650_000
 	suiteSchemaResources  = 6_842
 	suiteSchemaNodes      = 1_243_100
 	suiteSchemaBytes      = 52_318_000
@@ -1166,6 +1166,10 @@ func recordSuiteExecution(result *suiteOutcome, evaluation *suiteEvaluation) {
 	result.ExecutionVersion = environment.executionVersion
 	result.StreamedSourceDocument = evaluation.result.StreamedSourceDocument()
 	result.StreamedPrincipal = environment.streamedPrincipal
+
+	if failure, ok := errors.AsType[*transform.Error](evaluation.err); ok {
+		result.StreamedSourceDocument = result.StreamedSourceDocument || failure.StreamedSourceDocument()
+	}
 
 	if result.Streaming != nil {
 		result.Streaming.recordExecution(evaluation)

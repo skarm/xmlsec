@@ -218,6 +218,15 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 		<xsl:mode streamable="yes"/>
 		<xsl:template match="/"><out><xsl:for-each select="/r/i"><xsl:value-of select="."/></xsl:for-each></out></xsl:template>
 		<xsl:template name="start"><out>body</out></xsl:template>
+		<xsl:template name="merge-error">
+			<xsl:merge>
+				<xsl:merge-source for-each-source="'input.xml'" select="/r/i" streamable="yes">
+					<xsl:merge-key select="'key'"/>
+				</xsl:merge-source>
+				<xsl:merge-action><out n="{last()}"/></xsl:merge-action>
+			</xsl:merge>
+		</xsl:template>
+		<xsl:template name="context-error"><out n="{last()}"/></xsl:template>
 	</xsl:stylesheet>`)
 	const fixture = `<test-set name="mode">
 		<test-case name="principal">
@@ -235,6 +244,18 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 			<test><stylesheet file="style.xsl"/><initial-template name="start"/></test>
 			<result><assert-xml>&lt;out>body&lt;/out></assert-xml></result>
 		</test-case>
+		<test-case name="merge-error">
+			<dependency type="feature" value="streaming"/>
+			<environment><source role="." file="input.xml" streaming="true"/></environment>
+			<test><stylesheet file="style.xsl"/><initial-template name="merge-error"/></test>
+			<result><error code="XPDY0002"/></result>
+		</test-case>
+		<test-case name="context-error">
+			<dependency type="feature" value="streaming"/>
+			<environment><source role="." file="input.xml" streaming="true"/></environment>
+			<test><stylesheet file="style.xsl"/><initial-template name="context-error"/></test>
+			<result><error code="XPDY0002"/></result>
+		</test-case>
 	</test-set>`
 	set, _, err := decodeSuiteNode([]byte(fixture), filepath.Join(root, "set.xml"))
 	if err != nil {
@@ -242,10 +263,15 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 	}
 
 	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: 5 * time.Second, streamingDiagnostics: true}
-	for i, want := range []struct{ status, invocation, execution, disposition string }{
-		{suitePassed, suitePrincipal, "completed", "stream-verified"},
-		{suiteStreamingUnavailable, "guarded", "completed", "no-stream-evidence"},
-		{suitePassed, "fallback", "completed", "fallback"},
+	for i, want := range []struct {
+		status, invocation, execution, disposition string
+		principal, secondary                       bool
+	}{
+		{suitePassed, suitePrincipal, "completed", "stream-verified", true, false},
+		{suiteStreamingUnavailable, "guarded", "completed", "no-stream-evidence", false, false},
+		{suitePassed, "fallback", "completed", "fallback", false, false},
+		{suitePassed, "guarded-named-template", "errored", "stream-verified", false, true},
+		{suiteStreamingUnavailable, "guarded-named-template", "unavailable", "named-template-context-error", false, false},
 	} {
 		node := set.children("test-case")[i]
 		item := suiteCase{base: root, setNode: set, node: node}
@@ -254,7 +280,7 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 		if got.Status != want.status || diagnostic == nil || diagnostic.Compilation != "passed" ||
 			diagnostic.Invocation != want.invocation || diagnostic.Execution != want.execution ||
 			diagnostic.Disposition != want.disposition ||
-			got.StreamedPrincipal != (i == 0) || got.StreamedSourceDocument {
+			got.StreamedPrincipal != want.principal || got.StreamedSourceDocument != want.secondary {
 			t.Errorf("%s: outcome=%+v diagnostic=%+v", got.Name, got, diagnostic)
 		}
 	}

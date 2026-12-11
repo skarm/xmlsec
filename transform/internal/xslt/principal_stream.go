@@ -29,13 +29,14 @@ type documentSelectionPlan struct {
 
 type documentSelection struct {
 	documentSelectionPlan
-	reader    io.Reader
-	bytes     int64
-	label     string
-	owner     *xdm.Document
-	started   bool
-	completed bool
-	whole     bool
+	reader       io.Reader
+	bytes        int64
+	label        string
+	owner        *xdm.Document
+	started      bool
+	completed    bool
+	whole        bool
+	validateOnly bool
 }
 
 type streamedPrincipalError struct{ cause error }
@@ -131,9 +132,82 @@ func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
 		if plan := planDocumentSelection(rule.Body); plan != nil {
 			return &documentSelection{documentSelectionPlan: *plan}
 		}
+
+		if merge, independent := principalIndependentMergeBody(rule.Body); merge && independent {
+			return &documentSelection{validateOnly: true}
+		}
 	}
 
 	return &documentSelection{whole: true}
+}
+
+// A merge may use the principal document URI to open independent sources
+// without consuming any nodes of the principal input itself.
+func principalIndependentMergeBody(body []instruction) (merges, independent bool) {
+	for _, step := range body {
+		switch v := step.(type) {
+		case *literalResultElement:
+			if v.usesXSLT10() || len(v.UseAttrSets) != 0 {
+				return false, false
+			}
+
+			for _, attr := range v.Attrs {
+				if !motionlessSourceAVT(attr.Value) {
+					return false, false
+				}
+			}
+
+			nested, ok := principalIndependentMergeBody(v.Body)
+			if !ok {
+				return false, false
+			}
+
+			merges = merges || nested
+		case *variableInst:
+			if v.usesXSLT10() || v.Select == nil || !motionlessSourceExpression(v.Select) {
+				return false, false
+			}
+		case *mergeInst:
+			if !principalIndependentMerge(v) {
+				return false, false
+			}
+
+			merges = true
+		default:
+			if !motionlessSourceBody([]instruction{step}) {
+				return false, false
+			}
+		}
+	}
+
+	return merges, true
+}
+
+func principalIndependentMerge(inst *mergeInst) bool {
+	for _, source := range inst.Sources {
+		anchor := source.ForEachSource
+		if anchor == nil {
+			anchor = source.ForEachItem
+		}
+
+		if anchor == nil {
+			anchor = source.Select
+		}
+
+		if anchor == nil || !motionlessSourceExpression(anchor) {
+			return false
+		}
+
+		for _, key := range source.Keys {
+			if !motionlessSourceAVT(key.OrderAVT) || !motionlessSourceAVT(key.DataTypeAVT) ||
+				!motionlessSourceAVT(key.CollationAVT) || !motionlessSourceAVT(key.LangAVT) ||
+				!motionlessSourceAVT(key.CaseOrderAVT) {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 func planDocumentSelection(body []instruction) *documentSelectionPlan {
@@ -450,6 +524,10 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 }
 
 func (ec *execContext) readDocumentSelection(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions) (int, error) {
+	if plan.validateOnly {
+		return readStreamRecords(ctx, options, input, records, []tree.RecordStep{{AnyLocal: true, AnyNamespace: true}}, true, plan.label, nil)
+	}
+
 	if plan.fork != nil {
 		return 0, ec.readStreamFork(ctx, plan, options, input, records)
 	}

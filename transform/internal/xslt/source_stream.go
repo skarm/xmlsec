@@ -285,7 +285,7 @@ func motionlessSourceExpression(expr *xpath.Expression) bool {
 		}
 
 		switch name {
-		case lexicon.FnPosition, lexicon.FnLast, "true", lexicon.ValueFalse:
+		case lexicon.FnPosition, lexicon.FnLast, lexicon.ValueTrue, lexicon.ValueFalse:
 			return len(value.Args) == 0
 		case "base-uri", "document-uri":
 			if len(value.Args) == 1 {

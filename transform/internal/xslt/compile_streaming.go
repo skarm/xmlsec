@@ -804,21 +804,20 @@ func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*
 }
 
 func (c *compiler) compileMergeSourceSelection(elem *xdm.Element, src *mergeSource) error {
-	if streamRaw := getAttr(elem, nameStreamable); streamRaw != "" {
-		streamVal := strings.TrimSpace(streamRaw)
-		if v, ok := parseXSDBool(streamVal); ok {
+	streamRaw, hasStreamable := elem.GetAttribute(nameStreamable)
+	if hasStreamable {
+		if v, ok := parseXSDBool(streamRaw); ok {
 			src.StreamableAttr = v
 		} else {
-			return staticError(errCodeXTSE0020, "%q is not a valid value for xsl:merge-source/@streamable", streamVal)
+			return staticError(errCodeXTSE0020, "%q is not a valid value for xsl:merge-source/@streamable", streamRaw)
 		}
 	}
 
 	if sortAttr, hasSBM := elem.GetAttribute(nameSortBeforeMerge); hasSBM {
-		sortVal := strings.TrimSpace(sortAttr)
-		if v, ok := parseXSDBool(sortVal); ok {
+		if v, ok := parseXSDBool(sortAttr); ok {
 			src.SortBeforeMerge = v
 		} else {
-			return staticError(errCodeXTSE0020, "%q is not a valid value for xsl:merge-source/@sort-before-merge", sortVal)
+			return staticError(errCodeXTSE0020, "%q is not a valid value for xsl:merge-source/@sort-before-merge", sortAttr)
 		}
 	}
 
@@ -852,13 +851,44 @@ func (c *compiler) compileMergeSourceSelection(elem *xdm.Element, src *mergeSour
 		src.Select = expr
 	}
 
-	if useAccumulators := getAttr(elem, nameUseAccumulators); useAccumulators != "" {
-		for name := range strings.FieldsSeq(useAccumulators) {
-			src.UseAccumulators = append(src.UseAccumulators, resolveQName(name, c.nsBindings))
-		}
-	}
+	useAccumulators, hasAccumulators := elem.GetAttribute(nameUseAccumulators)
+	src.invalidSourceAttributes = src.ForEachSource == nil && hasAccumulators ||
+		src.ForEachItem != nil && hasStreamable
+
+	c.compileMergeAccumulatorNames(src, strings.FieldsFunc(useAccumulators, xmlchar.IsSpace))
 
 	return nil
+}
+
+func (c *compiler) compileMergeAccumulatorNames(src *mergeSource, tokens []string) {
+	seen := make(map[string]bool, len(tokens))
+
+	for _, token := range tokens {
+		name := token
+		valid := token == modeAll && len(tokens) == 1
+
+		if token != modeAll {
+			expanded, err := resolveIntrospectionName(token, "", errCodeXTSE3300, nsResolverFromMap(c.nsBindings))
+			if err == nil {
+				name = expanded.Local
+				if expanded.URI != "" {
+					name = xdm.ClarkName(expanded.URI, name)
+				}
+
+				valid = true
+			} else {
+				name = resolveQName(token, c.nsBindings)
+			}
+		}
+
+		if src.invalidAccumulatorToken == "" && (!valid || seen[token]) {
+			src.invalidAccumulatorToken = token
+		}
+
+		seen[token] = true
+
+		src.UseAccumulators = append(src.UseAccumulators, name)
+	}
 }
 
 // compileMergeKey compiles an xsl:merge-key element.

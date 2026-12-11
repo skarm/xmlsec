@@ -293,6 +293,19 @@ func TestSuiteExpectationXSDEdition(t *testing.T) {
 	}
 }
 
+func TestSuiteExpectationStreamingDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	entry := suiteExpectation{Suite: suiteXSLT, Version: suiteVersion30, StreamingDiagnostics: true}
+	for _, diagnostics := range []bool{false, true} {
+		options := suiteOptions{kind: suiteXSLT, version: suiteVersion30, streamingDiagnostics: diagnostics}
+		got, err := selectedSuiteExpectation(options, entry)
+		if err != nil || got != diagnostics {
+			t.Errorf("selection with diagnostics=%t = %t, %v", diagnostics, got, err)
+		}
+	}
+}
+
 func fixtureSuiteExpectations(t *testing.T, root string, pin suitePin, options suiteOptions, entry suiteExpectation) suiteExpectations {
 	t.Helper()
 

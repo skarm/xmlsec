@@ -318,7 +318,8 @@ func probeNamedSuiteSourceDocuments(ctx context.Context, compiled *transform.Sty
 	invocation.RequireStreamedSourceDocuments = true
 
 	result, err := compiled.Execute(ctx, nil, invocation)
-	if detail, ok := errors.AsType[*transform.Error](err); ok && (detail.Code == "XPDY0002" || detail.Code == "XTDE3086") {
+	if detail, ok := errors.AsType[*transform.Error](err); ok &&
+		!detail.StreamedSourceDocument() && (detail.Code == "XPDY0002" || detail.Code == "XTDE3086") {
 		// The guarded call has no global context item. An error can also
 		// originate inside the template, so keep its code without assigning
 		// it to a particular adapter restriction.

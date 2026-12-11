@@ -30,10 +30,16 @@ type Result struct {
 	streamedSourceDocument bool
 }
 
-// StreamedSourceDocument reports whether a bounded source-document read completed
+// StreamedSourceDocument reports whether a bounded secondary source read completed
 // under RequireStreamedSourceDocuments or DisallowStreamedResourceFallback.
 func (r *Result) StreamedSourceDocument() bool {
 	return r != nil && r.streamedSourceDocument
+}
+
+// StreamedSourceDocument reports whether a bounded secondary source read completed
+// before the failure under RequireStreamedSourceDocuments or DisallowStreamedResourceFallback.
+func (e *Error) StreamedSourceDocument() bool {
+	return e != nil && e.streamedSourceDocument
 }
 
 // StreamedPrincipal reports whether ExecuteStream consumed the principal
@@ -267,13 +273,15 @@ func (s *Stylesheet) execute(ctx context.Context, d *Document, options XSLTConte
 		return nil, err
 	}
 	defer cancel()
+
+	var streaming *xslt.SourceStreamRequirement
+
 	defer func() {
 		if failure, ok := errors.AsType[*Error](returnedErr); ok {
 			failure.messages = slices.Clone(collector.output.Messages)
+			failure.streamedSourceDocument = streaming != nil && streaming.Completed()
 		}
 	}()
-
-	var streaming *xslt.SourceStreamRequirement
 
 	switch {
 	case options.DisallowStreamedResourceFallback:

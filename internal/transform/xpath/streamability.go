@@ -57,8 +57,13 @@ func (e *Expression) StreamInfo() StreamInfo {
 // StreamingChildPath identifies an element-only child path over the streamed
 // document node. A single terminal integer predicate is bounded per parent.
 func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, bool) {
-	path, ok := derefExpr(expression).(LocationPath)
-	if !ok || len(path.Steps) == 0 {
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return nil, false
+	}
+
+	path.Steps = skipContextNodeStep(path.Steps)
+	if len(path.Steps) == 0 {
 		return nil, false
 	}
 
@@ -100,10 +105,9 @@ func (e *Expression) StreamingPredicatePrefix(expression Expr) (*Expression, Loc
 		return nil, LocationPath{}, false
 	}
 
-	if first := path.Steps[0]; first.Axis == AxisSelf && len(first.Predicates) == 0 {
-		if node, ok := first.NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
-			path.Steps = path.Steps[1:]
-		}
+	path.Steps = skipContextNodeStep(path.Steps)
+	if len(path.Steps) < 2 {
+		return nil, LocationPath{}, false
 	}
 
 	for i, step := range path.Steps[:len(path.Steps)-1] {
@@ -134,7 +138,7 @@ func (e *Expression) StreamingGroupedRecordFilter() ([]tree.RecordStep, *Express
 }
 
 func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Expression, bool) {
-	path, ok := derefExpr(e.AST()).(LocationPath)
+	path, ok := sourceLocationPath(e.AST())
 	if !ok || len(path.Steps) == 0 {
 		return nil, nil, false
 	}
@@ -441,6 +445,16 @@ func sourceLocationPath(expression Expr) (LocationPath, bool) {
 	}
 
 	return LocationPath{}, false
+}
+
+func skipContextNodeStep(steps []Step) []Step {
+	if len(steps) != 0 && steps[0].Axis == AxisSelf && len(steps[0].Predicates) == 0 {
+		if node, ok := steps[0].NodeTest.(xdm.TypeTest); ok && node.Kind == xdm.NodeKindNode {
+			return steps[1:]
+		}
+	}
+
+	return steps
 }
 
 func (e *Expression) descendantCountPath(path LocationPath) ([]tree.RecordStep, bool) {

@@ -150,6 +150,10 @@ Computed elements, attributes, namespaces and processing instructions
 can use supported projections for their names or content. Documents and
 comments can wrap streamed results. The ordinary constructor still
 applies name, namespace and simple-content rules.
+Element and document constructors can also copy element selections emitted
+by `xsl:sequence`. This includes relative child paths and an intermediate
+predicate evaluated at the correct sibling position. The result retains
+the copied nodes.
 
 `XSLTContext.RequireStreamedSourceDocuments` requires execution to reach a
 supported source and returns `ErrSourceStreamingUnavailable` if a streamed
@@ -206,8 +210,25 @@ executor buffers branch results and emits them in stylesheet order.
 The branch results and the largest selected subtree count toward
 execution limits.
 
-Arbitrary XPath input projections and streamed merge sources remain outside
-this bounded execution path.
+## Merging streamed resources
+
+With `XSLTContext.DisallowStreamedResourceFallback`, `xsl:merge` can merge
+sorted, unvalidated XML sources selected by forward element paths. Each
+cursor retains one waiting row, and the executor retains the current
+merge group. Row snapshots include shallow ancestors, so keys and actions
+can inspect ancestor attributes, namespaces and base URIs. The available
+key comparison must be fixed before reading the streams.
+An ordinary source can participate in the same merge. Its population can
+be sorted before merging, while XML cursors advance over their pre-sorted rows.
+A merge cursor can carry scalar accumulator state through selected and
+skipped nodes. An action can read before and after values for the active row,
+and before values for its open ancestors. The action constructs output from
+these values or copies the nodes without accumulator metadata.
+A document rule that only uses the principal input URI to open merge
+sources can validate the principal input without retaining its tree.
+
+Arbitrary XPath source selections, schema validation and accumulator
+grants for streamed merge rows still require a different execution path.
 
 ## Serialization
 

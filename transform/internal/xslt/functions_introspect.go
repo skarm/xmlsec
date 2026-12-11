@@ -5,6 +5,7 @@ package xslt
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -207,8 +208,8 @@ func (ec *execContext) accumulatorLookup(
 	}
 
 	// Merge keys prefer after-values before looking at phase-specific maps.
-	if value, found := ec.mergeKeyAccumulatorValue(node, stateKey); found {
-		return value, nil
+	if value, found, err := ec.mergeKeyAccumulatorValue(node, stateKey); found {
+		return value, err
 	}
 
 	if node != nil {
@@ -257,15 +258,18 @@ func (ec *execContext) currentAccumulatorValue(name string) (xdm.Sequence, bool,
 	return value, found, nil
 }
 
-func (ec *execContext) mergeKeyAccumulatorValue(node xdm.Node, stateKey string) (xdm.Sequence, bool) {
-	if ec.evaluatingMergeKey && node != nil && ec.accumulatorAfterByNode != nil {
-		if values, found := ec.accumulatorAfterByNode[node]; found {
-			value, found := values[stateKey]
-			return value, found
-		}
+func (ec *execContext) mergeKeyAccumulatorValue(node xdm.Node, stateKey string) (xdm.Sequence, bool, error) {
+	if !ec.evaluatingMergeKey || node == nil {
+		return nil, false, nil
 	}
 
-	return nil, false
+	if err := ec.accumulatorAfterErrorByNode[node][stateKey]; errors.Is(err, ErrSourceStreamingUnavailable) {
+		return nil, true, err
+	}
+
+	value, found := ec.accumulatorAfterByNode[node][stateKey]
+
+	return value, found, nil
 }
 
 func (ec *execContext) accumulatorApplies(root xdm.Node, def *accumulatorDef) bool {
@@ -393,6 +397,13 @@ func (ec *execContext) ensureAccumulatorStates(ctx context.Context, node xdm.Nod
 	}
 
 	key := ec.accumulatorTreeKey(node)
+	if ec.isStreamMergeAccumulatorTree(key.root) {
+		// Values captured from streamed merge rows can be queried directly.
+		// Copying them to new trees would require keeping additional
+		// per-node metadata beyond the bounded merge working set.
+		return ErrSourceStreamingUnavailable
+	}
+
 	if err, started := ec.accumulatorTreeErrors[key]; started {
 		return err
 	}

@@ -32,7 +32,7 @@ func planSourceStreamConstructor(inst *sourceDocumentInst) *sourceStreamPlan {
 	}
 
 	constructor := &sourceStreamConstructor{}
-	if !constructor.planBody(inst.Body) {
+	if !constructor.planBody(inst.Body, false) {
 		return nil
 	}
 
@@ -136,9 +136,9 @@ func independentConstructorExpression(expr *xpath.Expression) bool {
 	}
 }
 
-func (p *sourceStreamConstructor) planBody(body []instruction) bool {
+func (p *sourceStreamConstructor) planBody(body []instruction, copiesContent bool) bool {
 	for _, inst := range body {
-		if !p.planInstruction(inst) {
+		if !p.planInstruction(inst, copiesContent) {
 			return false
 		}
 	}
@@ -146,7 +146,7 @@ func (p *sourceStreamConstructor) planBody(body []instruction) bool {
 	return true
 }
 
-func (p *sourceStreamConstructor) planInstruction(inst instruction) bool {
+func (p *sourceStreamConstructor) planInstruction(inst instruction, copiesContent bool) bool {
 	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
 		return false
 	}
@@ -163,14 +163,25 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction) bool {
 	case *copyOfInst:
 		return p.planProjectedCopy(value)
 	case *xslSequenceInst:
-		return value.Select != nil && (motionlessSourceExpression(value.Select) || p.planProjection(value.Select, streamProjectionSequence))
+		if value.Select == nil || motionlessSourceExpression(value.Select) {
+			return value.Select != nil
+		}
+
+		use := streamProjectionSequence
+		if copiesContent {
+			use = streamProjectionConstructedContent
+		}
+
+		return p.planProjection(value.Select, use)
 	case *elementInst:
-		return len(value.UseAttrSets) == 0 && p.planAVT(value.Name) && p.planAVT(value.Namespace) && p.planBody(value.Body)
+		return len(value.UseAttrSets) == 0 && p.planAVT(value.Name) && p.planAVT(value.Namespace) && p.planBody(value.Body, true)
 	case *attributeInst:
 		return p.planAVT(value.Name) && p.planAVT(value.Namespace) && p.planAVT(value.Separator) &&
 			p.planSimpleContent(value.Select, value.Body)
 	case *documentInst:
-		return p.planBody(value.Body)
+		return p.planBody(value.Body, true)
+	case *wherePopulatedInst:
+		return p.planBody(value.Body, copiesContent)
 	case *commentInst:
 		return p.planSimpleContent(value.Select, value.Body)
 	case *piInst:
@@ -184,14 +195,14 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction) bool {
 
 func (p *sourceStreamConstructor) planSimpleContent(expr *xpath.Expression, body []instruction) bool {
 	if expr == nil {
-		return p.planBody(body)
+		return p.planBody(body, false)
 	}
 
 	return motionlessSourceExpression(expr) || p.planProjection(expr, streamProjectionValueOf)
 }
 
 func (p *sourceStreamConstructor) planLiteralElement(inst *literalResultElement) bool {
-	if inst.usesXSLT10() || len(inst.UseAttrSets) != 0 || !p.planBody(inst.Body) {
+	if inst.usesXSLT10() || len(inst.UseAttrSets) != 0 || !p.planBody(inst.Body, true) {
 		return false
 	}
 

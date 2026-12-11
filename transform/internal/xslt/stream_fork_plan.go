@@ -333,7 +333,7 @@ func localForkAtomic(expr *xpath.Expression) bool {
 
 	name, builtin := expr.StreamingFunction(call)
 
-	return builtin && (name == "number" || name == fnNameString || name == lexicon.FnName)
+	return builtin && (name == lexicon.TypeNumber || name == fnNameString || name == lexicon.FnName)
 }
 
 // A nested element with a consuming fork needs its own envelope. Determine

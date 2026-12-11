@@ -67,6 +67,12 @@ func executeTransform(ctx context.Context, source *xdm.Document, ss *Stylesheet,
 
 	ec := newTransformExecContext(ctx, source, ss, cfg)
 
+	if cfg != nil && cfg.principalStream != nil && cfg.principalStream.validateOnly {
+		if err := ec.executeDocumentSelection(ctx, cfg.principalStream); err != nil {
+			return nil, err
+		}
+	}
+
 	resultDoc := ec.resultDoc
 
 	matchSelection, err := ec.prepareTransformSource(ctx, matchSelection)

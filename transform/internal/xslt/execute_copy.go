@@ -439,7 +439,14 @@ func (ec *execContext) execCopyOf(ctx context.Context, inst *copyOfInst) error {
 		}
 
 		if _, node := item.(xdm.NodeItem); !node && capture {
+			if _, atomic := item.(xdm.AtomicValue); !atomic && len(ec.streamMergeAccumulatorTrees) != 0 {
+				// A function item can retain merge rows after their
+				// accumulator state has been released.
+				return ErrSourceStreamingUnavailable
+			}
+
 			out.captureSequenceItems(xdm.ItemSlice{item})
+
 			continue
 		}
 
@@ -457,6 +464,10 @@ func (ec *execContext) execCopyOf(ctx context.Context, inst *copyOfInst) error {
 				return err
 			}
 		default:
+			if ec.isItemOutputMethod() && len(ec.streamMergeAccumulatorTrees) != 0 {
+				return ErrSourceStreamingUnavailable
+			}
+
 			if err := ec.outputSequence(xdm.ItemSlice{item}); err != nil {
 				return err
 			}

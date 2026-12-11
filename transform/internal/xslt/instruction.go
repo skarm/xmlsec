@@ -547,18 +547,20 @@ type forEachGroupInst struct {
 func (*forEachGroupInst) instructionTag() {}
 
 type mergeSource struct {
-	Name               string
-	ForEachSource      *xpath.Expression // XPath expr evaluating to sequence of URIs
-	ForEachItem        *xpath.Expression // XPath expr evaluating to sequence of items (nodes)
-	Select             *xpath.Expression
-	UseAccumulators    []string
-	StreamableAttr     bool
-	StreamableDeclared bool // declaration retained even when tree evaluation is selected
-	SortBeforeMerge    bool
-	BaseURI            string // effective base URI for resolving for-each-source URIs
-	Validation         string // validation mode (strict/lax/preserve/strip) for loaded sources
-	TypeName           string // named schema type annotation (e.g., "Q{ns}typeName")
-	Keys               []*mergeKey
+	Name                    string
+	ForEachSource           *xpath.Expression // XPath expr evaluating to sequence of URIs
+	ForEachItem             *xpath.Expression // XPath expr evaluating to sequence of items (nodes)
+	Select                  *xpath.Expression
+	UseAccumulators         []string
+	invalidAccumulatorToken string
+	invalidSourceAttributes bool
+	StreamableAttr          bool
+	StreamableDeclared      bool // declaration retained even when tree evaluation is selected
+	SortBeforeMerge         bool
+	BaseURI                 string // effective base URI for resolving for-each-source URIs
+	Validation              string // validation mode (strict/lax/preserve/strip) for loaded sources
+	TypeName                string // named schema type annotation (e.g., "Q{ns}typeName")
+	Keys                    []*mergeKey
 }
 
 type mergeKey struct {

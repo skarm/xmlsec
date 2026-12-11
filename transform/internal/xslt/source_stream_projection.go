@@ -48,6 +48,7 @@ const (
 	streamProjectionValueOf streamProjectionUse = iota
 	streamProjectionCopyOf
 	streamProjectionSequence
+	streamProjectionConstructedContent
 )
 
 func planStreamConstructorProjection(expr *xpath.Expression, use streamProjectionUse) *streamConstructorProjection {
@@ -162,6 +163,8 @@ func streamProjectionAggregate(expr *xpath.Expression, syntax xpath.Expr) string
 }
 
 func (p *streamProjectionBranch) plan(expr *xpath.Expression, selection xpath.Expr, aggregate string, use streamProjectionUse) bool {
+	copyNodes := use == streamProjectionCopyOf || use == streamProjectionConstructedContent
+
 	if empty, ok := selection.(xpath.SequenceExpr); ok && len(empty.Items) == 0 {
 		p.aggregate = aggregate
 
@@ -193,7 +196,7 @@ func (p *streamProjectionBranch) plan(expr *xpath.Expression, selection xpath.Ex
 		return p.plan(expr, call.Args[0], operation, use)
 	}
 
-	if use != streamProjectionSequence && p.planSet(expr, selection, "", use == streamProjectionCopyOf) {
+	if use != streamProjectionSequence && p.planSet(expr, selection, "", copyNodes) {
 		return true
 	}
 
@@ -214,21 +217,22 @@ func (p *streamProjectionBranch) plan(expr *xpath.Expression, selection xpath.Ex
 	}
 
 	if filter, ok := selection.(xpath.FilterExpr); ok {
-		return use != streamProjectionSequence && p.planFilter(expr, filter, use == streamProjectionCopyOf)
+		return use != streamProjectionSequence && p.planFilter(expr, filter, copyNodes)
 	}
 
 	if call, ok := forkFunctionCall(selection); ok {
 		return p.planFunction(expr, call, use)
 	}
 
-	if use != streamProjectionSequence && p.planNodes(expr, selection, use == streamProjectionCopyOf) {
+	if use != streamProjectionSequence && p.planNodes(expr, selection, copyNodes) {
 		return true
 	}
 
-	return use == streamProjectionValueOf && p.planContentPath(expr, selection)
+	return (use == streamProjectionValueOf || use == streamProjectionConstructedContent) &&
+		p.planContentPath(expr, selection, use == streamProjectionConstructedContent)
 }
 
-func (p *streamProjectionBranch) planContentPath(expr *xpath.Expression, selection xpath.Expr) bool {
+func (p *streamProjectionBranch) planContentPath(expr *xpath.Expression, selection xpath.Expr, copyNodes bool) bool {
 	path, filter, local, ok := planStreamComparisonOperand(expr, selection)
 	if !ok {
 		return false
@@ -247,24 +251,28 @@ func (p *streamProjectionBranch) planContentPath(expr *xpath.Expression, selecti
 		focus := xpath.StreamClass{Kinds: xpath.StreamElement}
 
 		class := suffix.ClassifyStream(xpath.StreamContext{Focus: focus, Current: focus})
-		if class.Unknown || class.Kinds != xpath.StreamElement {
+		if class.Unknown || class.Kinds != xpath.StreamElement || !streamProjectionLocalExpression(suffix) {
 			return false
 		}
+
+		p.mapRight = suffix
 
 		// Atomize only elements. Simple content merges adjacent text nodes
 		// before atomization, which requires seeing the original sequence.
-		atomized, err := expr.CompileFragment(xpath.FunctionCall{
-			Name: "Q{" + xpath.NSFn + "}" + fnNameData,
-			Args: []xpath.Expr{local},
-		})
-		if err != nil || !streamProjectionLocalExpression(atomized) {
-			return false
-		}
+		if !copyNodes {
+			atomized, err := expr.CompileFragment(xpath.FunctionCall{
+				Name: "Q{" + xpath.NSFn + "}" + fnNameData,
+				Args: []xpath.Expr{local},
+			})
+			if err != nil || !streamProjectionLocalExpression(atomized) {
+				return false
+			}
 
-		p.mapRight = atomized
+			p.mapRight = atomized
+		}
 	}
 
-	p.path, p.filter, p.siblingFocus = path, filter, filter != nil
+	p.path, p.filter, p.siblingFocus, p.copyNodes = path, filter, filter != nil, copyNodes
 
 	return true
 }

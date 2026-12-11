@@ -627,6 +627,12 @@ func (ec *execContext) execMerge(ctx context.Context, inst *mergeInst) error {
 		return err
 	}
 
+	if requirement := sourceStreamingRequirement(ctx); requirement != nil && requirement.guardMerge {
+		if plans := ec.planStreamMerge(inst); plans != nil {
+			return ec.executeStreamMerge(ctx, inst, plans)
+		}
+	}
+
 	sources, err := ec.gatherAllMergeSources(ctx, inst.Sources)
 	if err != nil {
 		return err
@@ -878,25 +884,10 @@ func (ec *execContext) gatherMergeSourceItems(ctx context.Context, src *mergeSou
 }
 
 func (ec *execContext) gatherMergeDocuments(ctx context.Context, src *mergeSource) ([]mergeSourceItems, error) {
-	uris, err := ec.evalXPath(ctx, src.ForEachSource, ec.contextNode)
+	anchors, err := ec.evaluateMergeURIs(ctx, src)
 	if err != nil {
 		return nil, err
 	}
-
-	// Convert the complete URI sequence before any resource is opened (§15.3).
-	converted, err := ec.convertSequenceType(
-		ctx,
-		uris.Sequence(),
-		xdm.SequenceType{
-			ItemTest:   xdm.AtomicOrUnionType{Name: lexicon.EQNamePrefix + lexicon.NamespaceXSD + "}" + lexicon.TypeString},
-			Occurrence: xdm.OccurrenceZeroOrMore,
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	anchors := xdm.Materialize(converted)
 
 	savedPos, savedSize := ec.position, ec.size
 	defer func() { ec.position, ec.size = savedPos, savedSize }()
@@ -917,6 +908,24 @@ func (ec *execContext) gatherMergeDocuments(ctx context.Context, src *mergeSourc
 	}
 
 	return sources, nil
+}
+
+func (ec *execContext) evaluateMergeURIs(ctx context.Context, src *mergeSource) (xdm.ItemSlice, error) {
+	uris, err := ec.evalXPath(ctx, src.ForEachSource, ec.contextNode)
+	if err != nil {
+		return nil, err
+	}
+
+	// Convert the complete URI sequence before opening any resource.
+	converted, err := ec.convertSequenceType(ctx, uris.Sequence(), xdm.SequenceType{
+		ItemTest:   xdm.AtomicOrUnionType{Name: lexicon.EQNamePrefix + lexicon.NamespaceXSD + "}" + lexicon.TypeString},
+		Occurrence: xdm.OccurrenceZeroOrMore,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return xdm.Materialize(converted), nil
 }
 
 func (ec *execContext) gatherMergeDocument(ctx context.Context, src *mergeSource, uriItem xdm.Item) (mergeSourceItems, error) {
@@ -1341,13 +1350,7 @@ func (ec *execContext) checkAccumulatorType(ctx context.Context, def *accumulato
 // loadMergeDocument loads an XML document from a URI, resolving it relative
 // to the given effective base URI (which accounts for xml:base).
 func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *mergeSource) (*xdm.Document, error) {
-	// Resolve URI relative to the effective base URI.
-	effectiveBase := src.BaseURI
-	if effectiveBase == "" {
-		effectiveBase = ec.stylesheet.baseURI
-	}
-
-	resolvedURI := resolveAgainstBaseURI(uripath.EscapeResourceReference(uri), escapeResourceBase(effectiveBase))
+	resolvedURI := ec.resolveMergeDocumentURI(uri, src)
 
 	mergeCacheKey := ec.accumulatorResourceKey(resolvedURI, src.UseAccumulators, true, src.StreamableAttr)
 	if ec.effectiveStylesheet().schemaAware {
@@ -1386,6 +1389,15 @@ func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *m
 	ec.storeAccumulatorResource(mergeCacheKey, doc, src.UseAccumulators)
 
 	return doc, nil
+}
+
+func (ec *execContext) resolveMergeDocumentURI(uri string, src *mergeSource) string {
+	effectiveBase := src.BaseURI
+	if effectiveBase == "" {
+		effectiveBase = ec.stylesheet.baseURI
+	}
+
+	return resolveAgainstBaseURI(uripath.EscapeResourceReference(uri), escapeResourceBase(effectiveBase))
 }
 
 // evaluateMergeSelect evaluates the select expression of a merge source
@@ -1826,7 +1838,14 @@ func collectMergeGroup(sources []mergeSourceItems, cursors []int, minKeys []merg
 func mergeKeyValuesToSequence(keys []mergeKeyValue) xdm.Sequence {
 	seq := make(xdm.ItemSlice, 0, len(keys))
 	for _, mkv := range keys {
-		seq = append(seq, xdm.Materialize(mergeKeyValueToSequence(mkv))...)
+		atom := mkv.atom
+		if atom.TypeName == xdm.TypeUntypedAtomic {
+			atom = xdm.AtomicValue{TypeName: xdm.TypeString, Value: atom.StringVal()}
+		}
+
+		if atom.TypeName != "" {
+			seq = append(seq, atom)
+		}
 	}
 
 	return seq

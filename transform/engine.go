@@ -221,6 +221,8 @@ type Error struct {
 	cause error
 	// messages retains xsl:message diagnostics produced before failure.
 	messages []Message
+	// streamedSourceDocument records a completed bounded secondary input read.
+	streamedSourceDocument bool
 }
 
 // NewEngine validates policy and returns a reusable engine. Config{} is valid.
