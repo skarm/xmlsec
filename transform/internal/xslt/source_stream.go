@@ -23,6 +23,9 @@ const (
 
 type sourceStreamPlan struct {
 	constructor     *sourceStreamConstructor
+	result          *streamResultConstructor
+	recordResult    *streamRecordResult
+	documentResult  *streamDocumentResult
 	copy            *copyOfInst
 	shallow         *copyInst
 	apply           *applyTemplatesInst
@@ -135,6 +138,18 @@ func planGroupedSourceLoop(body []instruction) *documentSelectionPlan {
 }
 
 func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
+	if plan := planStreamResultConstructor(inst); plan != nil {
+		return plan
+	}
+
+	if plan := planStreamRecordResult(inst); plan != nil {
+		return plan
+	}
+
+	if plan := planStreamDocumentResult(inst); plan != nil {
+		return plan
+	}
+
 	if plan := planDirectStreamOutput(inst); plan != nil {
 		return plan
 	}
@@ -385,6 +400,10 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == ""
 	}
 
+	if inst.StreamPlan.result != nil || inst.StreamPlan.recordResult != nil || inst.StreamPlan.documentResult != nil {
+		return ec.canExecuteStreamResult(ctx, inst, validation)
+	}
+
 	if inst.StreamPlan.constructor != nil {
 		return validation != validationStrict && inst.TypeName == "" && ec.canExecuteStreamConstructor(inst, resolvedURI)
 	}
@@ -519,6 +538,18 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 
 	if plan.selection != nil {
 		return ec.executeSourceDocumentSelection(ctx, inst, options, input, reader, original, resolved)
+	}
+
+	if plan.documentResult != nil {
+		return ec.executeStreamDocumentResult(ctx, plan.documentResult, options, input, reader, original, resolved)
+	}
+
+	if plan.recordResult != nil {
+		return ec.executeStreamRecordResult(ctx, plan.recordResult, options, input, reader, original, resolved)
+	}
+
+	if plan.result != nil {
+		return ec.executeStreamResultConstructor(ctx, plan.result, options, input, reader, original, resolved)
 	}
 
 	if plan.constructor != nil {

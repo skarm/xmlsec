@@ -87,6 +87,9 @@ func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.Pars
 // child of the document element is then an ordinary grounded record.
 type documentStreamDispatch struct {
 	pendingChild        *documentStreamEvent
+	resultCopy          *copyOfInst
+	resultTry           *tryCatchInst
+	resultInputError    error
 	recordCopies        map[*template]*variableInst
 	independentTunnel   independentStreamTunnelValue
 	matchChildPresence  bool
@@ -128,11 +131,15 @@ func (s *documentStreamDispatch) readEvent() (documentStreamEvent, bool, error) 
 			return event, false, failure
 		}
 
-		if _, ok := errors.AsType[*XSLTError](err); ok {
-			return event, false, err
+		if _, ok := errors.AsType[*XSLTError](err); !ok {
+			err = documentParsingError(s.original, err)
 		}
 
-		return event, false, documentParsingError(s.original, err)
+		if s.resultCopy != nil {
+			s.resultInputError = err
+		}
+
+		return event, false, err
 	}
 
 	return event, ok, nil
@@ -518,6 +525,12 @@ func (s *documentStreamDispatch) selectRoot(selection tree.RecordStep, mode stri
 		return ErrSourceStreamingUnavailable
 	}
 
+	return s.visitRoot(selection, func(envelope *xdm.Element) error {
+		return s.apply(envelope, mode, params, 1)
+	})
+}
+
+func (s *documentStreamDispatch) visitRoot(selection tree.RecordStep, visit func(*xdm.Element) error) error {
 	if err := consumeDocumentEvents(&s.documentConsumed); err != nil {
 		return err
 	}
@@ -532,9 +545,7 @@ func (s *documentStreamDispatch) selectRoot(selection tree.RecordStep, mode stri
 
 		if event.envelope != nil {
 			if streamStepMatches(selection, event.envelope.Root().Name()) {
-				return s.dispatchEnvelope(event.envelope, func(envelope *xdm.Element) error {
-					return s.apply(envelope, mode, params, 1)
-				})
+				return s.dispatchEnvelope(event.envelope, visit)
 			}
 
 			return s.skipDocumentChild(event)

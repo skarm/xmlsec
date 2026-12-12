@@ -141,6 +141,32 @@ or returning a match.
 `some` and `every` can test a forward element selection, its string values
 or its typed values one record at a time. The test retains the source
 document focus and stops evaluating once the result is determined.
+A loop over the document element can construct one temporary result element
+with `xsl:element` or a literal result element, copy its source children in
+order, and inspect the temporary tree with an `instance of` test. The reader
+holds one source child at a time. The constructed result is grounded and
+uses the ordinary result validation, including checks spanning several
+children. The scalar result is available after the entire XML input has
+been checked.
+
+A result element constructed from the document element's streamed
+children can run inside a rollback-enabled `xsl:try`. Its catch clauses
+handle errors from the constructor and result validation. Errors in the
+source XML propagate to an enclosing catch outside `xsl:source-document`.
+
+A temporary binding can also copy the entire document with `xsl:copy`
+or `xsl:copy-of`, then test the type of the copied root. The reader builds
+the grounded result from the source events and runs result validation
+after reading the document. Document-level comments, processing
+instructions and ID/IDREF checks are preserved.
+
+A binding declared as `node()` can construct an element per detached
+`copy-of(/*/*)` record, then inspect the singleton result with
+`instance of`. Each result is constructed and validated in input order
+before checking the binding's cardinality. The reader retains at most one
+completed result between records and checks the rest of the XML before
+reporting a construction error.
+
 An `xsl:where-populated` wrapper can filter the output of one streamed
 `xsl:for-each` iteration, such as a loop over `head(//item)`. The first
 matching element is retained for its constructor. The reader checks the

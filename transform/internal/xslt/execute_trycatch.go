@@ -171,7 +171,7 @@ func (ec *execContext) messageDocument(ctx context.Context, inst *messageInst) (
 	return normalized, err
 }
 
-func (ec *execContext) execTryCatch(ctx context.Context, inst *tryCatchInst) error {
+func (ec *execContext) execTryCatch(ctx context.Context, inst *tryCatchInst) (returnErr error) {
 	if !inst.RollbackOutput {
 		return ec.execTryCatchNoRollback(ctx, inst)
 	}
@@ -190,6 +190,19 @@ func (ec *execContext) execTryCatch(ctx context.Context, inst *tryCatchInst) err
 	tryFrame := ec.outputStack[len(ec.outputStack)-1]
 	ec.outputStack = ec.outputStack[:len(ec.outputStack)-1]
 	ec.localVars = savedVarScope
+
+	if dispatch := ec.documentStream; dispatch != nil && dispatch.resultTry == inst {
+		tryErr = dispatch.completeResultTry(ctx, tryErr)
+		parent := ec.currentOutput()
+
+		defer ec.releaseValidatedStreamNode(root)
+
+		defer func() {
+			if tryErr != nil || returnErr != nil || !parent.captureItems && !parent.sequenceMode {
+				ec.releaseStreamResultItems(tryFrame.pendingItems)
+			}
+		}()
+	}
 
 	// Circular references are rejected before catch selection or control flow.
 	if tryErr != nil && errors.Is(tryErr, ErrCircularRef) {
@@ -319,6 +332,10 @@ func (ec *execContext) executeMatchedCatch(ctx context.Context, clauses []*catch
 // A catch inside a streamed source constructor cannot see an input error.
 // An enclosing catch can handle it after the active source is restored.
 func (ec *execContext) activeSourceInputError(err error) bool {
+	if dispatch := ec.documentStream; dispatch != nil && dispatch.resultInputError != nil && errors.Is(err, dispatch.resultInputError) {
+		return true
+	}
+
 	stream := ec.selectionStream
 	if stream == nil && ec.transformConfig != nil {
 		stream = ec.transformConfig.principalStream

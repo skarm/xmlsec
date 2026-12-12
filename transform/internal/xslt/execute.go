@@ -2381,6 +2381,10 @@ func (ec *execContext) executeOutputInstruction(ctx context.Context, inst instru
 	case *copyInst:
 		return ec.execCopy(ctx, v)
 	case *copyOfInst:
+		if stream := ec.documentStream; stream != nil && stream.resultCopy == v && ec.contextNode == stream.envelope {
+			return stream.copyResultChildren(v)
+		}
+
 		return ec.execCopyOf(ctx, v)
 	case *literalResultElement:
 		return ec.execLiteralResultElement(ctx, v)

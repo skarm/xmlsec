@@ -14,6 +14,417 @@ import (
 	"github.com/skarm/xmlsec/xsd"
 )
 
+func TestXSLTStreamedDocumentCopyValidatesRootAndDocumentIDs(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:complexType name="Feed"><xs:sequence>
+				<xs:element name="first"><xs:complexType>
+					<xs:attribute name="id" type="xs:ID" use="required"/>
+				</xs:complexType></xs:element>
+				<xs:element name="second"><xs:complexType>
+					<xs:attribute name="ref" type="xs:IDREF" use="required"/>
+					<xs:attribute name="qname" type="xs:QName" use="required"/>
+				</xs:complexType></xs:element>
+			</xs:sequence><xs:attribute name="key" type="xs:string" use="required"/></xs:complexType>
+			<xs:element name="feed" type="Feed"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="records.xml">
+				<xsl:variable name="result" %s>%s</xsl:variable>
+				<xsl:value-of select="$result/* instance of element(feed, Feed)"/>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const shallow = `<xsl:copy select="." validation="strict"><xsl:copy-of select="child::node()"/></xsl:copy>`
+	const deep = `<xsl:copy-of select="." validation="strict"/>`
+	const xml = `<?xml version="1.1"?><?before yes?><!-- before -->
+		<feed key="present" xmlns:p="urn:qualified"><first id="target"/><second ref="target" qname="p:Name"/></feed><!-- after --><?after yes?>`
+
+	for _, trial := range []struct{ name, as, body, input, errorCode string }{
+		{"implicit shallow", "", shallow, xml, ""},
+		{"explicit deep", `as="node()"`, deep, xml, ""},
+		{"implicit deep", "", deep, xml, ""},
+		{"missing root attribute", "", shallow, strings.Replace(xml, ` key="present"`, "", 1), "XTTE1510"},
+		{"dangling IDREF", "", deep, strings.Replace(xml, `ref="target"`, `ref="missing"`, 1), "XTTE1555"},
+		{"malformed tail wins", "", shallow, strings.Replace(xml, ` key="present"`, "", 1) + "<extra/>", "FODC0002"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				AllowXML11: true, EnableXSLTSchemaImports: true,
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(trial.input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.as, trial.body)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, streamed := range []bool{false, true} {
+				result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+					Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed,
+				})
+				if trial.errorCode != "" {
+					if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != trial.errorCode {
+						t.Fatalf("guarded = %t: got %v, want %s", streamed, err, trial.errorCode)
+					}
+
+					continue
+				}
+
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != "true" {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q, want true", streamed, result.StreamedSourceDocument(), out.Primary)
+				}
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedDocumentCopyCountsEnclosingStringValues(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="records.xml">
+				<xsl:variable name="result" as="node()">%s</xsl:variable>
+				<xsl:value-of select="$result/* instance of element(r)"/>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const deep = `<xsl:copy-of select="."/>`
+	const shallow = `<xsl:copy><xsl:copy-of select="node()"/></xsl:copy>`
+
+	for _, trial := range []struct {
+		name, body string
+		bytes      int
+		limited    bool
+	}{
+		{"deep includes the document", deep, 3000, true},
+		{"deep within limit", deep, 5000, false},
+		{"shallow includes the root", shallow, 2800, true},
+		{"shallow charges each document child", shallow, 3500, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				Limits: transform.Limits{MaxOutputBytes: trial.bytes},
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader("<r><a>" + strings.Repeat("x", 1024) + "</a></r>")), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.body)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, streamed := range []bool{false, true} {
+				result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+					Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed,
+				})
+				if trial.limited {
+					if !errors.Is(err, transform.ErrLimit) {
+						t.Fatalf("guarded = %t: got %v, want ErrLimit", streamed, err)
+					}
+
+					continue
+				}
+
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != "true" {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q, want true", streamed, result.StreamedSourceDocument(), out.Primary)
+				}
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedRootConstructorPreservesCatchBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:err="http://www.w3.org/2005/xqt-errors"
+		exclude-result-prefixes="#all">
+		<xsl:import-schema><xs:schema><xs:element name="entry" type="xs:integer"/></xs:schema></xsl:import-schema>
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:template name="start">
+			<xsl:variable name="control" as="xs:integer">
+				<xsl:source-document streamable="yes" href="control.xml"><xsl:sequence select="count(/empty/n)"/></xsl:source-document>
+			</xsl:variable>
+			<out>
+				<xsl:sequence select="if ($control = 0) then () else 'unexpected control data'"/>
+				<xsl:try>
+					<xsl:source-document streamable="yes" href="records.xml">
+						<xsl:for-each select="*">
+							<xsl:try>
+								<entry xsl:validation="strict"><xsl:copy-of select="child::node()"/></entry>
+								<xsl:catch><xsl:value-of select="%s"/></xsl:catch>
+							</xsl:try>
+						</xsl:for-each>
+					</xsl:source-document>
+					<xsl:catch><xsl:value-of select="concat('outer:', local-name-from-QName($err:code))"/></xsl:catch>
+				</xsl:try>
+			</out>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const catchCode = "local-name-from-QName($err:code)"
+
+	for _, trial := range []struct{ name, input, output, catchSelect string }{
+		{"result", `<feed>1</feed>`, "<out><entry>1</entry></out>", catchCode},
+		{"result validation", `<feed>invalid</feed>`, "<out>XTTE1510</out>", catchCode},
+		{"malformed record", `<feed><broken></feed>`, "<out>outer:FODC0002</out>", catchCode},
+		{"malformed tail rolls back valid output", `<feed>1</feed><extra/>`, "<out>outer:FODC0002</out>", catchCode},
+		{"malformed tail skips inner catch", `<feed>invalid</feed><extra/>`, "<out>outer:FODC0002</out>", "1 to 100000"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true,
+				Limits:                  transform.Limits{MaxOperations: 2000},
+				Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+					if strings.HasSuffix(uri, "/control.xml") {
+						return io.NopCloser(strings.NewReader("<empty/>")), nil
+					}
+
+					return io.NopCloser(strings.NewReader(trial.input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.catchSelect)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, streamed := range []bool{false, true} {
+				result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+					Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed,
+				})
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != trial.output {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q, want %q", streamed, result.StreamedSourceDocument(), out.Primary, trial.output)
+				}
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedCopiedRecordResultChecksEveryConstructorBeforeCardinality(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema><xs:element name="entry" type="xs:integer"/></xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="records.xml">
+				<xsl:variable name="result" as="node()">%s</xsl:variable>
+				<xsl:value-of select="$result instance of element(entry, xs:integer)"/>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const shallow = `<xsl:for-each select="copy-of(/*/*)"><xsl:copy validation="strict">
+		<xsl:copy-of select="child::node()"/>
+	</xsl:copy></xsl:for-each>`
+	const deep = `<xsl:copy-of select="copy-of(/*/*)" validation="strict"/>`
+
+	for _, trial := range []struct {
+		name, body, input, errorCode string
+		limited                      bool
+	}{
+		{"shallow copy", shallow, `<r><entry>7</entry></r>`, "", false},
+		{"deep copy", deep, `<r><entry>7</entry></r>`, "", false},
+		{"empty", shallow, `<r/>`, "XTTE0570", false},
+		{"two results", shallow, `<r><entry>1</entry><entry>2</entry></r>`, "XTTE0570", false},
+		{"third result fails", shallow, `<r><entry>1</entry><entry>2</entry><entry>bad</entry></r>`, "XTTE1510", false},
+		{"malformed tail wins", deep, `<r><entry>bad</entry></r><extra/>`, "FODC0002", false},
+		{"later selection exhausts budget", deep, `<r><entry>bad</entry>` + strings.Repeat(`<entry>1</entry>`, 2000) + `</r>`, "", true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true,
+				Limits:                  transform.Limits{MaxOperations: 2000},
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(trial.input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.body)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var cardinalityError string
+			for _, streamed := range []bool{false, true} {
+				result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+					Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed,
+				})
+				if trial.limited {
+					if !errors.Is(err, transform.ErrLimit) {
+						t.Fatalf("guarded = %t: got %v, want ErrLimit", streamed, err)
+					}
+
+					continue
+				}
+
+				if trial.errorCode != "" {
+					if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != trial.errorCode {
+						t.Fatalf("guarded = %t: got %v, want %s", streamed, err, trial.errorCode)
+					}
+
+					if trial.errorCode == "XTTE0570" {
+						if streamed && err.Error() != cardinalityError {
+							t.Fatalf("streamed error = %v, want %s", err, cardinalityError)
+						}
+
+						cardinalityError = err.Error()
+					}
+
+					continue
+				}
+
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != "true" {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q", streamed, result.StreamedSourceDocument(), out.Primary)
+				}
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedResultElementValidatesCombinedChildren(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:complexType name="Contents" mixed="true"><xs:sequence>
+				<xs:element name="first" type="xs:integer"/>
+				<xs:element name="second" type="xs:string"/>
+			</xs:sequence></xs:complexType>
+			<xs:element name="feed" type="Contents"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="records.xml">
+				<xsl:for-each select="*">
+					<xsl:variable name="copy">%s<xsl:copy-of select="child::node()"/>%s</xsl:variable>
+					<xsl:value-of select="$copy/* instance of element(*, Contents)"/>
+				</xsl:for-each>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const content = `<?outside no?><feed>before<?inside yes?><first>7</first><!-- between --><second>valid</second>after</feed>`
+
+	for _, trial := range []struct {
+		name, open, close, input, output, errorCode string
+	}{
+		{"computed strict", `<xsl:element name="{name(.)}" namespace="{namespace-uri(.)}" validation="strict">`, "</xsl:element>", content, "true", ""},
+		{"prefixed computed by type", `<xsl:element name="p:feed" namespace="urn:result" type="Contents">`, "</xsl:element>", content, "true", ""},
+		{"literal by type", `<other xsl:type="Contents">`, "</other>", content, "true", ""},
+		{"literal strip", `<feed xsl:validation="strip">`, "</feed>", content, "false", ""},
+		{"undeclared computed name", `<xsl:element name="unknown" validation="strict">`, "</xsl:element>", content, "", "XTTE1512"},
+		{"ordered result children", `<feed xsl:validation="strict">`, "</feed>", `<feed><second>ok</second><first>7</first></feed>`, "", "XTTE1510"},
+		{"trailing XML failure wins", `<feed xsl:validation="strict">`, "</feed>", `<feed><first>invalid</first><second>ok</second></feed><extra/>`, "", "FODC0002"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true,
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(trial.input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.open, trial.close)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, streamed := range []bool{false, true} {
+				result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+					Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed,
+				})
+				if trial.errorCode != "" {
+					if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != trial.errorCode {
+						t.Fatalf("guarded = %t: got %v, want %s", streamed, err, trial.errorCode)
+					}
+
+					continue
+				}
+
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != trial.output {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q, want %q", streamed, result.StreamedSourceDocument(), out.Primary, trial.output)
+				}
+			}
+		})
+	}
+}
+
 func TestXSLTStreamedCopyValidatesOnlySelectedFragments(t *testing.T) {
 	t.Parallel()
 	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">

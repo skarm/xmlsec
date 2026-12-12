@@ -108,6 +108,12 @@ func FunctionsFromContext(ctx context.Context) map[QualifiedName]Function {
 
 // ChargeTree bounds constructed trees, including temporary variable trees.
 func ChargeTree(ctx context.Context, node xdm.Node) error {
+	return ChargeTreeAtDepth(ctx, node, 0)
+}
+
+// ChargeTreeAtDepth also accounts for text contributed to enclosing string
+// values when one part of a constructed tree is charged separately.
+func ChargeTreeAtDepth(ctx context.Context, node xdm.Node, ancestors int) error {
 	const constructedTreeBaseWork = 1
 
 	b := getBudget(ctx)
@@ -119,7 +125,7 @@ func ChargeTree(ctx context.Context, node xdm.Node) error {
 		return err
 	}
 
-	return b.chargeTree(ctx, node, 0)
+	return b.chargeTree(ctx, node, ancestors)
 }
 
 func (b *budget) chargeTree(ctx context.Context, node xdm.Node, ancestors int) error {

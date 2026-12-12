@@ -542,6 +542,46 @@ func (r streamTestResolver) Resolve(ctx context.Context, _ string) (io.ReadClose
 	return io.NopCloser(strings.NewReader(r.source)), nil
 }
 
+func TestStreamDocumentResultCopiesTopLevelNodesAndNamespaceUndeclarations(t *testing.T) {
+	t.Parallel()
+
+	const xml = `<?xml version="1.1"?><?begin yes?><!-- before -->
+		<r xmlns:p="urn:p"><p:a/><b xmlns:p=""/></r><!-- after --><?end yes?>`
+	const selectExpr = `string-join((
+		name(/node()[1]), string(/node()[2]), name(/node()[3]),
+		string(/node()[4]), name(/node()[5]),
+		string(namespace-uri-for-prefix('p', /r/*:a)),
+		string(namespace-uri-for-prefix('p', /r/b))
+	), '|')`
+
+	const uri = "https://example.test/input.xml"
+
+	options := (xdm.ParseOptions{BaseURI: uri, AllowXML11: true}).WithByteLimit(4096)
+	source := newStreamedDocument(uri)
+	result := newCopyDocument(source)
+	ec := newTransformExecContext(t.Context(), source, compileTestStylesheet(t, "", ""), &transformConfig{})
+	complete, err := ec.withDocumentStream(t.Context(), options, strings.NewReader(xml), 4096, source, uri, "", nil, nil, true, func() error {
+		return ec.documentStream.copyDocumentResult(result, true)
+	})
+	if err != nil || !complete {
+		t.Fatalf("document copy complete = %t, error = %v", complete, err)
+	}
+
+	expr, err := xpath.NewCompiler().Compile(selectExpr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	value, err := (xpath.Evaluator{}).Evaluate(t.Context(), expr, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := value.StringValue(); got != "begin| before |r| after |end|urn:p|" {
+		t.Fatalf("XDM copy = %q", got)
+	}
+}
+
 func TestStreamAvailableUsesDefaultParseOptions(t *testing.T) {
 	t.Parallel()
 	ss := compileTestStylesheet(t, "", `<xsl:text>unused</xsl:text>`)

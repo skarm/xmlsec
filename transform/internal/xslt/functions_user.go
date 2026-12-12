@@ -558,9 +558,8 @@ func (ec *execContext) captureFunctionContext() *execContext {
 // included: each call keeps its items in its own outputFrame, and the wrapper
 // stays childless. Any other body gets a fresh document. That document is not
 // freed after the call: the nodes the body builds are allocated from it and
-// are returned to the caller, and ec keeps per-node state (nsFixupAllowed,
-// typeAnnotations, ...) keyed by node identity, which a recycled slab would
-// alias.
+// are returned to the caller, and ec keeps type annotations keyed by node
+// identity, which a recycled slab would alias.
 func (ec *execContext) functionOutputRoot(def *xslFunction) (*xdm.Document, *xdm.Element, error) {
 	const (
 		functionResultWrapper = "_xsl_fn_result"
