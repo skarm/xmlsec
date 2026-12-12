@@ -13,9 +13,9 @@ type streamRecordCopy struct {
 type streamRecordCopyPlan struct {
 	record      *variableInst
 	sheet       *Stylesheet
+	mode        string
 	validated   bool
 	children    bool
-	mode        string
 	destination bool
 	dispatch    bool
 }

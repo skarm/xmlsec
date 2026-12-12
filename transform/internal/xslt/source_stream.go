@@ -463,7 +463,7 @@ func (ec *execContext) canPublishStreamedSelection(plan *sourceStreamPlan) bool 
 	}
 
 	return !plan.requireItems && !plan.usesOutermostApply() &&
-		(plan.selection == nil || !plan.selection.requiresNonEmptySelection())
+		(plan.selection == nil || !plan.selection.requiresNonEmptySelection() && !plan.selection.guardsInputErrors())
 }
 
 func (ec *execContext) canValidateSourceStream(ctx context.Context, inst *sourceDocumentInst) bool {

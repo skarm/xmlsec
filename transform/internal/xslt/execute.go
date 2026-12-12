@@ -1972,16 +1972,7 @@ func (ec *execContext) xpathEvaluator(ctx context.Context) xpath.Evaluator {
 func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, node xdm.Node) (*xpath.Result, error) {
 	if ec.forkOutput != nil {
 		if value, ok := ec.forkOutput.expressions[expr]; ok {
-			if value.err == nil && value.continuation != nil {
-				ec.pushVarScope()
-				defer ec.popVarScope()
-
-				ec.setVar(streamProjectionInput, value.sequence)
-
-				return ec.evalXPath(ctx, value.continuation, node)
-			}
-
-			return xpath.SequenceResult(value.sequence), value.err
+			return ec.evalStreamProjection(ctx, value, node)
 		}
 	}
 

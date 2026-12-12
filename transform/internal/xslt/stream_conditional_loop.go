@@ -59,7 +59,7 @@ func (ec *execContext) readDocumentLoop(ctx context.Context, plan *documentSelec
 
 			_, parseErr := readStreamRecords(ctx, options, input, records, path, true, plan.label, nil)
 			if parseErr != nil {
-				return 0, parseErr
+				return 0, plan.guardSourceInputError(parseErr, plan.guardsInputErrors())
 			}
 
 			plan.completed = true
@@ -102,10 +102,20 @@ func (ec *execContext) readDocumentLoop(ctx context.Context, plan *documentSelec
 		return preserveControlFailure(ctx, bodyErr)
 	})
 	if parseErr != nil {
+		plan.inputError, plan.completed = selection.inputError, selection.completed
+
 		return count, parseErr
 	}
 
 	plan.completed = true
 
 	return count, streamSelectionError(ctx, selection.requireItems, seen, bodyErr)
+}
+
+func (p *documentSelection) guardSourceInputError(err error, enabled bool) error {
+	if enabled {
+		p.inputError = err
+	}
+
+	return err
 }

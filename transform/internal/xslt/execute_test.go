@@ -10,6 +10,29 @@ import (
 	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
+func TestStreamProjectionErrorShadowsOuterBinding(t *testing.T) {
+	t.Parallel()
+
+	seed, err := xpath.NewCompiler().Compile("0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	continuation, err := seed.CompileFragment(xpath.VariableExpr{Name: streamProjectionInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc := newStreamedDocument("https://example.test/items.xml")
+	ec := newTransformExecContext(t.Context(), doc, compileTestStylesheet(t, "", ""), &transformConfig{})
+	ec.setVar(streamProjectionInput, xdm.EmptySequence())
+
+	want := errors.New("deferred inner projection failure")
+	if _, err := ec.evalStreamProjection(t.Context(), streamForkValue{continuation: continuation, err: want}, doc); !errors.Is(err, want) {
+		t.Fatalf("projection returned %v, want %v", err, want)
+	}
+}
+
 func TestSnapshotPreservesAncestorBaseURIs(t *testing.T) {
 	t.Parallel()
 	const source = `<r xmlns:p="urn:example" xml:base="outer/"><parent xml:base="middle/"><leaf xml:base="inner/" code="test"/></parent></r>`

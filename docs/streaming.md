@@ -132,11 +132,20 @@ supported intermediate predicate. If the condition tests for the presence of ele
 arms are grounded, only start tags are needed for the test.
 General comparisons can read one forward element selection record by record
 against a grounded operand. An intermediate predicate can select the record
-whose remaining location steps are evaluated locally. Once a pair matches,
-the parser continues validating the XML without grounding further records.
+whose remaining location steps are evaluated locally. After a match, a plain
+path can validate the remaining XML without grounding more records. When
+comparing with a numeric literal, a child path can end in a local
+attribute or text selection, optionally filtered, or a local atomic computation.
+The evaluator finishes these selections before reporting a comparison error
+or returning a match.
 `some` and `every` can test a forward element selection, its string values
 or its typed values one record at a time. The test retains the source
 document focus and stops evaluating once the result is determined.
+An `xsl:where-populated` wrapper can filter the output of one streamed
+`xsl:for-each` iteration, such as a loop over `head(//item)`. The first
+matching element is retained for its constructor. The reader checks the
+rest of the source before reporting a validation error from the result. An
+enclosing try must allow output rollback for this path.
 Union, intersection and difference can combine two forward element paths
 from the same input. Counts and existence tests use start tags. Copying,
 atomizing and numeric aggregation ground the selected subtrees and visit
@@ -270,6 +279,15 @@ copies from a downward path on the open root, in document order.
 An `xsl:for-each` on an untyped open root can construct result elements from
 an independent downward element path, including an `outermost()` selection.
 Positions count matches across all direct-child subtrees in document order.
+An `xsl:value-of` can combine grounded values and atomics computed per
+streamed record using `!` with comma, a square array, or `insert-before()`.
+The map retains its values without retaining the source records. Text
+combination and atomization still take place in the ordinary value-of
+instruction.
+Comma expressions, square arrays and `insert-before()` can also combine a
+streamed operand with independent operands. Any error in an earlier operand
+is raised before an XPath error in the streamed operand.
+
 An `xsl:value-of` on an untyped open root can use a general comparison
 between an independent downward path ending in an `xs:date()` conversion
 and `current-date()`, or between an attribute path ending in an

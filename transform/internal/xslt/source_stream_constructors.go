@@ -516,6 +516,10 @@ func (ec *execContext) readStreamLoop(ctx context.Context, loop *forEachInst, pa
 }
 
 func readStreamRecords(ctx context.Context, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, path []tree.RecordStep, shallow bool, label string, emit streamRecordEmitter) (int, error) {
+	return readStreamRecordsWithInputError(ctx, options, input, records, path, shallow, label, emit, nil)
+}
+
+func readStreamRecordsWithInputError(ctx context.Context, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, path []tree.RecordStep, shallow bool, label string, emit streamRecordEmitter, inputError func(error)) (int, error) {
 	var processingErr error
 
 	var deliver streamRecordEmitter
@@ -537,7 +541,12 @@ func readStreamRecords(ctx context.Context, options xdm.ParseOptions, input io.R
 		return 0, failure
 	}
 
-	return 0, documentParsingError(label, err)
+	err = documentParsingError(label, err)
+	if inputError != nil {
+		inputError(err)
+	}
+
+	return 0, err
 }
 
 func (ec *execContext) wrapStreamRecord(ctx context.Context, options xdm.ParseOptions, snapshot *tree.Document) (xdm.Node, error) {

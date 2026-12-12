@@ -288,6 +288,10 @@ func (ec *execContext) executeMatchedCatch(ctx context.Context, clauses []*catch
 		return failure
 	}
 
+	if ec.activeSourceInputError(tryErr) {
+		return tryErr
+	}
+
 	namespace, code, description, qname := caughtErrorDetails(tryErr)
 
 	clause := matchingCatchClause(clauses, catchErrorClark(code, qname))
@@ -310,6 +314,17 @@ func (ec *execContext) executeMatchedCatch(ctx context.Context, clauses []*catch
 	}
 
 	return ec.executeSequenceConstructor(ctx, clause.Body)
+}
+
+// A catch inside a streamed source constructor cannot see an input error.
+// An enclosing catch can handle it after the active source is restored.
+func (ec *execContext) activeSourceInputError(err error) bool {
+	stream := ec.selectionStream
+	if stream == nil && ec.transformConfig != nil {
+		stream = ec.transformConfig.principalStream
+	}
+
+	return stream != nil && stream.inputError != nil && errors.Is(err, stream.inputError)
 }
 
 func (ec *execContext) bindCatchVariables(namespace, description string, code xdm.QNameValue, value xdm.Sequence) {
@@ -354,6 +369,10 @@ func (ec *execContext) execTryCatchNoRollback(ctx context.Context, inst *tryCatc
 
 	if failure := preserveControlFailure(ctx, tryErr); failure != nil {
 		return failure
+	}
+
+	if ec.activeSourceInputError(tryErr) {
+		return tryErr
 	}
 
 	if out.outputSerial != serial {

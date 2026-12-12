@@ -24,6 +24,7 @@ type documentSelectionPlan struct {
 	groupInput       streamGroupInput
 	attribute        *tree.RecordStep
 	textNodes        bool
+	guardInputErrors bool
 	window           streamProjectionWindow
 	walkMatches      bool
 	requireItems     bool
@@ -35,6 +36,7 @@ type documentSelection struct {
 	documentSelectionPlan
 	reader       io.Reader
 	bytes        int64
+	inputError   error
 	label        string
 	owner        *xdm.Document
 	started      bool
@@ -288,6 +290,8 @@ func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 		p.fork = planStreamFork(value, false)
 
 		return p.fork != nil
+	case *wherePopulatedInst:
+		return p.planWherePopulated(value)
 	case *tryCatchInst:
 		return p.planTry(value)
 	case *applyTemplatesInst:
@@ -297,6 +301,24 @@ func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 	}
 }
 
+func (p *documentSelectionPlan) planWherePopulated(inst *wherePopulatedInst) bool {
+	if len(inst.Body) != 1 {
+		return false
+	}
+
+	loop, ok := inst.Body[0].(*forEachInst)
+
+	// The ordinary where-populated instruction buffers its input sequence.
+	// Use a single-position window so that it retains at most one iteration.
+	if !ok || !p.planLoop(loop) || p.window.first <= 0 || p.window.last != p.window.first {
+		return false
+	}
+
+	p.guardInputErrors = true
+
+	return true
+}
+
 func (p *documentSelectionPlan) planTry(inst *tryCatchInst) bool {
 	hadSelection := p.hasSelection()
 
@@ -304,6 +326,12 @@ func (p *documentSelectionPlan) planTry(inst *tryCatchInst) bool {
 	// scope of a catch in its sequence constructor.
 	return inst.Select == nil && streamForkCatches(inst.Catches) && p.planBody(inst.Try) &&
 		(hadSelection || !p.requiresNonEmptySelection())
+}
+
+func (p *documentSelectionPlan) guardsInputErrors() bool {
+	loop := p.conditionalLoop
+
+	return p.guardInputErrors || loop != nil && (loop.whenTrue.guardInputErrors || loop.whenFalse.guardInputErrors)
 }
 
 func (p *documentSelectionPlan) requiresNonEmptySelection() bool {
@@ -428,14 +456,7 @@ func (p *documentSelectionPlan) planLoopPath(selectExpr *xpath.Expression) bool 
 
 	if call, ok := forkFunctionCall(selectExpr.AST()); ok {
 		if window, supported := streamWindowOptions(selectExpr, call); supported {
-			operand, err := selectExpr.CompileFragment(call.Args[0])
-			if err != nil || !p.planLoopNodes(operand) || p.filter != nil {
-				return false
-			}
-
-			p.window = window
-
-			return true
+			return p.planLoopWindow(selectExpr, call.Args[0], window)
 		}
 	}
 
@@ -453,6 +474,43 @@ func (p *documentSelectionPlan) planLoopPath(selectExpr *xpath.Expression) bool 
 	}
 
 	return p.planLoopNodes(selectExpr)
+}
+
+func (p *documentSelectionPlan) planLoopWindow(expr *xpath.Expression, syntax xpath.Expr, window streamProjectionWindow) bool {
+	operand, err := expr.CompileFragment(syntax)
+	if err != nil {
+		return false
+	}
+
+	if !p.planLoopNodes(operand) && !p.planFirstDescendant(operand, window) {
+		return false
+	}
+
+	if p.filter != nil {
+		return false
+	}
+
+	p.window = window
+
+	return true
+}
+
+func (p *documentSelectionPlan) planFirstDescendant(operand *xpath.Expression, window streamProjectionWindow) bool {
+	if window.first != 1 || window.last != 1 || window.skip != 0 {
+		return false
+	}
+
+	path, ok := operand.StreamingCountPath(operand.AST())
+	if !ok || len(path) != 1 || !path[0].Descendants || path[0].AnyLocal || path[0].Position != 0 {
+		return false
+	}
+
+	// The first matching start tag is the first element in document order,
+	// including when a later match is nested within it.
+	p.path = path
+	p.guardInputErrors = true
+
+	return true
 }
 
 func (p *documentSelectionPlan) planLoopNodes(selectExpr *xpath.Expression) bool {
@@ -574,7 +632,7 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 
 	options, input, err := ec.documentSelectionInput(ctx, plan)
 	if err != nil {
-		return err
+		return plan.guardSourceInputError(err, plan.guardsInputErrors())
 	}
 
 	defer ec.withoutTemplateRule()()

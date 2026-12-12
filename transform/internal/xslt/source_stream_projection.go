@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
@@ -49,6 +50,7 @@ type streamProjectionBranch struct {
 	aggregate       string
 	window          streamProjectionWindow
 	copyNodes       bool
+	detachedMap     bool
 	explicitCopy    bool
 	keepAncestors   bool
 	shallowMetadata bool
@@ -514,12 +516,19 @@ func (p *streamProjectionBranch) planMap(expr *xpath.Expression, mapping xpath.S
 		return true
 	}
 
+	atomic := streamGroupSequenceAtomic(right)
+	if !atomic && use == streamProjectionValueOf && detachedMapProjection(right) && p.planNodes(expr, mapping.Left, false) {
+		p.mapRight = right
+		p.detachedMap = true
+
+		return true
+	}
+
 	metadata := !streamProjectionLocalExpression(right)
 	if metadata && !streamProjectionMetadata(right, right.AST()) {
 		return false
 	}
 
-	atomic := streamGroupSequenceAtomic(right)
 	if !atomic && (use != streamProjectionCopyOf || !streamProjectionMapNodeResult(right)) {
 		return false
 	}
@@ -534,6 +543,46 @@ func (p *streamProjectionBranch) planMap(expr *xpath.Expression, mapping xpath.S
 
 	p.mapRight = right
 	p.keepAncestors = metadata
+
+	return true
+}
+
+// A detached map can assemble grounded values and locally computed atomics
+// without keeping the input record. xsl:value-of performs normal atomization
+// after XPath evaluation has finished, including for array members.
+func detachedMapProjection(expr *xpath.Expression) bool {
+	switch value := expr.AST().(type) {
+	case xpath.SequenceExpr:
+		return detachedMapOperands(expr, value.Items)
+	case xpath.ArrayConstructorExpr:
+		return value.SquareBracket && detachedMapOperands(expr, value.Items)
+	case xpath.FunctionCall:
+		name, builtin := expr.StreamingFunction(value)
+		if builtin && name == streamFnInsertBefore && len(value.Args) == 3 {
+			position, err := expr.CompileFragment(value.Args[1])
+
+			return err == nil && streamProjectionLocalExpression(position) &&
+				detachedMapOperands(expr, []xpath.Expr{value.Args[0], value.Args[2]})
+		}
+	}
+
+	return false
+}
+
+func detachedMapOperands(expr *xpath.Expression, operands []xpath.Expr) bool {
+	for _, operand := range operands {
+		switch operand.(type) {
+		case xpath.LiteralExpr, xpath.VariableExpr:
+			// A referenced variable is bound outside the map's focus.
+			continue
+		}
+
+		part, err := expr.CompileFragment(operand)
+		if err != nil || !detachedMapProjection(part) &&
+			!(streamProjectionLocalExpression(part) && streamGroupSequenceAtomic(part)) {
+			return false
+		}
+	}
 
 	return true
 }
@@ -724,10 +773,10 @@ func (ec *execContext) readStreamConstructorProjection(ctx context.Context, opti
 	last := branch.window.last
 
 	records.StopSelection = func() bool {
-		return state.settled() || last != 0 && state.position >= last
+		return branch.projectionSettled(&state) || last != 0 && state.position >= last
 	}
 	if !branch.path[0].Descendants {
-		records.StopSelection = state.settled
+		records.StopSelection = func() bool { return branch.projectionSettled(&state) }
 		branch.window = branch.window.applyToRecords(&records)
 	}
 
@@ -848,6 +897,7 @@ type streamProjectionOutput struct {
 	position       int
 	recordPosition int
 	err            error
+	operandErr     error
 	deferredErr    error
 	matched        bool
 	compared       bool
@@ -881,8 +931,12 @@ func (s *streamProjectionOutput) settled() bool {
 	return s.matched || s.err != nil
 }
 
+func (p streamProjectionBranch) projectionSettled(state *streamProjectionOutput) bool {
+	return state.err != nil || state.matched && (p.comparison == nil || p.comparison.selected == nil)
+}
+
 func (ec *execContext) collectStreamProjection(ctx context.Context, branch streamProjectionBranch, state *streamProjectionOutput, node xdm.Node) error {
-	if state.settled() {
+	if branch.projectionSettled(state) {
 		return nil
 	}
 
@@ -941,10 +995,7 @@ func (ec *execContext) evaluateStreamProjectionRecord(ctx context.Context, branc
 	}
 
 	if branch.comparison != nil {
-		matched, err := ec.evalXPathEBV(ctx, branch.comparison.record, node)
-		state.matched, state.compared = matched, true
-
-		return err
+		return ec.compareStreamProjectionRecord(ctx, node, branch.comparison, state)
 	}
 
 	if branch.quantifier != nil {
@@ -1100,6 +1151,16 @@ func (s *streamProjectionOutput) deferResultError(ctx context.Context, err error
 }
 
 func (ec *execContext) appendStreamProjectionItems(ctx context.Context, branch streamProjectionBranch, state *streamProjectionOutput, seq xdm.Sequence) error {
+	if branch.detachedMap {
+		if err := chargeDetachedMap(ctx, seq); err != nil {
+			return err
+		}
+
+		state.values = slices.AppendSeq(state.values, xdm.SequenceItems(seq))
+
+		return nil
+	}
+
 	for item := range xdm.SequenceItems(seq) {
 		if member, ok := item.(xdm.NodeItem); ok && branch.copyNodes {
 			copied, err := ec.copyFunctionNode(ctx, member.Node)
@@ -1117,6 +1178,40 @@ func (ec *execContext) appendStreamProjectionItems(ctx context.Context, branch s
 		}
 
 		state.values = append(state.values, item)
+	}
+
+	return nil
+}
+
+// Account for sequence slots and array members retained until value-of
+// consumes the projection. Referenced node trees are already grounded.
+func chargeDetachedMap(ctx context.Context, seq xdm.Sequence) error {
+	pending := []xdm.Sequence{seq}
+	for len(pending) != 0 {
+		last := len(pending) - 1
+		value := pending[last]
+
+		pending = pending[:last]
+
+		for item := range xdm.SequenceItems(value) {
+			switch part := item.(type) {
+			case xdm.ArrayItem:
+				members := part.MembersView()
+				if err := xpath.ChargeTreeNodes(ctx, len(members)+1); err != nil {
+					return err
+				}
+
+				pending = append(pending, members...)
+			case xdm.AtomicValue:
+				if err := chargeForkAtomics(ctx, xdm.ItemSlice{part}); err != nil {
+					return err
+				}
+			default:
+				if err := xpath.ChargeTreeNodes(ctx, 1); err != nil {
+					return err
+				}
+			}
+		}
 	}
 
 	return nil

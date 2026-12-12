@@ -1,9 +1,12 @@
 package xslt
 
 import (
+	"context"
+	"maps"
 	"slices"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
@@ -11,11 +14,12 @@ import (
 const streamProjectionInput = "stream projection input"
 
 const (
-	streamFnHead        = "head"
-	streamFnTail        = "tail"
-	streamFnRemove      = "remove"
-	streamFnSubsequence = "subsequence"
-	streamFnOneOrMore   = "one-or-more"
+	streamFnHead         = "head"
+	streamFnTail         = "tail"
+	streamFnRemove       = "remove"
+	streamFnSubsequence  = "subsequence"
+	streamFnOneOrMore    = "one-or-more"
+	streamFnInsertBefore = "insert-before"
 )
 
 func planStreamProjectionContinuation(expr *xpath.Expression) *streamConstructorProjection {
@@ -48,19 +52,7 @@ func (p *streamProjectionBranch) planContinuation(expr *xpath.Expression, syntax
 
 		return xpath.ArrayConstructorExpr{Items: members, SquareBracket: true}, members != nil
 	case xpath.FunctionCall:
-		if !streamContinuationFunction(expr, ast) {
-			return p.planContinuationSeed(expr, syntax)
-		}
-
-		operand, ok := p.planContinuation(expr, ast.Args[0])
-		if !ok {
-			return p.planContinuationSeed(expr, syntax)
-		}
-
-		ast.Args = slices.Clone(ast.Args)
-		ast.Args[0] = operand
-
-		return ast, true
+		return p.planContinuationCall(expr, ast)
 	case xpath.LookupExpr:
 		if !ast.All && compileStreamProjectionGroundedArm(expr, ast.Key) == nil {
 			return nil, false
@@ -119,6 +111,29 @@ func (p *streamProjectionBranch) planContinuation(expr *xpath.Expression, syntax
 	}
 }
 
+func (p *streamProjectionBranch) planContinuationCall(expr *xpath.Expression, call xpath.FunctionCall) (xpath.Expr, bool) {
+	if name, builtin := expr.StreamingFunction(call); builtin && name == streamFnInsertBefore && len(call.Args) == 3 &&
+		compileStreamProjectionGroundedArm(expr, xpath.SequenceExpr{Items: call.Args[:2]}) != nil {
+		if operand, ok := p.planContinuation(expr, call.Args[2]); ok {
+			call.Args = slices.Clone(call.Args)
+			call.Args[2] = operand
+
+			return call, true
+		}
+	}
+
+	if streamContinuationFunction(expr, call) {
+		if operand, ok := p.planContinuation(expr, call.Args[0]); ok {
+			call.Args = slices.Clone(call.Args)
+			call.Args[0] = operand
+
+			return call, true
+		}
+	}
+
+	return p.planContinuationSeed(expr, call)
+}
+
 func (p *streamProjectionBranch) planContinuationSeed(expr *xpath.Expression, syntax xpath.Expr) (xpath.Expr, bool) {
 	var branch streamProjectionBranch
 	if !branch.plan(expr, syntax, "", streamProjectionSequence) || len(branch.path) == 0 {
@@ -152,7 +167,7 @@ func streamContinuationFunction(expr *xpath.Expression, call xpath.FunctionCall)
 	if name, builtin := expr.StreamingFunction(call); builtin {
 		switch name {
 		case fnNameRound, "abs", "floor", "ceiling", lexicon.FnFormatNumber,
-			"insert-before", streamFnRemove, streamFnSubsequence, streamFnHead, streamFnTail, "reverse",
+			streamFnInsertBefore, streamFnRemove, streamFnSubsequence, streamFnHead, streamFnTail, "reverse",
 			"deep-equal", streamFnOneOrMore, "zero-or-one", "exactly-one":
 			return true
 		}
@@ -183,12 +198,55 @@ func (p *streamProjectionBranch) planContinuationMembers(expr *xpath.Expression,
 			return parts
 		}
 
-		// Before the input hole, admit only literals so that a deferred
-		// dynamic error in the read cannot bypass an earlier XPath error.
-		if _, literal := operand.(xpath.LiteralExpr); !literal {
+		// Members independent of the source still run at their original
+		// positions, including when reading produced a deferred XPath error.
+		if compileStreamProjectionGroundedArm(expr, operand) == nil {
 			return nil
 		}
 	}
 
 	return nil
+}
+
+func (ec *execContext) evalStreamProjection(ctx context.Context, value streamForkValue, node xdm.Node) (*xpath.Result, error) {
+	if value.continuation == nil {
+		return xpath.SequenceResult(value.sequence), value.err
+	}
+
+	if value.err != nil {
+		// Raise evaluation errors at the use of the internal value, so earlier
+		// arguments or sequence members retain their ordinary error priority.
+		resolver := streamProjectionErrorResolver{fallback: ec, err: value.err}
+		eval := ec.withFocus(ec.scopedXPathEvaluator(ctx, false)).VariableResolver(resolver)
+
+		if _, bound := ec.localVars.lookup(streamProjectionInput); bound {
+			// An outer continuation can already have a value for this name.
+			// Reuse the snapshot just collected by scopedXPathEvaluator.
+			vars := maps.Clone(ec.cachedVarsMap)
+			delete(vars, streamProjectionInput)
+			eval = eval.Variables(vars)
+		}
+
+		return eval.Evaluate(ec.xpathContext(ctx), value.continuation, node)
+	}
+
+	ec.pushVarScope()
+	defer ec.popVarScope()
+
+	ec.setVar(streamProjectionInput, value.sequence)
+
+	return ec.evalXPath(ctx, value.continuation, node)
+}
+
+type streamProjectionErrorResolver struct {
+	fallback xpath.VariableResolver
+	err      error
+}
+
+func (r streamProjectionErrorResolver) ResolveVariable(ctx context.Context, name string) (xdm.Sequence, bool, error) {
+	if name == streamProjectionInput {
+		return nil, false, r.err
+	}
+
+	return r.fallback.ResolveVariable(ctx, name)
 }

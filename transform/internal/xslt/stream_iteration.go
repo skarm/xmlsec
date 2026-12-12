@@ -97,7 +97,22 @@ func streamIterationInstruction(inst instruction, use streamModeUse) bool {
 }
 
 func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, visit func(xdm.Node) error) (int, error) {
-	return readStreamRecords(ctx, options, input, records, plan.path, plan.groupInput.shallow, plan.label, func(snapshot *tree.Document) error {
+	var (
+		inputError  func(error)
+		filterError error
+	)
+
+	if plan.guardsInputErrors() {
+		inputError = func(err error) { plan.inputError = err }
+
+		stop := records.StopSelection
+
+		records.StopSelection = func() bool {
+			return filterError != nil || stop != nil && stop()
+		}
+	}
+
+	count, err := readStreamRecordsWithInputError(ctx, options, input, records, plan.path, plan.groupInput.shallow, plan.label, func(snapshot *tree.Document) error {
 		node, err := ec.wrapStreamRecord(ctx, options, snapshot)
 		if err != nil {
 			return err
@@ -109,8 +124,18 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 		defer func() { ec.docOrderCache = order }()
 
 		filteredVisit := func(node xdm.Node) error {
+			if filterError != nil {
+				return nil //nolint:nilerr // Parse the rest of the source before returning a predicate error.
+			}
+
 			if plan.filter != nil {
 				keep, err := ec.evalXPathEBV(ctx, plan.filter, node)
+				if err != nil && inputError != nil {
+					filterError = err
+
+					return preserveControlFailure(ctx, err)
+				}
+
 				if err != nil || !keep {
 					return err
 				}
@@ -128,7 +153,15 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 		}
 
 		return filteredVisit(node)
-	})
+	}, inputError)
+
+	if err == nil && filterError != nil {
+		plan.completed = true
+
+		return count, filterError
+	}
+
+	return count, err
 }
 
 func visitDocumentText(parent xdm.Node, visit func(xdm.Node) error) error {
