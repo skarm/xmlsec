@@ -22,12 +22,15 @@ type sourceStreamConstructor struct {
 	projection      *streamConstructorProjection
 	accumulator     string
 	accumulatorExpr *xpath.Expression
+	guarded         bool
 }
 
 func planSourceStreamConstructor(inst *sourceDocumentInst) *sourceStreamPlan {
 	if len(inst.Body) == 1 && len(inst.UseAccumulators) == 0 {
 		if loop, ok := inst.Body[0].(*forEachInst); ok {
-			return planSourceStreamNestedLoop(loop)
+			if plan := planSourceStreamNestedLoop(loop); plan != nil {
+				return plan
+			}
 		}
 	}
 
@@ -162,17 +165,14 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction, copiesConten
 		return p.planValueOf(value)
 	case *copyOfInst:
 		return p.planProjectedCopy(value)
+	case *forEachInst:
+		return !value.DiscardRange && p.planGroundedPopulation(value.Select, value.Sort, nil)
+	case *applyTemplatesInst:
+		return p.planGroundedPopulation(value.Select, value.Sort, value.Params)
 	case *xslSequenceInst:
-		if value.Select == nil || motionlessSourceExpression(value.Select) {
-			return value.Select != nil
-		}
-
-		use := streamProjectionSequence
-		if copiesContent {
-			use = streamProjectionConstructedContent
-		}
-
-		return p.planProjection(value.Select, use)
+		return p.planSequence(value.Select, copiesContent)
+	case *variableInst:
+		return p.planVariable(value)
 	case *elementInst:
 		return len(value.UseAttrSets) == 0 && p.planAVT(value.Name) && p.planAVT(value.Namespace) && p.planBody(value.Body, true)
 	case *attributeInst:
@@ -182,6 +182,10 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction, copiesConten
 		return p.planBody(value.Body, true)
 	case *wherePopulatedInst:
 		return p.planBody(value.Body, copiesContent)
+	case *ifInst:
+		return p.planIf(value, copiesContent)
+	case *tryCatchInst:
+		return p.planTry(value, copiesContent)
 	case *commentInst:
 		return p.planSimpleContent(value.Select, value.Body)
 	case *piInst:
@@ -191,6 +195,88 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction, copiesConten
 	default:
 		return false
 	}
+}
+
+func (p *sourceStreamConstructor) planIf(inst *ifInst, copiesContent bool) bool {
+	if inst.Test == nil || !streamProjectionIndependent(inst.Test) {
+		return false
+	}
+
+	body := sourceStreamConstructor{guarded: true}
+	if !body.planBody(inst.Body, copiesContent) {
+		return false
+	}
+
+	projection := body.projection
+	if projection == nil {
+		return true
+	}
+
+	if p.projection != nil || p.aggregate != nil || p.accumulator != "" || projection.guard != nil {
+		return false
+	}
+
+	projection.guard = inst
+	p.projection = projection
+
+	return true
+}
+
+func (p *sourceStreamConstructor) planVariable(inst *variableInst) bool {
+	return inst.Select != nil && len(inst.Body) == 0 && p.planProjection(inst.Select, streamProjectionSequence)
+}
+
+func (p *sourceStreamConstructor) planTry(inst *tryCatchInst, copiesContent bool) bool {
+	if !streamProjectionCatches(inst.Catches) {
+		return false
+	}
+
+	if inst.Select != nil {
+		return p.planSequence(inst.Select, copiesContent)
+	}
+
+	return p.planBody(inst.Try, copiesContent)
+}
+
+func (p *sourceStreamConstructor) planSequence(expr *xpath.Expression, copiesContent bool) bool {
+	if expr == nil || streamProjectionIndependent(expr) {
+		return expr != nil
+	}
+
+	use := streamProjectionSequence
+	if copiesContent {
+		use = streamProjectionConstructedContent
+	}
+
+	return p.planProjection(expr, use)
+}
+
+func (p *sourceStreamConstructor) planGroundedPopulation(expr *xpath.Expression, sort []*sortKey, params []*withParam) bool {
+	return expr != nil && streamGroupSortAttributes(sort) && streamProjectionParameters(params) &&
+		p.planProjection(expr, streamProjectionSequence)
+}
+
+// Apply-template arguments run in the caller's document focus, unlike the
+// template itself, which receives the items produced by the projection.
+func streamProjectionParameters(params []*withParam) bool {
+	for _, param := range params {
+		if param.Select != nil && !motionlessSourceExpression(param.Select) || !motionlessSourceBody(param.Body) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func streamProjectionCatches(catches []*catchClause) bool {
+	for _, clause := range catches {
+		if clause.Select != nil && compileStreamProjectionGroundedArm(clause.Select, clause.Select.AST()) == nil ||
+			!motionlessSourceBody(clause.Body) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (p *sourceStreamConstructor) planSimpleContent(expr *xpath.Expression, body []instruction) bool {
@@ -221,7 +307,7 @@ func (p *sourceStreamConstructor) planAVT(value *avt) bool {
 	}
 
 	for _, part := range value.parts {
-		if part.expr == nil || motionlessSourceExpression(part.expr) {
+		if part.expr == nil || streamProjectionIndependent(part.expr) {
 			continue
 		}
 
@@ -229,7 +315,7 @@ func (p *sourceStreamConstructor) planAVT(value *avt) bool {
 			continue
 		}
 
-		if p.accumulator == "" && p.projection == nil {
+		if !p.guarded && p.accumulator == "" && p.projection == nil {
 			if name := streamConstructorAccumulatorName(part.expr); name != "" {
 				p.accumulator, p.accumulatorExpr = name, part.expr
 
@@ -246,7 +332,7 @@ func (p *sourceStreamConstructor) planAVT(value *avt) bool {
 }
 
 func (p *sourceStreamConstructor) planAggregate(expr *xpath.Expression) bool {
-	if p.aggregate != nil || p.projection != nil {
+	if p.guarded || p.aggregate != nil || p.projection != nil {
 		return false
 	}
 
@@ -261,11 +347,15 @@ func (p *sourceStreamConstructor) planAggregate(expr *xpath.Expression) bool {
 }
 
 func (p *sourceStreamConstructor) planValueOf(inst *valueOfInst) bool {
-	if inst.usesXSLT10() || inst.Separator != nil || len(inst.Body) != 0 || inst.Select == nil {
+	if inst.usesXSLT10() || !independentConstructorAVT(inst.Separator) || len(inst.Body) != 0 || inst.Select == nil {
 		return false
 	}
 
-	if p.planAggregate(inst.Select) {
+	if streamProjectionIndependent(inst.Select) {
+		return true
+	}
+
+	if inst.Separator == nil && p.planAggregate(inst.Select) {
 		return true
 	}
 
@@ -275,6 +365,10 @@ func (p *sourceStreamConstructor) planValueOf(inst *valueOfInst) bool {
 func (p *sourceStreamConstructor) planProjectedCopy(inst *copyOfInst) bool {
 	if inst.usesXSLT10() || inst.CopyAccumulators || inst.CopyNamespacesAVT != nil || inst.Select == nil {
 		return false
+	}
+
+	if streamProjectionIndependent(inst.Select) {
+		return true
 	}
 
 	return p.planProjection(inst.Select, streamProjectionCopyOf)
@@ -377,6 +471,7 @@ func (ec *execContext) pushStreamConstructorProjection(expr *xpath.Expression, v
 	if saved != nil {
 		maps.Copy(output.expressions, saved.expressions)
 		output.instructions = saved.instructions
+		output.guard = saved.guard
 	}
 
 	output.expressions[expr] = value
@@ -446,6 +541,10 @@ func readStreamRecords(ctx context.Context, options xdm.ParseOptions, input io.R
 }
 
 func (ec *execContext) wrapStreamRecord(ctx context.Context, options xdm.ParseOptions, snapshot *tree.Document) (xdm.Node, error) {
+	return ec.wrapStreamRecordAtDepth(ctx, options, snapshot, 1)
+}
+
+func (ec *execContext) wrapStreamRecordAtDepth(ctx context.Context, options xdm.ParseOptions, snapshot *tree.Document, depth int) (xdm.Node, error) {
 	if options.BeforeWrap != nil {
 		if err := options.BeforeWrap(ctx, snapshot); err != nil {
 			return nil, err
@@ -457,7 +556,19 @@ func (ec *execContext) wrapStreamRecord(ctx context.Context, options xdm.ParseOp
 		return nil, err
 	}
 
-	node := doc.DocumentElement()
+	node := xdm.Node(doc.DocumentElement())
+	for range depth - 1 {
+		if node == nil {
+			return nil, tree.ErrMalformed
+		}
+
+		node = node.FirstChild()
+	}
+
+	if node == nil {
+		return nil, tree.ErrMalformed
+	}
+
 	if len(ec.effectiveStripSpace()) != 0 {
 		preserve := childXMLSpacePreserve(node, tree.RecordParentPreservesSpace(snapshot))
 
@@ -479,7 +590,10 @@ func (ec *execContext) executeStreamLoopRecord(ctx context.Context, loop *forEac
 func (ec *execContext) executeStreamLoopItem(ctx context.Context, loop *forEachInst, node xdm.Node, position int) error {
 	focus := ec.captureExecutionFocus()
 	defer ec.restoreExecutionFocus(focus)
-	defer ec.pushDeclarationBaseURI(loop.StaticBaseURI)()
+
+	if loop.StaticBaseURI != "" {
+		defer ec.pushDeclarationBaseURI(loop.StaticBaseURI)()
+	}
 
 	if loop.HasXPathDefaultNS {
 		namespace, present := ec.xpathDefaultNS, ec.hasXPathDefaultNS

@@ -97,6 +97,34 @@ func TestCountDescendantRecordsCachesAttributeFilterPerOpenParent(t *testing.T) 
 	}
 }
 
+func TestReadSelectedRecordsWithIntermediatePositions(t *testing.T) {
+	t.Parallel()
+
+	const source = `<root xmlns:p="urn:test">
+		<group><part/><p:part><item id="a"/><item id="b"/></p:part><p:part><item id="skip"/></p:part></group>
+		<group><p:part/><p:part><item id="skip"/></p:part></group>
+		<group><p:part><item id="c"/><item id="d"/></p:part></group>
+	</root>`
+	steps := []tree.RecordStep{
+		{Local: "root"},
+		{Local: "group"},
+		{Space: "urn:test", Local: "part", Position: 1},
+		{Local: "item", Position: 2},
+	}
+
+	var ids []string
+	count, err := (tree.ParseOptions{}).ReadSelectedRecords(t.Context(), strings.NewReader(source), tree.RecordOptions{}, steps, false,
+		func(doc *tree.Document) error {
+			id, _ := doc.Root().Attribute(tree.Name{Local: "id"})
+			ids = append(ids, id)
+
+			return nil
+		})
+	if err != nil || count != 2 || !slices.Equal(ids, []string{"b", "d"}) {
+		t.Fatalf("count = %d, IDs = %v, error = %v, want 2 records with IDs b and d", count, ids, err)
+	}
+}
+
 func TestReadRecordsReplacesLocalBaseAfterRelativeJoin(t *testing.T) {
 	t.Parallel()
 

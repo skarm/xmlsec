@@ -157,15 +157,9 @@ func (s *streamGrouping) addTextChildren(parent xdm.Node) error {
 		return nil
 	}
 
-	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		if child.Type() == xdm.TextNode || child.Type() == xdm.CDATASectionNode {
-			if err := s.project(xdm.NodeItem{Node: child}); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
+	return visitDocumentText(parent, func(child xdm.Node) error {
+		return s.project(xdm.NodeItem{Node: child})
+	})
 }
 
 func (s *streamGrouping) project(item xdm.Item) error {

@@ -428,19 +428,19 @@ func (ec *execContext) applyStreamEnvelopeChildren(ctx context.Context, inst *ap
 	return ec.documentStream.children(ec.contextNode, inst.Mode, params)
 }
 
-func streamEnvelopeTemplate(sheet *Stylesheet, t *template) bool {
+func (ec *execContext) streamEnvelopeTemplate(sheet *Stylesheet, t *template) bool {
 	if t.ContextItemUse == ctxItemAbsent || t.ContextItemAs != "" || len(t.Params) != 0 {
 		return false
 	}
 
 	reads := 0
 
-	return streamEnvelopeBody(sheet, t.Body, streamModeOnlyDocument(t.Match), &reads)
+	return ec.streamEnvelopeBody(sheet, t.Body, streamModeOnlyDocument(t.Match), &reads)
 }
 
-func streamEnvelopeBody(sheet *Stylesheet, body []instruction, document bool, reads *int) bool {
+func (ec *execContext) streamEnvelopeBody(sheet *Stylesheet, body []instruction, document bool, reads *int) bool {
 	for _, inst := range body {
-		if !streamEnvelopeInstruction(sheet, inst, document, reads) {
+		if !ec.streamEnvelopeInstruction(sheet, inst, document, reads) {
 			return false
 		}
 	}
@@ -448,7 +448,7 @@ func streamEnvelopeBody(sheet *Stylesheet, body []instruction, document bool, re
 	return true
 }
 
-func streamEnvelopeInstruction(sheet *Stylesheet, inst instruction, document bool, reads *int) bool {
+func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruction, document bool, reads *int) bool {
 	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
 		return false
 	}
@@ -472,11 +472,13 @@ func streamEnvelopeInstruction(sheet *Stylesheet, inst instruction, document boo
 
 		return *reads == 1 && planStreamFunctionGroup(sheet, value.Select) != nil
 	case *variableInst:
-		return streamEnvelopeVariable(sheet, value, document, reads)
+		return ec.streamEnvelopeVariable(sheet, value, document, reads)
 	case *forEachInst:
-		return streamEnvelopeBoundLoop(value)
+		return streamEnvelopeBoundLoop(value) || boundedStreamAncestorLoop(value, streamModeUse{
+			ancestorMetadata: !ec.nonRollbackTry, withVariables: true,
+		})
 	case *copyInst:
-		return streamEnvelopeCopy(value) && streamEnvelopeBody(sheet, value.Body, document, reads)
+		return streamEnvelopeCopy(value) && ec.streamEnvelopeBody(sheet, value.Body, document, reads)
 	case *literalResultElement:
 		for _, attribute := range value.Attrs {
 			if !streamEnvelopeAVT(attribute.Value) {
@@ -484,10 +486,10 @@ func streamEnvelopeInstruction(sheet *Stylesheet, inst instruction, document boo
 			}
 		}
 
-		return len(value.UseAttrSets) == 0 && streamEnvelopeBody(sheet, value.Body, document, reads)
+		return len(value.UseAttrSets) == 0 && ec.streamEnvelopeBody(sheet, value.Body, document, reads)
 	case *ifInst:
 		return rootStreamExpressionWithUsage(value.Test, xpath.StreamDocument|xpath.StreamElement, xpath.StreamInspection, false) &&
-			streamEnvelopeBody(sheet, value.Body, document, reads)
+			ec.streamEnvelopeBody(sheet, value.Body, document, reads)
 	case *copyOfInst:
 		return !value.CopyAccumulators && value.TypeName == "" && value.Validation == "" && value.CopyNamespacesAVT == nil &&
 			streamEnvelopeAttributes(value.Select)
@@ -532,7 +534,7 @@ func streamEnvelopeValue(inst *valueOfInst) bool {
 		rootStreamExpressionWithUsage(inst.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false)
 }
 
-func streamEnvelopeVariable(sheet *Stylesheet, inst *variableInst, document bool, reads *int) bool {
+func (ec *execContext) streamEnvelopeVariable(sheet *Stylesheet, inst *variableInst, document bool, reads *int) bool {
 	if inst.Select != nil || len(inst.Body) != 1 {
 		return false
 	}
@@ -543,7 +545,7 @@ func streamEnvelopeVariable(sheet *Stylesheet, inst *variableInst, document bool
 	case *applyTemplatesInst:
 		// With an explicit sequence type the binding retains the template
 		// results directly, including grounded maps and arrays.
-		return inst.As != "" && streamEnvelopeInstruction(sheet, body, document, reads)
+		return inst.As != "" && ec.streamEnvelopeInstruction(sheet, body, document, reads)
 	default:
 		return false
 	}
@@ -636,7 +638,10 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst) bo
 		return false
 	}
 
-	use := streamModeUse{mode: mode, defaultMode: sheet.defaultMode, localDispatch: true, position: true, withVariables: true}
+	use := streamModeUse{
+		mode: mode, defaultMode: sheet.defaultMode, localDispatch: true, position: true,
+		withVariables: true, ancestorMetadata: !ec.nonRollbackTry,
+	}
 	use.localFork = len(ec.forkChildEnvelopes(mode)) != 0
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
@@ -646,7 +651,7 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst) bo
 			}
 
 			if streamModeOnlyDocument(rule.Match) {
-				if !streamEnvelopeTemplate(sheet, rule) {
+				if !ec.streamEnvelopeTemplate(sheet, rule) {
 					return false
 				}
 
@@ -657,7 +662,7 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst) bo
 				return false
 			}
 
-			if !streamModeRuleParameters(rule.Params, use) || rule.ContextItemAs != "" || !(boundedStreamModeBody(rule.Body, use) || streamEnvelopeTemplate(sheet, rule)) {
+			if !streamModeRuleParameters(rule.Params, use) || rule.ContextItemAs != "" || !(boundedStreamModeBody(rule.Body, use) || ec.streamEnvelopeTemplate(sheet, rule)) {
 				return false
 			}
 		}
@@ -753,7 +758,7 @@ func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.Parse
 // A one-step element selection can dispatch on the root shell without grounding
 // the entire document element, including when its rule consumes a grouping.
 func (ec *execContext) streamedRootSelection(plan *sourceStreamPlan) *tree.RecordStep {
-	if plan.apply == nil || plan.applyCopy || plan.applyProjection || len(plan.predicates) != 0 || len(plan.path) != 1 {
+	if plan.apply == nil || plan.applyCopy || plan.applyProjection || plan.requireItems || len(plan.predicates) != 0 || len(plan.path) != 1 {
 		return nil
 	}
 

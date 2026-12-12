@@ -172,6 +172,10 @@ func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 		diagnostic.Disposition = suiteStreamFallbackPath
 	case diagnostic.Invocation == suiteStreamingControl || revision == suiteStreamingCatalogPin && suiteGroundedStreamingControl(outcome):
 		diagnostic.Disposition = "grounded-control"
+	case revision == suiteStreamingCatalogPin && outcome.Set == lexicon.XSLTElementMerge &&
+		outcome.Name == "merge-075" && diagnostic.ExecutionErrorCode == "XTDE2210":
+		// Incompatible key options must fail before any merge source opens.
+		diagnostic.Disposition = "preflight-error"
 	case diagnostic.ExecutionErrorCode != "":
 		diagnostic.Disposition = "matched-error-without-stream"
 	case revision == suiteStreamingCatalogPin && suiteGroundedStreamingResource(outcome):
@@ -181,7 +185,7 @@ func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 	}
 
 	switch diagnostic.Disposition {
-	case "stream-verified", suiteStreamFallbackPath, "grounded-control":
+	case "stream-verified", suiteStreamFallbackPath, "grounded-control", "preflight-error":
 		return
 	}
 

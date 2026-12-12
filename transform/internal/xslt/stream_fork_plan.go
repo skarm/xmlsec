@@ -12,6 +12,9 @@ import (
 const (
 	sourceAggregateAverage = "avg"
 	sourceAggregateSum     = "sum"
+	sourceAggregateMinimum = "min"
+	sourceAggregateMaximum = "max"
+	streamFnNot            = "not"
 )
 
 type streamForkPlan struct {
@@ -210,7 +213,7 @@ func (p *streamForkPlan) planForkExpression(expr *xpath.Expression, relative boo
 	}
 
 	operation := streamForkInput{expression: expr}
-	if name, builtin := expr.StreamingFunction(call); builtin && name == "round" {
+	if name, builtin := expr.StreamingFunction(call); builtin && name == fnNameRound {
 		if len(call.Args) == 0 || len(call.Args) > 2 {
 			return false
 		}
@@ -253,7 +256,8 @@ func (p *streamForkInput) planAggregate(expr *xpath.Expression, call xpath.Funct
 	}
 
 	switch name {
-	case sourceAggregateSum, sourceAggregateAverage, fnNameString, sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty:
+	case sourceAggregateSum, sourceAggregateAverage, sourceAggregateMinimum, sourceAggregateMaximum,
+		fnNameString, sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot:
 	default:
 		return false
 	}
@@ -277,7 +281,7 @@ func (p *streamForkInput) planAggregate(expr *xpath.Expression, call xpath.Funct
 }
 
 func (p streamForkInput) startTagOnly() bool {
-	return !p.outermost && (p.aggregate == sourceAggregateCount || p.aggregate == sourceAggregateExists || p.aggregate == sourceAggregateEmpty)
+	return !p.outermost && streamHeaderAggregate(p.aggregate)
 }
 
 func forkFunctionCall(expr xpath.Expr) (xpath.FunctionCall, bool) {
@@ -305,6 +309,8 @@ func boundedLocalForkInstruction(inst instruction, use streamModeUse) bool {
 		return true
 	case *sequenceInst:
 		return boundedStreamModeBody(value.Body, use)
+	case *wherePopulatedInst:
+		return use.constructing && boundedStreamModeBody(value.Body, use)
 	case *xslSequenceInst:
 		return boundedStreamModeXPath(value.Select, use) && (use.constructing || localForkAtomic(value.Select))
 	case *attributeInst:

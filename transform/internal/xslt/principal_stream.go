@@ -22,7 +22,10 @@ type documentSelectionPlan struct {
 	fork             *streamForkPlan
 	groupInput       streamGroupInput
 	attribute        *tree.RecordStep
+	textNodes        bool
+	window           streamProjectionWindow
 	walkMatches      bool
+	requireItems     bool
 	filter           *xpath.Expression
 	apply            *sourceStreamPlan
 }
@@ -285,12 +288,37 @@ func (p *documentSelectionPlan) planInstruction(inst instruction) bool {
 
 		return p.fork != nil
 	case *tryCatchInst:
-		return value.Select == nil && streamForkCatches(value.Catches) && p.planBody(value.Try)
+		return p.planTry(value)
 	case *applyTemplatesInst:
 		return p.planApply(value)
 	default:
 		return p.planConstructor(inst)
 	}
+}
+
+func (p *documentSelectionPlan) planTry(inst *tryCatchInst) bool {
+	hadSelection := p.hasSelection()
+
+	// Malformed source XML is an error of source-document, outside the
+	// scope of a catch in its sequence constructor.
+	return inst.Select == nil && streamForkCatches(inst.Catches) && p.planBody(inst.Try) &&
+		(hadSelection || !p.requiresNonEmptySelection())
+}
+
+func (p *documentSelectionPlan) requiresNonEmptySelection() bool {
+	if p.requireItems || p.apply != nil && p.apply.requireItems {
+		return true
+	}
+
+	if loop := p.conditionalLoop; loop != nil {
+		return loop.whenTrue.requireItems || loop.whenFalse.requireItems
+	}
+
+	if apply := p.conditionalApply; apply != nil {
+		return apply.whenTrue != nil && apply.whenTrue.requireItems || apply.whenFalse != nil && apply.whenFalse.requireItems
+	}
+
+	return false
 }
 
 func (p *documentSelectionPlan) planConstructor(inst instruction) bool {
@@ -377,6 +405,26 @@ func (p *documentSelectionPlan) planLoop(loop *forEachInst) bool {
 }
 
 func (p *documentSelectionPlan) planLoopPath(selectExpr *xpath.Expression) bool {
+	if operand := streamNonEmptyOperand(selectExpr, selectExpr.AST()); operand != nil {
+		path, ok := selectExpr.StreamingChildPath(operand)
+		p.path, p.requireItems = path, ok
+
+		return ok
+	}
+
+	if call, ok := forkFunctionCall(selectExpr.AST()); ok {
+		if window, supported := streamWindowOptions(selectExpr, call); supported {
+			operand, err := selectExpr.CompileFragment(call.Args[0])
+			if err != nil || !p.planLoopNodes(operand) || p.filter != nil {
+				return false
+			}
+
+			p.window = window
+
+			return true
+		}
+	}
+
 	if call, ok := forkFunctionCall(selectExpr.AST()); ok && len(call.Args) == 1 {
 		if name, builtin := selectExpr.StreamingFunction(call); builtin && name == fnNameOutermost {
 			path, ok := selectExpr.StreamingCountPath(call.Args[0])
@@ -390,7 +438,17 @@ func (p *documentSelectionPlan) planLoopPath(selectExpr *xpath.Expression) bool 
 		}
 	}
 
+	return p.planLoopNodes(selectExpr)
+}
+
+func (p *documentSelectionPlan) planLoopNodes(selectExpr *xpath.Expression) bool {
 	if !p.planRecordPath(selectExpr) {
+		if path, ok := selectExpr.StreamingTextParentPath(selectExpr.AST()); ok && !path[0].Descendants {
+			p.path, p.textNodes = path, true
+
+			return true
+		}
+
 		parent, attribute, ok := selectExpr.StreamingAttributeSelection()
 		if !ok || !p.planRecordPath(parent) {
 			return false
@@ -428,7 +486,7 @@ func (p *documentSelectionPlan) planRecordPath(expr *xpath.Expression) bool {
 }
 
 func principalRecordBody(body []instruction) bool {
-	use := streamModeUse{withVariables: true, localFork: true}
+	use := streamModeUse{withVariables: true, localFork: true, position: true}
 
 	for _, inst := range body {
 		switch value := inst.(type) {
@@ -565,6 +623,8 @@ func (ec *execContext) readDocumentApplyRecords(ctx context.Context, plan *docum
 		}
 	}
 
+	records.KeepAncestorChain = ec.streamedModeRecordDepth(plan.apply) > 1
+
 	count, err := readStreamRecords(ctx, options, input, records, plan.apply.path, false, plan.label, emit)
 	if err != nil {
 		return count, err
@@ -572,7 +632,7 @@ func (ec *execContext) readDocumentApplyRecords(ctx context.Context, plan *docum
 
 	plan.completed = true
 
-	return count, ruleErr
+	return count, streamSelectionError(ctx, plan.apply.requireItems, count, ruleErr)
 }
 
 func (ec *execContext) documentSelectionInput(ctx context.Context, plan *documentSelection) (xdm.ParseOptions, io.Reader, error) {

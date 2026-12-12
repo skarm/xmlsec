@@ -39,6 +39,7 @@ type sourceStreamPlan struct {
 	applyProjection bool
 	motionless      bool
 	textNodes       bool
+	requireItems    bool
 }
 
 // ErrSourceStreamingUnavailable reports that guarded execution could not use
@@ -197,15 +198,25 @@ func planDirectStreamOutput(inst *sourceDocumentInst) *sourceStreamPlan {
 	switch body := inst.Body[0].(type) {
 	case *copyOfInst:
 		return planStreamCopy(body.Select, body)
+	case *valueOfInst:
+		if body.Separator == nil && len(body.Body) == 0 {
+			// A type test may select the schema-aware record path. Keep that
+			// plan ahead of the generic untyped constructor projection.
+			if plan := planStreamAggregate(body.Select); plan != nil && plan.typeTest != nil {
+				plan.valueOf = body
+
+				return plan
+			}
+		}
 	case *xslSequenceInst:
 		if plan := planStreamAtomicProjection(body.Select); plan != nil {
 			return plan
 		}
 
 		return planStreamAggregate(body.Select)
-	default:
-		return nil
 	}
+
+	return nil
 }
 
 func planStreamForEach(loop *forEachInst) *sourceStreamPlan {
@@ -369,6 +380,12 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 		return false
 	}
 
+	// A parse failure must not make an enclosing non-rollback try observe
+	// output that the source constructor could not have produced.
+	if !ec.canPublishStreamedSelection(inst.StreamPlan) {
+		return false
+	}
+
 	if inst.StreamPlan.selection != nil {
 		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == ""
 	}
@@ -388,7 +405,15 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	if inst.StreamPlan.projection != "" {
-		return validation != validationStrict && inst.TypeName == "" && len(ec.effectiveStripSpace()) == 0
+		if len(ec.effectiveStripSpace()) != 0 {
+			return false
+		}
+
+		if validation == validationStrict || inst.TypeName != "" {
+			return inst.StreamPlan.projection == xdm.TypeUntypedAtomic && ec.canValidateSourceStream(ctx, inst)
+		}
+
+		return true
 	}
 
 	if validation == validationStrict || inst.TypeName != "" {
@@ -396,6 +421,14 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	return true
+}
+
+func (ec *execContext) canPublishStreamedSelection(plan *sourceStreamPlan) bool {
+	if !ec.nonRollbackTry {
+		return true
+	}
+
+	return !plan.requireItems && (plan.selection == nil || !plan.selection.requiresNonEmptySelection())
 }
 
 func (ec *execContext) canValidateSourceStream(ctx context.Context, inst *sourceDocumentInst) bool {
@@ -507,11 +540,12 @@ func (ec *execContext) sourceRecordEmitter(ctx context.Context, plan *sourceStre
 		}
 
 		position := 0
+		depth := ec.streamedModeRecordDepth(plan)
 
 		return func(doc *tree.Document) error {
 			position++
 
-			return ec.applyStreamedRecord(ctx, plan, doc, resolved, arguments, position)
+			return ec.applyStreamedRecord(ctx, plan, doc, resolved, arguments, position, depth)
 		}, nil
 	case plan.projection != "":
 		return func(doc *tree.Document) error {
@@ -570,8 +604,8 @@ func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *source
 
 	markCompletedSourceStream(ctx)
 
-	if processingErr != nil {
-		return processingErr
+	if err := streamSelectionError(ctx, plan.requireItems, count, processingErr); err != nil {
+		return err
 	}
 
 	if err := xpath.Charge(ctx, count); err != nil {
@@ -579,6 +613,14 @@ func (ec *execContext) executeStreamRecordPlan(ctx context.Context, inst *source
 	}
 
 	return ec.finishStreamRecordPlan(ctx, inst, plan, count, attributes, original, resolved)
+}
+
+func streamSelectionError(ctx context.Context, requireItems bool, count int, deferred error) error {
+	if deferred == nil && requireItems && count == 0 {
+		return streamNonEmptyError(ctx)
+	}
+
+	return deferred
 }
 
 func (ec *execContext) finishStreamRecordPlan(ctx context.Context, inst *sourceDocumentInst, plan *sourceStreamPlan, count, attributes int, original, resolved string) error {
@@ -619,6 +661,7 @@ func (ec *execContext) readStreamSelection(ctx context.Context, options xdm.Pars
 
 	shallow := plan.shallow != nil || plan.typeTest != nil && plan.typeTest.attribute != nil
 	records.OmitAncestorContext = plan.projection != "" || plan.typeTest != nil && plan.typeTest.attribute != nil
+	records.KeepAncestorChain = plan.apply != nil && ec.streamedModeRecordDepth(plan) > 1
 
 	return options.ReadSelectedRecords(ctx, input, records, plan.path, shallow, emit)
 }

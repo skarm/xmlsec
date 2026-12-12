@@ -97,7 +97,7 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		return ec.applyBuiltinRules(ctx, node, mode, params)
 	}
 
-	if ec.documentStream.owns(node) && !streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl) {
+	if ec.documentStream.owns(node) && !ec.streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl) {
 		return ErrSourceStreamingUnavailable
 	}
 

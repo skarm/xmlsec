@@ -153,6 +153,7 @@ type execContext struct {
 	depth                        int          // recursion depth
 	namedContinuationsDisabled   bool         // use ordinary named calls for text continuations after storage fills
 	outputStack                  []*outputFrame
+	nonRollbackTry               bool
 	keyTables                    map[string]*keyTable
 	inputTrees                   map[inputTreeKey]inputTreeCopy
 	inputOriginalNodes           map[xdm.Node]xdm.Node
@@ -1969,6 +1970,15 @@ func (ec *execContext) xpathEvaluator(ctx context.Context) xpath.Evaluator {
 func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, node xdm.Node) (*xpath.Result, error) {
 	if ec.forkOutput != nil {
 		if value, ok := ec.forkOutput.expressions[expr]; ok {
+			if value.err == nil && value.continuation != nil {
+				ec.pushVarScope()
+				defer ec.popVarScope()
+
+				ec.setVar(streamProjectionInput, value.sequence)
+
+				return ec.evalXPath(ctx, value.continuation, node)
+			}
+
 			return xpath.SequenceResult(value.sequence), value.err
 		}
 	}

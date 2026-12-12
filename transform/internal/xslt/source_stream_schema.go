@@ -47,31 +47,31 @@ func (ec *execContext) planStreamValidation(inst *sourceDocumentInst) *sourceVal
 
 func (ec *execContext) executeValidatedSourceStream(ctx context.Context, plan *sourceStreamPlan, validation *sourceValidationStream, options xdm.ParseOptions, input io.Reader, closer io.Closer, uri string) error {
 	model := validation.model
-	hooks := tree.RootRecordHooks{
-		Start: func(name tree.Name, attributes []tree.Attribute) error {
-			if validation.strict && name != model.Root {
-				schema := ec.effectiveStylesheet().elementValidationSchema(name, "")
-				if _, known := schema.LookupElement(name); !known {
-					return dynamicError(errCodeXTTE1512, "no global element declaration for %s", name.Local)
-				}
-			}
 
-			if name != model.Root || len(attributes) > 0 {
-				// Extra root attributes may be legitimate XSI declarations.
-				// They require the general validator to pick a governing type.
-				return ErrSourceStreamingUnavailable
-			}
+	var (
+		values        xdm.ItemSlice
+		validationErr error
+	)
 
-			return nil
-		},
-		Text: func(whitespaceOnly bool) error {
-			if !whitespaceOnly {
-				return dynamicError(validation.code, "schema validation: character data in element-only root %s", model.Root.Local)
-			}
+	deferValidationError := func(err error) error {
+		if plan.projection == "" || err == nil {
+			return err
+		}
 
-			return nil
-		},
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return failure
+		}
+
+		// The stylesheet cannot observe the projected values until the
+		// source has parsed and validated successfully.
+		if validationErr == nil {
+			validationErr = err
+		}
+
+		return nil
 	}
+
+	hooks := ec.sourceValidationHooks(validation, deferValidationError)
 
 	var (
 		children, selected int
@@ -79,9 +79,11 @@ func (ec *execContext) executeValidatedSourceStream(ctx context.Context, plan *s
 	)
 
 	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: int64(options.Limits.MaxBytes)}
+	records.StopSelection = func() bool { return validationErr != nil }
+
 	err := options.ReadRootRecords(ctx, input, records, hooks, func(record *tree.Document) error {
 		children++
-		callbackErr = ec.assessStreamedChild(ctx, plan, validation, record, children, &selected)
+		callbackErr = deferValidationError(ec.assessStreamedChild(ctx, plan, validation, record, children, &selected, &values))
 
 		return callbackErr
 	})
@@ -108,16 +110,54 @@ func (ec *execContext) executeValidatedSourceStream(ctx context.Context, plan *s
 		return documentParsingError(uri, err)
 	}
 
+	markCompletedSourceStream(ctx)
+
+	if validationErr != nil {
+		return validationErr
+	}
+
 	if children < model.MinOccurs {
 		return dynamicError(validation.code, "schema validation: missing %s children in %s", model.Child.Local, model.Root.Local)
 	}
 
-	markCompletedSourceStream(ctx)
+	if plan.projection != "" {
+		return ec.writeXSLSequence(values)
+	}
 
 	return ec.writeStreamAggregate(ctx, plan, selected)
 }
 
-func (ec *execContext) assessStreamedChild(ctx context.Context, plan *sourceStreamPlan, validation *sourceValidationStream, record *tree.Document, position int, selected *int) error {
+func (ec *execContext) sourceValidationHooks(validation *sourceValidationStream, onError func(error) error) tree.RootRecordHooks {
+	model := validation.model
+
+	return tree.RootRecordHooks{
+		Start: func(name tree.Name, attributes []tree.Attribute) error {
+			if validation.strict && name != model.Root {
+				schema := ec.effectiveStylesheet().elementValidationSchema(name, "")
+				if _, known := schema.LookupElement(name); !known {
+					return onError(dynamicError(errCodeXTTE1512, "no global element declaration for %s", name.Local))
+				}
+			}
+
+			if name != model.Root || len(attributes) > 0 {
+				// Extra root attributes may be legitimate XSI declarations.
+				// They require the general validator to pick a governing type.
+				return ErrSourceStreamingUnavailable
+			}
+
+			return nil
+		},
+		Text: func(whitespaceOnly bool) error {
+			if !whitespaceOnly {
+				return onError(dynamicError(validation.code, "schema validation: character data in element-only root %s", model.Root.Local))
+			}
+
+			return nil
+		},
+	}
+}
+
+func (ec *execContext) assessStreamedChild(ctx context.Context, plan *sourceStreamPlan, validation *sourceValidationStream, record *tree.Document, position int, selected *int, values *xdm.ItemSlice) error {
 	model := validation.model
 
 	child := record.Root()
@@ -154,6 +194,10 @@ func (ec *execContext) assessStreamedChild(ctx context.Context, plan *sourceStre
 
 	(*selected)++
 
+	if plan.projection != "" {
+		return collectValidatedProjection(ctx, validated, child, values)
+	}
+
 	if plan.copy == nil {
 		return nil
 	}
@@ -169,6 +213,32 @@ func (ec *execContext) assessStreamedChild(ctx context.Context, plan *sourceStre
 	defer ec.releaseStreamedSource(doc, metadata)
 
 	return ec.copyStreamedDocument(ctx, plan.copy, doc)
+}
+
+func collectValidatedProjection(ctx context.Context, result *xsd.Result, child tree.Element, values *xdm.ItemSlice) error {
+	annotation, found := result.Annotation(child.Node())
+	if !found || !annotation.HasTypedValue && !annotation.Nilled {
+		return ErrSourceStreamingUnavailable
+	}
+
+	if err := xpath.ChargeTreeNodes(ctx, len(annotation.Values)); err != nil {
+		return err
+	}
+
+	for _, value := range annotation.Values {
+		if err := xpath.ChargeString(ctx, len(value.Lexical)); err != nil {
+			return err
+		}
+
+		atomic, err := schematypes.Atomic(ctx, value)
+		if err != nil {
+			return err
+		}
+
+		*values = append(*values, atomic)
+	}
+
+	return nil
 }
 
 func (ec *execContext) releaseStreamedSource(doc *xdm.Document, metadata *xdm.DocumentValidation) {

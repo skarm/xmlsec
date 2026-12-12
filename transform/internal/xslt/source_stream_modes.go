@@ -2,6 +2,7 @@ package xslt
 
 import (
 	"context"
+	"slices"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
@@ -13,6 +14,7 @@ const (
 	fnNameData       = "data"
 	fnNameString     = "string"
 	fnNameStringJoin = "string-join"
+	fnNameRound      = "round"
 )
 
 func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesInst, copyInput bool) *sourceStreamPlan {
@@ -35,6 +37,17 @@ func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesI
 
 	if copyInput && !streamAppliesToCopy(inst.Select) {
 		return nil
+	}
+
+	if selection != nil {
+		if operand := streamNonEmptyOperand(selection, selection.AST()); operand != nil {
+			path, ok := selection.StreamingPositionalChildPath(operand)
+			if !ok || len(inst.Params) != 0 {
+				return nil
+			}
+
+			return &sourceStreamPlan{path: path, apply: inst, applyCopy: copyInput, requireItems: true}
+		}
 	}
 
 	path, ok := streamChildPath(selection)
@@ -62,6 +75,7 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 }
 
 type streamModeUse struct {
+	ancestorMetadata  bool
 	iterationMapApply map[*applyTemplatesInst]struct{}
 	mode              string
 	defaultMode       string
@@ -195,9 +209,11 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 		return false
 	}
 
+	depth := requiredStreamModeDepth(sheet, mode, plan.modeMatchDepth())
 	use := streamModeUse{
 		mode: mode, defaultMode: sheet.defaultMode, localDispatch: !plan.applyCopy, position: !plan.applyCopy,
-		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true, groupWithinRecord: len(plan.path) > 1,
+		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true,
+		groupWithinRecord: plan.allowsLocalModeGrouping(depth),
 	}
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
@@ -207,13 +223,59 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 			}
 
 			if !streamModeRuleParameters(rule.Params, use) || rule.ContextItemAs != "" ||
-				!simpleStreamModeMatch(rule.Match) || !boundedStreamModeBody(rule.Body, use) {
+				!boundedStreamModeMatch(rule.Match, depth) || !boundedStreamModeBody(rule.Body, use) {
 				return false
 			}
 		}
 	}
 
 	return true
+}
+
+func (p *sourceStreamPlan) allowsLocalModeGrouping(depth int) bool {
+	if len(p.path) < 2 || depth > 1 {
+		return false
+	}
+
+	// Local grouping can publish secondary results before parsing finishes.
+	// Keep it out of the new paths with positioned intermediate steps.
+	return !slices.ContainsFunc(p.path[:len(p.path)-1], func(step tree.RecordStep) bool {
+		return step.Position != 0
+	})
+}
+
+func (p *sourceStreamPlan) modeMatchDepth() int {
+	if p.requireItems && !p.applyCopy && len(p.path) > 1 {
+		return len(p.path)
+	}
+
+	return 1
+}
+
+func requiredStreamModeDepth(sheet *Stylesheet, mode string, available int) int {
+	if available > 1 && sheet != nil {
+		for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
+			for _, rule := range group {
+				if !streamModeOnlyDocument(rule.Match) && !simpleStreamModeMatch(rule.Match) {
+					return available
+				}
+			}
+		}
+	}
+
+	return 1
+}
+
+func (ec *execContext) streamedModeRecordDepth(plan *sourceStreamPlan) int {
+	depth := plan.modeMatchDepth()
+	if depth == 1 {
+		return depth
+	}
+
+	mode, restore := ec.pushMode(plan.apply.Mode)
+	defer restore()
+
+	return requiredStreamModeDepth(ec.activeModePackage(), mode, depth)
 }
 
 // A document rule cannot be invoked by a selection consisting of element
@@ -253,6 +315,10 @@ func streamModeRuleParameters(params []*param, use streamModeUse) bool {
 }
 
 func simpleStreamModeMatch(match *pattern) bool {
+	return boundedStreamModeMatch(match, 1)
+}
+
+func boundedStreamModeMatch(match *pattern, depth int) bool {
 	if match == nil {
 		return false
 	}
@@ -269,17 +335,22 @@ func simpleStreamModeMatch(match *pattern) bool {
 			return false
 		}
 
-		if path.Absolute || len(path.Steps) != 1 || len(path.Steps[0].Predicates) != 0 {
+		if path.Absolute || len(path.Steps) == 0 || len(path.Steps) > depth {
 			return false
 		}
 
-		step := path.Steps[0]
-		if step.Axis != xpath.AxisChild && step.Axis != xpath.AxisSelf && step.Axis != xpath.AxisAttribute {
-			return false
+		for _, step := range path.Steps {
+			if len(step.Predicates) != 0 || !streamModePatternAxis(step, len(path.Steps)) || streamDocumentElementTest(step.NodeTest) {
+				return false
+			}
 		}
 	}
 
 	return true
+}
+
+func streamModePatternAxis(step xpath.Step, steps int) bool {
+	return step.Axis == xpath.AxisChild || steps == 1 && (step.Axis == xpath.AxisSelf || step.Axis == xpath.AxisAttribute)
 }
 
 func boundedStreamModeBody(body []instruction, use streamModeUse) bool {
@@ -343,6 +414,10 @@ func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool
 		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
 	case *namespaceInst:
 		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
+	case *onEmptyInst:
+		return use.constructing && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
+	case *onNonEmptyInst:
+		return use.constructing && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	default:
 		return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 	}
@@ -405,12 +480,17 @@ func boundedStreamGroupingInstruction(inst instruction, use streamModeUse) bool 
 }
 
 func boundedStreamLocalCopy(inst *copyInst, use streamModeUse) bool {
-	return inst.Select == nil && len(inst.UseAttrSets) == 0 && inst.TypeName == "" && inst.Validation == "" &&
+	return (inst.Select == nil || localForkAtomic(inst.Select) && boundedStreamModeXPath(inst.Select, use)) &&
+		len(inst.UseAttrSets) == 0 && inst.TypeName == "" && inst.Validation == "" &&
 		boundedStreamModeAVT(inst.CopyNamespacesAVT, use) && boundedStreamModeAVT(inst.InheritNamespacesAVT, use) &&
 		boundedStreamModeBody(inst.Body, use)
 }
 
 func boundedStreamLocalLoop(inst *forEachInst, use streamModeUse) bool {
+	if boundedStreamAncestorLoop(inst, use) {
+		return true
+	}
+
 	if len(inst.Sort) != 0 || !boundedStreamModeXPath(inst.Select, use) {
 		return false
 	}
@@ -569,15 +649,17 @@ func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
 
 func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
-	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, "boolean", "not", fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
-		"normalize-space", "string-length", lexicon.FnName, "local-name", "node-name", "namespace-uri", lexicon.ValueTrue, lexicon.ValueFalse,
-		"upper-case", "lower-case", sourceAggregateSum, "min", "max", sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
-		"insert-before", "tail", "tokenize", "ends-with", "round", "distinct-values",
+	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot, fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
+		"normalize-space", "string-length", lexicon.FnName, streamFnLocalName, streamFnNodeName, streamFnNamespaceURI, lexicon.ValueTrue, lexicon.ValueFalse,
+		"upper-case", "lower-case", sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum, sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
+		"insert-before", streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "distinct-values",
 		"string-to-codepoints", "codepoints-to-string", "contains", "substring-after", "matches", "replace",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
 		return use.singleton || use.knownSize
+	case "lang":
+		return use.ancestorMetadata
 	case lexicon.FnCurrentGroup, lexicon.FnCurrentGroupingKey:
 		return use.grouped || use.absentGroup
 	case lexicon.FnGenerateID:
@@ -591,14 +673,13 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	}
 }
 
-func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStreamPlan, snapshot *tree.Document, resolved string, arguments streamedModeArguments, position int) error {
-	if options := ec.inputParseOptions(); options != nil && options.BeforeWrap != nil {
-		if err := options.BeforeWrap(ctx, snapshot); err != nil {
-			return err
-		}
+func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStreamPlan, snapshot *tree.Document, resolved string, arguments streamedModeArguments, position, depth int) error {
+	var options xdm.ParseOptions
+	if configured := ec.inputParseOptions(); configured != nil {
+		options = *configured
 	}
 
-	doc, err := xdm.WrapDocument(ctx, snapshot)
+	node, err := ec.wrapStreamRecordAtDepth(ctx, options, snapshot, depth)
 	if err != nil {
 		return err
 	}
@@ -619,13 +700,8 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 	ec.docOrderCache = xpath.NewDocOrderCache()
 	defer func() { ec.docOrderCache = order }()
 
-	root := doc.DocumentElement()
-	if len(ec.effectiveStripSpace()) != 0 {
-		preserve := childXMLSpacePreserve(root, tree.RecordParentPreservesSpace(snapshot))
-		ec.stripWhitespaceWithSpace(root, preserve, nil)
-	}
-
-	item := xdm.NodeItem{Node: root}
+	doc := node.OwnerDocument()
+	item := xdm.NodeItem{Node: node}
 	ec.setIterateContext(item, position)
 	ec.size = 1
 	ec.inMergeAction = false
@@ -649,7 +725,7 @@ func (ec *execContext) applyStreamedRecord(ctx context.Context, plan *sourceStre
 
 	defer ec.pushTunnelArguments(arguments.tunnel)()
 
-	return ec.applyTemplates(ctx, root, plan.apply.Mode, arguments.regular)
+	return ec.applyTemplates(ctx, node, plan.apply.Mode, arguments.regular)
 }
 
 type streamedModeArguments struct {

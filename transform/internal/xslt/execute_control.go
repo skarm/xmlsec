@@ -26,7 +26,7 @@ type executionFocus struct {
 }
 
 func (ec *execContext) execIf(ctx context.Context, inst *ifInst) error {
-	b, err := ec.evalXPathEBV(ctx, inst.Test, ec.contextNode)
+	b, err := ec.evalIfTest(ctx, inst)
 	if err != nil {
 		return err
 	}
@@ -40,6 +40,17 @@ func (ec *execContext) execIf(ctx context.Context, inst *ifInst) error {
 	}
 
 	return nil
+}
+
+func (ec *execContext) evalIfTest(ctx context.Context, inst *ifInst) (bool, error) {
+	if ec.forkOutput != nil {
+		guard := ec.forkOutput.guard
+		if guard.inst == inst {
+			return guard.keep, guard.err
+		}
+	}
+
+	return ec.evalXPathEBV(ctx, inst.Test, ec.contextNode)
 }
 
 func (ec *execContext) execChoose(ctx context.Context, inst *chooseInst) error {

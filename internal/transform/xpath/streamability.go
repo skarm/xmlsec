@@ -57,6 +57,16 @@ func (e *Expression) StreamInfo() StreamInfo {
 // StreamingChildPath identifies an element-only child path over the streamed
 // document node. A single terminal integer predicate is bounded per parent.
 func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, bool) {
+	return e.streamingChildPath(expression, false)
+}
+
+// StreamingPositionalChildPath also accepts a literal positive position
+// on each intermediate child step.
+func (e *Expression) StreamingPositionalChildPath(expression Expr) ([]tree.RecordStep, bool) {
+	return e.streamingChildPath(expression, true)
+}
+
+func (e *Expression) streamingChildPath(expression Expr, intermediatePositions bool) ([]tree.RecordStep, bool) {
 	path, ok := sourceLocationPath(expression)
 	if !ok {
 		return nil, false
@@ -80,7 +90,7 @@ func (e *Expression) StreamingChildPath(expression Expr) ([]tree.RecordStep, boo
 		}
 
 		if len(step.Predicates) != 0 {
-			if i != len(path.Steps)-1 || len(step.Predicates) != 1 {
+			if !intermediatePositions && i != len(path.Steps)-1 || len(step.Predicates) != 1 {
 				return nil, false
 			}
 
@@ -128,16 +138,22 @@ func (e *Expression) StreamingPredicatePrefix(expression Expr) (*Expression, Loc
 // StreamingRecordFilter compiles a terminal, non-positional filter separately
 // from its child path, preserving its static XPath context.
 func (e *Expression) StreamingRecordFilter() ([]tree.RecordStep, *Expression, bool) {
-	return e.streamingRecordFilter(false)
+	return e.streamingRecordFilter(false, false)
+}
+
+// StreamingRecordFilterWithDescendants also allows a leading descendant
+// search with a motionless predicate on the selected element.
+func (e *Expression) StreamingRecordFilterWithDescendants() ([]tree.RecordStep, *Expression, bool) {
+	return e.streamingRecordFilter(false, true)
 }
 
 // StreamingGroupedRecordFilter allows a filter to read the containing
 // grounded group, independently of the records of a nested source document.
 func (e *Expression) StreamingGroupedRecordFilter() ([]tree.RecordStep, *Expression, bool) {
-	return e.streamingRecordFilter(true)
+	return e.streamingRecordFilter(true, true)
 }
 
-func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Expression, bool) {
+func (e *Expression) streamingRecordFilter(grouped, descendants bool) ([]tree.RecordStep, *Expression, bool) {
 	path, ok := sourceLocationPath(e.AST())
 	if !ok || len(path.Steps) == 0 {
 		return nil, nil, false
@@ -154,11 +170,11 @@ func (e *Expression) streamingRecordFilter(grouped bool) ([]tree.RecordStep, *Ex
 	path.Steps[last].Predicates = nil
 
 	steps, ok := e.StreamingChildPath(path)
-	if grouped && !ok {
+	if descendants && !ok {
 		steps, ok = e.StreamingCountPath(path)
 	}
 
-	if !ok || grouped && steps[0].Descendants && len(steps) != 1 {
+	if !ok || steps[0].Descendants && len(steps) != 1 {
 		return nil, nil, false
 	}
 
@@ -402,6 +418,162 @@ func (e *Expression) StreamingFilteredTextProjection(expression Expr) ([]tree.Re
 	return parents, projection, err == nil
 }
 
+// StreamingLeafProjection splits a location path at a final attribute or text
+// step. The step and its predicates run with the complete parent as focus.
+func (e *Expression) StreamingLeafProjection(expression Expr) (parent, leaf *Expression, ok bool) {
+	path, exists := sourceLocationPath(expression)
+	if !exists || len(path.Steps) < 2 {
+		return nil, nil, false
+	}
+
+	last := len(path.Steps) - 1
+	step := path.Steps[last]
+	test, text := step.NodeTest.(xdm.TypeTest)
+
+	if step.Axis != AxisAttribute && (step.Axis != AxisChild || !text || test.Kind != xdm.NodeKindText) {
+		return nil, nil, false
+	}
+
+	path.Steps = path.Steps[:last]
+
+	parent, err := e.CompileFragment(path)
+	if err != nil {
+		return nil, nil, false
+	}
+
+	leaf, err = e.CompileFragment(LocationPath{Steps: []Step{step}})
+
+	return parent, leaf, err == nil
+}
+
+// StreamingTextProjection separates the record path from its child or
+// descendant text() selection. For a leading descendant search, the
+// local expression includes nested matches in source document order.
+func (e *Expression) StreamingTextProjection(expression Expr) ([]tree.RecordStep, *Expression, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, nil, false
+	}
+
+	last := len(path.Steps) - 1
+
+	text := path.Steps[last]
+	if !streamPlainTextStep(text) {
+		return nil, nil, false
+	}
+
+	if last > 1 && text.Axis == AxisChild && streamPlainNodeStep(path.Steps[last-1], AxisDescendantOrSelf) {
+		last--
+	}
+
+	parents := LocationPath{Absolute: path.Absolute, Steps: path.Steps[:last]}
+	local := path.Steps[last:]
+
+	records, ok := e.StreamingPositionalChildPath(parents)
+	if !ok {
+		records, ok = e.StreamingCountPath(parents)
+		if !ok || len(records) != 1 || !records[0].Descendants {
+			return nil, nil, false
+		}
+
+		parent := parents.Steps[len(parents.Steps)-1]
+		parent.Axis = AxisDescendantOrSelf
+		local = append([]Step{parent}, local...)
+	}
+
+	selection, err := e.CompileFragment(LocationPath{Steps: local})
+
+	return records, selection, err == nil
+}
+
+func streamPlainTextStep(step Step) bool {
+	test, ok := step.NodeTest.(xdm.TypeTest)
+
+	return ok && test.Kind == xdm.NodeKindText && len(step.Predicates) == 0 &&
+		(step.Axis == AxisChild || step.Axis == AxisDescendant)
+}
+
+// StreamingAncestorProjection splits a forward element selection from one
+// reverse-axis step and its optional terminal attribute or namespace step.
+// A terminal namespace step can also follow the forward selection directly.
+func (e *Expression) StreamingAncestorProjection(expression Expr) ([]tree.RecordStep, *Expression, bool, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok || len(path.Steps) < 2 {
+		return nil, nil, false, false
+	}
+
+	index, atomicLeaf := streamAncestorProjectionSuffix(path.Steps)
+	if index == 0 {
+		return nil, nil, false, false
+	}
+
+	prefix := LocationPath{Absolute: path.Absolute, Steps: path.Steps[:index]}
+
+	records, ok := e.StreamingPositionalChildPath(prefix)
+	if !ok {
+		records, ok = e.StreamingCountPath(prefix)
+		if !ok || !records[0].Descendants || len(records) != 1 {
+			return nil, nil, false, false
+		}
+	}
+
+	selection, err := e.CompileFragment(LocationPath{Steps: path.Steps[index:]})
+
+	return records, selection, atomicLeaf, err == nil
+}
+
+func streamAncestorProjectionSuffix(steps []Step) (int, bool) {
+	last := len(steps) - 1
+
+	leaf := steps[last]
+	if leaf.Axis != AxisAttribute && leaf.Axis != AxisNamespace {
+		if streamAncestorProjectionStep(leaf, false) {
+			return last, false
+		}
+
+		return 0, false
+	}
+
+	for _, predicate := range leaf.Predicates {
+		if streamingPosition(predicate) == 0 {
+			return 0, false
+		}
+	}
+
+	if streamAncestorProjectionStep(steps[last-1], true) {
+		return last - 1, true
+	}
+
+	if leaf.Axis == AxisNamespace {
+		return last, true
+	}
+
+	return 0, false
+}
+
+func streamAncestorProjectionStep(step Step, atomicLeaf bool) bool {
+	if step.Axis != AxisParent && step.Axis != AxisAncestor && step.Axis != AxisAncestorOrSelf {
+		return false
+	}
+
+	for _, predicate := range step.Predicates {
+		if streamingPosition(predicate) == 0 {
+			return false
+		}
+	}
+
+	switch test := step.NodeTest.(type) {
+	case xdm.NameTest:
+		return true
+	case xdm.ElementTest:
+		return test.TypeName == ""
+	case xdm.TypeTest:
+		return atomicLeaf && test.Kind == xdm.NodeKindNode
+	default:
+		return false
+	}
+}
+
 // StreamingCountPath also permits a leading descendant search. Counting
 // matched start tags requires no grounding, even for nested matches.
 func (e *Expression) StreamingCountPath(expression Expr) ([]tree.RecordStep, bool) {
@@ -527,11 +699,15 @@ func (e *Expression) StreamingContextProjection(expression Expr) ([]tree.RecordS
 	}
 
 	call, ok := derefExpr(step.Right).(FunctionCall)
-	if !ok || len(call.Args) != 1 {
+	if !ok || len(call.Args) > 1 {
 		return nil, FunctionCall{}, false
 	}
 
-	if _, ok := derefExpr(call.Args[0]).(ContextItemExpr); !ok {
+	if len(call.Args) == 1 {
+		if _, ok := derefExpr(call.Args[0]).(ContextItemExpr); !ok {
+			return nil, FunctionCall{}, false
+		}
+	} else if name, builtin := e.StreamingFunction(call); !builtin || name != fnNameData && name != lexicon.FnCopyOf {
 		return nil, FunctionCall{}, false
 	}
 

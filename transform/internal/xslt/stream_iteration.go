@@ -116,6 +116,10 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 				}
 			}
 
+			if plan.textNodes {
+				return visitDocumentText(node, visit)
+			}
+
 			return visitDocumentRecord(ctx, node, plan.attribute, visit)
 		}
 
@@ -125,6 +129,18 @@ func (ec *execContext) readDocumentRecords(ctx context.Context, plan *documentSe
 
 		return filteredVisit(node)
 	})
+}
+
+func visitDocumentText(parent xdm.Node, visit func(xdm.Node) error) error {
+	for child := range xdm.Children(parent) {
+		if child.Type() == xdm.TextNode || child.Type() == xdm.CDATASectionNode {
+			if err := visit(child); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func visitDocumentRecord(ctx context.Context, node xdm.Node, attribute *tree.RecordStep, visit func(xdm.Node) error) error {

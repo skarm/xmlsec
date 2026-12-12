@@ -332,9 +332,12 @@ func (ec *execContext) execTryCatchNoRollback(ctx context.Context, inst *tryCatc
 	out := ec.currentOutput()
 	serial := out.outputSerial
 	savedVarScope := ec.localVars
+	savedNonRollback := ec.nonRollbackTry
+	ec.nonRollbackTry = true
 	ec.pushVarScope()
 	tryErr := ec.executeTryBody(ctx, inst)
 	ec.localVars = savedVarScope
+	ec.nonRollbackTry = savedNonRollback
 
 	if tryErr == nil {
 		return nil

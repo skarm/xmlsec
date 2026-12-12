@@ -130,6 +130,74 @@ func TestXSLTStreamedSourceValidatesEntireSimpleSequence(t *testing.T) {
 	}
 }
 
+func TestXSLTStreamedValidatedData(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xsl:import-schema><xs:schema>
+			<xs:element name="root"><xs:complexType><xs:sequence>
+				<xs:element ref="n" maxOccurs="unbounded"/>
+			</xs:sequence></xs:complexType></xs:element>
+			<xs:element name="n" type="xs:decimal" nillable="true"/>
+		</xs:schema></xsl:import-schema>
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:variable name="values" as="item()*">
+				<xsl:source-document href="items.xml" streamable="yes" validation="strict">
+					<xsl:sequence select="/root/n[2]/data()"/>
+				</xsl:source-document>
+			</xsl:variable>
+			<xsl:value-of select="if ($values instance of xs:decimal) then $values * 2 else empty($values)"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const prefix = `<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><n>8</n>`
+	for _, trial := range []struct{ name, item, tail, expected, code string }{
+		{"decimal", "<n> 2.50 </n>", "", "5", ""},
+		{"nilled", `<n xsi:nil="true"/>`, "", "true", ""},
+		{"invalid unselected value", "<n>2</n>", "<n>bad</n>", "", "XTTE1510"},
+		{"malformed XML takes precedence", "<n>2</n>", "<n>bad</n><broken>", "", "FODC0002"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			input := prefix + trial.item + strings.Repeat("<n>99</n>", 256) + trial.tail + "</root>"
+			e := engine(t, transform.Config{
+				EnableXSLTSchemaImports: true, Limits: transform.Limits{MaxNodes: 48},
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+			})
+			if trial.code != "" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != trial.code {
+					t.Fatalf("streamed error = %v, want %s", err, trial.code)
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := result.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.StreamedSourceDocument() || string(output.Primary) != trial.expected {
+				t.Errorf("streamed=%t output=%s, want %s", result.StreamedSourceDocument(), output.Primary, trial.expected)
+			}
+		})
+	}
+}
+
 func TestXSLTStreamedNestedSchemaTypeTestAndDocumentIDs(t *testing.T) {
 	t.Parallel()
 

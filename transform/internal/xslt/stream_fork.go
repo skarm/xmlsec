@@ -5,20 +5,23 @@ import (
 	"io"
 	"math"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
 )
 
 type streamForkValue struct {
-	sequence xdm.Sequence
-	applies  []streamIterationApply
-	err      error
+	sequence     xdm.Sequence
+	applies      []streamIterationApply
+	err          error
+	continuation *xpath.Expression
 }
 
 type streamForkOutput struct {
 	instructions map[instruction]streamForkValue
 	expressions  map[*xpath.Expression]streamForkValue
+	guard        streamConstructorGuard
 }
 
 func (ec *execContext) hasForkExpression(expr *xpath.Expression) bool {
@@ -386,15 +389,32 @@ func (b *streamAggregate) addAggregate(ctx context.Context, node xdm.Node) error
 		b.text = xdm.StringValue(node)
 
 		return xpath.ChargeString(ctx, len(b.text))
-	case sourceAggregateAverage, sourceAggregateSum:
-		atomic := xdm.AtomicValue{TypeName: xdm.TypeUntypedAtomic, Value: xdm.StringValue(node)}
+	case sourceAggregateAverage, sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum:
+		return b.addUntypedNumber(ctx, xdm.AtomicValue{TypeName: xdm.TypeUntypedAtomic, Value: xdm.StringValue(node)})
+	}
 
-		value, err := xpath.CastAtomicContext(ctx, atomic, xdm.TypeDouble)
-		if err != nil {
-			return err
+	return nil
+}
+
+func (b *streamAggregate) addUntypedNumber(ctx context.Context, atomic xdm.AtomicValue) error {
+	value, err := xpath.CastAtomicContext(ctx, atomic, xdm.TypeDouble)
+	if err != nil {
+		return err
+	}
+
+	number := value.ToFloat64()
+
+	switch b.operation {
+	case sourceAggregateMinimum:
+		if b.count == 1 || number < b.total || math.IsNaN(number) {
+			b.total = number
 		}
-
-		b.total += value.ToFloat64()
+	case sourceAggregateMaximum:
+		if b.count == 1 || number > b.total || math.IsNaN(number) {
+			b.total = number
+		}
+	default:
+		b.total += number
 	}
 
 	return nil
@@ -406,9 +426,9 @@ func (b *streamAggregate) aggregateResult() xdm.Sequence {
 		return xdm.SingleString(b.text)
 	case sourceAggregateCount:
 		return xdm.SingleInteger(int64(b.count))
-	case sourceAggregateExists:
+	case sourceAggregateExists, lexicon.TypeBoolean:
 		return xdm.SingleBoolean(b.count != 0)
-	case sourceAggregateEmpty:
+	case sourceAggregateEmpty, streamFnNot:
 		return xdm.SingleBoolean(b.count == 0)
 	case sourceAggregateSum:
 		if b.count == 0 {
@@ -419,6 +439,10 @@ func (b *streamAggregate) aggregateResult() xdm.Sequence {
 	case sourceAggregateAverage:
 		if b.count != 0 {
 			return xdm.SingleDouble(b.total / float64(b.count))
+		}
+	case sourceAggregateMinimum, sourceAggregateMaximum:
+		if b.count != 0 {
+			return xdm.SingleDouble(b.total)
 		}
 	}
 

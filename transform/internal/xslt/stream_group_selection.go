@@ -93,7 +93,7 @@ func (p *documentSelectionPlan) planGroupInput(expr *xpath.Expression) bool {
 	if call, ok := selection.(xpath.FunctionCall); ok {
 		name, builtin := expr.StreamingFunction(call)
 
-		if builtin && name == "subsequence" && len(call.Args) == 3 {
+		if builtin && name == streamFnSubsequence && len(call.Args) == 3 {
 			start, length := streamPositiveInt(call.Args[1]), streamPositiveInt(call.Args[2])
 			if start == 0 || length == 0 || start-1 > math.MaxInt-length {
 				return false

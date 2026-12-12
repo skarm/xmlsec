@@ -126,8 +126,9 @@ a forward element selection can evaluate a record-local atomic expression
 for each matching element. A forward loop can project attributes from each
 matching element after applying a supported predicate to the element.
 An independent conditional can also choose between two forward paths for a
-loop or an aggregate. Numeric aggregates reduce untyped elements one record
-at a time. If the condition tests for the presence of elements and both
+loop or an aggregate. `sum()`, `avg()`, `min()` and `max()` can reduce
+untyped elements one record at a time, including element selections with a
+supported intermediate predicate. If the condition tests for the presence of elements and both
 arms are grounded, only start tags are needed for the test.
 General comparisons can read one forward element selection record by record
 against a grounded operand. An intermediate predicate can select the record
@@ -154,6 +155,69 @@ Element and document constructors can also copy element selections emitted
 by `xsl:sequence`. This includes relative child paths and an intermediate
 predicate evaluated at the correct sibling position. The result retains
 the copied nodes.
+An atomic projection or explicit detached copy can supply a member of a
+square array or an operand of a comma expression. XPath evaluates the
+remaining expression with the resulting sequence, including array lookups,
+filters, simple maps and XPath type expressions. A streamed element
+selection can also be checked with `instance of` one record at a time.
+Terminal text and attribute selections are evaluated against the current
+parent record. `xsl:try` can catch errors from a supported projection
+after the input XML has been validated.
+`head()`, `tail()`, `remove()` and `subsequence()` support bounded
+positions over forward element paths. The parser can skip an omitted
+subtree while still checking the rest of the XML. Boolean and existence
+tests on plain element paths need only the start tags.
+`one-or-more()` checks for a match during the same scan as its enclosing
+copy, value construction or aggregate. It accepts plain child-element
+paths and a single descendant step. Count and existence tests can also
+use a leading descendant search followed by child steps.
+With a plain child-element selection, `xsl:for-each` and compatible
+`xsl:apply-templates` modes can stream the result of `one-or-more()`.
+Projections and template selections can include positive integer
+predicates on intermediate child steps. Positions are counted among
+matching siblings for each parent. A child-path template pattern can
+inspect retained ancestor names.
+Local grouping uses ordinary execution when a mode requires these ancestor
+copies for pattern matching or the selection has an intermediate position.
+Inside selected element records, `one-or-more()` also supports counting,
+copying and atomically mapping child or descendant text. Filters on copied
+text use positions across the complete selection. This path retains a
+complete outermost matching record at a time, including for `count()`.
+When the matching record is the document element, it retains that
+element's entire subtree.
+Forward selections can also inspect `ancestor`, `ancestor-or-self` or
+`parent` through start tags. The projection can count the matched nodes,
+read their attributes or return their names. Repeated matches of a source
+node contribute once. Distinct nodes with equal names or values each
+contribute in document order.
+The projection keeps a key per distinct node until the scan completes.
+Only the selected names or attribute values are retained alongside keys.
+The `namespace::` axis reads in-scope bindings from the retained start
+tags. Inherited bindings belong to each element separately. A simple map
+can run `count()`, `exists()` or `empty()` over a local ancestor,
+attribute or namespace selection for every matching element. It emits
+one result per matching element in document order.
+`head()`, `tail()`, `remove()` and `subsequence()` apply their supported
+positions after duplicate ancestors or attributes have been removed.
+For attribute values, `remove()` and `subsequence()` can take positions
+and lengths from grounded variables.
+An empty selection raises `FORG0004` after the source has been checked
+for well-formedness. This path requires fallback when a surrounding
+`xsl:try` disables output rollback or when a catch in the source
+constructor encloses the selection.
+A constructor confined to a single record can use
+`xsl:where-populated`, `xsl:on-empty` and `xsl:on-non-empty` before the
+executor advances to the next record.
+Projections can read ancestor names, attributes and base URIs from shallow
+ancestor copies. A variable can retain the grounded result of a projection
+for use by subsequent expressions in the constructor.
+In streamed template dispatch, an `xsl:for-each` can walk ancestors and
+inspect their names, attributes and namespaces in document order. Its
+local focus has the full position and size of the selection. Streamed
+templates can use `lang()` to inspect inherited `xml:lang`.
+An `xsl:if` with a grounded condition can guard a single projection. When
+the condition is false, the executor checks XML well-formedness without
+evaluating the branch's projection.
 
 `XSLTContext.RequireStreamedSourceDocuments` requires execution to reach a
 supported source and returns `ErrSourceStreamingUnavailable` if a streamed
@@ -169,6 +233,9 @@ XSD 1.1 assertions that impose an upper bound on the number of named
 children use the sequence counter. Other assertions on an envelope,
 scoped identity constraints and alternate governing types require
 the tree validator.
+For a supported envelope of simple global elements, a forward `data()`
+projection publishes the schema-typed values after the whole XML source
+has parsed and validated.
 
 The accumulator path can apply locality-checked shallow-copy template rules
 to the children of a source envelope. It retains accumulator values across

@@ -86,7 +86,7 @@ func (ec *execContext) readStreamSet(ctx context.Context, options xdm.ParseOptio
 	}
 
 	err := options.ReadNestedRecords(ctx, input, records, hooks, func(snapshot *tree.Document) error {
-		node, err := ec.wrapStreamProjectionRecord(ctx, options, snapshot)
+		node, err := ec.wrapStreamProjectionRecord(ctx, options, snapshot, 1)
 		if err != nil {
 			return err
 		}

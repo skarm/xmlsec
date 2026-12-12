@@ -296,6 +296,9 @@ func TestSuiteStreamingDispositionForReviewedCatalogCases(t *testing.T) {
 		{"mode", "mode-0002", "other", "", "no-stream-evidence", suiteStreamingUnavailable},
 		{"streamable", "streamable-099", suiteStreamingCatalogPin, "", "grounded-resource", suiteStreamingUnavailable},
 		{"si-element", "si-element-117", suiteStreamingCatalogPin, "XTTE1540", "matched-error-without-stream", suiteStreamingUnavailable},
+		{"merge", "merge-075", suiteStreamingCatalogPin, "XTDE2210", "preflight-error", suitePassed},
+		{"merge", "merge-075", "other", "XTDE2210", "matched-error-without-stream", suiteStreamingUnavailable},
+		{"merge", "merge-075", suiteStreamingCatalogPin, "XTDE2220", "matched-error-without-stream", suiteStreamingUnavailable},
 	} {
 		outcome := suiteOutcome{Set: test.set, Name: test.name, Status: suitePassed, Streaming: &suiteStreamingDiagnostic{
 			Invocation: "guarded", ExecutionErrorCode: test.code,

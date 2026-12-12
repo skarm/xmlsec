@@ -69,18 +69,31 @@ func (ec *execContext) readDocumentLoop(ctx context.Context, plan *documentSelec
 
 		active := *plan
 		active.path, active.filter, active.attribute = arm.path, arm.filter, arm.attribute
+		active.textNodes, active.window = arm.textNodes, arm.window
+		active.requireItems = arm.requireItems
 		selection = &active
 	}
 
-	position := 0
+	seen, position := 0, 0
+	window := selection.window
 
 	var bodyErr error
 
-	records.StopSelection = func() bool { return bodyErr != nil }
+	records.StopSelection = func() bool {
+		return bodyErr != nil || window.last != 0 && seen >= window.last
+	}
+	if selection.attribute == nil && !selection.textNodes && !selection.path[0].Descendants {
+		window = window.applyToRecords(&records)
+	}
 
 	count, parseErr := ec.readDocumentRecords(ctx, selection, options, input, records, func(node xdm.Node) error {
 		if bodyErr != nil {
 			return nil //nolint:nilerr // finish validating the input before replaying the body error
+		}
+
+		seen++
+		if !window.includes(seen) {
+			return nil
 		}
 
 		position++
@@ -94,5 +107,5 @@ func (ec *execContext) readDocumentLoop(ctx context.Context, plan *documentSelec
 
 	plan.completed = true
 
-	return count, bodyErr
+	return count, streamSelectionError(ctx, selection.requireItems, seen, bodyErr)
 }

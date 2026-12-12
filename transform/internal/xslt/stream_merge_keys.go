@@ -89,7 +89,7 @@ func streamMergeKeyExprType(expr *xpath.Expression, syntax xpath.Expr) string {
 	}
 
 	switch name.Name {
-	case fnNameString, streamMergeConcat, "translate", "normalize-space", "upper-case", "lower-case", "local-name", lexicon.FnName:
+	case fnNameString, streamMergeConcat, "translate", "normalize-space", "upper-case", "lower-case", streamFnLocalName, lexicon.FnName:
 		return xdm.TypeString
 	case "dateTime":
 		return xdm.TypeDateTime

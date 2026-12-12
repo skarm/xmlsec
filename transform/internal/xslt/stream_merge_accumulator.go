@@ -197,7 +197,7 @@ func streamMergeAccumulatorFunction(ref xpath.FunctionNameRef) bool {
 
 	if ref.URI == xpath.NSFn {
 		switch ref.Name {
-		case nameBaseURI, streamMergeConcat, fnNameStringJoin, lexicon.FnName, "namespace-uri", "root",
+		case nameBaseURI, streamMergeConcat, fnNameStringJoin, lexicon.FnName, streamFnNamespaceURI, "root",
 			fnNameString, fnNameData, lexicon.ValueTrue, lexicon.ValueFalse:
 			return true
 		}

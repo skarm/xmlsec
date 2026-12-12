@@ -68,6 +68,17 @@
     },
     {
       "suite": "xslt30",
+      "file": "tests/strm/si-copy-of/_si-copy-of-test-set.xml",
+      "name": "si-copy-of-117",
+      "version": "3.0",
+      "xsd_version": "both",
+      "schema_aware": true,
+      "result": "<error code=\"XTTE1540\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#err-XTTE1540",
+      "reason": "The copied version attribute has an explicit type of xs:date and an invalid lexical value. Section 25.4.1.2 requires XTTE1540 for named-type validation."
+    },
+    {
+      "suite": "xslt30",
       "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
       "name": "sf-snapshot-0205",
       "version": "3.0",

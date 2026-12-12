@@ -39,16 +39,23 @@ type RecordOptions struct {
 	// is checked before the next record so consumers can settle a result
 	// early and still validate the remainder of the input.
 	StopSelection func() bool
+	// AcceptMatch can discard a matching record before its subtree is built.
+	// It runs after path matching and per-parent position checks.
+	AcceptMatch func() bool
 	// TrackPosition stores the matching child position within its parent
 	// on each emitted snapshot, before any consumer-side predicate.
 	TrackPosition bool
 	// KeepAncestorChain wraps each emitted record in shallow copies of its
 	// ancestors. Their attributes and namespace declarations are preserved.
 	KeepAncestorChain bool
+	// TrackElementOrder preserves the selected element's start-tag ordinal,
+	// along with the ordinals of any retained ancestors.
+	TrackElementOrder bool
 }
 
 // RecordStep matches an expanded child name. A nonzero Position selects one
-// matching child of each parent and is only supported on the final step.
+// matching child of each parent. Intermediate positions are supported on
+// child paths without attribute callbacks or text counting.
 // A descendant start-tag count may filter attributes on its first step.
 type RecordStep struct {
 	Name
@@ -199,11 +206,16 @@ func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, op
 		parser: &p, steps: steps, maxRecords: options.MaxRecords, emit: emit,
 		exactAttributes: exactAttributes, baseURI: o.BaseURI, textFilter: textFilter, hooks: hooks, shallow: shallow,
 		omitAncestorContext: options.OmitAncestorContext, resolveXMLBase: options.ResolveXMLBase,
-		stopSelection: options.StopSelection, trackPosition: options.TrackPosition,
-		keepAncestorChain: options.KeepAncestorChain,
+		stopSelection: options.StopSelection, acceptMatch: options.AcceptMatch, trackPosition: options.TrackPosition,
+		keepAncestorChain: options.KeepAncestorChain, trackElementOrder: options.TrackElementOrder,
 	}
 	if slices.ContainsFunc(steps, func(step RecordStep) bool { return step.MatchAttributes != nil }) {
 		records.attributeMatches = make([]recordAttributeMatch, len(steps))
+	}
+
+	if positionalRecordPrefix(steps) {
+		records.prefixPositions = make([]int, len(steps))
+		records.prefixMatches = make([]bool, len(steps))
 	}
 
 	for {
@@ -241,12 +253,18 @@ func (o ParseOptions) readSelectedRecords(ctx context.Context, src io.Reader, op
 }
 
 func validRecordSteps(steps []RecordStep, emits, countsText bool) bool {
+	positionedPrefix := positionalRecordPrefix(steps)
+
 	for i, step := range steps {
 		if !step.AnyLocal && !NCName(step.Local) || step.Position < 0 {
 			return false
 		}
 
-		if step.Position > 0 && (i < len(steps)-1 || countsText || steps[0].Descendants) {
+		if step.Position > 0 && (countsText || steps[0].Descendants) {
+			return false
+		}
+
+		if step.MatchAttributes != nil && positionedPrefix {
 			return false
 		}
 
@@ -260,6 +278,12 @@ func validRecordSteps(steps []RecordStep, emits, countsText bool) bool {
 	}
 
 	return true
+}
+
+func positionalRecordPrefix(steps []RecordStep) bool {
+	return len(steps) > 1 && slices.ContainsFunc(steps[:len(steps)-1], func(step RecordStep) bool {
+		return step.Position != 0
+	})
 }
 
 type recordAttributeMatch uint8
@@ -279,17 +303,23 @@ type recordState struct {
 	textFilter          func(Name, bool, bool) bool
 	resolveXMLBase      func(reference, base string) string
 	stopSelection       func() bool
-	trackPosition       bool
-	keepAncestorChain   bool
+	acceptMatch         func() bool
 	baseURI             string
 	steps               []RecordStep
 	attributeMatches    []recordAttributeMatch
+	prefixPositions     []int
+	prefixMatches       []bool
+	elementOrdinals     []uint64
 	maxRecords          int
 	start               int64
+	elementOrder        uint64
 	count               int
 	position            int
 	selectedDepth       int
 	envelopeDepth       int
+	trackPosition       bool
+	keepAncestorChain   bool
+	trackElementOrder   bool
 	exactAttributes     bool
 	hasText             bool
 	nonWhitespace       bool
@@ -314,7 +344,13 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 	}
 
 	if _, start := token.(*xml.StartElement); start {
+		if r.trackElementOrder {
+			r.elementOrder++
+			r.elementOrdinals = append(r.elementOrdinals[:len(p.stack)-1], r.elementOrder)
+		}
+
 		r.resetAttributeMatch(len(p.stack))
+		r.observePositionedPrefix()
 	}
 
 	if err := r.observeRoot(token); err != nil {
@@ -348,6 +384,31 @@ func (r *recordState) token(token xml.Token, offset int64) error {
 	}
 
 	return nil
+}
+
+func (r *recordState) observePositionedPrefix() {
+	stack := r.parser.stack
+
+	index := len(stack) - 1
+	if index >= len(r.prefixMatches)-1 {
+		return
+	}
+
+	r.prefixPositions[index+1] = 0
+	step := r.steps[index]
+	name := stack[index].node.Name
+	match := (index == 0 || r.prefixMatches[index-1]) && step.matchesName(name)
+
+	if match && step.Position > 0 {
+		if r.prefixPositions[index] == step.Position {
+			match = false
+		} else {
+			r.prefixPositions[index]++
+			match = r.prefixPositions[index] == step.Position
+		}
+	}
+
+	r.prefixMatches[index] = match
 }
 
 func (r *recordState) resetAttributeMatch(depth int) {
@@ -445,6 +506,10 @@ func (r *recordState) openRecord(token xml.Token, offset int64) error {
 	matches, err := r.matches()
 	if err != nil || !matches {
 		return err
+	}
+
+	if r.acceptMatch != nil && !r.acceptMatch() {
+		return nil
 	}
 
 	if r.emit == nil {
@@ -667,6 +732,14 @@ func (r *recordState) emitRecord(size int) error {
 	doc := &Document{root: node, children: []*Node{node}, limits: limits, inputBytes: size, xml11: r.parser.doc.xml11}
 
 	doc.recordParentPreservesSpace = preserveSpace
+	if r.keepAncestorChain {
+		doc.recordDepth = r.selectedDepth
+	}
+
+	if r.trackElementOrder {
+		doc.recordElementOrders = r.snapshotElementOrders(node)
+	}
+
 	if r.trackPosition {
 		doc.recordPosition = r.position
 	}
@@ -676,6 +749,23 @@ func (r *recordState) emitRecord(size int) error {
 	}
 
 	return r.emit(doc)
+}
+
+func (r *recordState) snapshotElementOrders(node *Node) map[*Node]uint64 {
+	orders := r.elementOrdinals[:r.selectedDepth]
+	if !r.keepAncestorChain {
+		orders = orders[len(orders)-1:]
+	}
+
+	positions := make(map[*Node]uint64, len(orders))
+	for i, ordinal := range orders {
+		positions[node] = ordinal
+		if i+1 < len(orders) {
+			node = node.Children[0]
+		}
+	}
+
+	return positions
 }
 
 func wrapRecordAncestors(node *Node) *Node {
@@ -752,9 +842,12 @@ func (r *recordState) matches() (bool, error) {
 		return false, nil
 	}
 
+	if len(r.prefixMatches) != 0 && !r.prefixMatches[len(r.steps)-2] {
+		return false, nil
+	}
+
 	for i, frame := range stack[depth:] {
-		step, name := r.steps[i], frame.node.Name
-		if !step.AnyLocal && step.Local != name.Local || !step.AnyNamespace && step.Space != name.Space {
+		if !r.steps[i].matchesName(frame.node.Name) {
 			return false, nil
 		}
 	}
@@ -779,6 +872,10 @@ func (r *recordState) matches() (bool, error) {
 	}
 
 	return true, nil
+}
+
+func (step RecordStep) matchesName(name Name) bool {
+	return (step.AnyLocal || step.Local == name.Local) && (step.AnyNamespace || step.Space == name.Space)
 }
 
 func (r *recordState) matchesRecordAttributes(depth int) (bool, error) {

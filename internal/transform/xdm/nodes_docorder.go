@@ -11,7 +11,60 @@ import (
 	"sync"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/tree"
 )
+
+// StreamedNodeKey identifies a node across snapshots of a single input.
+// Elements sort before their namespace and attribute nodes.
+type StreamedNodeKey struct {
+	element uint64
+	entry   int
+	prefix  string
+}
+
+const (
+	streamedElementEntry   = -2
+	streamedNamespaceEntry = -1
+)
+
+// StreamedNodeOrder returns the document-order key for a tracked element,
+// namespace node or attribute.
+func StreamedNodeOrder(node Node) (StreamedNodeKey, bool) {
+	var key StreamedNodeKey
+
+	switch n := node.(type) {
+	case *Element:
+		key.element = tree.RecordElementOrder(n.doc.native, n.raw)
+		key.entry = streamedElementEntry
+	case *Attribute:
+		key.element = tree.RecordElementOrder(n.owner.doc.native, n.owner.raw)
+		key.entry = n.attributeIndex
+	case *NamespaceNodeWrapper:
+		owner, ok := AsNode[*Element](n.Parent())
+		if !ok {
+			return key, false
+		}
+
+		key.element = tree.RecordElementOrder(owner.doc.native, owner.raw)
+		key.entry = streamedNamespaceEntry
+		key.prefix = n.Name()
+	}
+
+	return key, key.element != 0
+}
+
+// CompareStreamedNodeKeys orders keys from the same streamed input.
+func CompareStreamedNodeKeys(a, b StreamedNodeKey) int {
+	if a.element != b.element {
+		return cmp.Compare(a.element, b.element)
+	}
+
+	if a.entry == streamedNamespaceEntry && b.entry == streamedNamespaceEntry {
+		return compareNamespacePrefixes(a.prefix, b.prefix)
+	}
+
+	return cmp.Compare(a.entry, b.entry)
+}
 
 // Cached positions leave one virtual namespace slot after each real node.
 // Stack capacity is a starting node count, not an admission limit. Unknown

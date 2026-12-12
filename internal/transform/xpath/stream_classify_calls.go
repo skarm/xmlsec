@@ -90,6 +90,18 @@ func streamSpecialFunction(name string, args []StreamClass, ctx StreamContext) (
 	case fnNameData:
 		return streamOperation(StreamAtomic|StreamNumeric, StreamAbsorption, streamImplicitArg(args, ctx)), true
 
+	case fnNameLang:
+		if len(args) == 1 {
+			args = append(args, ctx.Focus)
+		}
+
+		if len(args) == 2 {
+			result := CombineStreamOperands(StreamOperand{args[0], StreamAbsorption}, StreamOperand{args[1], StreamInspection})
+
+			return streamResult(result, StreamAtomic), true
+		}
+
+		return StreamClass{}, false
 	case fnNameHead, nameTail, fnNameOutermost, fnNameZeroOrOne, fnNameExactlyOne, fnNameOneOrMore, fnNameUnordered, fnNameSubsequence, nameRemove, fnNameInsertBefore, fnNameTrace:
 		return streamTransmittingFunction(name, args), true
 	case namePath:

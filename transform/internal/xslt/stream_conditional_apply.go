@@ -87,6 +87,7 @@ func (ec *execContext) executeStreamConditionalApply(ctx context.Context, plan *
 	var ruleErr error
 
 	records.StopSelection = func() bool { return ruleErr != nil }
+	records.KeepAncestorChain = ec.streamedModeRecordDepth(active) > 1
 
 	count, err := readStreamRecords(ctx, options, input, records, active.path, false, plan.label, func(doc *tree.Document) error {
 		if ruleErr == nil {
@@ -105,7 +106,7 @@ func (ec *execContext) executeStreamConditionalApply(ctx context.Context, plan *
 
 	plan.completed = true
 
-	return ruleErr
+	return streamSelectionError(ctx, active.requireItems, count, ruleErr)
 }
 
 func (ec *execContext) selectStreamConditionalApply(ctx context.Context, plan *streamConditionalApply) (*sourceStreamPlan, error) {

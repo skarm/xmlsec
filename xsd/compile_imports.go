@@ -1461,13 +1461,13 @@ func (c *compiler) redefineAttributeGroup(ctx context.Context, elem *xdm.Element
 }
 
 type redefinedAttributeGroup struct {
+	origWildcard                 *wildcard
+	ownWildcard, selfRefWildcard *wildcard
 	origAttrs                    []*attributeUse
 	origRefChildren              []schemaQName
 	origRefSources               []attrGroupSource
-	origWildcard                 *wildcard
-	anyAttributeSeen             bool
 	attrs                        []*attributeUse
-	ownWildcard, selfRefWildcard *wildcard
+	anyAttributeSeen             bool
 	selfRefSeen                  bool
 }
 

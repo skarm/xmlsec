@@ -260,6 +260,8 @@ type Document struct {
 	xml11                      bool
 	recordParentPreservesSpace bool
 	recordPosition             int
+	recordDepth                int
+	recordElementOrders        map[*Node]uint64
 	contentSequence            bool
 	contextual                 bool
 	contextSource              *Document
@@ -272,6 +274,19 @@ func RecordParentPreservesSpace(d *Document) bool { return d.recordParentPreserv
 
 // RecordPosition returns the matching child position when tracking was requested.
 func RecordPosition(d *Document) int { return d.recordPosition }
+
+// RecordDepth is the selected element's depth when its ancestor chain is kept.
+func RecordDepth(d *Document) int { return d.recordDepth }
+
+// RecordElementOrder returns the element's start-tag ordinal in one streamed
+// input, or zero when ordinals were not requested.
+func RecordElementOrder(d *Document, n *Node) uint64 {
+	if d == nil {
+		return 0
+	}
+
+	return d.recordElementOrders[n]
+}
 
 // Unwrap returns the private snapshot and node represented by an immutable handle.
 func Unwrap(e Element) (*Document, *Node) { return e.doc, e.node }

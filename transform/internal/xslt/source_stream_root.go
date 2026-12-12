@@ -486,7 +486,7 @@ func rootStreamMotionlessPath(path xpath.LocationPath) bool {
 	}
 
 	for _, step := range path.Steps {
-		if len(step.Predicates) != 0 {
+		if len(step.Predicates) != 0 || streamDocumentElementTest(step.NodeTest) {
 			return false
 		}
 
@@ -513,7 +513,7 @@ func rootStreamFunction(ref xpath.FunctionNameRef) bool {
 	switch ref.URI {
 	case xpath.NSFn:
 		switch ref.Name {
-		case lexicon.FnCurrent, "not", lexicon.ValueTrue, lexicon.ValueFalse, "boolean", fnNameString, fnNameData, "key", "matches", lexicon.FnAccumulatorBefore:
+		case lexicon.FnCurrent, streamFnNot, lexicon.ValueTrue, lexicon.ValueFalse, lexicon.TypeBoolean, fnNameString, fnNameData, "key", "lang", "matches", lexicon.FnAccumulatorBefore:
 			return true
 		}
 	case lexicon.NamespaceMap:
