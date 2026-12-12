@@ -705,7 +705,7 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 		return streamEnvelopeCopy(value) && ec.streamEnvelopeBody(sheet, value.Body, plan)
 	case *literalResultElement:
 		for _, attribute := range value.Attrs {
-			if !plan.streamEnvelopeAVT(attribute.Value) {
+			if !plan.streamEnvelopeAVT(attribute.Value, ec.canProjectUntypedEnvelope()) {
 				return false
 			}
 		}
@@ -721,7 +721,7 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 	case *attributeInst:
 		return streamEnvelopeAttribute(value)
 	case *valueOfInst:
-		return streamEnvelopeValue(value)
+		return plan.streamEnvelopeValue(value)
 	case *textInst:
 		return value.TVT == nil
 	case *literalTextInst:
@@ -823,7 +823,7 @@ func (ec *execContext) streamEnvelopeResultDocument(sheet *Stylesheet, inst *res
 	var plan streamEnvelopePlan
 
 	for _, attr := range resultDocumentAVTs(inst) {
-		if !plan.streamEnvelopeAVT(attr) {
+		if !plan.streamEnvelopeAVT(attr, false) {
 			return false
 		}
 	}
@@ -854,8 +854,8 @@ func streamEnvelopeAttribute(inst *attributeInst) bool {
 	}
 
 	var motionless streamEnvelopePlan
-	if !motionless.streamEnvelopeAVT(inst.Name) || !motionless.streamEnvelopeAVT(inst.Namespace) ||
-		!motionless.streamEnvelopeAVT(inst.Separator) {
+	if !motionless.streamEnvelopeAVT(inst.Name, false) || !motionless.streamEnvelopeAVT(inst.Namespace, false) ||
+		!motionless.streamEnvelopeAVT(inst.Separator, false) || motionless.reads != 0 {
 		return false
 	}
 
@@ -873,9 +873,25 @@ func streamEnvelopeAttribute(inst *attributeInst) bool {
 	return builtin && name == lexicon.FnPosition
 }
 
-func streamEnvelopeValue(inst *valueOfInst) bool {
-	return inst.Separator == nil && len(inst.Body) == 0 &&
-		rootStreamExpressionWithUsage(inst.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false)
+func (p *streamEnvelopePlan) streamEnvelopeValue(inst *valueOfInst) bool {
+	var motionless streamEnvelopePlan
+
+	if len(inst.Body) != 0 || !motionless.streamEnvelopeAVT(inst.Separator, false) {
+		return false
+	}
+
+	if rootStreamExpressionWithUsage(inst.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false) {
+		return true
+	}
+
+	if !p.validated || p.document || p.reads != 0 ||
+		planTypedEnvelopeExtremum(inst.Select) == nil && planTypedEnvelopeDistinct(inst.Select) == nil {
+		return false
+	}
+
+	p.reads++
+
+	return true
 }
 
 func (ec *execContext) streamEnvelopeVariable(sheet *Stylesheet, inst *variableInst, plan *streamEnvelopePlan) bool {
@@ -886,6 +902,15 @@ func (ec *execContext) streamEnvelopeVariable(sheet *Stylesheet, inst *variableI
 	switch body := inst.Body[0].(type) {
 	case *copyInst:
 		return len(body.Body) == 0 && streamEnvelopeCopy(body)
+	case *forEachInst:
+		if inst.As == "" || plan.document || plan.validated || plan.reads != 0 ||
+			!ec.canCopyUntypedEnvelope() || planUntypedEnvelopeCopyLoop(body) == nil {
+			return false
+		}
+
+		plan.reads++
+
+		return true
 	case *applyTemplatesInst:
 		// With an explicit sequence type the binding retains the template
 		// results directly, including grounded maps and arrays.
@@ -910,8 +935,12 @@ func streamEnvelopeBoundLoop(inst *forEachInst, validated bool) bool {
 }
 
 func streamEnvelopeCopy(inst *copyInst) bool {
-	return inst.Select == nil && len(inst.UseAttrSets) == 0 && inst.CopyNamespacesAVT == nil &&
-		inst.InheritNamespacesAVT == nil && inst.TypeName == "" && inst.Validation == ""
+	return inst.Select == nil && streamEnvelopeCopyOptions(inst)
+}
+
+func streamEnvelopeCopyOptions(inst *copyInst) bool {
+	return len(inst.UseAttrSets) == 0 && inst.CopyNamespacesAVT == nil && inst.InheritNamespacesAVT == nil &&
+		inst.TypeName == "" && inst.Validation == ""
 }
 
 func streamEnvelopeAttributes(expr *xpath.Expression) bool {
@@ -937,7 +966,7 @@ func streamEnvelopeAttributeSyntax(syntax xpath.Expr) bool {
 	return !path.Absolute && len(path.Steps) == 1 && path.Steps[0].Axis == xpath.AxisAttribute && len(path.Steps[0].Predicates) == 0
 }
 
-func (p *streamEnvelopePlan) streamEnvelopeAVT(value *avt) bool {
+func (p *streamEnvelopePlan) streamEnvelopeAVT(value *avt, allowUntypedProjection bool) bool {
 	if value == nil {
 		return true
 	}
@@ -947,7 +976,7 @@ func (p *streamEnvelopePlan) streamEnvelopeAVT(value *avt) bool {
 			continue
 		}
 
-		if !p.validated || p.document || p.reads != 0 || planStreamEnvelopeAggregate(part.expr) == nil {
+		if p.document || p.reads != 0 || !p.supportsEnvelopeProjection(part.expr, allowUntypedProjection) {
 			return false
 		}
 
@@ -955,6 +984,14 @@ func (p *streamEnvelopePlan) streamEnvelopeAVT(value *avt) bool {
 	}
 
 	return true
+}
+
+func (p *streamEnvelopePlan) supportsEnvelopeProjection(expr *xpath.Expression, allowUntypedProjection bool) bool {
+	if p.validated {
+		return planStreamEnvelopeAggregate(expr) != nil
+	}
+
+	return allowUntypedProjection && planUntypedEnvelopeProjection(expr) != nil
 }
 
 func streamAppliesToDocument(apply *applyTemplatesInst) bool {

@@ -513,7 +513,7 @@ func rootStreamFunction(ref xpath.FunctionNameRef) bool {
 	switch ref.URI {
 	case xpath.NSFn:
 		switch ref.Name {
-		case lexicon.FnCurrent, streamFnNot, lexicon.ValueTrue, lexicon.ValueFalse, lexicon.TypeBoolean, fnNameString, fnNameData, "key", "lang", "matches", lexicon.FnAccumulatorBefore:
+		case lexicon.FnCurrent, streamFnNot, lexicon.ValueTrue, lexicon.ValueFalse, lexicon.TypeBoolean, fnNameString, fnNameData, sourceAggregateCount, "key", "lang", "matches", lexicon.FnAccumulatorBefore:
 			return true
 		}
 	case lexicon.NamespaceMap:

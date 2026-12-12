@@ -161,6 +161,16 @@ func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error
 		return ec.executeDocumentSelection(ctx, stream)
 	}
 
+	if stream := ec.documentStream; stream != nil && stream.envelope != nil && ec.contextNode == stream.envelope {
+		if path := planUntypedEnvelopeCopyLoop(inst); path != nil {
+			if stream.validation != nil || ec.temporaryOutputDepth == 0 || !ec.currentOutput().sequenceMode || !ec.canCopyUntypedEnvelope() {
+				return ErrSourceStreamingUnavailable
+			}
+
+			return stream.executeEnvelopeCopyLoop(ctx, inst, path)
+		}
+	}
+
 	if inst.DiscardRange {
 		eval := ec.withFocus(ec.scopedXPathEvaluator(ctx, ec.isCompatExpr(inst.Select)))
 		return eval.EvaluateRangeOperands(ec.xpathContext(ctx), inst.Select, ec.contextNode)

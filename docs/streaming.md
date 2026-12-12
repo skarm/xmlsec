@@ -260,6 +260,13 @@ content, and `base-uri()` sees the document URL and inherited `xml:base`.
 A variable with an explicit type can capture atomic sequences such as the
 items in a schema list value. The open root can copy its attributes after
 a union, intersection or difference of attribute selections.
+An attribute value template on an untyped open root can use `sum()`,
+`avg()` or `starts-with()` over an independent downward element path.
+The evaluator visits one direct-child subtree at a time and combines
+matches in document order. `starts-with()` accepts zero or one match.
+This path requires output rollback and a mode without active accumulators.
+An explicitly typed variable can collect shallow element and attribute
+copies from a downward path on the open root, in document order.
 Local variables can construct temporary documents when their mode only
 builds untyped output. Template rules in that mode still see the validated
 source annotations.
@@ -276,6 +283,12 @@ aggregate AVT over a named attribute of the selected child elements.
 `sum()` and `avg()` accumulate integer and decimal values exactly, and
 `count(data(...))` counts the atomic items in list-valued attributes.
 The aggregate also includes schema-defaulted attributes.
+`xsl:value-of` can apply `min()` or `max()` to integer or decimal items
+from a downward element path, including schema list values. It can add
+an integer or decimal literal after the input items and format the result.
+`distinct-values(.//@name)` can also read integer or decimal attribute
+items, including schema lists. It retains each value in first-occurrence
+order and supports an explicit motionless output separator.
 XSD 1.1 assertions that impose an upper bound on the number of named
 children use the sequence counter. Other assertions on an envelope,
 scoped identity constraints and alternate governing types require

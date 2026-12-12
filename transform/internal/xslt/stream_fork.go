@@ -381,9 +381,9 @@ func newStreamAggregate(operation string) streamAggregate {
 
 func (b *streamAggregate) addAggregate(ctx context.Context, node xdm.Node) error {
 	switch b.operation {
-	case fnNameString:
+	case fnNameString, streamFnStartsWith:
 		if b.count > 1 {
-			return dynamicError("XPTY0004", "string() requires at most one item")
+			return dynamicError("XPTY0004", "%s() requires at most one item", b.operation)
 		}
 
 		b.text = xdm.StringValue(node)

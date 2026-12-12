@@ -893,7 +893,7 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot, fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
 		"normalize-space", "string-length", lexicon.FnName, streamFnLocalName, streamFnNodeName, streamFnNamespaceURI, lexicon.ValueTrue, lexicon.ValueFalse,
 		"upper-case", "lower-case", sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum, sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
-		"insert-before", streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "round-half-to-even", "format-number", "distinct-values",
+		"insert-before", streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "round-half-to-even", lexicon.FnFormatNumber, sourceAggregateDistinct,
 		"string-to-codepoints", "codepoints-to-string", "contains", "starts-with", "substring", "substring-after", "matches", "replace",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position

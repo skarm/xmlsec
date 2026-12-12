@@ -1984,9 +1984,23 @@ func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, no
 		}
 	}
 
-	if stream := ec.documentStream; stream != nil && stream.validation != nil && stream.envelope != nil && node == stream.envelope {
-		if plan := planStreamEnvelopeAggregate(expr); plan != nil {
-			return stream.evaluateEnvelopeAggregate(ctx, plan)
+	if stream := ec.documentStream; stream != nil && stream.envelope != nil && node == stream.envelope {
+		if stream.validation != nil {
+			if plan := planStreamEnvelopeAggregate(expr); plan != nil {
+				return stream.evaluateEnvelopeAggregate(ctx, plan)
+			}
+
+			if plan := planTypedEnvelopeExtremum(expr); plan != nil {
+				return stream.evaluateTypedEnvelopeExtremum(ctx, plan)
+			}
+
+			if plan := planTypedEnvelopeDistinct(expr); plan != nil {
+				return stream.evaluateTypedEnvelopeDistinct(ctx, plan)
+			}
+		} else if ec.canProjectUntypedEnvelope() {
+			if plan := planUntypedEnvelopeProjection(expr); plan != nil {
+				return stream.evaluateUntypedEnvelopeProjection(ctx, plan)
+			}
 		}
 	}
 

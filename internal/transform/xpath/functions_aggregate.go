@@ -657,6 +657,59 @@ func (s *maxMinAccumulator) result() xdm.Sequence {
 	return xdm.SingleAtomic(s.bestOrig)
 }
 
+// ExactNumericExtremum folds integer and decimal atoms using the same
+// comparison and return-type rules as fn:max and fn:min.
+type ExactNumericExtremum struct {
+	state maxMinAccumulator
+	count int64
+}
+
+// NewExactNumericExtremum selects the comparison direction for an empty fold.
+func NewExactNumericExtremum(maximum bool) ExactNumericExtremum {
+	name := prefixFn + ":" + fnNameMin
+	if maximum {
+		name = prefixFn + ":" + fnNameMax
+	}
+
+	return ExactNumericExtremum{state: maxMinAccumulator{fnName: name, isMax: maximum, widest: xdm.TypeInteger, first: true}}
+}
+
+// Add folds one exact numeric atom. The boolean reports whether its type is supported.
+func (f *ExactNumericExtremum) Add(ctx context.Context, value xdm.AtomicValue) (bool, error) {
+	base := aggregateBaseValue(value)
+	if !xdm.IsIntegerDerived(base.TypeName) && base.TypeName != xdm.TypeDecimal {
+		return false, nil
+	}
+
+	if err := Charge(ctx, 1); err != nil {
+		return true, err
+	}
+
+	if base.TypeName == xdm.TypeDecimal {
+		f.state.widest = xdm.TypeDecimal
+	}
+
+	if err := f.state.add(ctx, value); err != nil {
+		return true, err
+	}
+
+	f.count++
+
+	return true, nil
+}
+
+// Result retains the original type when the fold contains exactly one atom.
+func (f *ExactNumericExtremum) Result() xdm.Sequence {
+	switch f.count {
+	case 0:
+		return nil
+	case aggregateSingletonAtoms:
+		return xdm.SingleAtomic(f.state.bestOrig)
+	default:
+		return f.state.result()
+	}
+}
+
 func maxMinTypeFamily(ctx context.Context, value xdm.AtomicValue, fnName string) (string, error) {
 	family := aggregateTypeFamily(value)
 
@@ -1201,6 +1254,49 @@ func (s *distinctValueAccumulator) addFast(ctx context.Context, value xdm.Atomic
 	}
 
 	return nil
+}
+
+// ExactNumericDistinct collects the first occurrence of each integer or
+// decimal value using the same numeric keys as fn:distinct-values.
+type ExactNumericDistinct struct {
+	seen   map[string]struct{}
+	values xdm.ItemSlice
+}
+
+// Add retains a supported value once and accounts for its place in the set.
+func (f *ExactNumericDistinct) Add(ctx context.Context, value xdm.AtomicValue) (bool, error) {
+	if err := Charge(ctx, 1); err != nil {
+		return true, err
+	}
+
+	group, key, ok := distinctValueFastKey(value)
+	if !ok || group != distinctGroupDecimalInt {
+		return false, nil
+	}
+
+	if _, found := f.seen[key]; found {
+		return true, nil
+	}
+
+	if err := ChargeString(ctx, len(key), distinctEntryStorageBytes); err != nil {
+		return true, err
+	}
+
+	if f.seen == nil {
+		f.seen = make(map[string]struct{})
+	}
+
+	f.seen[key] = struct{}{}
+	f.values = append(f.values, value)
+
+	return true, nil
+}
+
+const distinctEntryStorageBytes = 32
+
+// Result returns the values in their first-occurrence order.
+func (f *ExactNumericDistinct) Result() xdm.Sequence {
+	return f.values
 }
 
 func distinctValueFastKey(a xdm.AtomicValue) (distinctGroup, string, bool) {

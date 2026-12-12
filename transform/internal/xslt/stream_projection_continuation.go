@@ -151,7 +151,7 @@ func streamContinuationFunction(expr *xpath.Expression, call xpath.FunctionCall)
 
 	if name, builtin := expr.StreamingFunction(call); builtin {
 		switch name {
-		case fnNameRound, "abs", "floor", "ceiling", "format-number",
+		case fnNameRound, "abs", "floor", "ceiling", lexicon.FnFormatNumber,
 			"insert-before", streamFnRemove, streamFnSubsequence, streamFnHead, streamFnTail, "reverse",
 			"deep-equal", streamFnOneOrMore, "zero-or-one", "exactly-one":
 			return true
