@@ -13,6 +13,7 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/internal/xmlchar"
 )
 
 // StreamInfo exposes precomputed expression properties to internal consumers,
@@ -340,21 +341,12 @@ func (e *Expression) streamingAttributeEquality(expression Expr) (StreamAttribut
 		return StreamAttributeEquality{}, false
 	}
 
-	path, ok := derefExpr(comparison.Left).(LocationPath)
-	variable, variableOK := derefExpr(comparison.Right).(VariableExpr)
-
-	if !ok || !variableOK || path.Absolute || len(path.Steps) != 1 {
+	variable, ok := derefExpr(comparison.Right).(VariableExpr)
+	if !ok {
 		return StreamAttributeEquality{}, false
 	}
 
-	step := path.Steps[0]
-	name, named := step.NodeTest.(xdm.NameTest)
-
-	if step.Axis != AxisAttribute || !named || name.Local == "*" || len(step.Predicates) != 0 {
-		return StreamAttributeEquality{}, false
-	}
-
-	attr, ok := e.streamingAttributeName(name)
+	attr, ok := e.streamingEqualityAttribute(comparison.Left)
 	lexical := variable.Name
 
 	if variable.Prefix != "" {
@@ -362,6 +354,22 @@ func (e *Expression) streamingAttributeEquality(expression Expr) (StreamAttribut
 	}
 
 	return StreamAttributeEquality{Attribute: attr, Variable: VariableKey(lexical, e.staticNamespaces), Collation: e.staticCollation}, ok
+}
+
+func (e *Expression) streamingEqualityAttribute(expr Expr) (tree.RecordStep, bool) {
+	path, ok := derefExpr(expr).(LocationPath)
+	if !ok || path.Absolute || len(path.Steps) != 1 {
+		return tree.RecordStep{}, false
+	}
+
+	step := path.Steps[0]
+	name, named := step.NodeTest.(xdm.NameTest)
+
+	if step.Axis != AxisAttribute || !named || name.Local == "*" || len(step.Predicates) != 0 {
+		return tree.RecordStep{}, false
+	}
+
+	return e.streamingAttributeName(name)
 }
 
 // StreamingTextParentPath identifies a child path ending in an unfiltered
@@ -606,6 +614,264 @@ func (e *Expression) StreamingCountPath(expression Expr) ([]tree.RecordStep, boo
 	return e.StreamingChildPath(path)
 }
 
+// StreamingSingleDescendantPath compiles a path with one descendant gap
+// and no predicates. Descendants marks the step after the gap, which may
+// occur between two child steps.
+func (e *Expression) StreamingSingleDescendantPath(expression Expr) ([]tree.RecordStep, bool) {
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return nil, false
+	}
+
+	steps, gap := streamingDescendantSteps(skipContextNodeStep(path.Steps))
+	if gap < 0 {
+		return nil, false
+	}
+
+	path.Steps = steps
+
+	result, ok := e.StreamingChildPath(path)
+	if !ok {
+		return nil, false
+	}
+
+	result[gap].Descendants = true
+
+	return result, true
+}
+
+// StreamSetStep combines a start-tag test with an optional condition on the
+// ordinal of the matching child among its siblings.
+type StreamSetStep struct {
+	tree.RecordStep
+	MatchPosition func(int) bool
+}
+
+// StreamingSetOperandPath extracts element paths with bounded position tests
+// on child axes, or codepoint equality with a string literal on named attributes.
+func (e *Expression) StreamingSetOperandPath(expression Expr) ([]StreamSetStep, bool) {
+	if path, ok := e.StreamingPositionalChildPath(expression); ok {
+		return streamSetSteps(path), true
+	}
+
+	if path, ok := e.StreamingSingleDescendantPath(expression); ok {
+		return streamSetSteps(path), true
+	}
+
+	path, ok := sourceLocationPath(expression)
+	if !ok {
+		return nil, false
+	}
+
+	path.Steps = slices.Clone(skipContextNodeStep(path.Steps))
+	tests := make([]StreamSetStep, 0, len(path.Steps))
+
+	for i := range path.Steps {
+		step := &path.Steps[i]
+		if step.Axis == AxisDescendantOrSelf {
+			continue
+		}
+
+		test, ok := e.streamSetStepTest(step)
+		if !ok {
+			return nil, false
+		}
+
+		tests = append(tests, test)
+	}
+
+	selected, ok := e.StreamingChildPath(path)
+	if !ok {
+		selected, ok = e.StreamingSingleDescendantPath(path)
+	}
+
+	if !ok || len(selected) != len(tests) {
+		return nil, false
+	}
+
+	for i := range selected {
+		selected[i].MatchAttributes = tests[i].MatchAttributes
+		selected[i].Position = tests[i].Position
+		tests[i].RecordStep = selected[i]
+	}
+
+	return tests, true
+}
+
+func streamSetSteps(path []tree.RecordStep) []StreamSetStep {
+	steps := make([]StreamSetStep, len(path))
+	for i, step := range path {
+		steps[i].RecordStep = step
+	}
+
+	return steps
+}
+
+func (e *Expression) streamSetStepTest(step *Step) (StreamSetStep, bool) {
+	test := StreamSetStep{}
+
+	if len(step.Predicates) == 0 {
+		return test, true
+	}
+
+	if len(step.Predicates) != 1 {
+		return test, false
+	}
+
+	predicate := step.Predicates[0]
+	step.Predicates = nil
+
+	if step.Axis == AxisChild {
+		test.Position = streamingPosition(predicate)
+		if test.Position != 0 {
+			return test, true
+		}
+
+		test.MatchPosition = e.streamSetPositionTest(predicate)
+		if test.MatchPosition != nil {
+			return test, true
+		}
+	}
+
+	if e.staticCollation == "" || e.staticCollation == lexicon.CollationCodepoint {
+		test.MatchAttributes = e.streamLiteralAttributeFilter(predicate)
+	}
+
+	return test, test.MatchAttributes != nil
+}
+
+func (e *Expression) streamSetPositionTest(predicate Expr) func(int) bool {
+	comparison, ok := derefExpr(predicate).(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return nil
+	}
+
+	if interval, ok := derefExpr(comparison.Right).(RangeExpr); ok && e.streamSetPositionCall(comparison.Left) {
+		first, last := streamingPosition(interval.Start), streamingPosition(interval.End)
+		if first != 0 && last != 0 {
+			return func(position int) bool { return position >= first && position <= last }
+		}
+
+		return nil
+	}
+
+	mod, ok := derefExpr(comparison.Left).(BinaryExpr)
+	if !ok || mod.Op != TokenMod || !e.streamSetPositionCall(mod.Left) {
+		return nil
+	}
+
+	divisor := streamingPosition(mod.Right)
+
+	remainder, ok := streamLiteralNonnegativeInteger(comparison.Right)
+	if divisor == 0 || !ok {
+		return nil
+	}
+
+	return func(position int) bool { return position%divisor == remainder }
+}
+
+func (e *Expression) streamSetPositionCall(expr Expr) bool {
+	call, ok := derefExpr(expr).(FunctionCall)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+
+	name, builtin := e.StreamingFunction(call)
+
+	return builtin && name == lexicon.FnPosition
+}
+
+func streamLiteralNonnegativeInteger(expr Expr) (int, bool) {
+	literal, _ := derefExpr(expr).(LiteralExpr)
+
+	integer, ok := literal.Value.(*big.Int)
+	if !ok || integer.Sign() < 0 || !integer.IsInt64() || integer.Int64() > int64(math.MaxInt) {
+		return 0, false
+	}
+
+	return int(integer.Int64()), true
+}
+
+func (e *Expression) streamLiteralAttributeFilter(predicate Expr) func([]tree.Attribute) (bool, error) {
+	comparison, ok := derefExpr(predicate).(BinaryExpr)
+	if !ok || comparison.Op != TokenEquals {
+		return nil
+	}
+
+	literal, ok := derefExpr(comparison.Right).(LiteralExpr)
+	if !ok {
+		return nil
+	}
+
+	value, ok := literal.Value.(string)
+	if !ok {
+		return nil
+	}
+
+	name, ok := e.streamingEqualityAttribute(comparison.Left)
+	if !ok || name.AnyNamespace {
+		return nil
+	}
+
+	return func(attributes []tree.Attribute) (bool, error) {
+		for _, attribute := range attributes {
+			if attribute.Name == name.Name {
+				text := attribute.Value
+				if attribute.Name == (tree.Name{Space: tree.XMLNamespace, Local: lexicon.AttrID}) {
+					text = xmlchar.CollapseSpace(text)
+				}
+
+				return text == value, nil
+			}
+		}
+
+		return false, nil
+	}
+}
+
+func streamingDescendantSteps(original []Step) ([]Step, int) {
+	steps := make([]Step, 0, len(original))
+	gap, pending := -1, false
+
+	for _, step := range original {
+		if len(step.Predicates) != 0 {
+			return nil, -1
+		}
+
+		if step.Axis == AxisDescendantOrSelf {
+			test, ok := step.NodeTest.(xdm.TypeTest)
+			if !ok || test.Kind != xdm.NodeKindNode || pending || gap >= 0 {
+				return nil, -1
+			}
+
+			pending = true
+
+			continue
+		}
+
+		if step.Axis == AxisDescendant || pending {
+			if gap >= 0 || pending && step.Axis != AxisChild {
+				return nil, -1
+			}
+
+			gap, pending = len(steps), false
+			step.Axis = AxisChild
+		}
+
+		if step.Axis != AxisChild {
+			return nil, -1
+		}
+
+		steps = append(steps, step)
+	}
+
+	if pending {
+		return nil, -1
+	}
+
+	return steps, gap
+}
+
 func sourceLocationPath(expression Expr) (LocationPath, bool) {
 	switch path := derefExpr(expression).(type) {
 	case LocationPath:
@@ -669,14 +935,9 @@ func (e *Expression) streamingName(name xdm.NameTest) (tree.RecordStep, bool) {
 }
 
 func streamingPosition(expression Expr) int {
-	literal, _ := derefExpr(expression).(LiteralExpr)
+	position, _ := streamLiteralNonnegativeInteger(expression)
 
-	integer, ok := literal.Value.(*big.Int)
-	if !ok || integer.Sign() <= 0 || !integer.IsInt64() || integer.Int64() > int64(math.MaxInt) {
-		return 0
-	}
-
-	return int(integer.Int64())
+	return position
 }
 
 // StreamingFunction reports the expanded name of a static XPath function call.

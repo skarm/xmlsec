@@ -373,6 +373,12 @@ func (p *streamProjectionBranch) planRecordValue(expr *xpath.Expression, step xp
 		return false
 	}
 
+	if !metadata && p.planSet(expr, step.Left, "", false) {
+		p.mapRight = local
+
+		return true
+	}
+
 	path, filter, ok := planStreamComparisonPath(expr, step.Left)
 	if !ok || metadata && path[0].Descendants {
 		return false
@@ -533,6 +539,12 @@ func (p *streamProjectionBranch) planMap(expr *xpath.Expression, mapping xpath.S
 		return false
 	}
 
+	if atomic && !metadata && p.planSet(expr, mapping.Left, "", false) {
+		p.mapRight = right
+
+		return true
+	}
+
 	if !p.planNodes(expr, mapping.Left, !atomic) && !p.planTextMap(expr, mapping.Left, atomic, metadata) {
 		return atomic && streamAncestorNameMap(right) && p.planAncestorProjection(expr, mapping.Left, "", right)
 	}
@@ -609,7 +621,7 @@ func (p *streamProjectionBranch) planFilter(expr *xpath.Expression, filter xpath
 		return false
 	}
 
-	if !p.planNodes(expr, filter.Expr, allowNodes) &&
+	if !p.planNodes(expr, filter.Expr, allowNodes) && !p.planSet(expr, filter.Expr, "", allowNodes) &&
 		(!allowNodes || !p.planNonEmptyText(expr, streamNonEmptyOperand(expr, filter.Expr), "", true)) {
 		return false
 	}

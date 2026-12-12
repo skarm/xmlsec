@@ -4124,6 +4124,147 @@ func TestXSLTTemplateDispatchUsesEachDeclarationBaseURI(t *testing.T) {
 	}
 }
 
+func TestXSLTStreamedSetOperandsKeepSiblingPositionsAndIdentity(t *testing.T) {
+	t.Parallel()
+
+	const xml = `<r>
+		<group kind="take"><item>1</item><noise/><item>2<group kind="take"><item>A</item><item>B</item></group></item></group>
+		<group kind="skip"><item>3</item><item>4</item></group>
+		<group kind="take" xml:id=" key "><item>5</item><item>6</item></group>
+	</r>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:value-of select="%s" separator="|"/>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const byKind = "/r/group[@kind='take']/item[2]"
+	const union = "/r/group[2]/item[2] union " + byKind
+
+	for _, trial := range []struct {
+		name, expression, output string
+		unsupported              bool
+	}{
+		{"union across records", union, "2AB|4|6", false},
+		{"same physical node", byKind + " intersect /r/group[1]/item[2]", "2AB", false},
+		{"normalized xml:id", byKind + " except /r/group[@xml:id='key']/item[2]", "2AB", false},
+		{"positions of the union", "(" + union + ")[position() mod 2 = 0]", "4", false},
+		{"atomic map over the union", "(" + union + ") ! string(.)", "2AB|4|6", false},
+		{"modulo on the operand", "/r/group[position() mod 2 = 1]/item[2] except /r/group[position() = 3 to 4]/item[2]", "2AB", false},
+		{"overlapping operand ranges", "/r/group[position() = 1 to 2]/item[2] intersect /r/group[position() = 2 to 3]/item[2]", "4", false},
+		{"empty operand range", "/r/group[position() = 3 to 2]/item[2] union /r/group[2]/item[2]", "4", false},
+		{"nested matching groups", "count(//group[@kind='take']/item union /r/group[2]/item[2])", "7", false},
+		{"explicit descendant position", "descendant::item[2] union /r/group[2]/item[2]", "2AB|4", true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(xml)), nil
+			})})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.expression)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, streamed := range []bool{false, true} {
+				result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+					Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed,
+				})
+				if streamed && trial.unsupported {
+					if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+						t.Fatalf("got %v, want ErrSourceStreamingUnavailable", err)
+					}
+
+					continue
+				}
+
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != trial.output {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q, want %q", streamed, result.StreamedSourceDocument(), out.Primary, trial.output)
+				}
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedSetPathsWithInternalDescendants(t *testing.T) {
+	t.Parallel()
+
+	const input = `<r><catalog><price>1<price>3</price></price><item><price>2</price><z><price>4</price></z></item><z><item><price>8</price></item></z></catalog><outside><item><price>16</price></item></outside><price>32</price></r>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes"><out>%s</out></xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	const path = `/r/catalog//price %s /r//item/price`
+
+	for _, trial := range []struct{ name, body, input, output string }{
+		{"sum union", `<xsl:value-of select="sum(` + fmt.Sprintf(path, "|") + `)"/>`, input, "<out>46</out>"},
+		{"sum intersection", `<xsl:value-of select="sum(` + fmt.Sprintf(path, "intersect") + `)"/>`, input, "<out>10</out>"},
+		{"sum difference", `<xsl:value-of select="sum(` + fmt.Sprintf(path, "except") + `)"/>`, input, "<out>20</out>"},
+		{"explicit descendant axis", `<xsl:value-of select="count(/r/catalog/descendant::price | /r//item/price)"/>`, input, "<out>6</out>"},
+		{"copy in source order", `<xsl:copy-of select="` + fmt.Sprintf(path, "|") + `"/>`, input, "<out><price>1<price>3</price></price><price>3</price><price>2</price><price>4</price><price>8</price><price>16</price></out>"},
+		{"malformed after matches", `<xsl:value-of select="exists(` + fmt.Sprintf(path, "|") + `)"/>`, strings.Replace(input, "</r>", "<broken></r>", 1), ""},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(trial.input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.body)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, streamed := range []bool{false, true} {
+				opts := transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: streamed}
+				result, err := sheet.Execute(t.Context(), nil, opts)
+				if trial.output == "" {
+					if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "FODC0002" {
+						t.Fatalf("guarded = %t: got %v, want FODC0002", streamed, err)
+					}
+
+					continue
+				}
+
+				if err != nil {
+					t.Fatalf("guarded = %t: %v", streamed, err)
+				}
+
+				out, err := result.Serialize(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if result.StreamedSourceDocument() != streamed || string(out.Primary) != trial.output {
+					t.Fatalf("guarded = %t: streamed = %t, output = %q, want %q", streamed, result.StreamedSourceDocument(), out.Primary, trial.output)
+				}
+			}
+		})
+	}
+}
+
 func TestXSLTStreamedWherePopulatedWithFirstDescendant(t *testing.T) {
 	t.Parallel()
 

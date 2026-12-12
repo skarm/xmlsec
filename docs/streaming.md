@@ -173,7 +173,8 @@ matching element is retained for its constructor. The reader checks the
 rest of the source before reporting a validation error from the result. An
 enclosing try must allow output rollback for this path.
 Union, intersection and difference can combine two forward element paths
-from the same input. Counts and existence tests use start tags. Copying,
+from the same input. Each path can include a single descendant step, even
+between child steps. Counts and existence tests use start tags. Copying,
 atomizing and numeric aggregation ground the selected subtrees and visit
 each matching node once in document order.
 Set operations can also combine a forward `copy-of()` selection with a
@@ -305,6 +306,13 @@ copies from a downward path on the open root, in document order.
 An `xsl:for-each` on an untyped open root can construct result elements from
 an independent downward element path, including an `outermost()` selection.
 Positions count matches across all direct-child subtrees in document order.
+Element paths in a union, intersection or difference can filter child
+positions by a literal index, a literal integer range, or a remainder
+comparison with a positive literal divisor. A named attribute can also be
+compared with a string literal under the codepoint collation. Both operands match each physical element
+in document order. A filter or an atomic map on the result uses positions
+in the combined sequence.
+
 An `xsl:value-of` can combine grounded values and atomics computed per
 streamed record using `!` with comma, a square array, or `insert-before()`.
 The map retains its values without retaining the source records. Text
