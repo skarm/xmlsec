@@ -155,6 +155,10 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	}
 
 	resolvedURI := resolveAgainstBaseURI(uripath.EscapeResourceReference(docURI), escapeResourceBase(effectiveBase))
+	if err := ec.checkIndependentStreamSourceURI(resolvedURI); err != nil {
+		return err
+	}
+
 	if err := ec.CheckRead(ctx, resolvedURI); err != nil {
 		return err
 	}

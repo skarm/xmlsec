@@ -290,6 +290,10 @@ func (ec *execContext) execXSLSequence(ctx context.Context, inst *xslSequenceIns
 		return err
 	}
 
+	if err := ec.checkIndependentStreamTunnel(inst.Select, result.Sequence()); err != nil {
+		return err
+	}
+
 	return ec.writeXSLSequence(result.Sequence())
 }
 

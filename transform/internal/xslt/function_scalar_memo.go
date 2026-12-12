@@ -113,11 +113,11 @@ func scalarMemoDeclaration(name string) bool {
 
 func pureScalarBuiltin(name string, arity int) bool {
 	switch name {
-	case "string-length":
+	case fnNameStringLength:
 		return arity == 1
 	case "substring":
 		return arity == 2 || arity == 3
-	case "substring-before", "substring-after", "codepoint-equal":
+	case "substring-before", fnNameSubstringAfter, "codepoint-equal":
 		return arity == 2
 	}
 

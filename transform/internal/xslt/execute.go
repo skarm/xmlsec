@@ -106,6 +106,7 @@ type executionIdentity [1]byte
 
 type execContext struct {
 	documentStream         *documentStreamDispatch
+	streamRecordCopy       *streamRecordCopy
 	selectionStream        *documentSelection
 	initialTemplateCall    bool // Consumed before matching, so recursive built-in rules are ordinary calls.
 	execution              *executionIdentity
@@ -2000,6 +2001,10 @@ func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, no
 		} else if ec.canProjectUntypedEnvelope() {
 			if plan := planUntypedEnvelopeProjection(expr); plan != nil {
 				return stream.evaluateUntypedEnvelopeProjection(ctx, plan)
+			}
+
+			if plan := planUntypedEnvelopeComparison(expr); plan != nil {
+				return stream.evaluateUntypedEnvelopeComparison(ctx, plan)
 			}
 		}
 	}

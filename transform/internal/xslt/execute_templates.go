@@ -97,10 +97,11 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		return ec.applyBuiltinRules(ctx, node, mode, params)
 	}
 
-	if ec.documentStream.owns(node) {
+	if stream := ec.documentStream; stream.owns(node) && (stream.independentTunnel.plan == nil || stream.independentTunnel.plan.rule != tmpl) {
 		plan := streamEnvelopePlan{
 			document: node.Type() == xdm.DocumentNode, validated: ec.documentStream.validation != nil,
 			resultDocuments: ec.canDispatchStreamedResultDocuments(),
+			argArithmetic:   ec.documentStream.sourceDocument && !ec.nonRollbackTry,
 		}
 		if !ec.streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl, plan) {
 			return ErrSourceStreamingUnavailable
@@ -571,6 +572,7 @@ func (ec *execContext) withAbsentTemplateFocus() func() {
 }
 
 func (ec *execContext) executeAtomicTemplate(ctx context.Context, tmpl *template, item xdm.Item, mode string, paramOverrides ...map[string]xdm.Sequence) error {
+	defer ec.pushDeclarationBaseURI(tmpl.BaseURI)()
 	defer ec.withDeclaredStreamability(ec.modeDeclaredStreamable(mode))()
 
 	defer ec.pushPackage(tmpl.OwnerPackage)()
@@ -623,6 +625,13 @@ func (ec *execContext) executeAtomicTemplate(ctx context.Context, tmpl *template
 }
 
 func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
+	restoreCopy, err := ec.withStreamRecordCopy(tmpl, node, mode)
+	if err != nil {
+		return err
+	}
+
+	defer restoreCopy()
+
 	if tmpl.Match == nil || tmpl.As != "" || tmpl.OriginalTemplate != nil || ec.currentModePackage == nil {
 		return ec.executeNodeTemplateBody(ctx, tmpl, node, mode, tmpl.Body, params)
 	}
@@ -632,6 +641,9 @@ func (ec *execContext) executeTemplate(ctx context.Context, tmpl *template, node
 
 func (ec *execContext) executeNodeTemplateBody(ctx context.Context, tmpl *template, node xdm.Node, mode string, body []instruction, params map[string]xdm.Sequence) error {
 	defer ec.withDeclaredStreamability(ec.modeDeclaredStreamable(mode))()
+
+	// The static base belongs to the rule and its instructions.
+	defer ec.pushDeclarationBaseURI(tmpl.BaseURI)()
 
 	if tmpl.Visibility == visAbstract {
 		return dynamicError(errCodeXTDE3052, "abstract template %q was invoked without an implementation", tmpl.Name)

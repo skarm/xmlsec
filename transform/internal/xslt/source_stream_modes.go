@@ -93,14 +93,16 @@ func streamOutermostDescendantPath(expr *xpath.Expression) ([]tree.RecordStep, x
 }
 
 func streamModeArgumentsIndependent(params []*withParam) bool {
+	return streamModeArguments(params, false)
+}
+
+func streamModeArguments(params []*withParam, arithmetic bool) bool {
 	for _, param := range params {
 		if param.Select == nil || len(param.Body) != 0 {
 			return false
 		}
 
-		switch param.Select.AST().(type) {
-		case xpath.VariableExpr, xpath.LiteralExpr:
-		default:
+		if !streamModeArgumentSyntax(param.Select.AST(), arithmetic) {
 			return false
 		}
 	}
@@ -108,17 +110,40 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 	return true
 }
 
+// Arithmetic on already bound values does not navigate the streamed focus.
+func streamModeArgumentSyntax(expr xpath.Expr, arithmetic bool) bool {
+	switch value := expr.(type) {
+	case xpath.VariableExpr, xpath.LiteralExpr:
+		return true
+	case xpath.UnaryExpr:
+		return arithmetic && streamModeArgumentSyntax(value.Operand, arithmetic)
+	case xpath.BinaryExpr:
+		switch value.Op {
+		case xpath.TokenPlus, xpath.TokenMinus, xpath.TokenStar, xpath.TokenDiv, xpath.TokenIdiv, xpath.TokenMod:
+			return arithmetic && streamModeArgumentSyntax(value.Left, arithmetic) && streamModeArgumentSyntax(value.Right, arithmetic)
+		}
+	}
+
+	return false
+}
+
 type streamModeUse struct {
+	recordMode        func(string) bool
 	textMode          func(string) bool
 	iterationMapApply map[*applyTemplatesInst]struct{}
+	independentTunnel string
 	mode              string
 	defaultMode       string
 	ancestorMetadata  bool
+	typedAncestors    bool
 	nextTextMatch     bool
 	isolatedIdentity  bool
 	validatedRecord   bool
 	untypedTempDocs   bool
+	recordCopies      bool
+	mapDispatch       bool
 	localDispatch     bool
+	argArithmetic     bool
 	resultDocuments   bool
 	position          bool
 	detached          bool
@@ -584,11 +609,31 @@ func boundedStreamLocalLoop(inst *forEachInst, use streamModeUse) bool {
 // Local dispatch stays within the selected record, and only targets a mode
 // whose rules have already been admitted for this execution.
 func boundedStreamLocalApply(inst *applyTemplatesInst, use streamModeUse) bool {
-	if !use.localDispatch || len(inst.Sort) != 0 || !streamModeArgumentsIndependent(inst.Params) {
+	if !use.localDispatch || len(inst.Sort) != 0 || !streamModeArguments(inst.Params, use.argArithmetic) {
 		return false
 	}
 
-	mode := inst.Mode
+	mode := use.resolveMode(inst.Mode)
+
+	if mode != use.mode {
+		return streamCrossModeApply(inst, use, mode)
+	}
+
+	if use.mapDispatch && streamLocalMapApply(inst) {
+		return true
+	}
+
+	if boundedStreamChildSelection(inst.Select, use) {
+		return true
+	}
+
+	_, operand := streamOutermostDescendantPath(inst.Select)
+
+	return operand != nil && boundedStreamModeSyntax(inst.Select, operand, use)
+}
+
+func (use streamModeUse) resolveMode(name string) string {
+	mode := name
 	switch mode {
 	case modeCurrent:
 		mode = use.mode
@@ -600,17 +645,21 @@ func boundedStreamLocalApply(inst *applyTemplatesInst, use streamModeUse) bool {
 		mode = ""
 	}
 
-	if mode != use.mode {
-		return use.textMode != nil && streamedTextSelection(inst.Select) && use.textMode(mode)
-	}
+	return mode
+}
 
-	if boundedStreamChildSelection(inst.Select, use) {
+func streamCrossModeApply(inst *applyTemplatesInst, use streamModeUse, mode string) bool {
+	if use.textMode != nil && streamedTextSelection(inst.Select) && use.textMode(mode) {
 		return true
 	}
 
-	_, operand := streamOutermostDescendantPath(inst.Select)
+	if use.recordMode == nil || len(inst.Params) != 0 {
+		return false
+	}
 
-	return operand != nil && boundedStreamModeSyntax(inst.Select, operand, use)
+	// The default child selection and copied attributes need no navigation
+	// outside the completed current record.
+	return (inst.Select == nil || streamEnvelopeAttributeSyntax(streamGroupCopySelection(inst.Select))) && use.recordMode(mode)
 }
 
 // A mode change may reuse the ordinary dispatcher on text already inside
@@ -733,6 +782,10 @@ func boundedStreamModeElement(inst *literalResultElement, use streamModeUse) boo
 func boundedStreamElementSequence(inst instruction, use streamModeUse) bool {
 	sequence, ok := inst.(*xslSequenceInst)
 
+	if ok && !sequence.usesXSLT10() && streamTunnelVariable(sequence.Select, use.independentTunnel) {
+		return true
+	}
+
 	return use.ancestorMetadata && ok && !sequence.usesXSLT10() && sequence.Select != nil &&
 		streamRecordSequenceSelection(sequence.Select.AST()) && boundedStreamModeXPath(sequence.Select, use)
 }
@@ -755,7 +808,8 @@ func boundedStreamModeAVT(value *avt, use streamModeUse) bool {
 
 	for _, part := range value.parts {
 		if !boundedStreamModeXPath(part.expr, use) &&
-			!(use.ancestorMetadata && streamAncestorPath(part.expr.AST(), true)) {
+			!(use.ancestorMetadata && streamAncestorPath(part.expr.AST(), true)) &&
+			!(use.typedAncestors && streamSchemaAncestorValue(part.expr, part.expr.AST())) {
 			return false
 		}
 	}
@@ -891,10 +945,10 @@ func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
 func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot, fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
-		"normalize-space", "string-length", lexicon.FnName, streamFnLocalName, streamFnNodeName, streamFnNamespaceURI, lexicon.ValueTrue, lexicon.ValueFalse,
+		"normalize-space", fnNameStringLength, lexicon.FnName, streamFnLocalName, streamFnNodeName, streamFnNamespaceURI, lexicon.ValueTrue, lexicon.ValueFalse,
 		"upper-case", "lower-case", sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum, sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
 		"insert-before", streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "round-half-to-even", lexicon.FnFormatNumber, sourceAggregateDistinct,
-		"string-to-codepoints", "codepoints-to-string", "contains", "starts-with", "substring", "substring-after", "matches", "replace",
+		"string-to-codepoints", "codepoints-to-string", "contains", "starts-with", "substring", "substring-before", fnNameSubstringAfter, "matches", "replace",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
@@ -1059,6 +1113,8 @@ func streamUntypedTemporaryInstruction(inst instruction, names []string) bool {
 		return untypedStreamConstructor(value.TypeName, value.Validation) &&
 			untypedStreamConstructor("", value.DefaultValidation) && len(value.UseAttrSets) == 0 &&
 			streamUntypedTemporaryBody(value.Body, names)
+	case *attributeInst:
+		return untypedStreamConstructor(value.TypeName, value.Validation) && streamUntypedTemporaryBody(value.Body, names)
 	case *valueOfInst:
 		return streamUntypedTemporaryBody(value.Body, names)
 	case *copyOfInst:

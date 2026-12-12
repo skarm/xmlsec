@@ -718,6 +718,18 @@ func processingInstructionPosition(n xdm.Node) int {
 	return pos
 }
 
+type knownChildrenKey struct{}
+
+type knownChildren struct {
+	node xdm.Node
+	has  bool
+}
+
+// WithKnownChildren supplies the child-existence result for an open stream node.
+func WithKnownChildren(ctx context.Context, node xdm.Node, has bool) context.Context {
+	return context.WithValue(ctx, knownChildrenKey{}, knownChildren{node: node, has: has})
+}
+
 func fnHasChildren(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 	n, err := nodeArgOrCtx(ctx, args)
 	if err != nil {
@@ -727,6 +739,11 @@ func fnHasChildren(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, erro
 	if n == nil {
 		return xdm.SingleBoolean(false), nil
 	}
+
+	if known, ok := ctx.Value(knownChildrenKey{}).(knownChildren); ok && n == known.node {
+		return xdm.SingleBoolean(known.has), nil
+	}
+
 	// Per XPath spec, only document and element nodes can have children
 	switch n.(type) {
 	case *xdm.Document, *xdm.Element:
@@ -952,6 +969,14 @@ func fnNumberValue(ctx context.Context, value xdm.Sequence) (xdm.Sequence, error
 	return xdm.SingleDouble(dbl.DoubleVal()), nil
 }
 
+type nodeIDAliasKey struct{}
+
+// WithNodeIDAlias identifies nodes represented by a streamed snapshot with
+// their logical source nodes for generate-id().
+func WithNodeIDAlias(ctx context.Context, alias func(xdm.Node) xdm.Node) context.Context {
+	return context.WithValue(ctx, nodeIDAliasKey{}, alias)
+}
+
 func fnGenerateID(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 	n, err := nodeArgOrCtx(ctx, args)
 	if err != nil {
@@ -960,6 +985,10 @@ func fnGenerateID(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error
 
 	if n == nil {
 		return xdm.SingleString(""), nil
+	}
+
+	if alias, ok := ctx.Value(nodeIDAliasKey{}).(func(xdm.Node) xdm.Node); ok {
+		n = alias(n)
 	}
 
 	return xdm.SingleString(StableNodeID(n)), nil

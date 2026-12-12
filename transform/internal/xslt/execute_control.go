@@ -156,19 +156,38 @@ func (ec *execContext) restoreExecutionFocus(focus executionFocus) {
 	ec.size = focus.size
 }
 
+func (ec *execContext) tryEnvelopeForEach(ctx context.Context, inst *forEachInst) (bool, error) {
+	stream := ec.documentStream
+	if stream == nil || stream.envelope == nil || ec.contextNode != stream.envelope {
+		return false, nil
+	}
+
+	if path := planUntypedEnvelopeCopyLoop(inst); path != nil {
+		if stream.validation != nil || ec.temporaryOutputDepth == 0 || !ec.currentOutput().sequenceMode || !ec.canConstructUntypedEnvelope() {
+			return true, ErrSourceStreamingUnavailable
+		}
+
+		return true, stream.executeEnvelopeLoop(ctx, inst, path)
+	}
+
+	if path := planUntypedEnvelopeConstructLoop(inst); path != nil {
+		if stream.validation != nil || !ec.canConstructUntypedEnvelope() {
+			return true, ErrSourceStreamingUnavailable
+		}
+
+		return true, stream.executeEnvelopeLoop(ctx, inst, path)
+	}
+
+	return false, nil
+}
+
 func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error {
 	if stream := ec.activeDocumentSelection(); stream != nil && stream.loop == inst {
 		return ec.executeDocumentSelection(ctx, stream)
 	}
 
-	if stream := ec.documentStream; stream != nil && stream.envelope != nil && ec.contextNode == stream.envelope {
-		if path := planUntypedEnvelopeCopyLoop(inst); path != nil {
-			if stream.validation != nil || ec.temporaryOutputDepth == 0 || !ec.currentOutput().sequenceMode || !ec.canCopyUntypedEnvelope() {
-				return ErrSourceStreamingUnavailable
-			}
-
-			return stream.executeEnvelopeCopyLoop(ctx, inst, path)
-		}
+	if handled, err := ec.tryEnvelopeForEach(ctx, inst); handled {
+		return err
 	}
 
 	if inst.DiscardRange {
@@ -697,6 +716,10 @@ func (ec *execContext) execVariable(ctx context.Context, inst *variableInst) err
 		}
 	}
 
+	if err := ec.registerIndependentStreamTunnel(inst, val); err != nil {
+		return err
+	}
+
 	ec.setVar(inst.Name, val)
 
 	return nil
@@ -731,6 +754,10 @@ func (ec *execContext) evaluateVariableBody(ctx context.Context, inst *variableI
 
 	if inst.As == "" {
 		// An untyped body constructs a document node (temporary tree).
+		if tracked := ec.streamRecordCopy; tracked != nil && tracked.binding == inst {
+			return ec.evaluateTrackedBodyAsDocument(ctx, inst.Body, &tracked.doc)
+		}
+
 		return ec.evaluateBodyAsDocument(ctx, inst.Body)
 	}
 

@@ -685,7 +685,15 @@ func (ec *execContext) effectiveStaticBaseURI() string {
 // document node (temporary tree), as required by the XSLT spec for variables
 // and params with content body and no select/as attributes.
 func (ec *execContext) evaluateBodyAsDocument(ctx context.Context, body []instruction) (xdm.Sequence, error) {
+	return ec.evaluateTrackedBodyAsDocument(ctx, body, nil)
+}
+
+func (ec *execContext) evaluateTrackedBodyAsDocument(ctx context.Context, body []instruction, tracked **xdm.Document) (xdm.Sequence, error) {
 	tmpDoc := xdm.NewDefaultDocument()
+	if tracked != nil {
+		*tracked = tmpDoc
+	}
+
 	// Mark as internal so document-uri() returns empty for temporary trees.
 	tmpDoc.SetProperties(tmpDoc.Properties() | xdm.DocInternal)
 	// Set the document URL to the static base URI so that base-uri()

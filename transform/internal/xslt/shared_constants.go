@@ -97,6 +97,8 @@ const (
 	nameDigit                          = lexicon.DecimalFormatDigit
 	nameDisableOutputEscaping          = "disable-output-escaping"
 	nameDoc                            = "doc"
+	fnNameStringLength                 = "string-length"
+	fnNameSubstringAfter               = "substring-after"
 	nameElements                       = "elements"
 	nameEmptySequence                  = "empty-sequence()"
 	nameExcludeResultPrefixes          = "exclude-result-prefixes"

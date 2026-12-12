@@ -470,6 +470,23 @@ func (s *documentStreamDispatch) evaluateUntypedEnvelopeProjection(ctx context.C
 }
 
 func (s *documentStreamDispatch) visitEnvelopeMatches(ctx context.Context, path *xpath.Expression, visit func(xdm.Node) error) error {
+	return s.visitEnvelopeSelections(ctx, path, func(sequence xdm.Sequence) error {
+		for item := range xdm.SequenceItems(sequence) {
+			node, ok := item.(xdm.NodeItem)
+			if !ok {
+				return ErrSourceStreamingUnavailable
+			}
+
+			if err := visit(node.Node); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+func (s *documentStreamDispatch) visitEnvelopeSelections(ctx context.Context, path *xpath.Expression, visit func(xdm.Sequence) error) error {
 	var projectionErr error
 
 	for {
@@ -507,7 +524,7 @@ func (s *documentStreamDispatch) envelopeProjectionControlFailure(ctx context.Co
 	return preserveControlFailure(ctx, err)
 }
 
-func (s *documentStreamDispatch) visitEnvelopeRecord(ctx context.Context, event documentStreamEvent, path *xpath.Expression, visit func(xdm.Node) error) error {
+func (s *documentStreamDispatch) visitEnvelopeRecord(ctx context.Context, event documentStreamEvent, path *xpath.Expression, visit func(xdm.Sequence) error) error {
 	if event.envelope != nil {
 		return ErrSourceStreamingUnavailable
 	}
@@ -540,22 +557,11 @@ func (s *documentStreamDispatch) visitEnvelopeRecord(ctx context.Context, event 
 			return err
 		}
 
-		for value := range xdm.SequenceItems(result.Sequence()) {
-			node, ok := value.(xdm.NodeItem)
-			if !ok {
-				return ErrSourceStreamingUnavailable
-			}
-
-			if err := visit(node.Node); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return visit(result.Sequence())
 	})
 }
 
-func (ec *execContext) canCopyUntypedEnvelope() bool {
+func (ec *execContext) canConstructUntypedEnvelope() bool {
 	return ec.canProjectUntypedEnvelope() && untypedStreamConstructor("", ec.defaultValidation)
 }
 
@@ -598,7 +604,37 @@ func streamEnvelopeShallowCopyInstruction(inst instruction) bool {
 	return false
 }
 
-func (s *documentStreamDispatch) executeEnvelopeCopyLoop(ctx context.Context, inst *forEachInst, path *xpath.Expression) error {
+func planUntypedEnvelopeConstructLoop(inst *forEachInst) *xpath.Expression {
+	if inst.Select == nil || len(inst.Sort) != 0 || len(inst.Body) != 1 || inst.usesXSLT10() {
+		return nil
+	}
+
+	element, ok := inst.Body[0].(*literalResultElement)
+	if !ok || !streamUntypedTemporaryInstruction(element, nil) ||
+		!boundedStreamModeElement(element, streamModeUse{position: true, withVariables: true}) {
+		return nil
+	}
+
+	if path := compileEnvelopeElementPath(inst.Select, inst.Select.AST()); path != nil {
+		return path
+	}
+
+	outermost, ok := forkFunctionCall(inst.Select.AST())
+	if !ok || len(outermost.Args) != 1 {
+		return nil
+	}
+
+	name, builtin := inst.Select.StreamingFunction(outermost)
+	if !builtin || name != fnNameOutermost || compileEnvelopeElementPath(inst.Select, outermost.Args[0]) == nil {
+		return nil
+	}
+
+	// Matches from separate immediate child subtrees never contain one
+	// another, so outermost can be evaluated within each subtree.
+	return inst.Select
+}
+
+func (s *documentStreamDispatch) executeEnvelopeLoop(ctx context.Context, inst *forEachInst, path *xpath.Expression) error {
 	if err := consumeDocumentEvents(&s.envelopeConsumed); err != nil {
 		return err
 	}

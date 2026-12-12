@@ -294,9 +294,12 @@ func (ec *execContext) documentItemURI(ctx context.Context, uri string, item xdm
 		}
 	} else if node, ok := item.(xdm.NodeItem); ok {
 		base = xpath.NodeBaseURI(node.Node)
-	} else if uri == "" && base == "" {
-		// Preserve the public API's anonymous stylesheet self-document extension.
-		return "", nil
+	} else if uri == "" {
+		// An empty reference names the stylesheet itself. Opaque module URIs
+		// can identify that document even without a hierarchical URI base.
+		if parsed, err := url.Parse(base); base == "" || err == nil && parsed.Opaque != "" {
+			return base, nil
+		}
 	}
 
 	if base == "" {
@@ -334,6 +337,10 @@ func (ec *execContext) fnDoc(ctx context.Context, args []xdm.Sequence) (xdm.Sequ
 
 	uri, err = xpath.ResolveDocumentURI(ctx, uripath.EscapeResourceReference(uri))
 	if err != nil {
+		return nil, err
+	}
+
+	if err := ec.checkIndependentStreamSourceURI(uri); err != nil {
 		return nil, err
 	}
 

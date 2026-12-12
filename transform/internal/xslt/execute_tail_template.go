@@ -27,6 +27,8 @@ type tailTemplateArguments struct {
 }
 
 func (ec *execContext) executeNamedTemplateCalls(ctx context.Context, tmpl *template, parameters map[string]xdm.Sequence) error {
+	defer ec.pushDeclarationBaseURI(tmpl.BaseURI)()
+
 	if tmpl.As != "" {
 		return ec.executeCalledTemplateBody(ctx, tmpl, tmpl.Body, parameters)
 	}

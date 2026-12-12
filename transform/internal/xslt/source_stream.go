@@ -144,7 +144,7 @@ func planSpecializedSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 	}
 
 	if len(inst.Body) == 1 {
-		if apply, ok := inst.Body[0].(*applyTemplatesInst); ok && streamAppliesToDocument(apply) {
+		if apply, ok := inst.Body[0].(*applyTemplatesInst); ok && streamAppliesToDocument(apply, true) {
 			return &sourceStreamPlan{rootApply: apply}
 		}
 	}
@@ -395,7 +395,7 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 
 	if inst.StreamPlan.apply != nil {
 		return validation != validationStrict && inst.TypeName == "" && (ec.canApplyStreamedMode(inst.StreamPlan) ||
-			sourceStreamingRequirement(ctx) != nil && len(inst.UseAccumulators) == 0 && ec.streamedRootSelection(inst.StreamPlan) != nil)
+			sourceStreamingRequirement(ctx) != nil && len(inst.UseAccumulators) == 0 && ec.streamedRootSelection(inst.StreamPlan, true) != nil)
 	}
 
 	if inst.StreamPlan.projection != "" {
@@ -424,11 +424,11 @@ func (ec *execContext) canDispatchSourceStream(ctx context.Context, inst *source
 
 	apply := inst.StreamPlan.rootApply
 	if validation == validationStrict {
-		return !ec.nonRollbackTry && len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(apply, true)
+		return !ec.nonRollbackTry && len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(apply, true, true)
 	}
 
 	return ec.canApplyStreamedRootMode(inst, apply) ||
-		len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(apply, false)
+		len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(apply, false, true)
 }
 
 func (ec *execContext) canStartSourceStream(ctx context.Context, inst *sourceDocumentInst, uri, fragment, validation string) bool {
@@ -535,7 +535,7 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 	}
 
 	if plan.apply != nil && !ec.canApplyStreamedMode(plan) {
-		root := ec.streamedRootSelection(plan)
+		root := ec.streamedRootSelection(plan, true)
 
 		return ec.executeDocumentStreamMode(ctx, plan.apply, root, options, input, reader, original, resolved, false)
 	}

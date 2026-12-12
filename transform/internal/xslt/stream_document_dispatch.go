@@ -86,6 +86,10 @@ func streamDocumentEvents(ctx context.Context, input io.Reader, options xdm.Pars
 // document element. The existing dispatcher runs each admitted rule. Each
 // child of the document element is then an ordinary grounded record.
 type documentStreamDispatch struct {
+	pendingChild        *documentStreamEvent
+	recordCopies        map[*template]*variableInst
+	independentTunnel   independentStreamTunnelValue
+	matchChildPresence  bool
 	ec                  *execContext
 	ctx                 context.Context
 	next                func() (documentStreamEvent, error, bool)
@@ -95,6 +99,7 @@ type documentStreamDispatch struct {
 	envelopeAncestors   []*tree.Node
 	accum               *rootStreamAccumulators
 	validation          *streamedDocumentValidation
+	sourceDocument      bool
 	accumulatorRecord   *xdm.Document
 	childEnvelopes      map[tree.Name]bool
 	dispatchingChildren bool
@@ -107,15 +112,18 @@ type documentStreamDispatch struct {
 	documentEnded       bool
 	envelopeConsumed    bool
 	readDocumentElement bool
+	inputFailed         bool
 }
 
 func (s *documentStreamDispatch) owns(node xdm.Node) bool {
 	return s != nil && (node == s.document || s.envelope != nil && node == s.envelope)
 }
 
-func (s *documentStreamDispatch) nextEvent() (documentStreamEvent, bool, error) {
+func (s *documentStreamDispatch) readEvent() (documentStreamEvent, bool, error) {
 	event, err, ok := s.next()
 	if err != nil {
+		s.inputFailed = true
+
 		if failure := preserveControlFailure(s.ctx, err); failure != nil {
 			return event, false, failure
 		}
@@ -125,6 +133,15 @@ func (s *documentStreamDispatch) nextEvent() (documentStreamEvent, bool, error) 
 		}
 
 		return event, false, documentParsingError(s.original, err)
+	}
+
+	return event, ok, nil
+}
+
+func (s *documentStreamDispatch) nextEvent() (documentStreamEvent, bool, error) {
+	event, ok, err := s.replayEvent()
+	if err != nil {
+		return event, false, err
 	}
 
 	if event.closed && len(s.envelopeAncestors) == 0 {
@@ -141,6 +158,43 @@ func (s *documentStreamDispatch) nextEvent() (documentStreamEvent, bool, error) 
 	}
 
 	return event, ok, err
+}
+
+func (s *documentStreamDispatch) replayEvent() (documentStreamEvent, bool, error) {
+	if s.pendingChild != nil {
+		event := *s.pendingChild
+		s.pendingChild = nil
+
+		return event, true, nil
+	}
+
+	return s.readEvent()
+}
+
+func (s *documentStreamDispatch) peekChildPresence() (bool, error) {
+	for {
+		event, ok, err := s.readEvent()
+		if err != nil || !ok {
+			return false, err
+		}
+
+		if event.leaf != nil {
+			child, err := s.wrapEvent(event, true)
+			if err != nil {
+				return false, err
+			}
+
+			if child == nil {
+				continue
+			}
+		}
+
+		// Replay the event so dispatch sees the same first retained child
+		// and closing events still update the normal reader lifecycle.
+		s.pendingChild = &event
+
+		return !event.closed, nil
+	}
 }
 
 func (s *documentStreamDispatch) children(node xdm.Node, mode string, params map[string]xdm.Sequence) error {
@@ -416,7 +470,22 @@ func (s *documentStreamDispatch) apply(node xdm.Node, mode string, params map[st
 
 	s.ec.position, s.ec.size = position, 1
 
-	return s.ec.applyTemplates(s.ctx, node, mode, params)
+	ctx := s.ctx
+
+	if s.matchChildPresence && node == s.envelope {
+		present, err := s.peekChildPresence()
+		if err != nil {
+			return err
+		}
+
+		ctx = xpath.WithKnownChildren(ctx, node, present)
+	}
+
+	if s.validation != nil && s.envelope != nil && !s.owns(node) && len(s.envelopeAncestors) == 0 {
+		ctx = s.withRecordNodeIDs(ctx, node.OwnerDocument())
+	}
+
+	return s.ec.applyTemplates(ctx, node, mode, params)
 }
 
 func (s *documentStreamDispatch) finish() error {
@@ -637,14 +706,29 @@ type streamEnvelopePlan struct {
 	document        bool
 	validated       bool
 	resultDocuments bool
+	argArithmetic   bool
 }
 
 func (ec *execContext) streamEnvelopeTemplate(sheet *Stylesheet, t *template, plan streamEnvelopePlan) bool {
-	if t.ContextItemUse == ctxItemAbsent || t.ContextItemAs != "" || len(t.Params) != 0 {
+	if t.ContextItemUse == ctxItemAbsent || t.ContextItemAs != "" || !streamEnvelopeParameters(t.Params, plan.argArithmetic) {
 		return false
 	}
 
 	return ec.streamEnvelopeBody(sheet, t.Body, &plan)
+}
+
+func streamEnvelopeParameters(params []*param, allowArithmetic bool) bool {
+	if !allowArithmetic {
+		return len(params) == 0
+	}
+
+	for _, param := range params {
+		if len(param.Body) != 0 || param.Select != nil && !streamModeArgumentSyntax(param.Select.AST(), true) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (ec *execContext) streamEnvelopeBody(sheet *Stylesheet, body []instruction, plan *streamEnvelopePlan) bool {
@@ -681,7 +765,7 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 	case *applyTemplatesInst:
 		plan.reads++
 
-		return plan.reads == 1 && ec.streamEnvelopeApply(value, plan.document)
+		return plan.reads == 1 && ec.streamEnvelopeApply(value, plan)
 	case *forEachGroupInst:
 		plan.reads++
 
@@ -698,9 +782,7 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 	case *variableInst:
 		return ec.streamEnvelopeVariable(sheet, value, plan)
 	case *forEachInst:
-		return streamEnvelopeBoundLoop(value, plan.validated) || boundedStreamAncestorLoop(value, streamModeUse{
-			ancestorMetadata: !ec.nonRollbackTry, withVariables: true,
-		})
+		return ec.streamEnvelopeLoop(value, plan)
 	case *copyInst:
 		return streamEnvelopeCopy(value) && ec.streamEnvelopeBody(sheet, value.Body, plan)
 	case *literalResultElement:
@@ -721,7 +803,7 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 	case *attributeInst:
 		return streamEnvelopeAttribute(value)
 	case *valueOfInst:
-		return plan.streamEnvelopeValue(value)
+		return plan.streamEnvelopeValue(value, ec.canProjectUntypedEnvelope())
 	case *textInst:
 		return value.TVT == nil
 	case *literalTextInst:
@@ -731,8 +813,24 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 	}
 }
 
-func (ec *execContext) streamEnvelopeApply(inst *applyTemplatesInst, document bool) bool {
-	if len(inst.Sort) != 0 || !streamModeArgumentsIndependent(inst.Params) {
+func (ec *execContext) streamEnvelopeLoop(inst *forEachInst, plan *streamEnvelopePlan) bool {
+	use := streamModeUse{ancestorMetadata: !ec.nonRollbackTry, withVariables: true}
+	if streamEnvelopeBoundLoop(inst, plan.validated) || boundedStreamAncestorLoop(inst, use) {
+		return true
+	}
+
+	if plan.document || plan.validated || plan.reads != 0 ||
+		!ec.canConstructUntypedEnvelope() || planUntypedEnvelopeConstructLoop(inst) == nil {
+		return false
+	}
+
+	plan.reads++
+
+	return true
+}
+
+func (ec *execContext) streamEnvelopeApply(inst *applyTemplatesInst, plan *streamEnvelopePlan) bool {
+	if len(inst.Sort) != 0 || !streamModeArguments(inst.Params, plan.argArithmetic) {
 		return false
 	}
 
@@ -740,7 +838,7 @@ func (ec *execContext) streamEnvelopeApply(inst *applyTemplatesInst, document bo
 		return true
 	}
 
-	if document {
+	if plan.document {
 		return streamDocumentElementStep(inst.Select) != nil
 	}
 
@@ -873,7 +971,7 @@ func streamEnvelopeAttribute(inst *attributeInst) bool {
 	return builtin && name == lexicon.FnPosition
 }
 
-func (p *streamEnvelopePlan) streamEnvelopeValue(inst *valueOfInst) bool {
+func (p *streamEnvelopePlan) streamEnvelopeValue(inst *valueOfInst, allowUntypedProjection bool) bool {
 	var motionless streamEnvelopePlan
 
 	if len(inst.Body) != 0 || !motionless.streamEnvelopeAVT(inst.Separator, false) {
@@ -884,14 +982,21 @@ func (p *streamEnvelopePlan) streamEnvelopeValue(inst *valueOfInst) bool {
 		return true
 	}
 
-	if !p.validated || p.document || p.reads != 0 ||
-		planTypedEnvelopeExtremum(inst.Select) == nil && planTypedEnvelopeDistinct(inst.Select) == nil {
+	if p.document || p.reads != 0 || !p.supportsEnvelopeValue(inst.Select, allowUntypedProjection) {
 		return false
 	}
 
 	p.reads++
 
 	return true
+}
+
+func (p *streamEnvelopePlan) supportsEnvelopeValue(expr *xpath.Expression, allowUntypedProjection bool) bool {
+	if p.validated {
+		return planTypedEnvelopeExtremum(expr) != nil || planTypedEnvelopeDistinct(expr) != nil
+	}
+
+	return allowUntypedProjection && planUntypedEnvelopeComparison(expr) != nil
 }
 
 func (ec *execContext) streamEnvelopeVariable(sheet *Stylesheet, inst *variableInst, plan *streamEnvelopePlan) bool {
@@ -904,7 +1009,7 @@ func (ec *execContext) streamEnvelopeVariable(sheet *Stylesheet, inst *variableI
 		return len(body.Body) == 0 && streamEnvelopeCopy(body)
 	case *forEachInst:
 		if inst.As == "" || plan.document || plan.validated || plan.reads != 0 ||
-			!ec.canCopyUntypedEnvelope() || planUntypedEnvelopeCopyLoop(body) == nil {
+			!ec.canConstructUntypedEnvelope() || planUntypedEnvelopeCopyLoop(body) == nil {
 			return false
 		}
 
@@ -994,8 +1099,8 @@ func (p *streamEnvelopePlan) supportsEnvelopeProjection(expr *xpath.Expression, 
 	return allowUntypedProjection && planUntypedEnvelopeProjection(expr) != nil
 }
 
-func streamAppliesToDocument(apply *applyTemplatesInst) bool {
-	if len(apply.Sort) != 0 || apply.usesXSLT10() || !streamModeArgumentsIndependent(apply.Params) {
+func streamAppliesToDocument(apply *applyTemplatesInst, argArithmetic bool) bool {
+	if len(apply.Sort) != 0 || apply.usesXSLT10() || !streamModeArguments(apply.Params, argArithmetic) {
 		return false
 	}
 
@@ -1011,8 +1116,10 @@ func streamAppliesToDocument(apply *applyTemplatesInst) bool {
 	}
 }
 
-func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst, validated bool) bool {
-	if len(apply.Sort) != 0 || apply.usesXSLT10() || !streamModeArgumentsIndependent(apply.Params) {
+func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst, validated, sourceDocument bool) bool {
+	argArithmetic := sourceDocument && !ec.nonRollbackTry
+
+	if len(apply.Sort) != 0 || apply.usesXSLT10() || !streamModeArguments(apply.Params, argArithmetic) {
 		return false
 	}
 
@@ -1030,27 +1137,45 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst, va
 		return false
 	}
 
+	allowMapDispatch := !validated && !ec.nonRollbackTry && untypedStreamConstructor("", ec.defaultValidation)
+
 	use := streamModeUse{
 		mode: mode, defaultMode: sheet.defaultMode, localDispatch: true, position: true,
+		mapDispatch:   allowMapDispatch && streamModeMapRules(sheet, mode),
+		recordCopies:  ec.streamRecordCopiesAllowed(sourceDocument),
 		withVariables: true, ancestorMetadata: !ec.nonRollbackTry, localFork: !validated && len(ec.forkChildEnvelopes(mode)) != 0,
 		validatedRecord: validated, isolatedIdentity: validated,
 		untypedTempDocs: validated && streamModeConstructsUntypedTemporaries(sheet, def, mode, ec.defaultValidation),
-		resultDocuments: ec.canDispatchStreamedResultDocuments(),
+		resultDocuments: ec.canDispatchStreamedResultDocuments(), argArithmetic: argArithmetic,
 	}
 
-	if !validated && !ec.nonRollbackTry && (def.UseAccumulators == nil || *def.UseAccumulators == "") {
-		use.textMode = func(mode string) bool { return ec.canDispatchStreamedTextMode(sheet, mode) }
-	}
+	ec.configureStreamDocumentAlternateModes(sheet, def, sourceDocument, &use)
+
+	allowChildPresence := !validated && !use.localFork && use.textMode != nil
+
+	tunnel := ec.planIndependentStreamTunnel(sheet, mode, sourceDocument, validated)
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
 		for _, rule := range group {
-			if !ec.streamDocumentRuleAllowed(sheet, rule, use) {
+			if !ec.streamDocumentRuleAllowed(sheet, rule, use, allowChildPresence, tunnel) {
 				return false
 			}
 		}
 	}
 
 	return true
+}
+
+func (ec *execContext) configureStreamDocumentAlternateModes(sheet *Stylesheet, def *modeDef, sourceDocument bool, use *streamModeUse) {
+	if use.validatedRecord || ec.nonRollbackTry || def.UseAccumulators != nil && *def.UseAccumulators != "" {
+		return
+	}
+
+	use.textMode = func(mode string) bool { return ec.canDispatchStreamedTextMode(sheet, mode) }
+
+	if sourceDocument && len(ec.effectiveAccumulators()) == 0 {
+		use.recordMode = func(target string) bool { return ec.canDispatchStreamedRecordMode(sheet, target) }
+	}
 }
 
 // An ordinary source is parsed and validated before its templates run.
@@ -1060,21 +1185,123 @@ func (ec *execContext) canDispatchStreamedResultDocuments() bool {
 	return !ec.inTryBody
 }
 
-func (ec *execContext) streamDocumentRuleAllowed(sheet *Stylesheet, rule *template, use streamModeUse) bool {
+func (ec *execContext) streamDocumentRuleAllowed(sheet *Stylesheet, rule *template, use streamModeUse, allowChildPresence bool, tunnel *independentStreamTunnel) bool {
 	if streamMapOnlyPattern(rule.Match) {
 		return true
 	}
 
 	if streamModeOnlyDocument(rule.Match) {
-		return ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{document: true, validated: use.validatedRecord, resultDocuments: use.resultDocuments})
+		if tunnel != nil && tunnel.rule == rule {
+			return true
+		}
+
+		return ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{document: true, validated: use.validatedRecord, resultDocuments: use.resultDocuments, argArithmetic: use.argArithmetic})
 	}
 
-	if !simpleStreamModeMatch(rule.Match) && !rootStreamPattern(rule.Match, false) && !streamRootElementPattern(rule.Match) {
+	if !simpleStreamModeMatch(rule.Match) && !rootStreamPattern(rule.Match, false) && !streamRootElementPattern(rule.Match) &&
+		!(allowChildPresence && streamChildPresencePattern(rule.Match)) {
 		return false
 	}
 
+	if use.recordCopies && ec.planStreamRecordCopy(sheet, use.mode, rule, use.validatedRecord) != nil {
+		return true
+	}
+
+	use.independentTunnel = tunnel.parameter(rule)
+
 	return streamModeRuleParameters(rule.Params, use) && rule.ContextItemAs == "" &&
-		(boundedStreamModeBody(rule.Body, use) || ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{validated: use.validatedRecord, resultDocuments: use.resultDocuments}))
+		(boundedStreamModeBody(rule.Body, use) || ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{validated: use.validatedRecord, resultDocuments: use.resultDocuments, argArithmetic: use.argArithmetic}))
+}
+
+const streamFnHasChildren = "has-children"
+
+func streamChildPresencePattern(match *pattern) bool {
+	if match == nil || match.compat || len(match.Alternatives) == 0 {
+		return false
+	}
+
+	for _, alt := range match.Alternatives {
+		var path xpath.LocationPath
+
+		switch value := alt.expr.(type) {
+		case xpath.LocationPath:
+			path = value
+		case *xpath.LocationPath:
+			path = *value
+		default:
+			return false
+		}
+
+		if !streamChildPresencePatternPath(match, path) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func streamChildPresencePatternPath(match *pattern, path xpath.LocationPath) bool {
+	if path.Absolute || len(path.Steps) != 1 {
+		return false
+	}
+
+	step := path.Steps[0]
+	_, named := step.NodeTest.(xdm.NameTest)
+
+	if !named || step.Axis != xpath.AxisChild || len(step.Predicates) != 1 {
+		return false
+	}
+
+	predicate := match.predicates[&step.Predicates[0]]
+
+	return predicate != nil && streamChildPresencePredicate(predicate.compiled, predicate.compiled.AST())
+}
+
+func streamChildPresencePredicate(expr *xpath.Expression, syntax xpath.Expr) bool {
+	call, ok := forkFunctionCall(syntax)
+	if !ok {
+		return false
+	}
+
+	name, builtin := expr.StreamingFunction(call)
+	if !builtin {
+		return false
+	}
+
+	switch name {
+	case streamFnNot:
+		return len(call.Args) == 1 && streamChildPresencePredicate(expr, call.Args[0])
+	case streamFnHasChildren:
+		if len(call.Args) == 0 {
+			return true
+		}
+
+		if len(call.Args) == 1 {
+			_, dot := call.Args[0].(xpath.ContextItemExpr)
+
+			return dot
+		}
+	}
+
+	return false
+}
+
+func (s *documentStreamDispatch) usesChildPresencePatterns() bool {
+	if s.validation != nil || s.ec.nonRollbackTry || len(s.childEnvelopes) != 0 || s.accum != nil && len(s.accum.names) != 0 {
+		return false
+	}
+
+	sheet := s.ec.effectiveStylesheet()
+
+	for _, group := range [][]*template{sheet.modeTemplates[s.mode], sheet.modeTemplates[modeAll]} {
+		for _, rule := range group {
+			if streamChildPresencePattern(rule.Match) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (ec *execContext) canDispatchStreamedTextMode(sheet *Stylesheet, mode string) bool {
@@ -1095,6 +1322,41 @@ func (ec *execContext) canDispatchStreamedTextMode(sheet *Stylesheet, mode strin
 
 			if !simpleStreamModeMatch(rule.Match) || rule.ContextItemAs != "" ||
 				!streamModeRuleParameters(rule.Params, use) || !boundedStreamModeBody(rule.Body, use) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func (ec *execContext) canDispatchStreamedRecordMode(sheet *Stylesheet, mode string) bool {
+	use := streamModeUse{
+		mode: mode, defaultMode: sheet.defaultMode, localDispatch: true,
+		position: true, knownSize: true,
+	}
+
+	return ec.streamRecordModeRules(sheet, mode, func(rule *template) bool {
+		return boundedStreamModeBody(rule.Body, use)
+	})
+}
+
+func (ec *execContext) streamRecordModeRules(sheet *Stylesheet, mode string, allow func(*template) bool) bool {
+	if def := ec.lookupModeDef(mode); def != nil {
+		if def.OwnerPackage != nil || def.Typed != "" && def.Typed != "no" ||
+			def.UseAccumulators != nil && *def.UseAccumulators != "" {
+			return false
+		}
+	}
+
+	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
+		for _, rule := range group {
+			if streamModeOnlyDocument(rule.Match) || streamMapOnlyPattern(rule.Match) {
+				continue
+			}
+
+			if !simpleStreamModeMatch(rule.Match) || rule.As != "" || rule.ContextItemAs != "" ||
+				len(rule.Params) != 0 || !allow(rule) {
 				return false
 			}
 		}
@@ -1139,7 +1401,7 @@ func (ec *execContext) streamDispatchMode(name string) string {
 	return mode
 }
 
-func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.ParseOptions, input io.Reader, limit int64, doc *xdm.Document, original, mode string, accum *rootStreamAccumulators, validation *streamedDocumentValidation, dispatch func() error) (bool, error) {
+func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.ParseOptions, input io.Reader, limit int64, doc *xdm.Document, original, mode string, accum *rootStreamAccumulators, validation *streamedDocumentValidation, sourceDocument bool, dispatch func() error) (bool, error) {
 	records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: limit, ResolveXMLBase: xdm.BuildURI}
 
 	if accum == nil && len(ec.effectiveAccumulators()) != 0 {
@@ -1150,10 +1412,15 @@ func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.Parse
 	state := &documentStreamDispatch{ec: ec, ctx: ctx, document: doc, options: options, original: original, mode: mode, accum: accum}
 
 	state.validation = validation
+	state.sourceDocument = sourceDocument
 
 	if validation == nil && (accum == nil || len(accum.names) == 0) {
 		state.childEnvelopes = ec.forkChildEnvelopes(mode)
 	}
+
+	state.recordCopies = state.planRecordCopies()
+	state.independentTunnel.plan = ec.planIndependentStreamTunnel(ec.effectiveStylesheet(), mode, sourceDocument, validation != nil)
+	state.matchChildPresence = state.usesChildPresencePatterns()
 
 	if accum != nil {
 		if err := accum.beginDocument(ctx, ec, doc); err != nil {
@@ -1181,15 +1448,17 @@ func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.Parse
 	defer func() { ec.documentStream = saved }()
 
 	if err := dispatch(); err != nil {
-		// In the ordinary path, strict validation completes before template
-		// execution. Keep that error priority when a template fails early.
-		if validation != nil && !validation.failed && preserveControlFailure(ctx, err) == nil {
+		// An ordinary source-document finishes parsing and validation
+		// before entering templates. Keep that error priority.
+		if sourceDocument && !ec.nonRollbackTry && !state.inputFailed && preserveControlFailure(ctx, err) == nil {
 			if sourceErr := state.finish(); sourceErr != nil {
-				err = sourceErr
+				return false, sourceErr
 			}
+
+			return true, err
 		}
 
-		return state.readDocumentElement, err
+		return !sourceDocument && state.readDocumentElement, err
 	}
 
 	err := state.finish()
@@ -1199,13 +1468,13 @@ func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.Parse
 
 // A one-step element selection can dispatch on the root shell without grounding
 // the entire document element, including when its rule consumes a grouping.
-func (ec *execContext) streamedRootSelection(plan *sourceStreamPlan) *tree.RecordStep {
+func (ec *execContext) streamedRootSelection(plan *sourceStreamPlan, sourceDocument bool) *tree.RecordStep {
 	if plan.apply == nil || plan.applyCopy || plan.applyProjection || plan.requireItems || len(plan.predicates) != 0 || len(plan.path) != 1 {
 		return nil
 	}
 
 	step := &plan.path[0]
-	if step.Descendants || step.Position > 1 || !ec.canDispatchStreamedDocument(plan.apply, false) {
+	if step.Descendants || step.Position > 1 || !ec.canDispatchStreamedDocument(plan.apply, false, sourceDocument) {
 		return nil
 	}
 
@@ -1239,19 +1508,13 @@ func (ec *execContext) executeDocumentStreamMode(ctx context.Context, apply *app
 		validation = newStreamedDocumentValidation(ctx, ec.effectiveStylesheet())
 	}
 
-	_, err := ec.withDocumentStream(ctx, options, input, int64(options.Limits.MaxBytes), doc, original, ec.streamDispatchMode(apply.Mode), nil, validation, func() error {
+	completed, err := ec.withDocumentStream(ctx, options, input, int64(options.Limits.MaxBytes), doc, original, ec.streamDispatchMode(apply.Mode), nil, validation, true, func() error {
 		return ec.dispatchStreamedDocument(ctx, apply, root)
 	})
 
-	if validation != nil && validation.failed {
+	if completed || validation != nil && validation.failed {
 		markCompletedSourceStream(ctx)
 	}
 
-	if err = errors.Join(err, reader.Close(), ctx.Err()); err != nil {
-		return err
-	}
-
-	markCompletedSourceStream(ctx)
-
-	return nil
+	return errors.Join(err, reader.Close(), ctx.Err())
 }

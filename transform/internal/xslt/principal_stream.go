@@ -373,7 +373,7 @@ func (p *documentSelectionPlan) planApply(value *applyTemplatesInst) bool {
 		return false
 	}
 
-	if streamAppliesToDocument(value) {
+	if streamAppliesToDocument(value, false) {
 		p.apply = &sourceStreamPlan{rootApply: value}
 
 		return true
@@ -564,7 +564,7 @@ func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *docum
 		}
 
 		if !ec.canApplyStreamedMode(plan.apply) {
-			if root := ec.streamedRootSelection(plan.apply); root != nil {
+			if root := ec.streamedRootSelection(plan.apply, false); root != nil {
 				return ec.executeDocumentApplySelection(ctx, plan, plan.apply.apply, root)
 			}
 
@@ -683,7 +683,7 @@ func newStreamedDocument(uri string) *xdm.Document {
 }
 
 func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *documentSelection, apply *applyTemplatesInst, root *tree.RecordStep) error {
-	if root == nil && !ec.canDispatchStreamedDocument(apply, false) {
+	if root == nil && !ec.canDispatchStreamedDocument(apply, false, false) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -692,7 +692,7 @@ func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *
 		return err
 	}
 
-	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), nil, nil, func() error {
+	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), nil, nil, false, func() error {
 		return ec.dispatchStreamedDocument(ctx, apply, root)
 	})
 
@@ -714,7 +714,7 @@ func (ec *execContext) activeDocumentSelection() *documentSelection {
 func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *documentSelection, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
 	plan.started = true
 
-	if !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}, false) {
+	if !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}, false, false) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -732,7 +732,7 @@ func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *d
 		accum = &state
 	}
 
-	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, accum, nil, func() error {
+	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, accum, nil, false, func() error {
 		return ec.applyTemplates(ctx, node, mode, params)
 	})
 

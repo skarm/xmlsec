@@ -267,6 +267,47 @@ matches in document order. `starts-with()` accepts zero or one match.
 This path requires output rollback and a mode without active accumulators.
 An explicitly typed variable can collect shallow element and attribute
 copies from a downward path on the open root, in document order.
+An `xsl:for-each` on an untyped open root can construct result elements from
+an independent downward element path, including an `outermost()` selection.
+Positions count matches across all direct-child subtrees in document order.
+An `xsl:value-of` on an untyped open root can use a general comparison
+between an independent downward path ending in an `xs:date()` conversion
+and `current-date()`, or between an attribute path ending in an
+`xs:decimal()` conversion and a numeric literal. Later conversion errors
+and XML parsing errors are still reported after a matching pair.
+An untyped open root can match a single-step element pattern with a
+`has-children()` or `has-children(.)` predicate, including its negation.
+The dispatcher looks at the first child retained after whitespace stripping
+and replays it during normal processing. This path requires output rollback
+and a mode without active accumulators or nested fork envelopes.
+In an untyped streamed mode, `xsl:apply-templates` can dispatch a map in
+the same mode when its entries contain literals or schema conversions of
+attributes on the current element. Map rules can construct untyped output
+from `map:get()` and literal values. The ordinary dispatcher selects the rule
+and applies the mode's built-in behavior when no rule matches.
+Within a complete untyped record from `xsl:source-document`, an
+`xsl:apply-templates` instruction can use another mode for
+`copy-of(@*)` or the default child selection. The target rules stay within
+the copied attributes or complete record. This path requires output
+rollback and a stylesheet without accumulators.
+A template can capture a complete streamed element in a temporary document
+with `xsl:copy-of select="."`, preserving its schema types when requested.
+It can dispatch child paths rooted at that copy in a different mode. Those
+rules can construct untyped output and apply the same mode to children.
+The temporary document and its schema annotations are released on return.
+Within a validated record, an attribute value template can inspect ancestor
+names, types, attributes, and nilled state. `generate-id()` for an open
+ancestor, its attributes, and the document stays stable across records.
+A temporary document can hold copies of the current element's children
+for local inspection and releases their annotations on return.
+Templates for `xsl:source-document` can bind parameters on the open root
+and pass arithmetic on literals and already bound values to child
+templates. This path requires output rollback.
+A document template can collect element copies from a separate source
+using a literal `doc()` URI or a nested streamable `xsl:source-document`.
+It can pass those copies as a tunnel parameter to templates that insert
+them into literal result elements. The outer stream keeps its own reader
+position, and relative URIs use the declaration site of the active template.
 Local variables can construct temporary documents when their mode only
 builds untyped output. Template rules in that mode still see the validated
 source annotations.

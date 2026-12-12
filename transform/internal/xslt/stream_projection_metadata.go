@@ -1,6 +1,8 @@
 package xslt
 
 import (
+	"context"
+
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/transform/xpath"
@@ -286,4 +288,109 @@ func streamDocumentElementTest(test xdm.NodeTest) bool {
 	doc, ok := test.(xdm.DocumentTest)
 
 	return ok && doc.Inner != nil
+}
+
+// A validated ancestor shell carries names, type annotations, nilled state,
+// attributes and logical identity. XPath can inspect those properties
+// without reading the remaining children.
+func streamSchemaAncestorValue(expr *xpath.Expression, syntax xpath.Expr) bool {
+	switch value := syntax.(type) {
+	case xpath.LiteralExpr:
+		return true
+	case xpath.InstanceOfExpr:
+		return streamAncestorPath(value.Expr, false) && streamSchemaAncestorType(value.Type.ItemTest)
+	case xpath.BinaryExpr:
+		return streamSchemaMetadataOperator(value.Op) &&
+			streamSchemaAncestorValue(expr, value.Left) && streamSchemaAncestorValue(expr, value.Right)
+	case xpath.FunctionCall:
+		return streamSchemaAncestorCall(expr, value)
+	default:
+		return streamAncestorPath(syntax, true)
+	}
+}
+
+func streamSchemaAncestorType(test xdm.NodeTest) bool {
+	switch test.(type) {
+	case xdm.ElementTest, xdm.AttributeTest, xdm.TypeTest:
+		return true
+	default:
+		return false
+	}
+}
+
+func streamSchemaMetadataOperator(op xpath.TokenType) bool {
+	switch op {
+	case xpath.TokenAnd, xpath.TokenOr, xpath.TokenEq, xpath.TokenNe, xpath.TokenLt, xpath.TokenLe, xpath.TokenGt, xpath.TokenGe:
+		return true
+	default:
+		return generalStreamComparison(op)
+	}
+}
+
+func streamSchemaAncestorCall(expr *xpath.Expression, call xpath.FunctionCall) bool {
+	name, builtin := expr.StreamingFunction(call)
+	if !builtin {
+		return false
+	}
+
+	switch name {
+	case lexicon.FnName, streamFnLocalName, streamFnNamespaceURI, streamFnNodeName, nameBaseURI, "nilled":
+		return len(call.Args) == 1 && streamAncestorPath(call.Args[0], false)
+	case lexicon.FnGenerateID:
+		return len(call.Args) == 1 && streamRecordIdentityPath(call.Args[0])
+	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot:
+		return len(call.Args) == 1 &&
+			(streamAncestorPath(call.Args[0], false) || streamSchemaAncestorValue(expr, call.Args[0]))
+	case fnNameSubstringAfter, fnNameStringLength:
+		for _, arg := range call.Args {
+			if !streamSchemaAncestorValue(expr, arg) {
+				return false
+			}
+		}
+
+		return true
+	default:
+		return false
+	}
+}
+
+func streamRecordIdentityPath(syntax xpath.Expr) bool {
+	if !streamAncestorPath(syntax, false) {
+		return false
+	}
+
+	if path, ok := syntax.(xpath.LocationPath); ok {
+		return path.Steps[len(path.Steps)-1].Axis != xpath.AxisNamespace
+	}
+
+	if path, ok := syntax.(*xpath.LocationPath); ok {
+		return path.Steps[len(path.Steps)-1].Axis != xpath.AxisNamespace
+	}
+
+	return true
+}
+
+func (s *documentStreamDispatch) withRecordNodeIDs(ctx context.Context, snapshot *xdm.Document) context.Context {
+	if snapshot == nil {
+		return ctx
+	}
+
+	shell, source, document := snapshot.DocumentElement(), s.envelope, s.document
+
+	return xpath.WithNodeIDAlias(ctx, func(node xdm.Node) xdm.Node {
+		switch node {
+		case snapshot:
+			return document
+		case shell:
+			return source
+		}
+
+		if attr, ok := node.(*xdm.Attribute); ok && attr.Parent() == shell {
+			if original := source.GetAttributeNodeNS(attr.LocalName(), attr.URI()); original != nil {
+				return original
+			}
+		}
+
+		return node
+	})
 }
