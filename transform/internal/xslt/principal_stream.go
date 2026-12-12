@@ -13,6 +13,7 @@ import (
 )
 
 type documentSelectionPlan struct {
+	principal        bool
 	path             []tree.RecordStep
 	loop             *forEachInst
 	conditionalLoop  *streamConditionalLoop
@@ -132,7 +133,7 @@ func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
 
 	rule := ss.principalDocumentRule(mode)
 	if rule != nil && len(rule.Params) == 0 && rule.ContextItemAs == "" && rule.ContextItemUse != ctxItemAbsent {
-		if plan := planDocumentSelection(rule.Body); plan != nil {
+		if plan := planDocumentSelection(rule.Body, true); plan != nil {
 			return &documentSelection{documentSelectionPlan: *plan}
 		}
 
@@ -213,8 +214,8 @@ func principalIndependentMerge(inst *mergeInst) bool {
 	return true
 }
 
-func planDocumentSelection(body []instruction) *documentSelectionPlan {
-	plan := &documentSelectionPlan{}
+func planDocumentSelection(body []instruction, principal bool) *documentSelectionPlan {
+	plan := &documentSelectionPlan{principal: principal}
 	if !plan.planBody(body) || !plan.hasSelection() {
 		return nil
 	}
@@ -321,6 +322,17 @@ func (p *documentSelectionPlan) requiresNonEmptySelection() bool {
 	return false
 }
 
+func (p *documentSelectionPlan) usesOutermostApply() bool {
+	if p.apply != nil && p.apply.applyOutermost {
+		return true
+	}
+
+	apply := p.conditionalApply
+
+	return apply != nil &&
+		(apply.whenTrue != nil && apply.whenTrue.applyOutermost || apply.whenFalse != nil && apply.whenFalse.applyOutermost)
+}
+
 func (p *documentSelectionPlan) planConstructor(inst instruction) bool {
 	if source, ok := inst.(interface{ usesXSLT10() bool }); ok && source.usesXSLT10() {
 		return false
@@ -335,6 +347,8 @@ func (p *documentSelectionPlan) planConstructor(inst instruction) bool {
 	case *attributeInst:
 		return motionlessSourceAVT(v.Name) && motionlessSourceAVT(v.Namespace) &&
 			motionlessSourceAVT(v.Separator) && p.planConstructorContent(v.Select, v.Body)
+	case *valueOfInst:
+		return p.principal && v.Select != nil && len(v.Body) == 0 && motionlessSourceExpression(v.Select) && motionlessSourceAVT(v.Separator)
 	case *commentInst:
 		return p.planConstructorContent(v.Select, v.Body)
 	case *piInst:
@@ -534,7 +548,7 @@ func principalRecordValue(expr *xpath.Expression, use streamModeUse) bool {
 }
 
 func (ec *execContext) executeDocumentSelection(ctx context.Context, plan *documentSelection) error {
-	if plan.started {
+	if plan.started || ec.nonRollbackTry && plan.usesOutermostApply() {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -669,7 +683,7 @@ func newStreamedDocument(uri string) *xdm.Document {
 }
 
 func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *documentSelection, apply *applyTemplatesInst, root *tree.RecordStep) error {
-	if root == nil && !ec.canDispatchStreamedDocument(apply) {
+	if root == nil && !ec.canDispatchStreamedDocument(apply, false) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -678,7 +692,7 @@ func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *
 		return err
 	}
 
-	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), nil, func() error {
+	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), nil, nil, func() error {
 		return ec.dispatchStreamedDocument(ctx, apply, root)
 	})
 
@@ -700,7 +714,7 @@ func (ec *execContext) activeDocumentSelection() *documentSelection {
 func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *documentSelection, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
 	plan.started = true
 
-	if !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}) {
+	if !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}, false) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -718,7 +732,7 @@ func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *d
 		accum = &state
 	}
 
-	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, accum, func() error {
+	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, accum, nil, func() error {
 		return ec.applyTemplates(ctx, node, mode, params)
 	})
 

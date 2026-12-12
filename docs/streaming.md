@@ -215,6 +215,24 @@ In streamed template dispatch, an `xsl:for-each` can walk ancestors and
 inspect their names, attributes and namespaces in document order. Its
 local focus has the full position and size of the selection. Streamed
 templates can use `lang()` to inspect inherited `xml:lang`.
+Within a retained input record, `xsl:apply-templates` can dispatch
+`text()` or `text() ! snapshot(.)` to a separate mode with local
+template rules. These rules can call `xsl:next-match` on the same text node.
+Templates can use `xsl:choose` within a retained record. Attribute value
+templates can read the retained attributes of ancestors. An `xsl:sequence`
+directly inside a literal result element can append descendants of the
+record, including a selection guarded by an XPath conditional.
+On an open element, `xsl:apply-templates` can select a relative path over
+named child elements in the same mode. A step can use a fixed position,
+or the last step can use a motionless, non-numeric predicate.
+The executor reads one immediate child record at a time and computes
+`position()` across the selected sequence. In a strictly validated source,
+predicates see the schema-typed record.
+A document selection of the form `outermost(//name)` can dispatch each
+outermost matching record in document order. Templates can repeat this
+selection relative to the retained record. XPath filters evaluated
+locally have their own focus size, so a filter such as
+`tokenize(., '\s+')[last()]` can use `last()`.
 An `xsl:if` with a grounded condition can guard a single projection. When
 the condition is false, the executor checks XML well-formedness without
 evaluating the branch's projection.
@@ -229,6 +247,12 @@ For a descendant element type test, the source can also have nested ordered
 sequences of distinct global particles. The parser checks each enclosing
 sequence and validates each grounded record against the schema. Document
 IDs and references share an index charged to the invocation budget.
+Template dispatch also supports `validation="strict"` for ordered
+source envelopes whose children can be validated independently against
+global declarations. The root can have supported `xs:string` and
+`xs:integer` attributes. Each record is validated before its templates run,
+and skipped records still contribute to validation and the document-wide
+ID and IDREF checks.
 XSD 1.1 assertions that impose an upper bound on the number of named
 children use the sequence counter. Other assertions on an envelope,
 scoped identity constraints and alternate governing types require

@@ -163,15 +163,23 @@ func (ec *execContext) executeSchemaInstanceStream(ctx context.Context, inst *so
 		return documentParsingError(uri, err)
 	}
 
-	for ref := range stream.refs {
-		if stream.ids[ref] == 0 {
-			return dynamicError(errCodeXTTE1555, "unresolved IDREF %q in document", ref)
-		}
+	if err := stream.checkReferences(); err != nil {
+		return err
 	}
 
 	markCompletedSourceStream(ctx)
 
 	return ec.writeStreamTypeTest(ctx, inst.StreamPlan, stream.count, stream.matches)
+}
+
+func (s *streamSchemaInstance) checkReferences() error {
+	for ref := range s.refs {
+		if s.ids[ref] == 0 {
+			return dynamicError(errCodeXTTE1555, "unresolved IDREF %q in document", ref)
+		}
+	}
+
+	return nil
 }
 
 func (s *streamSchemaInstance) start(name tree.Name, attributes []tree.Attribute) (bool, error) {
@@ -240,6 +248,12 @@ func (s *streamSchemaInstance) checkEnvelopeAttributes(model *xsd.StreamEnvelope
 				return dynamicError(s.code, "schema validation: value violates fixed attribute %s", actual.Name.Local)
 			}
 
+			if attribute.Type.Local != lexicon.TypeString {
+				if _, err := s.schema.ValidateAttributeType(s.ctx, attribute.Type, actual.Value, nil); err != nil {
+					return schemaValidationError(s.code, err)
+				}
+			}
+
 			break
 		}
 
@@ -287,21 +301,31 @@ func (s *streamSchemaInstance) end() error {
 }
 
 func (s *streamSchemaInstance) record(record *tree.Document) error {
+	_, err := s.validateRecord(record)
+
+	return err
+}
+
+func (s *streamSchemaInstance) validateRecord(record *tree.Document) (*xsd.Result, error) {
 	if !permittedStreamAssessment(record.Root()) {
-		return ErrSourceStreamingUnavailable
+		return nil, ErrSourceStreamingUnavailable
 	}
 
 	nodes, bytes, err := xpath.RemainingMaterialization(s.ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	result, err := s.schema.ValidateElementWithLimits(s.ctx, record, xsd.ValidationLimits{MaxTypedValues: nodes, MaxTypedBytes: bytes})
 	if err != nil {
-		return schemaValidationError(s.code, err)
+		return nil, schemaValidationError(s.code, err)
 	}
 
-	return s.assess(result, result.AugmentedDocument().Root(), s.frames[len(s.frames)-1].owner)
+	if err := s.assess(result, result.AugmentedDocument().Root(), s.frames[len(s.frames)-1].owner); err != nil {
+		return nil, err
+	}
+
+	return result, nil
 }
 
 func permittedStreamAssessment(node tree.Element) bool {
@@ -360,7 +384,7 @@ func (s *streamSchemaInstance) assess(result *xsd.Result, node tree.Element, par
 }
 
 func (s *streamSchemaInstance) observe(name, typ tree.Name, nilled bool) {
-	if !s.selected.AnyLocal && s.selected.Local != name.Local || !s.selected.AnyNamespace && s.selected.Space != name.Space {
+	if s.typeTest == nil || !s.selected.AnyLocal && s.selected.Local != name.Local || !s.selected.AnyNamespace && s.selected.Space != name.Space {
 		return
 	}
 

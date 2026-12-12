@@ -28,11 +28,14 @@ type StreamParticle struct {
 	MinOccurs, MaxOccurs int
 }
 
-// StreamAttribute is an envelope attribute with the unconstrained xs:string type.
+// StreamAttribute describes a supported built-in type and constraints on an
+// envelope attribute.
 type StreamAttribute struct {
-	Name     document.Name
-	Fixed    *string
-	Required bool
+	Name       document.Name
+	Type       document.Name
+	Fixed      *string
+	Required   bool
+	HasDefault bool // An absent optional attribute has a default or fixed value.
 }
 
 // PlanStreamEnvelope returns a model (when possible) composed of ordered,
@@ -153,7 +156,17 @@ func streamEnvelopeAttributes(uses []*attributeUse) ([]StreamAttribute, bool) {
 			continue
 		}
 
-		if use.Inheritable || use.Type != nil || use.TypeName.NS != Namespace || use.TypeName.Local != lexicon.TypeString {
+		if use.Inheritable || use.Type != nil || use.TypeName.NS != Namespace {
+			return nil, false
+		}
+
+		switch use.TypeName.Local {
+		case lexicon.TypeString:
+		case lexicon.TypeInteger:
+			if use.Default != nil || use.Fixed != nil {
+				return nil, false
+			}
+		default:
 			return nil, false
 		}
 
@@ -163,8 +176,11 @@ func streamEnvelopeAttributes(uses []*attributeUse) ([]StreamAttribute, bool) {
 		}
 
 		allowed = append(allowed, StreamAttribute{
-			Name:     document.Name{Space: use.Name.NS, Local: use.Name.Local},
-			Required: use.Required, Fixed: fixed,
+			Name:       document.Name{Space: use.Name.NS, Local: use.Name.Local},
+			Type:       document.Name{Space: use.TypeName.NS, Local: use.TypeName.Local},
+			Fixed:      fixed,
+			Required:   use.Required,
+			HasDefault: !use.Required && (use.Default != nil || use.Fixed != nil),
 		})
 	}
 

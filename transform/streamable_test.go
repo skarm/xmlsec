@@ -1236,6 +1236,8 @@ func TestXSLTStreamedNonEmptySelectionKeepsSourceParseErrorOutsideBody(t *testin
 	</xsl:stylesheet>`
 	const source = `<xsl:source-document href="items.xml" streamable="yes">%s</xsl:source-document>`
 	const apply = `<xsl:apply-templates mode="selected" select="one-or-more(/r/n)"/>`
+	const outermost = `<xsl:apply-templates mode="selected" select="outermost(//n)"/>`
+	const conditionalOutermost = `<xsl:apply-templates mode="selected" select="if (true()) then outermost(//n) else /r/n"/>`
 	const loop = `<xsl:for-each select="one-or-more(/r/n)"><xsl:value-of select="."/></xsl:for-each>`
 	const catchParseError = `<xsl:try rollback-output="no">%s<xsl:catch errors="*:FODC0002" select="'caught'"/></xsl:try>`
 	const catchInside = `<xsl:try>%s<xsl:catch errors="*" select="'wrong catch'"/></xsl:try>`
@@ -1243,12 +1245,18 @@ func TestXSLTStreamedNonEmptySelectionKeepsSourceParseErrorOutsideBody(t *testin
 	const parentApply = `<xsl:apply-templates mode="side-effect" select="one-or-more(/r/n)"/>`
 	const positionedApply = `<xsl:apply-templates mode="positioned-side-effect" select="one-or-more(/r/w[1]/n)"/>`
 	const malformed = `<r><n><item>1</item></n><broken></r>`
-	for _, trial := range []struct{ name, body, input string }{
-		{"direct application", fmt.Sprintf(catchParseError, fmt.Sprintf(source, apply)), malformed},
-		{"loop", fmt.Sprintf(catchParseError, fmt.Sprintf(source, loop)), malformed},
-		{"catch inside source", fmt.Sprintf(catchParseError, fmt.Sprintf(source, fmt.Sprintf(catchInside, loop))), malformed},
-		{"secondary result from parent match", fmt.Sprintf(catchParent, fmt.Sprintf(source, parentApply)), malformed},
-		{"secondary result after intermediate position", fmt.Sprintf(catchParent, fmt.Sprintf(source, positionedApply)), `<r><w><n><item>1</item></n></w><broken></r>`},
+	for _, trial := range []struct {
+		name, body, input string
+		outermost         bool
+	}{
+		{"direct application", fmt.Sprintf(catchParseError, fmt.Sprintf(source, apply)), malformed, false},
+		{"outermost application", fmt.Sprintf(catchParseError, fmt.Sprintf(source, outermost)), malformed, true},
+		{"outermost application in literal constructor", fmt.Sprintf(catchParseError, fmt.Sprintf(source, "<out>"+outermost+"</out>")), malformed, true},
+		{"conditional outermost application", fmt.Sprintf(catchParseError, fmt.Sprintf(source, conditionalOutermost)), malformed, true},
+		{"loop", fmt.Sprintf(catchParseError, fmt.Sprintf(source, loop)), malformed, false},
+		{"catch inside source", fmt.Sprintf(catchParseError, fmt.Sprintf(source, fmt.Sprintf(catchInside, loop))), malformed, false},
+		{"secondary result from parent match", fmt.Sprintf(catchParent, fmt.Sprintf(source, parentApply)), malformed, false},
+		{"secondary result after intermediate position", fmt.Sprintf(catchParent, fmt.Sprintf(source, positionedApply)), `<r><w><n><item>1</item></n></w><broken></r>`, false},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			t.Parallel()
@@ -1263,7 +1271,8 @@ func TestXSLTStreamedNonEmptySelectionKeepsSourceParseErrorOutsideBody(t *testin
 				t.Fatal(err)
 			}
 
-			result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+			opt := transform.XSLTContext{Template: transform.Name{Local: "start"}}
+			result, err := sheet.Execute(t.Context(), nil, opt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1275,6 +1284,13 @@ func TestXSLTStreamedNonEmptySelectionKeepsSourceParseErrorOutsideBody(t *testin
 
 			if string(out.Primary) != "caught" || len(out.Secondary) != 0 {
 				t.Errorf("primary output = %q, secondary outputs = %d, want caught and no secondary outputs", out.Primary, len(out.Secondary))
+			}
+
+			if trial.outermost {
+				opt.RequireStreamedSourceDocuments = true
+				if _, err := sheet.Execute(t.Context(), nil, opt); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+					t.Fatalf("guarded execution returned %v, want ErrSourceStreamingUnavailable", err)
+				}
 			}
 		})
 	}
@@ -1625,6 +1641,561 @@ func TestXSLTStreamedTemplateRejectsUnavailableAncestorContent(t *testing.T) {
 
 			if string(output.Primary) != trial.expected {
 				t.Errorf("fallback result = %q, want %q", output.Primary, trial.expected)
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedTextDispatchChangesMode(t *testing.T) {
+	t.Parallel()
+
+	const source = `<r version="v1"><c>first<!--split-->second</c></r>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:mode name="path" streamable="%s"/>
+		<xsl:template match="c">
+			<xsl:apply-templates select="%s" mode="path"/>
+		</xsl:template>
+		<xsl:template match="text()" mode="path" priority="2">
+			<xsl:text>[</xsl:text>
+			<xsl:value-of select="%s"/>
+			<xsl:next-match><xsl:with-param name="prefix" select="'parent='"/></xsl:next-match>
+			<xsl:text>]</xsl:text>
+		</xsl:template>
+		<xsl:template match="text()" mode="path" priority="1">
+			<xsl:param name="prefix"/>
+			<xsl:value-of select="$prefix"/>
+			<xsl:for-each select="ancestor::r/@version"><xsl:value-of select="."/></xsl:for-each>
+			<xsl:text>:</xsl:text><xsl:next-match/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{})
+	for _, trial := range []struct{ name, streamable, selection, focus, expected string }{
+		{"streamable target", "yes", "text()", `concat(position(), ':')`, "[1:parent=v1:first][2:parent=v1:second]"},
+		{"grounded target", "no", "text() ! snapshot(.)", `concat(position(), '/', last(), ':')`, "[1/2:parent=v1:first][2/2:parent=v1:second]"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.streamable, trial.selection, trial.focus)), transform.XSLTOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", transform.XSLTContext{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := result.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if string(output.Primary) != trial.expected {
+				t.Fatalf("streamed result = %q, want %q", output.Primary, trial.expected)
+			}
+
+			const root = "<c>text</c>"
+			if _, err := sheet.ExecuteStream(t.Context(), strings.NewReader(root), "", transform.XSLTContext{}); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+				t.Fatalf("streamed execution on the root returned %v, want ErrSourceStreamingUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestXSLTStreamedTextDispatchRejectsRulesThatReadAncestorContent(t *testing.T) {
+	t.Parallel()
+
+	const source = `<r><c>first</c><c>second</c></r>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:mode name="path"/>
+		<xsl:template match="c">
+			<xsl:apply-templates select="text() ! snapshot(.)" mode="path"/>
+		</xsl:template>
+		<xsl:template match="text()" mode="path" priority="2"><xsl:next-match/></xsl:template>
+		<xsl:template match="text()" mode="path" priority="1">
+			<xsl:value-of select="string(ancestor::r)"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", transform.XSLTContext{}); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+		t.Fatalf("streamed execution returned %v, want ErrSourceStreamingUnavailable", err)
+	}
+}
+
+func TestXSLTStreamedTemplateConstructsConditionalElementContent(t *testing.T) {
+	t.Parallel()
+
+	const source = `<r version="root"><row active="yes"><child xml:lang="en">value</child></row></r>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="row">
+			<xsl:choose>
+				<xsl:when test="@active = 'yes'">
+					<out version="{ancestor::r/@version}">
+						<xsl:sequence select="if (@active) then child else ()"/>
+					</out>
+				</xsl:when>
+				<xsl:otherwise><inactive/></xsl:otherwise>
+			</xsl:choose>
+		</xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opt := transform.XSLTContext{ResultMode: transform.ResultRaw}
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	item, err := result.Primary().Single()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expr, err := e.CompileXPath(t.Context(), "concat(name(child/parent::*), ':', @version, ':', string(child), ':', exists(child/ancestor::r))", transform.XPathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	value, err := expr.Evaluate(t.Context(), nil, transform.XPathContext{ContextItem: item})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if text, err := value.Text(); err != nil || text != "out:root:value:false" {
+		t.Fatalf("constructed result = %q, %v", text, err)
+	}
+
+	const root = `<row active="yes"><child>value</child></row>`
+	if _, err := sheet.ExecuteStream(t.Context(), strings.NewReader(root), "", opt); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+		t.Fatalf("streamed execution on the root returned %v, want ErrSourceStreamingUnavailable", err)
+	}
+}
+
+func TestXSLTStreamedTemplateCannotCaptureUncopiedRecordNodes(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="row">
+			<out>
+				<xsl:variable name="children" as="element()*"><xsl:sequence select="child"/></xsl:variable>
+				<xsl:value-of select="count($children)"/>
+			</out>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const source = `<r><row><child/></row></r>`
+	e := engine(t, transform.Config{})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", transform.XSLTContext{})
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTSE3430" {
+		t.Fatalf("streamed execution returned %v, want XTSE3430", err)
+	}
+}
+
+func TestXSLTStreamedEnvelopeAppliesTemplatesToChildPath(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+			xpath-default-namespace="urn:book">
+		<xsl:output method="text"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:template match="book">
+			<xsl:apply-templates select="chapter/title"/>
+		</xsl:template>
+		<xsl:template match="title">
+			<xsl:value-of select="concat('[', position(), ':', ., ']')"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	source := `<book xmlns="urn:book">
+		<chapter><title>A</title><title>B</title></chapter>
+		<chapter><other><title>hidden</title></other></chapter>
+		<chapter xmlns=""><title>wrong namespace</title></chapter>
+		<title>wrong depth</title>
+		<chapter><title>C</title></chapter><skip/>` + strings.Repeat("<ignored/>", 128) + "</book>"
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}})
+	if _, err := e.Parse(t.Context(), []byte(source)); !errors.Is(err, transform.ErrLimit) {
+		t.Fatalf("whole-tree parsing returned %v, want ErrLimit", err)
+	}
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opt := transform.XSLTContext{}
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(output.Primary) != "[1:A][2:B][3:C]" {
+		t.Errorf("streamed result = %q, want [1:A][2:B][3:C]", output.Primary)
+	}
+
+	for _, trial := range []struct{ selection, expected string }{
+		{"chapter[3]/title[1]", "[1:C]"},
+		{"chapter/title[2]", "[1:B]"},
+		{"chapter/title[position() = 1]", ""},
+	} {
+		t.Run(trial.selection, func(t *testing.T) {
+			t.Parallel()
+
+			selected := strings.Replace(style, "chapter/title", trial.selection, 1)
+			compiled, err := e.CompileXSLT(t.Context(), []byte(selected), transform.XSLTOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			selectedResult, err := compiled.ExecuteStream(t.Context(), strings.NewReader(source), "", opt)
+			if trial.expected == "" {
+				if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+					t.Fatalf("streamed execution returned %v, want ErrSourceStreamingUnavailable", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := selectedResult.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if string(output.Primary) != trial.expected {
+				t.Errorf("streamed result = %q, want %q", output.Primary, trial.expected)
+			}
+		})
+	}
+
+	malformed := strings.Replace(source, "<skip/>", "<skip><broken></skip>", 1)
+	_, err = sheet.ExecuteStream(t.Context(), strings.NewReader(malformed), "", opt)
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "FODC0002" {
+		t.Fatalf("streamed execution returned %v, want FODC0002", err)
+	}
+
+	documentRule := strings.Replace(style, `match="book"`, `match="document-node()"`, 1)
+	sheet, err = e.CompileXSLT(t.Context(), []byte(documentRule), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", opt); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+		t.Fatalf("streamed execution on the document shell returned %v, want ErrSourceStreamingUnavailable", err)
+	}
+}
+
+func TestXSLTStreamedOutermostTemplateSelection(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+			xmlns:t="urn:items">
+		<xsl:output method="text"/>
+		<xsl:mode streamable="yes"/>
+		<xsl:variable name="header" select="('outermost', 'titles')"/>
+		<xsl:template match="/">
+			<xsl:value-of select="$header" separator="-"/>
+			<xsl:apply-templates select="outermost(//t:item)"/>
+		</xsl:template>
+		<xsl:template match="t:item">
+			<xsl:value-of select="position()"/>
+			<xsl:apply-templates select="outermost(.//t:title)"/>
+		</xsl:template>
+		<xsl:template match="t:title">
+			<xsl:value-of select="concat('[', tokenize(text()[1], '\s+')[last()], ']')"/>
+		</xsl:template>
+	</xsl:stylesheet>`
+	const expected = "outermost-titles1[three][values]2[five]"
+	source := `<doc xmlns:t="urn:items">
+		<t:item>
+			<t:title>one two three<t:title>nested title</t:title></t:title>
+			<t:item><t:title>inner item values</t:title></t:item>
+		</t:item>
+		<item><t:title>wrong namespace</t:title></item>
+		<t:item><t:title>four five</t:title></t:item>` + strings.Repeat("<ignored/>", 128) + "</doc>"
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxNodes: 64}})
+	if _, err := e.Parse(t.Context(), []byte(source)); !errors.Is(err, transform.ErrLimit) {
+		t.Fatalf("whole-tree parsing returned %v, want ErrLimit", err)
+	}
+
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opt := transform.XSLTContext{}
+	result, err := sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(output.Primary) != expected {
+		t.Errorf("streamed result = %q, want %q", output.Primary, expected)
+	}
+
+	outerLast := strings.Replace(style, `select="position()"`, `select="last()"`, 1)
+	sheet, err = e.CompileXSLT(t.Context(), []byte(outerLast), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = sheet.ExecuteStream(t.Context(), strings.NewReader(source), "", opt)
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTSE3430" {
+		t.Fatalf("streamed execution returned %v, want XTSE3430 for the outer last()", err)
+	}
+}
+
+func TestXSLTStreamedOutermostPreservesCachedSourceIdentity(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode name="selected" streamable="yes"/>
+		<xsl:variable name="fixed" select="doc('input.xml')/r/n"/>
+		<xsl:template name="start">
+			<xsl:source-document streamable="yes" href="input.xml">
+				<xsl:apply-templates select="outermost(//n)" mode="selected"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="n" mode="selected"><xsl:value-of select=". is $fixed"/></xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("<r><n/></r>")), nil
+	})})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opt := transform.XSLTContext{Template: transform.Name{Local: "start"}}
+	result, err := sheet.Transform(t.Context(), nil, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(result.Primary) != "true" {
+		t.Fatalf("cached source identity result = %q, want true", result.Primary)
+	}
+
+	opt.RequireStreamedSourceDocuments = true
+	if _, err := sheet.Execute(t.Context(), nil, opt); !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+		t.Fatalf("guarded execution returned %v, want ErrSourceStreamingUnavailable", err)
+	}
+}
+
+func TestXSLTStreamedOutermostPreservesCachedSourceContent(t *testing.T) {
+	t.Parallel()
+
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode name="selected" streamable="yes"/>
+		<xsl:template name="start">
+			<xsl:value-of select="doc('input.xml')/r/n"/>
+			<xsl:source-document streamable="yes" href="input.xml">
+				<xsl:apply-templates select="outermost(//n)" mode="selected"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="n" mode="selected"><xsl:value-of select="."/></xsl:template>
+	</xsl:stylesheet>`
+	opens := 0
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		opens++
+
+		return io.NopCloser(strings.NewReader(fmt.Sprintf("<r><n>%d</n></r>", opens))), nil
+	})})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opt := transform.XSLTContext{Template: transform.Name{Local: "start"}}
+	result, err := sheet.Transform(t.Context(), nil, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(result.Primary) != "11" || opens != 1 {
+		t.Fatalf("cached source result = %q after %d opens, want 11 after one open", result.Primary, opens)
+	}
+
+	opens = 0
+	opt.RequireStreamedSourceDocuments = true
+	if _, err := sheet.Execute(t.Context(), nil, opt); !errors.Is(err, transform.ErrSourceStreamingUnavailable) || opens != 1 {
+		t.Fatalf("guarded execution returned %v after %d opens, want ErrSourceStreamingUnavailable after one open", err, opens)
+	}
+}
+
+func TestXSLTStreamedStrictSourceValidatesAndAnnotatesTemplateRecords(t *testing.T) {
+	t.Parallel()
+
+	const schema = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:simpleType name="numbers"><xs:list itemType="xs:integer"/></xs:simpleType>
+		<xs:element name="r"><xs:complexType>
+			<xs:sequence><xs:element ref="n" maxOccurs="unbounded"/></xs:sequence>
+			<xs:attribute name="nr" type="xs:integer" use="required"/>
+		</xs:complexType></xs:element>
+		<xs:element name="n"><xs:complexType>
+			<xs:attribute name="v" type="numbers" use="required"/>
+			<xs:attribute name="when" type="xs:date"/>
+			<xs:attribute name="flag" type="xs:string" default="d"/>
+			<xs:attribute name="id" type="xs:ID"/>
+			<xs:attribute name="ref" type="xs:IDREF"/>
+		</xs:complexType></xs:element>
+	</xs:schema>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+			xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs" default-validation="preserve">
+		<xsl:output method="text"/>
+		<xsl:import-schema schema-location="input.xsd"/>
+		<xsl:mode name="read" streamable="yes"/>
+		<xsl:mode name="skip" streamable="yes"/>
+		<xsl:mode name="filter" streamable="yes"/>
+		<xsl:mode name="cross" streamable="yes"/>
+		<xsl:mode name="other" streamable="yes" on-no-match="deep-copy"/>
+		<xsl:template name="start">
+			<xsl:variable name="saved" as="element(out)">
+				<xsl:source-document streamable="yes" href="input.xml" validation="strict">
+					<xsl:apply-templates select="." mode="read"/>
+				</xsl:source-document>
+			</xsl:variable>
+			<xsl:value-of select="concat($saved/@typed, ':', count($saved/n/@v/data()), ':', sum($saved/n/@v), ':', string($saved/n[1]/@flag), ':', $saved/n[1])"/>
+		</xsl:template>
+		<xsl:template name="skip">
+			<xsl:try>
+				<xsl:source-document streamable="yes" href="input.xml" validation="strict">
+					<xsl:apply-templates select="." mode="skip"/>
+				</xsl:source-document>
+				<xsl:catch errors="*:XTTE1510" select="'caught'"/>
+			</xsl:try>
+		</xsl:template>
+		<xsl:template name="filter">
+			<xsl:source-document streamable="yes" href="input.xml" validation="strict">
+				<xsl:apply-templates select="." mode="filter"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="r" mode="filter">
+			<xsl:apply-templates select="n[@when ge xs:date('2024-01-02')]" mode="#current"/>
+		</xsl:template>
+		<xsl:template match="n" mode="filter">
+			<xsl:value-of select="concat('[', position(), ':', @v, ']')"/>
+		</xsl:template>
+		<xsl:template name="cross">
+			<xsl:source-document streamable="yes" href="input.xml" validation="strict">
+				<xsl:apply-templates select="." mode="cross"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="/" mode="cross"><xsl:apply-templates select="r" mode="other"/></xsl:template>
+		<xsl:template match="r" mode="read">
+			<out typed="{data(@nr) instance of xs:integer}"><xsl:apply-templates mode="read"/></out>
+		</xsl:template>
+		<xsl:template match="n" mode="read">
+			<n>
+				<xsl:copy-of select="@*" validation="preserve"/>
+				<xsl:for-each select="ancestor::r/@nr">
+					<xsl:value-of select=". instance of attribute(*, xs:integer)"/>
+				</xsl:for-each>
+			</n>
+		</xsl:template>
+		<xsl:template match="r" mode="skip"><xsl:text>incomplete</xsl:text></xsl:template>
+	</xsl:stylesheet>`
+	const valid = `<r nr="8"><n v="1 2" id="a" ref="b"/><n v="3" id="b"/></r>`
+	large := `<r nr="8">` + strings.Repeat(`<n v="1"/>`, 256) + `</r>`
+	for _, trial := range []struct{ name, input, template, output, errorCode string }{
+		{"typed values survive copying", valid, "start", "true:3:6:d:true", ""},
+		{"skipped records fit under the tree limit", large, "skip", "incomplete", ""},
+		{"typed filter and output positions", `<r nr="8"><n v="1" when="2024-01-01"/><n v="2" when="2024-01-02"/><n v="3" when="2024-01-03"/></r>`, "filter", "[1:2][2:3]", ""},
+		{"filtered record still validates", `<r nr="8"><n v="invalid" when="2024-01-01"/><n v="2" when="2024-01-02"/></r>`, "filter", "", "XTTE1510"},
+		{"root envelope cannot change modes", valid, "cross", "", "unavailable"},
+		{"invalid root attribute", `<r nr="invalid"><n v="1"/></r>`, "start", "", "XTTE1510"},
+		{"missing required child", `<r nr="8"/>`, "start", "", "XTTE1510"},
+		{"invalid skipped child rolls back output", `<r nr="8"><n v="1"/><n v="invalid"/></r>`, "skip", "caught", ""},
+		{"invalid skipped text rolls back output", `<r nr="8"><n v="1"/>invalid</r>`, "skip", "caught", ""},
+		{"unresolved reference across records", `<r nr="8"><n v="1" id="a" ref="missing"/><n v="2" id="b"/></r>`, "start", "", "XTTE1555"},
+		{"duplicate ID across records", `<r nr="8"><n v="1" id="a"/><n v="2" id="a"/></r>`, "start", "", "XTTE1555"},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{EnableXSLTSchemaImports: true, Limits: transform.Limits{MaxNodes: 128}, Resolver: transform.ResolverFunc(func(_ context.Context, uri string) (io.ReadCloser, error) {
+				switch uri {
+				case "https://example.test/input.xsd":
+					return io.NopCloser(strings.NewReader(schema)), nil
+				case "https://example.test/input.xml":
+					return io.NopCloser(strings.NewReader(trial.input)), nil
+				default:
+					return nil, fmt.Errorf("unexpected URI %q", uri)
+				}
+			})})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			opt := transform.XSLTContext{Template: transform.Name{Local: trial.template}, RequireStreamedSourceDocuments: true}
+			result, err := sheet.Execute(t.Context(), nil, opt)
+			if trial.errorCode == "unavailable" {
+				if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+					t.Fatalf("streamed execution returned %v, want ErrSourceStreamingUnavailable", err)
+				}
+
+				return
+			}
+
+			if trial.errorCode != "" {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != trial.errorCode {
+					t.Fatalf("streamed validation returned %v, want %s", err, trial.errorCode)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := result.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !result.StreamedSourceDocument() || string(output.Primary) != trial.output {
+				t.Fatalf("streamed = %t, output = %q, want streamed %q", result.StreamedSourceDocument(), output.Primary, trial.output)
 			}
 		})
 	}

@@ -58,14 +58,8 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 		return ec.executeDocumentSelection(ctx, stream)
 	}
 
-	if inst.Select == nil && ec.documentStream.owns(ec.contextNode) {
-		return ec.applyStreamEnvelopeChildren(ctx, inst, nil)
-	}
-
-	if stream := ec.documentStream; stream != nil && ec.contextNode == stream.document {
-		if root := streamDocumentElementStep(inst.Select); root != nil {
-			return ec.applyStreamEnvelopeChildren(ctx, inst, root)
-		}
+	if handled, err := ec.applyStreamContextTemplates(ctx, inst); handled {
+		return err
 	}
 
 	items, err := ec.selectApplyTemplateItems(ctx, inst)

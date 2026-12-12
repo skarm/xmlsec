@@ -37,6 +37,7 @@ type sourceStreamPlan struct {
 	tail            []instruction
 	applyCopy       bool
 	applyProjection bool
+	applyOutermost  bool
 	motionless      bool
 	textNodes       bool
 	requireItems    bool
@@ -103,7 +104,7 @@ func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 	}
 
 	if len(inst.UseAccumulators) == 0 {
-		if plan := planDocumentSelection(inst.Body); plan != nil {
+		if plan := planDocumentSelection(inst.Body, false); plan != nil {
 			return &sourceStreamPlan{selection: plan}
 		}
 
@@ -376,13 +377,7 @@ func planStreamAggregate(selectExpr *xpath.Expression) *sourceStreamPlan {
 
 func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceDocumentInst, resolvedURI, fragment string) bool {
 	validation := ec.effectiveValidation(inst.Validation)
-	if inst.StreamPlan == nil || fragment != "" || validation == validationLax {
-		return false
-	}
-
-	// A parse failure must not make an enclosing non-rollback try observe
-	// output that the source constructor could not have produced.
-	if !ec.canPublishStreamedSelection(inst.StreamPlan) {
+	if !ec.canStartSourceStream(ctx, inst, resolvedURI, fragment, validation) {
 		return false
 	}
 
@@ -395,8 +390,7 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	if inst.StreamPlan.rootApply != nil {
-		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == "" &&
-			(ec.canApplyStreamedRootMode(inst, inst.StreamPlan.rootApply) || len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(inst.StreamPlan.rootApply))
+		return ec.canDispatchSourceStream(ctx, inst, validation)
 	}
 
 	if inst.StreamPlan.apply != nil {
@@ -423,12 +417,53 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	return true
 }
 
+func (ec *execContext) canDispatchSourceStream(ctx context.Context, inst *sourceDocumentInst, validation string) bool {
+	if sourceStreamingRequirement(ctx) == nil || inst.TypeName != "" {
+		return false
+	}
+
+	apply := inst.StreamPlan.rootApply
+	if validation == validationStrict {
+		return !ec.nonRollbackTry && len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(apply, true)
+	}
+
+	return ec.canApplyStreamedRootMode(inst, apply) ||
+		len(inst.UseAccumulators) == 0 && ec.canDispatchStreamedDocument(apply, false)
+}
+
+func (ec *execContext) canStartSourceStream(ctx context.Context, inst *sourceDocumentInst, uri, fragment, validation string) bool {
+	plan := inst.StreamPlan
+	if plan == nil || fragment != "" || validation == validationLax {
+		return false
+	}
+
+	// A parse failure must not make an enclosing non-rollback try observe
+	// output that the source constructor could not have produced.
+	return ec.canPublishStreamedSelection(plan) &&
+		(!plan.usesOutermostApply() || ec.canOpenOutermostStream(ctx, inst, uri))
+}
+
+func (ec *execContext) canOpenOutermostStream(ctx context.Context, inst *sourceDocumentInst, uri string) bool {
+	if sourceStreamingRequirement(ctx) == nil || ec.docCache[ec.docCacheKey(uri)] != nil {
+		return false
+	}
+
+	key := ec.accumulatorResourceKey(uri, inst.UseAccumulators, false, false)
+
+	return ec.accumulatorResourceDocs[key] == nil
+}
+
+func (p *sourceStreamPlan) usesOutermostApply() bool {
+	return p.applyOutermost || p.selection != nil && p.selection.usesOutermostApply()
+}
+
 func (ec *execContext) canPublishStreamedSelection(plan *sourceStreamPlan) bool {
 	if !ec.nonRollbackTry {
 		return true
 	}
 
-	return !plan.requireItems && (plan.selection == nil || !plan.selection.requiresNonEmptySelection())
+	return !plan.requireItems && !plan.usesOutermostApply() &&
+		(plan.selection == nil || !plan.selection.requiresNonEmptySelection())
 }
 
 func (ec *execContext) canValidateSourceStream(ctx context.Context, inst *sourceDocumentInst) bool {
@@ -491,17 +526,18 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 	}
 
 	if plan.rootApply != nil {
-		if ec.canApplyStreamedRootMode(inst, plan.rootApply) {
+		validated := ec.effectiveValidation(inst.Validation) == validationStrict
+		if !validated && ec.canApplyStreamedRootMode(inst, plan.rootApply) {
 			return ec.executeStreamedRootMode(ctx, inst, plan.rootApply, options, input, reader, original, resolved)
 		}
 
-		return ec.executeDocumentStreamMode(ctx, plan.rootApply, nil, options, input, reader, original, resolved)
+		return ec.executeDocumentStreamMode(ctx, plan.rootApply, nil, options, input, reader, original, resolved, validated)
 	}
 
 	if plan.apply != nil && !ec.canApplyStreamedMode(plan) {
 		root := ec.streamedRootSelection(plan)
 
-		return ec.executeDocumentStreamMode(ctx, plan.apply, root, options, input, reader, original, resolved)
+		return ec.executeDocumentStreamMode(ctx, plan.apply, root, options, input, reader, original, resolved, false)
 	}
 
 	if plan.typeTest != nil && (inst.TypeName != "" || ec.effectiveValidation(inst.Validation) == validationStrict) {

@@ -51,11 +51,45 @@ func planStreamApplyTemplates(selection *xpath.Expression, inst *applyTemplatesI
 	}
 
 	path, ok := streamChildPath(selection)
-	if !ok {
+	if ok {
+		return &sourceStreamPlan{path: path, apply: inst, applyCopy: copyInput}
+	}
+
+	if copyInput {
 		return nil
 	}
 
-	return &sourceStreamPlan{path: path, apply: inst, applyCopy: copyInput}
+	path, _ = streamOutermostDescendantPath(selection)
+	if path == nil {
+		return nil
+	}
+
+	return &sourceStreamPlan{path: path, apply: inst, applyOutermost: true}
+}
+
+// A descendant scan with a single name test can emit complete outermost
+// matches directly. The reader keeps an open record until its end tag.
+func streamOutermostDescendantPath(expr *xpath.Expression) ([]tree.RecordStep, xpath.Expr) {
+	if expr == nil {
+		return nil, nil
+	}
+
+	call, ok := forkFunctionCall(expr.AST())
+	if !ok || len(call.Args) != 1 {
+		return nil, nil
+	}
+
+	name, builtin := expr.StreamingFunction(call)
+	if !builtin || name != fnNameOutermost {
+		return nil, nil
+	}
+
+	path, ok := expr.StreamingCountPath(call.Args[0])
+	if !ok || len(path) != 1 || !path[0].Descendants {
+		return nil, nil
+	}
+
+	return path, call.Args[0]
 }
 
 func streamModeArgumentsIndependent(params []*withParam) bool {
@@ -76,6 +110,10 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 
 type streamModeUse struct {
 	ancestorMetadata  bool
+	textMode          func(string) bool
+	nextTextMatch     bool
+	isolatedIdentity  bool
+	validatedRecord   bool
 	iterationMapApply map[*applyTemplatesInst]struct{}
 	mode              string
 	defaultMode       string
@@ -213,7 +251,7 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 	use := streamModeUse{
 		mode: mode, defaultMode: sheet.defaultMode, localDispatch: !plan.applyCopy, position: !plan.applyCopy,
 		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true,
-		groupWithinRecord: plan.allowsLocalModeGrouping(depth),
+		groupWithinRecord: plan.allowsLocalModeGrouping(depth), isolatedIdentity: plan.applyOutermost,
 	}
 
 	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
@@ -306,7 +344,7 @@ func streamModeOnlyDocument(match *pattern) bool {
 
 func streamModeRuleParameters(params []*param, use streamModeUse) bool {
 	for _, param := range params {
-		if !boundedStreamModeXPath(param.Select, use) || !boundedStreamModeBody(param.Body, use) {
+		if (use.validatedRecord && len(param.Body) != 0) || !boundedStreamModeXPath(param.Select, use) || !boundedStreamModeBody(param.Body, use) {
 			return false
 		}
 	}
@@ -390,9 +428,12 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	case *copyInst:
 		return boundedStreamLocalCopy(v, use)
 	case *variableInst:
-		return use.withVariables && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
+		return use.withVariables && (!use.validatedRecord || len(v.Body) == 0) &&
+			boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	case *applyTemplatesInst:
 		return boundedStreamApply(v, use)
+	case *nextMatchInst:
+		return use.nextTextMatch && streamModeArgumentsIndependent(v.Params)
 	case *forEachInst:
 		return boundedStreamLocalLoop(v, use)
 	case *forEachGroupInst:
@@ -414,6 +455,8 @@ func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool
 		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
 	case *namespaceInst:
 		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
+	case *chooseInst:
+		return boundedStreamChoose(v, use)
 	case *onEmptyInst:
 		return use.constructing && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	case *onNonEmptyInst:
@@ -421,6 +464,16 @@ func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool
 	default:
 		return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 	}
+}
+
+func boundedStreamChoose(inst *chooseInst, use streamModeUse) bool {
+	for _, branch := range inst.When {
+		if !boundedStreamModeXPath(branch.Test, use) || !boundedStreamModeBody(branch.Body, use) {
+			return false
+		}
+	}
+
+	return boundedStreamModeBody(inst.Otherwise, use)
 }
 
 func boundedStreamSimpleContent(expr *xpath.Expression, body []instruction, use streamModeUse) bool {
@@ -441,14 +494,6 @@ func boundedStreamAttribute(inst *attributeInst, use streamModeUse) bool {
 
 func boundedStreamGroupingInstruction(inst instruction, use streamModeUse) bool {
 	switch v := inst.(type) {
-	case *chooseInst:
-		for _, branch := range v.When {
-			if !boundedStreamModeXPath(branch.Test, use) || !boundedStreamModeBody(branch.Body, use) {
-				return false
-			}
-		}
-
-		return boundedStreamModeBody(v.Otherwise, use)
 	case *wherePopulatedInst:
 		return boundedStreamModeBody(v.Body, use)
 	case *sequenceInst:
@@ -522,10 +567,76 @@ func boundedStreamLocalApply(inst *applyTemplatesInst, use streamModeUse) bool {
 	}
 
 	if mode != use.mode {
+		return use.textMode != nil && streamedTextSelection(inst.Select) && use.textMode(mode)
+	}
+
+	if boundedStreamChildSelection(inst.Select, use) {
+		return true
+	}
+
+	_, operand := streamOutermostDescendantPath(inst.Select)
+
+	return operand != nil && boundedStreamModeSyntax(inst.Select, operand, use)
+}
+
+// A mode change may reuse the ordinary dispatcher on text already inside
+// the current record, including snapshots that preserve its ancestor metadata.
+func streamedTextSelection(expr *xpath.Expression) bool {
+	if expr == nil {
 		return false
 	}
 
-	return boundedStreamChildSelection(inst.Select, use)
+	selection := expr.AST()
+	if mapping, ok := selection.(xpath.SimpleMapExpr); ok {
+		call, ok := forkFunctionCall(mapping.Right)
+		if !ok || !streamTextSnapshot(expr, call) {
+			return false
+		}
+
+		selection = mapping.Left
+	}
+
+	var path xpath.LocationPath
+
+	switch value := selection.(type) {
+	case xpath.LocationPath:
+		path = value
+	case *xpath.LocationPath:
+		path = *value
+	default:
+		return false
+	}
+
+	if path.Absolute || len(path.Steps) != 1 {
+		return false
+	}
+
+	step := path.Steps[0]
+	test, ok := step.NodeTest.(xdm.TypeTest)
+
+	return ok && test.Kind == xdm.NodeKindText && step.Axis == xpath.AxisChild && len(step.Predicates) == 0
+}
+
+func streamTextSnapshot(expr *xpath.Expression, call xpath.FunctionCall) bool {
+	name, builtin := expr.StreamingFunction(call)
+	if !builtin || name != lexicon.FnSnapshot {
+		return false
+	}
+
+	if len(call.Args) == 0 {
+		return true
+	}
+
+	if len(call.Args) != 1 {
+		return false
+	}
+
+	switch call.Args[0].(type) {
+	case xpath.ContextItemExpr, *xpath.ContextItemExpr:
+		return true
+	default:
+		return false
+	}
 }
 
 func boundedStreamChildSelection(expr *xpath.Expression, use streamModeUse) bool {
@@ -533,9 +644,13 @@ func boundedStreamChildSelection(expr *xpath.Expression, use streamModeUse) bool
 		return true
 	}
 
+	return streamRecordChildPath(expr.AST()) && boundedStreamModeXPath(expr, use)
+}
+
+func streamRecordChildPath(syntax xpath.Expr) bool {
 	var path xpath.LocationPath
 
-	switch value := expr.AST().(type) {
+	switch value := syntax.(type) {
 	case xpath.LocationPath:
 		path = value
 	case *xpath.LocationPath:
@@ -550,7 +665,7 @@ func boundedStreamChildSelection(expr *xpath.Expression, use streamModeUse) bool
 
 	switch path.Steps[0].Axis {
 	case xpath.AxisChild, xpath.AxisAttribute, xpath.AxisDescendant:
-		return boundedStreamModeXPath(expr, use)
+		return true
 	default:
 		return false
 	}
@@ -569,7 +684,34 @@ func boundedStreamModeElement(inst *literalResultElement, use streamModeUse) boo
 
 	use.constructing = true
 
-	return boundedStreamModeBody(inst.Body, use)
+	for _, child := range inst.Body {
+		if !boundedStreamModeInstruction(child, use) && !boundedStreamElementSequence(child, use) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// A literal result element copies children into its own result tree. A
+// sequence that may return streamed nodes is only allowed directly inside
+// that element, where temporary sequence captures cannot retain those nodes.
+func boundedStreamElementSequence(inst instruction, use streamModeUse) bool {
+	sequence, ok := inst.(*xslSequenceInst)
+
+	return use.ancestorMetadata && ok && !sequence.usesXSLT10() && sequence.Select != nil &&
+		streamRecordSequenceSelection(sequence.Select.AST()) && boundedStreamModeXPath(sequence.Select, use)
+}
+
+func streamRecordSequenceSelection(syntax xpath.Expr) bool {
+	switch value := syntax.(type) {
+	case xpath.IfExpr:
+		return streamRecordSequenceSelection(value.Then) && streamRecordSequenceSelection(value.Else)
+	case xpath.SequenceExpr:
+		return len(value.Items) == 0
+	default:
+		return streamRecordChildPath(syntax)
+	}
 }
 
 func boundedStreamModeAVT(value *avt, use streamModeUse) bool {
@@ -578,7 +720,8 @@ func boundedStreamModeAVT(value *avt, use streamModeUse) bool {
 	}
 
 	for _, part := range value.parts {
-		if !boundedStreamModeXPath(part.expr, use) {
+		if !boundedStreamModeXPath(part.expr, use) &&
+			!(use.ancestorMetadata && streamAncestorPath(part.expr.AST(), true)) {
 			return false
 		}
 	}
@@ -595,9 +738,13 @@ func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 		return true
 	}
 
+	return boundedStreamModeSyntax(expr, expr.AST(), use)
+}
+
+func boundedStreamModeSyntax(expr *xpath.Expression, syntax xpath.Expr, use streamModeUse) bool {
 	valid := true
 
-	xpath.WalkExpr(expr.AST(), func(e xpath.Expr) bool {
+	xpath.WalkExpr(syntax, func(e xpath.Expr) bool {
 		if !valid {
 			return false
 		}
@@ -606,12 +753,23 @@ func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 		case xpath.VariableExpr:
 			valid = use.withVariables
 		case xpath.BinaryExpr:
-			valid = v.Op != xpath.TokenNodePre && v.Op != xpath.TokenNodeFol
+			valid = v.Op != xpath.TokenNodePre && v.Op != xpath.TokenNodeFol &&
+				(!use.isolatedIdentity || v.Op != xpath.TokenIs)
+		case xpath.UnionExpr, xpath.IntersectExceptExpr:
+			// A streamed record and a separately retrieved tree cannot
+			// share node identity even when both refer to the same URI.
+			valid = !use.isolatedIdentity
 		case xpath.NamedFunctionRef, xpath.DynamicFunctionCall, xpath.InlineFunctionExpr,
 			xpath.PlaceholderExpr:
 			valid = false
 		case xpath.MapConstructorExpr, xpath.ArrayConstructorExpr:
 			valid = use.grouped
+		case xpath.FilterExpr:
+			if use.localDispatch {
+				valid = boundedStreamModeFilter(expr, v, use)
+
+				return false
+			}
 		case xpath.RootExpr:
 			valid = use.detached
 		case xpath.LocationPath:
@@ -625,6 +783,24 @@ func boundedStreamModeXPath(expr *xpath.Expression, use streamModeUse) bool {
 	})
 
 	return valid
+}
+
+func boundedStreamModeFilter(expr *xpath.Expression, filter xpath.FilterExpr, use streamModeUse) bool {
+	if !boundedStreamModeSyntax(expr, filter.Expr, use) {
+		return false
+	}
+
+	// The ordinary XPath evaluator supplies a complete local population
+	// to each predicate, even if the template's outer focus is streamed.
+	use.position, use.knownSize = true, true
+
+	for _, predicate := range filter.Predicates {
+		if !boundedStreamModeSyntax(expr, predicate, use) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
@@ -652,8 +828,8 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot, fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
 		"normalize-space", "string-length", lexicon.FnName, streamFnLocalName, streamFnNodeName, streamFnNamespaceURI, lexicon.ValueTrue, lexicon.ValueFalse,
 		"upper-case", "lower-case", sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum, sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
-		"insert-before", streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "distinct-values",
-		"string-to-codepoints", "codepoints-to-string", "contains", "substring-after", "matches", "replace",
+		"insert-before", streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "round-half-to-even", "format-number", "distinct-values",
+		"string-to-codepoints", "codepoints-to-string", "contains", "starts-with", "substring", "substring-after", "matches", "replace",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
@@ -664,7 +840,9 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 		return use.grouped || use.absentGroup
 	case lexicon.FnGenerateID:
 		return use.localFork
-	case lexicon.FnCopyOf, lexicon.FnCurrent:
+	case lexicon.FnCopyOf:
+		return !use.validatedRecord
+	case lexicon.FnCurrent:
 		return true
 	case nameBaseURI, "document-uri":
 		return use.detached

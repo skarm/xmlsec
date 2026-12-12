@@ -438,14 +438,7 @@ func streamGroupSelectsEvent(path []tree.RecordStep, event documentStreamEvent, 
 		return event.record != nil || event.leaf != nil
 	}
 
-	selected := path[0]
-	if event.record == nil || !streamStepMatches(selected, event.record.Root().Name()) {
-		return false
-	}
-
-	(*position)++
-
-	return selected.Position == 0 || *position == selected.Position
+	return event.record != nil && streamStepAcceptsPosition(path[0], event.record.Root().Name(), position)
 }
 
 func (s *documentStreamDispatch) addGroupEvent(ctx context.Context, group *streamGrouping, event documentStreamEvent, filter *xpath.Expression) error {
@@ -474,7 +467,7 @@ func addSelectedGroupItem(ctx context.Context, group *streamGrouping, item xdm.N
 }
 
 func (ec *execContext) readGroupsWithParent(ctx context.Context, plan *documentSelection, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, group *streamGrouping) (int, error) {
-	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records, nil))
+	next, stop := iter.Pull2(streamDocumentEvents(ctx, input, options, records, nil, nil))
 	defer stop()
 
 	stream := documentStreamDispatch{ec: ec, ctx: ctx, next: next, document: ec.sourceDoc, options: options, original: plan.label}
