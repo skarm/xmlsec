@@ -3191,6 +3191,132 @@ func TestXSLTStreamedForkSharesOneInput(t *testing.T) {
 	}
 }
 
+func TestXSLTStreamedEnvelopeCopiesAttributeSets(t *testing.T) {
+	t.Parallel()
+
+	const input = `<root b="B" a="A" drop="x"><record a="nested" drop="y"/></root>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:mode name="m" streamable="yes"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:apply-templates select="." mode="m"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="*" mode="m">
+			<xsl:copy>
+				<xsl:copy-of select="((@a | @a | @*) intersect @*) except @drop"/>
+				<xsl:apply-templates mode="#current"/>
+			</xsl:copy>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	e := engine(t, transform.Config{
+		Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}),
+	})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const expected = `<root b="B" a="A"><record a="nested"/></root>`
+	if !result.StreamedSourceDocument() || string(out.Primary) != expected {
+		t.Fatalf("streamed = %t, output = %q, want %q", result.StreamedSourceDocument(), out.Primary, expected)
+	}
+}
+
+func TestXSLTStreamedModeGeneratesStableRecordIDs(t *testing.T) {
+	t.Parallel()
+
+	const input = `<root><record/><record/></root>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+		<xsl:output method="text"/>
+		<xsl:mode name="m" streamable="yes"/>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<xsl:apply-templates select="." mode="m"/>
+			</xsl:source-document>
+		</xsl:template>
+		<xsl:template match="root" mode="m"><xsl:apply-templates mode="#current"/></xsl:template>
+		<xsl:template match="record" mode="m">
+			<xsl:element name="copy-{local-name()}" namespace="{namespace-uri(.)}">
+				<xsl:value-of select="concat(generate-id(), '|', %s, ';')"/>
+			</xsl:element>
+		</xsl:template>
+	</xsl:stylesheet>`
+
+	for _, trial := range []struct {
+		name, expression string
+		available        bool
+	}{
+		{"current record", "generate-id(.)", true},
+		{"ancestor shell", "generate-id(..)", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := engine(t, transform.Config{
+				Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(input)), nil
+				}),
+			})
+			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.expression)), transform.XSLTOptions{
+				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			opts := transform.XSLTContext{Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true}
+			result, err := sheet.Execute(t.Context(), nil, opts)
+			if !trial.available {
+				if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+					t.Fatalf("got %v, want ErrSourceStreamingUnavailable", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			out, err := result.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			records := strings.Split(strings.TrimSuffix(string(out.Primary), ";"), ";")
+			if !result.StreamedSourceDocument() || len(records) != 2 || records[0] == records[1] {
+				t.Fatalf("streamed = %t, records = %v, want two different record IDs", result.StreamedSourceDocument(), records)
+			}
+
+			for _, record := range records {
+				implicit, explicit, found := strings.Cut(record, "|")
+				if !found || implicit == "" || implicit != explicit {
+					t.Errorf("record = %q, want the same nonempty ID from both expressions", record)
+				}
+			}
+		})
+	}
+}
+
 func TestXSLTStreamedNestedForkSharesNodeIdentity(t *testing.T) {
 	t.Parallel()
 

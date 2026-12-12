@@ -47,6 +47,10 @@ func (ec *execContext) execLiteralResultElement(ctx context.Context, inst *liter
 		return returned0
 	}
 
+	if prefixExcluded {
+		defer delete(ec.nsFixupAllowed, elem)
+	}
+
 	// A parentless constructor retains its instruction's static base. Nodes
 	// constructed directly as children inherit the result parent's base instead.
 	if ec.currentOutput().sequenceMode {

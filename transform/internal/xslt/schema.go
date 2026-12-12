@@ -130,7 +130,7 @@ func (ec *execContext) validateSchemaDocument(ctx context.Context, doc *xdm.Docu
 		return err
 	}
 
-	return ec.checkSchemaDocumentIDs(ctx, doc.DocumentElement())
+	return ec.checkSchemaDocumentIDs(ctx, doc.DocumentElement(), typeName)
 }
 
 func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.Element, validation, typeName string) error {
@@ -230,16 +230,23 @@ func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.E
 
 // Named type and lax validation can bypass the schema validator's document
 // root datatype check. Check the XDM ID and IDREF properties of the result.
-func (ec *execContext) checkSchemaDocumentIDs(ctx context.Context, root *xdm.Element) error {
-	ids, refs := make(map[string]bool), make(map[string]bool)
+func (ec *execContext) checkSchemaDocumentIDs(ctx context.Context, root *xdm.Element, typeName string) error {
+	sharedOwners := xpath.XMLSchemaVersion(ctx) != xmlSchemaProfile10
+	name := document.Name{Space: root.URI(), Local: root.LocalName()}
 
-	err := ec.gatherSchemaDocumentIDs(ctx, root, ids, refs)
+	if schema := ec.effectiveStylesheet().elementValidationSchema(name, typeName); schema != nil {
+		sharedOwners = schema.Version() == xsd.Version11
+	}
+
+	ids, refs := make(map[string]xdm.Node), make(map[string]bool)
+
+	err := ec.gatherSchemaDocumentIDs(ctx, root, nil, sharedOwners, ids, refs)
 	if err != nil {
 		return err
 	}
 
 	for ref := range refs {
-		if !ids[ref] {
+		if ids[ref] == nil {
 			return dynamicError(errCodeXTTE1555, "unresolved IDREF %q in document", ref)
 		}
 	}
@@ -247,23 +254,25 @@ func (ec *execContext) checkSchemaDocumentIDs(ctx context.Context, root *xdm.Ele
 	return nil
 }
 
-func (ec *execContext) gatherSchemaDocumentIDs(ctx context.Context, root *xdm.Element, ids, refs map[string]bool) error {
+func (ec *execContext) gatherSchemaDocumentIDs(ctx context.Context, root, parent *xdm.Element, sharedOwners bool, ids map[string]xdm.Node, refs map[string]bool) error {
 	if err := xpath.Charge(ctx, 1); err != nil {
 		return err
 	}
 
-	if err := ec.checkSchemaID(root, ids, refs); err != nil {
-		return err
+	if !ec.isNilled(root) {
+		if err := ec.checkSchemaID(root, parent, sharedOwners, ids, refs); err != nil {
+			return err
+		}
 	}
 
 	for _, attribute := range root.Attributes() {
-		if err := ec.checkSchemaID(attribute, ids, refs); err != nil {
+		if err := ec.checkSchemaID(attribute, root, sharedOwners, ids, refs); err != nil {
 			return err
 		}
 	}
 
 	for child := range xdm.ChildElements(root) {
-		if err := ec.gatherSchemaDocumentIDs(ctx, child, ids, refs); err != nil {
+		if err := ec.gatherSchemaDocumentIDs(ctx, child, root, sharedOwners, ids, refs); err != nil {
 			return err
 		}
 	}
@@ -271,22 +280,63 @@ func (ec *execContext) gatherSchemaDocumentIDs(ctx context.Context, root *xdm.El
 	return nil
 }
 
-func (ec *execContext) checkSchemaID(node xdm.Node, ids, refs map[string]bool) error {
-	annotation := ec.idFamilyAnnotation(node)
+func (ec *execContext) checkSchemaID(node xdm.Node, parent *xdm.Element, sharedOwners bool, ids map[string]xdm.Node, refs map[string]bool) error {
 	if attr, ok := node.(*xdm.Attribute); ok && attr.URI() == lexicon.NamespaceXML && attr.LocalName() == "id" {
-		annotation = xdm.TypeID
+		return recordSchemaID(xdm.TypeID, attr.Value(), node, parent, sharedOwners, ids, refs)
 	}
 
-	if isIDType(annotation) {
-		id := xmlchar.CollapseSpace(xdm.CharacterData(node))
-		if !xmlchar.IsValidNCName(id) || ids[id] {
-			return dynamicError(errCodeXTTE1555, "invalid or duplicate document ID %q", id)
+	if value := ec.schemaValues[node]; value != nil && value.Available {
+		for _, item := range value.Items {
+			typed := xdm.PromoteSchemaType(item)
+			if typed.TypeName != xdm.TypeID && typed.TypeName != xdm.TypeIDREF && typed.TypeName != xdm.TypeIDREFS {
+				continue
+			}
+
+			if err := recordSchemaID(typed.TypeName, typed.StringVal(), node, parent, sharedOwners, ids, refs); err != nil {
+				return err
+			}
 		}
 
-		ids[id] = true
+		return nil
+	}
+
+	annotation := ec.idFamilyAnnotation(node)
+	if annotation == "" {
+		return nil
+	}
+
+	return recordSchemaID(annotation, xdm.CharacterData(node), node, parent, sharedOwners, ids, refs)
+}
+
+func recordSchemaID(annotation, value string, node xdm.Node, parent *xdm.Element, sharedOwners bool, ids map[string]xdm.Node, refs map[string]bool) error {
+	if isIDType(annotation) {
+		id := xmlchar.CollapseSpace(value)
+		if !xmlchar.IsValidNCName(id) {
+			return dynamicError(errCodeXTTE1555, "invalid document ID %q", id)
+		}
+
+		owner := node
+
+		if sharedOwners {
+			// XSD 1.1 binds the ID to its parent within the episode.
+			// The root's own value still needs a binding in the table.
+			if parent == nil {
+				refs[id] = true
+
+				return nil
+			}
+
+			owner = parent
+		}
+
+		if previous := ids[id]; previous != nil && (!sharedOwners || previous != owner) {
+			return dynamicError(errCodeXTTE1555, "duplicate document ID %q", id)
+		}
+
+		ids[id] = owner
 	} else if isIDRefType(annotation) || isIDRefsType(annotation) {
-		for value := range strings.FieldsFuncSeq(xdm.CharacterData(node), xmlchar.IsSpace) {
-			refs[value] = true
+		for ref := range strings.FieldsFuncSeq(value, xmlchar.IsSpace) {
+			refs[ref] = true
 		}
 	}
 

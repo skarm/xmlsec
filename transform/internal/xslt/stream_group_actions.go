@@ -110,6 +110,8 @@ func boundedGroupArguments(params []*withParam, use streamModeUse) bool {
 }
 
 func boundedStreamTry(inst *tryCatchInst, use streamModeUse) bool {
+	use.resultDocuments = false
+
 	if !boundedStreamModeXPath(inst.Select, use) || !boundedStreamModeBody(inst.Try, use) {
 		return false
 	}

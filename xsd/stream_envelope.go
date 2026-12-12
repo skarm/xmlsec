@@ -21,7 +21,7 @@ type StreamEnvelope struct {
 }
 
 // StreamParticle records one unambiguous element repeat within a sequence.
-// A nil Envelope denotes an independently assessable global element.
+// A nil Envelope denotes an element assessable against its global declaration.
 type StreamParticle struct {
 	Name                 document.Name
 	Envelope             *StreamEnvelope
@@ -39,7 +39,7 @@ type StreamAttribute struct {
 }
 
 // PlanStreamEnvelope returns a model (when possible) composed of ordered,
-// distinct global particles and independently assessable record parts.
+// distinct particles and independently assessable record parts.
 func (s *Schema) PlanStreamEnvelope(root, namedType document.Name) (*StreamEnvelope, bool) {
 	if s == nil || s.elements == nil {
 		return nil, false
@@ -106,13 +106,13 @@ func (p envelopePlanner) sequence(group *modelGroup) ([]StreamParticle, bool) {
 	seen := make(map[document.Name]bool, len(group.Particles))
 
 	for _, particle := range group.Particles {
-		ref, ok := particle.Term.(*elementDeclaration)
-		if !ok || !ref.IsRef || len(p.schema.substitutionMembers(ref.Name)) != 0 {
+		term, ok := particle.Term.(*elementDeclaration)
+		if !ok || len(p.schema.substitutionMembers(term.Name)) != 0 {
 			return nil, false
 		}
 
-		decl, known := p.schema.elementDeclaration(ref.Name.Local, ref.Name.NS)
-		if !known || !streamElementDeclaration(decl) {
+		decl, known := p.schema.elementDeclaration(term.Name.Local, term.Name.NS)
+		if !known || !streamElementDeclaration(decl) || !term.IsRef && !p.equivalentRecordDeclaration(term, decl) {
 			return nil, false
 		}
 
@@ -135,7 +135,7 @@ func (p envelopePlanner) sequence(group *modelGroup) ([]StreamParticle, bool) {
 		child := p.schema.effectiveElementType(decl)
 
 		var below *StreamEnvelope
-		if !decl.Nillable && decl.Default == nil && decl.Fixed == nil {
+		if term.IsRef && !decl.Nillable && decl.Default == nil && decl.Fixed == nil {
 			below, _ = p.envelope(child)
 		}
 
@@ -147,6 +147,16 @@ func (p envelopePlanner) sequence(group *modelGroup) ([]StreamParticle, bool) {
 	}
 
 	return particles, true
+}
+
+// A local term can be detached only when validation through the global
+// declaration of the same name applies the same element constraints.
+func (p envelopePlanner) equivalentRecordDeclaration(local, global *elementDeclaration) bool {
+	return streamElementDeclaration(local) && local.Nillable == global.Nillable &&
+		local.Block == global.Block && local.Final == global.Final &&
+		local.Default == nil && local.Fixed == nil && global.Default == nil && global.Fixed == nil &&
+		len(local.substitutionGroupHeads()) == 0 && len(global.substitutionGroupHeads()) == 0 &&
+		p.schema.effectiveElementType(local) == p.schema.effectiveElementType(global)
 }
 
 func streamEnvelopeAttributes(uses []*attributeUse) ([]StreamAttribute, bool) {
@@ -294,6 +304,10 @@ func (p envelopePlanner) independentGroup(group *modelGroup) bool {
 			}
 
 			if !streamElementDeclaration(decl) || !p.independentRecord(p.schema.effectiveElementType(decl)) {
+				return false
+			}
+		case *wildcard:
+			if !isSkipWildcard(term) {
 				return false
 			}
 		default:

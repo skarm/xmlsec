@@ -249,10 +249,33 @@ sequence and validates each grounded record against the schema. Document
 IDs and references share an index charged to the invocation budget.
 Template dispatch also supports `validation="strict"` for ordered
 source envelopes whose children can be validated independently against
-global declarations. The root can have supported `xs:string` and
+global declarations. This also covers a locally declared child when a global
+declaration can validate it equivalently. Within a complete record,
+`xs:any processContents="skip"` skips schema assessment for the matched
+subtree. Its `xml:id` values still participate in the document-wide ID checks.
+Within a complete untyped record, `generate-id()` and `generate-id(.)` identify
+the current node consistently across template calls.
+Within a complete validated record, an atomic `xsl:sequence` can construct
+content, and `base-uri()` sees the document URL and inherited `xml:base`.
+A variable with an explicit type can capture atomic sequences such as the
+items in a schema list value. The open root can copy its attributes after
+a union, intersection or difference of attribute selections.
+Local variables can construct temporary documents when their mode only
+builds untyped output. Template rules in that mode still see the validated
+source annotations.
+A template can construct a result document with one literal result element
+from a complete record. On the open root, that constructor and its output
+attributes must use motionless expressions. A source evaluated inside
+`xsl:try` uses the ordinary tree path for these result-document templates,
+so a failure late in the input cannot leave partial secondary results.
+The root can have supported `xs:string` and
 `xs:integer` attributes. Each record is validated before its templates run,
 and skipped records still contribute to validation and the document-wide
-ID and IDREF checks.
+ID and IDREF checks. A result element on the open envelope can use one
+aggregate AVT over a named attribute of the selected child elements.
+`sum()` and `avg()` accumulate integer and decimal values exactly, and
+`count(data(...))` counts the atomic items in list-valued attributes.
+The aggregate also includes schema-defaulted attributes.
 XSD 1.1 assertions that impose an upper bound on the number of named
 children use the sequence counter. Other assertions on an envelope,
 scoped identity constraints and alternate governing types require

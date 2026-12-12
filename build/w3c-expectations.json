@@ -6,6 +6,28 @@
   "corrections": [
     {
       "suite": "xslt30",
+      "file": "tests/attr/streamable/_streamable-test-set.xml",
+      "name": "streamable-019",
+      "version": "3.0",
+      "schema_aware": true,
+      "xsd_version": "both",
+      "result": "<all-of><assert>count(//Loan) = 5</assert><assert>every $L in /*//* satisfies exists($L/@position)</assert><assert>max(//@position/number()) = 20</assert></all-of>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#element-apply-templates",
+      "reason": "The implicit select is child::node(), including retained indentation text nodes. The maximum position is 20. The paired test streamable-020 strips the whitespace and has a maximum of 10."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/attr/streamable/_streamable-test-set.xml",
+      "name": "streamable-147",
+      "version": "3.0",
+      "schema_aware": true,
+      "xsd_version": "both",
+      "result": "<assert>//Amount[@decimal='true']</assert>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#source-document-validation",
+      "reason": "Explicit validation=strict on xsl:source-document disables input-type-annotations=strip for that source. The validated amount retains its decimal type, as in streamable-148."
+    },
+    {
+      "suite": "xslt30",
       "file": "tests/insn/merge/_merge-test-set.xml",
       "name": "merge-073",
       "version": "3.0",

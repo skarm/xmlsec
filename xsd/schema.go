@@ -293,6 +293,15 @@ func normalizeOptions(options *CompileOptions) error {
 	return nil
 }
 
+// Version returns the XSD edition used to compile the schema.
+func (s *Schema) Version() Version {
+	if s == nil {
+		return 0
+	}
+
+	return s.version
+}
+
 // TargetNamespace returns the compiled root schema's target namespace.
 func (s *Schema) TargetNamespace() string {
 	if s == nil || s.elements == nil {

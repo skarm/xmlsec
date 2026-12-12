@@ -3,10 +3,91 @@ package xpath //nolint:testpackage // Exercises aggregate functions on both eval
 import (
 	"context"
 	"errors"
+	"math/big"
 	"testing"
 
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 )
+
+func TestExactNumericFold(t *testing.T) {
+	t.Parallel()
+
+	const magnitude = int64(9007199254740993)
+	items := xdm.ItemSlice{
+		xdm.AtomicValue{TypeName: xdm.TypePositiveInteger, Value: magnitude},
+		xdm.AtomicValue{TypeName: xdm.TypeDecimal, Value: big.NewRat(1, 10)},
+		xdm.AtomicValue{TypeName: xdm.TypeInteger, Value: -magnitude},
+	}
+
+	var fold ExactNumericFold
+	if zero := fold.Sum().Get(0).(xdm.AtomicValue); zero.TypeName != xdm.TypeInteger || zero.BigInt().Sign() != 0 {
+		t.Fatalf("empty sum = %v, want xs:integer(0)", zero)
+	}
+
+	if mean, err := fold.Average(t.Context()); err != nil || xdm.SequenceLen(mean) != 0 {
+		t.Fatalf("empty average = %v, %v, want empty sequence", mean, err)
+	}
+
+	if ok, err := fold.Add(t.Context(), xdm.SingleDouble(1).Get(0).(xdm.AtomicValue)); ok || err != nil {
+		t.Fatalf("add double = %v, %v, want unsupported type", ok, err)
+	}
+
+	var partial xdm.AtomicValue
+	for index, item := range items {
+		if ok, err := fold.Add(t.Context(), item.(xdm.AtomicValue)); !ok || err != nil {
+			t.Fatalf("add item %d = %v, %v", index, ok, err)
+		}
+
+		sum := fold.Sum().Get(0).(xdm.AtomicValue)
+		switch index {
+		case 0:
+			if sum.TypeName != xdm.TypePositiveInteger || sum.BigInt().Int64() != magnitude {
+				t.Fatalf("singleton sum = %v, want original xs:positiveInteger", sum)
+			}
+		case 1:
+			partial = sum
+		}
+	}
+
+	if sum := fold.Sum().Get(0).(xdm.AtomicValue); sum.TypeName != xdm.TypeDecimal || sum.BigRat().Cmp(big.NewRat(1, 10)) != 0 {
+		t.Fatalf("sum = %v, want exact decimal 0.1", sum)
+	}
+
+	expectedPartial := new(big.Rat).Add(new(big.Rat).SetInt64(magnitude), big.NewRat(1, 10))
+	if partial.BigRat().Cmp(expectedPartial) != 0 {
+		t.Fatalf("earlier sum changed to %s, want %s", partial.BigRat(), expectedPartial)
+	}
+
+	mean, err := fold.Average(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want, err := fnAvg(t.Context(), []xdm.Sequence{items})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	value := mean.Get(0).(xdm.AtomicValue)
+	if value.TypeName != xdm.TypeDecimal || value.BigRat().Cmp(want.Get(0).(xdm.AtomicValue).BigRat()) != 0 {
+		t.Fatalf("average = %v, want %v", mean, want)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := fold.Average(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled average = %v, want context.Canceled", err)
+	}
+
+	if _, err := new(ExactNumericFold).Add(canceled, items[0].(xdm.AtomicValue)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled add = %v, want context.Canceled", err)
+	}
+
+	if _, err := new(ExactNumericFold).Add(WithBudget(t.Context(), 128, 128, 1, 8), items[0].(xdm.AtomicValue)); !errors.Is(err, ErrBudget) {
+		t.Fatalf("add below numeric byte budget = %v, want ErrBudget", err)
+	}
+}
 
 func TestAggregateTypeAndOrderASTAndVM(t *testing.T) {
 	t.Parallel()

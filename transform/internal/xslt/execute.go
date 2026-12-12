@@ -154,6 +154,7 @@ type execContext struct {
 	namedContinuationsDisabled   bool         // use ordinary named calls for text continuations after storage fills
 	outputStack                  []*outputFrame
 	nonRollbackTry               bool
+	inTryBody                    bool
 	keyTables                    map[string]*keyTable
 	inputTrees                   map[inputTreeKey]inputTreeCopy
 	inputOriginalNodes           map[xdm.Node]xdm.Node
@@ -1980,6 +1981,12 @@ func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, no
 			}
 
 			return xpath.SequenceResult(value.sequence), value.err
+		}
+	}
+
+	if stream := ec.documentStream; stream != nil && stream.validation != nil && stream.envelope != nil && node == stream.envelope {
+		if plan := planStreamEnvelopeAggregate(expr); plan != nil {
+			return stream.evaluateEnvelopeAggregate(ctx, plan)
 		}
 	}
 

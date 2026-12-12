@@ -59,26 +59,44 @@ func (c *annotationCollector) recordChildren(elem *xdm.Element, original documen
 		originalChild := tree.Wrap(source, originalChildren[0])
 		originalChildren = originalChildren[1:]
 
-		var (
-			decl   *elementDeclaration
-			assess bool
-		)
+		var term particleTerm
 		if model.content != nil {
-			decl, assess = c.assessmentForTerm(model, terms[i], child, name)
-		} else {
-			decl, assess = c.assessedChild(model, child, name)
+			term = terms[i]
 		}
 
 		i++
 
-		if assess {
+		if decl, assess := c.assessmentForTerm(model, term, child, name); assess {
 			if err := c.recordAssessedChild(child, originalChild, decl); err != nil {
 				return err
 			}
+		} else if c.skippedChild(model, term, name) {
+			if c.result.skipped == nil {
+				c.result.skipped = make(map[document.Element]bool)
+			}
+
+			c.result.skipped[originalChild] = true
 		}
 	}
 
 	return nil
+}
+
+func (c *annotationCollector) skippedChild(model elementModel, term particleTerm, name document.Name) bool {
+	if wild, ok := term.(*wildcard); ok {
+		return isSkipWildcard(wild)
+	}
+
+	if !model.hasSkip || model.content != nil {
+		return false
+	}
+
+	// This model has only skip wildcards and no declared element particles.
+	_, declared := c.schema.elementDeclaration(name.Local, name.Space)
+
+	return slices.ContainsFunc(model.wild, func(wild *wildcard) bool {
+		return wildcardAllows(wild, name, declared)
+	})
 }
 
 func (c *annotationCollector) assessmentForTerm(model elementModel, term particleTerm, child *xdm.Element, name document.Name) (*elementDeclaration, bool) {

@@ -7,6 +7,7 @@ import (
 	"iter"
 	"slices"
 
+	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/transform/xpath"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -632,9 +633,10 @@ func (ec *execContext) applyStreamEnvelopeChildren(ctx context.Context, inst *ap
 }
 
 type streamEnvelopePlan struct {
-	reads     int
-	document  bool
-	validated bool
+	reads           int
+	document        bool
+	validated       bool
+	resultDocuments bool
 }
 
 func (ec *execContext) streamEnvelopeTemplate(sheet *Stylesheet, t *template, plan streamEnvelopePlan) bool {
@@ -703,7 +705,7 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 		return streamEnvelopeCopy(value) && ec.streamEnvelopeBody(sheet, value.Body, plan)
 	case *literalResultElement:
 		for _, attribute := range value.Attrs {
-			if !streamEnvelopeAVT(attribute.Value) {
+			if !plan.streamEnvelopeAVT(attribute.Value) {
 				return false
 			}
 		}
@@ -713,8 +715,11 @@ func (ec *execContext) streamEnvelopeInstruction(sheet *Stylesheet, inst instruc
 		return rootStreamExpressionWithUsage(value.Test, xpath.StreamDocument|xpath.StreamElement, xpath.StreamInspection, false) &&
 			ec.streamEnvelopeBody(sheet, value.Body, plan)
 	case *copyOfInst:
-		return !value.CopyAccumulators && value.TypeName == "" && value.Validation == "" && value.CopyNamespacesAVT == nil &&
-			streamEnvelopeAttributes(value.Select)
+		return streamEnvelopeCopyOf(value)
+	case *resultDocumentInst:
+		return plan.resultDocuments && ec.streamEnvelopeResultDocument(sheet, value)
+	case *attributeInst:
+		return streamEnvelopeAttribute(value)
 	case *valueOfInst:
 		return streamEnvelopeValue(value)
 	case *textInst:
@@ -798,6 +803,76 @@ func streamEnvelopeFork(inst *forkInst, group *forEachGroupInst) bool {
 	return planStreamFork(inst, true) != nil
 }
 
+// Only a detached result element is exposed after processing a streamed
+// source. Other forms can capture raw items from its incomplete input view.
+func streamedResultDocumentConstructor(inst *resultDocumentInst) bool {
+	if inst.Href == nil || inst.ParameterDocAVT != nil || len(inst.Body) != 1 {
+		return false
+	}
+
+	_, element := inst.Body[0].(*literalResultElement)
+
+	return element
+}
+
+func (ec *execContext) streamEnvelopeResultDocument(sheet *Stylesheet, inst *resultDocumentInst) bool {
+	if !streamedResultDocumentConstructor(inst) {
+		return false
+	}
+
+	var plan streamEnvelopePlan
+
+	for _, attr := range resultDocumentAVTs(inst) {
+		if !plan.streamEnvelopeAVT(attr) {
+			return false
+		}
+	}
+
+	return ec.streamEnvelopeBody(sheet, inst.Body, &plan) && plan.reads == 0
+}
+
+func streamEnvelopeCopyOf(inst *copyOfInst) bool {
+	if inst.CopyAccumulators || inst.TypeName != "" || inst.Validation != "" || inst.CopyNamespacesAVT != nil {
+		return false
+	}
+
+	if streamEnvelopeAttributes(inst.Select) {
+		return true
+	}
+
+	if !streamGroupSequenceAtomic(inst.Select) {
+		return false
+	}
+
+	return streamProjectionMetadata(inst.Select, inst.Select.AST()) ||
+		rootStreamExpressionWithUsage(inst.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false)
+}
+
+func streamEnvelopeAttribute(inst *attributeInst) bool {
+	if inst.Select == nil || len(inst.Body) != 0 || inst.TypeName != "" || inst.Validation != "" {
+		return false
+	}
+
+	var motionless streamEnvelopePlan
+	if !motionless.streamEnvelopeAVT(inst.Name) || !motionless.streamEnvelopeAVT(inst.Namespace) ||
+		!motionless.streamEnvelopeAVT(inst.Separator) {
+		return false
+	}
+
+	if rootStreamExpressionWithUsage(inst.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false) {
+		return true
+	}
+
+	call, ok := forkFunctionCall(inst.Select.AST())
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+
+	name, builtin := inst.Select.StreamingFunction(call)
+
+	return builtin && name == lexicon.FnPosition
+}
+
 func streamEnvelopeValue(inst *valueOfInst) bool {
 	return inst.Separator == nil && len(inst.Body) == 0 &&
 		rootStreamExpressionWithUsage(inst.Select, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false)
@@ -840,13 +915,17 @@ func streamEnvelopeCopy(inst *copyInst) bool {
 }
 
 func streamEnvelopeAttributes(expr *xpath.Expression) bool {
-	if expr == nil {
-		return false
-	}
+	return expr != nil && streamEnvelopeAttributeSyntax(expr.AST())
+}
 
+func streamEnvelopeAttributeSyntax(syntax xpath.Expr) bool {
 	var path xpath.LocationPath
 
-	switch candidate := expr.AST().(type) {
+	switch candidate := syntax.(type) {
+	case xpath.UnionExpr:
+		return streamEnvelopeAttributeSyntax(candidate.Left) && streamEnvelopeAttributeSyntax(candidate.Right)
+	case xpath.IntersectExceptExpr:
+		return streamEnvelopeAttributeSyntax(candidate.Left) && streamEnvelopeAttributeSyntax(candidate.Right)
 	case xpath.LocationPath:
 		path = candidate
 	case *xpath.LocationPath:
@@ -858,15 +937,21 @@ func streamEnvelopeAttributes(expr *xpath.Expression) bool {
 	return !path.Absolute && len(path.Steps) == 1 && path.Steps[0].Axis == xpath.AxisAttribute && len(path.Steps[0].Predicates) == 0
 }
 
-func streamEnvelopeAVT(value *avt) bool {
+func (p *streamEnvelopePlan) streamEnvelopeAVT(value *avt) bool {
 	if value == nil {
 		return true
 	}
 
 	for _, part := range value.parts {
-		if part.expr != nil && !rootStreamExpressionWithUsage(part.expr, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false) {
+		if part.expr == nil || rootStreamExpressionWithUsage(part.expr, xpath.StreamDocument|xpath.StreamElement, xpath.StreamAbsorption, false) {
+			continue
+		}
+
+		if !p.validated || p.document || p.reads != 0 || planStreamEnvelopeAggregate(part.expr) == nil {
 			return false
 		}
+
+		p.reads++
 	}
 
 	return true
@@ -912,6 +997,8 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst, va
 		mode: mode, defaultMode: sheet.defaultMode, localDispatch: true, position: true,
 		withVariables: true, ancestorMetadata: !ec.nonRollbackTry, localFork: !validated && len(ec.forkChildEnvelopes(mode)) != 0,
 		validatedRecord: validated, isolatedIdentity: validated,
+		untypedTempDocs: validated && streamModeConstructsUntypedTemporaries(sheet, def, mode, ec.defaultValidation),
+		resultDocuments: ec.canDispatchStreamedResultDocuments(),
 	}
 
 	if !validated && !ec.nonRollbackTry && (def.UseAccumulators == nil || *def.UseAccumulators == "") {
@@ -929,13 +1016,20 @@ func (ec *execContext) canDispatchStreamedDocument(apply *applyTemplatesInst, va
 	return true
 }
 
+// An ordinary source is parsed and validated before its templates run.
+// Under xsl:try, an unfinished streamed source could leave secondary results
+// that the catch can observe. Keep those invocations on the tree path.
+func (ec *execContext) canDispatchStreamedResultDocuments() bool {
+	return !ec.inTryBody
+}
+
 func (ec *execContext) streamDocumentRuleAllowed(sheet *Stylesheet, rule *template, use streamModeUse) bool {
 	if streamMapOnlyPattern(rule.Match) {
 		return true
 	}
 
 	if streamModeOnlyDocument(rule.Match) {
-		return ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{document: true, validated: use.validatedRecord})
+		return ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{document: true, validated: use.validatedRecord, resultDocuments: use.resultDocuments})
 	}
 
 	if !simpleStreamModeMatch(rule.Match) && !rootStreamPattern(rule.Match, false) && !streamRootElementPattern(rule.Match) {
@@ -943,7 +1037,7 @@ func (ec *execContext) streamDocumentRuleAllowed(sheet *Stylesheet, rule *templa
 	}
 
 	return streamModeRuleParameters(rule.Params, use) && rule.ContextItemAs == "" &&
-		(boundedStreamModeBody(rule.Body, use) || ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{validated: use.validatedRecord}))
+		(boundedStreamModeBody(rule.Body, use) || ec.streamEnvelopeTemplate(sheet, rule, streamEnvelopePlan{validated: use.validatedRecord, resultDocuments: use.resultDocuments}))
 }
 
 func (ec *execContext) canDispatchStreamedTextMode(sheet *Stylesheet, mode string) bool {
@@ -1050,6 +1144,14 @@ func (ec *execContext) withDocumentStream(ctx context.Context, options xdm.Parse
 	defer func() { ec.documentStream = saved }()
 
 	if err := dispatch(); err != nil {
+		// In the ordinary path, strict validation completes before template
+		// execution. Keep that error priority when a template fails early.
+		if validation != nil && !validation.failed && preserveControlFailure(ctx, err) == nil {
+			if sourceErr := state.finish(); sourceErr != nil {
+				err = sourceErr
+			}
+		}
+
 		return state.readDocumentElement, err
 	}
 

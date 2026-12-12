@@ -221,13 +221,7 @@ func fnAvg(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 
 	count := len(atoms)
 	if allDecOrInt {
-		// avg returns decimal for integer/decimal inputs
-		countRat := new(big.Rat).SetInt64(int64(count))
-		if err := preflightDecimal(ctx, TokenDiv, sumRat, countRat); err != nil {
-			return nil, err
-		}
-
-		return decimalQuotient(ctx, new(big.Rat).Quo(sumRat, countRat))
+		return decimalAverage(ctx, sumRat, int64(count))
 	}
 	// Float/double path
 	avg := sumFloat / float64(count)
@@ -236,6 +230,16 @@ func fnAvg(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 	}
 
 	return xdm.SingleDouble(avg), nil
+}
+
+// decimalAverage returns the xs:decimal mean of exact numeric inputs.
+func decimalAverage(ctx context.Context, sum *big.Rat, count int64) (xdm.Sequence, error) {
+	divisor := new(big.Rat).SetInt64(count)
+	if err := preflightDecimal(ctx, TokenDiv, sum, divisor); err != nil {
+		return nil, err
+	}
+
+	return decimalQuotient(ctx, new(big.Rat).Quo(sum, divisor))
 }
 
 func addAverageFloat(sum, term float64, widest string) float64 {
@@ -781,6 +785,82 @@ type aggregateSum struct {
 	sumInt      *big.Int
 	sumRat      *big.Rat
 	sumFloat    float64
+}
+
+// ExactNumericFold computes the sum or average of integer and decimal atoms
+// without retaining the input sequence. Its zero value is an empty fold.
+// A fold must not be copied after its first successful Add.
+type ExactNumericFold struct {
+	sum   aggregateSum
+	first xdm.AtomicValue
+	count int64
+}
+
+// Add incorporates one atom. Unsupported types return false without changing
+// the fold. A non-nil error terminates the fold.
+func (f *ExactNumericFold) Add(ctx context.Context, value xdm.AtomicValue) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	base := aggregateBaseValue(value)
+	if aggregateTypeFamily(value) != xdm.FamilyNumeric ||
+		(!xdm.IsIntegerDerived(base.TypeName) && base.TypeName != xdm.TypeDecimal) {
+		return false, nil
+	}
+
+	if err := Charge(ctx, 1); err != nil {
+		return true, err
+	}
+
+	if f.count == 0 {
+		f.sum = aggregateSum{
+			widest: xdm.TypeInteger, allInt: true, allDecOrInt: true,
+			sumInt: new(big.Int), sumRat: new(big.Rat),
+		}
+	}
+
+	if err := f.sum.add(ctx, value); err != nil {
+		return true, err
+	}
+
+	switch f.count {
+	case 0:
+		f.first = value
+	case aggregateSingletonAtoms:
+		f.first = xdm.AtomicValue{}
+	}
+
+	f.count++
+
+	return true, nil
+}
+
+// Sum returns the sum so far, preserving the original type of a single atom.
+func (f *ExactNumericFold) Sum() xdm.Sequence {
+	switch {
+	case f.count == 0:
+		return xdm.SingleInteger(0)
+	case f.count == aggregateSingletonAtoms:
+		return xdm.SingleAtomic(f.first)
+	case f.sum.allInt:
+		return xdm.SingleIntegerBig(new(big.Int).Set(f.sum.sumInt))
+	default:
+		return xdm.SingleDecimal(new(big.Rat).Set(f.sum.sumRat))
+	}
+}
+
+// Average returns the decimal mean so far or the empty sequence.
+func (f *ExactNumericFold) Average(ctx context.Context) (xdm.Sequence, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if f.count == 0 {
+		return nil, nil
+	}
+
+	return decimalAverage(ctx, f.sum.sumRat, f.count)
 }
 
 func (s *aggregateSum) add(ctx context.Context, value xdm.AtomicValue) error {

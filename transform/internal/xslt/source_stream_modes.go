@@ -109,15 +109,17 @@ func streamModeArgumentsIndependent(params []*withParam) bool {
 }
 
 type streamModeUse struct {
-	ancestorMetadata  bool
 	textMode          func(string) bool
-	nextTextMatch     bool
-	isolatedIdentity  bool
-	validatedRecord   bool
 	iterationMapApply map[*applyTemplatesInst]struct{}
 	mode              string
 	defaultMode       string
+	ancestorMetadata  bool
+	nextTextMatch     bool
+	isolatedIdentity  bool
+	validatedRecord   bool
+	untypedTempDocs   bool
 	localDispatch     bool
+	resultDocuments   bool
 	position          bool
 	detached          bool
 	singleton         bool
@@ -428,8 +430,7 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	case *copyInst:
 		return boundedStreamLocalCopy(v, use)
 	case *variableInst:
-		return use.withVariables && (!use.validatedRecord || len(v.Body) == 0) &&
-			boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
+		return boundedStreamVariable(v, use)
 	case *applyTemplatesInst:
 		return boundedStreamApply(v, use)
 	case *nextMatchInst:
@@ -441,6 +442,31 @@ func boundedStreamModeInstruction(inst instruction, use streamModeUse) bool {
 	default:
 		return boundedStreamCompositeInstruction(inst, use)
 	}
+}
+
+func boundedStreamVariable(inst *variableInst, use streamModeUse) bool {
+	if !use.withVariables || !boundedStreamModeXPath(inst.Select, use) {
+		return false
+	}
+
+	if use.validatedRecord && len(inst.Body) != 0 && !use.untypedTempDocs {
+		return inst.As != "" && boundedStreamAtomicConstructor(inst.Body, use)
+	}
+
+	return boundedStreamModeBody(inst.Body, use)
+}
+
+// An explicit as type captures the atomic items directly in the variable.
+func boundedStreamAtomicConstructor(body []instruction, use streamModeUse) bool {
+	for _, inst := range body {
+		sequence, ok := inst.(*xslSequenceInst)
+		if !ok || sequence.usesXSLT10() || !streamGroupSequenceAtomic(sequence.Select) ||
+			!boundedStreamModeXPath(sequence.Select, use) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool {
@@ -455,15 +481,23 @@ func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool
 		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
 	case *namespaceInst:
 		return boundedStreamModeAVT(v.Name, use) && boundedStreamSimpleContent(v.Select, v.Body, use)
+	case *resultDocumentInst:
+		if use.resultDocuments && streamedResultDocumentConstructor(v) && boundedGroupResultDocument(v, use) {
+			return true
+		}
+	case *xslSequenceInst:
+		if use.validatedRecord && streamGroupSequenceAtomic(v.Select) && boundedStreamModeXPath(v.Select, use) {
+			return true
+		}
 	case *chooseInst:
 		return boundedStreamChoose(v, use)
 	case *onEmptyInst:
 		return use.constructing && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
 	case *onNonEmptyInst:
 		return use.constructing && boundedStreamModeXPath(v.Select, use) && boundedStreamModeBody(v.Body, use)
-	default:
-		return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 	}
+
+	return use.grouped && boundedStreamGroupingInstruction(inst, use) || use.localFork && boundedLocalForkInstruction(inst, use)
 }
 
 func boundedStreamChoose(inst *chooseInst, use streamModeUse) bool {
@@ -775,14 +809,45 @@ func boundedStreamModeSyntax(expr *xpath.Expression, syntax xpath.Expr, use stre
 		case xpath.LocationPath:
 			valid = boundedStreamModePath(v, use)
 		case xpath.FunctionCall:
-			name, builtin := expr.StreamingFunction(v)
-			valid = builtin && boundedStreamModeFunction(name, use) || expr.StreamingFunctionName(v).URI == lexicon.NamespaceXSD
+			valid = boundedStreamModeCall(expr, v, use)
 		}
 
 		return valid
 	})
 
 	return valid
+}
+
+func boundedStreamModeCall(expr *xpath.Expression, call xpath.FunctionCall, use streamModeUse) bool {
+	name, builtin := expr.StreamingFunction(call)
+	if !builtin {
+		return expr.StreamingFunctionName(call).URI == lexicon.NamespaceXSD
+	}
+
+	// A complete record preserves the current node's identity within its
+	// local focus. The strict streaming path isolates source identities.
+	if name == lexicon.FnGenerateID && use.localDispatch && !use.isolatedIdentity && streamContextNodeArgument(call) {
+		return true
+	}
+
+	return boundedStreamModeFunction(name, use)
+}
+
+func streamContextNodeArgument(call xpath.FunctionCall) bool {
+	if len(call.Args) == 0 {
+		return true
+	}
+
+	if len(call.Args) != 1 {
+		return false
+	}
+
+	switch call.Args[0].(type) {
+	case xpath.ContextItemExpr, *xpath.ContextItemExpr:
+		return true
+	default:
+		return false
+	}
 }
 
 func boundedStreamModeFilter(expr *xpath.Expression, filter xpath.FilterExpr, use streamModeUse) bool {
@@ -844,7 +909,9 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 		return !use.validatedRecord
 	case lexicon.FnCurrent:
 		return true
-	case nameBaseURI, "document-uri":
+	case nameBaseURI:
+		return use.detached || use.validatedRecord && use.ancestorMetadata && use.localDispatch
+	case "document-uri":
 		return use.detached
 	default:
 		return false
@@ -939,4 +1006,84 @@ func (ec *execContext) applyStreamedProjection(ctx context.Context, plan *source
 	}
 
 	return nil
+}
+
+// A validated record's implicit variable document must not add entries for its
+// temporary nodes to the invocation-wide schema annotation maps. Check the
+// whole mode because local apply-templates can enter another rule.
+func streamModeConstructsUntypedTemporaries(sheet *Stylesheet, modeDef *modeDef, mode, defaultValidation string) bool {
+	if !untypedStreamConstructor("", defaultValidation) ||
+		modeDef.OnNoMatch == onNoMatchShallowCopy || modeDef.OnNoMatch == onNoMatchDeepCopy {
+		return false
+	}
+
+	for _, group := range [][]*template{sheet.modeTemplates[mode], sheet.modeTemplates[modeAll]} {
+		for _, rule := range group {
+			if streamMapOnlyPattern(rule.Match) {
+				continue
+			}
+
+			if rule.As != "" || !streamUntypedTemporaryBody(rule.Body, nil) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func streamUntypedTemporaryBody(body []instruction, names []string) bool {
+	for _, inst := range body {
+		if variable, ok := inst.(*variableInst); ok {
+			if variable.Select != nil || variable.As != "" || len(variable.Body) == 0 ||
+				!streamUntypedTemporaryBody(variable.Body, names) {
+				return false
+			}
+
+			names = append(names, variable.Name)
+
+			continue
+		}
+
+		if !streamUntypedTemporaryInstruction(inst, names) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func streamUntypedTemporaryInstruction(inst instruction, names []string) bool {
+	switch value := inst.(type) {
+	case *literalResultElement:
+		return untypedStreamConstructor(value.TypeName, value.Validation) &&
+			untypedStreamConstructor("", value.DefaultValidation) && len(value.UseAttrSets) == 0 &&
+			streamUntypedTemporaryBody(value.Body, names)
+	case *valueOfInst:
+		return streamUntypedTemporaryBody(value.Body, names)
+	case *copyOfInst:
+		if !untypedStreamConstructor(value.TypeName, value.Validation) || value.Select == nil || value.CopyAccumulators {
+			return false
+		}
+
+		variable, ok := value.Select.AST().(xpath.VariableExpr)
+
+		return ok && variable.Prefix == "" && slices.Contains(names, variable.Name)
+	case *textInst, *literalTextInst, *applyTemplatesInst:
+		return true
+	case *ifInst, *chooseInst, *forEachInst:
+		for _, nested := range instructionChildren(value) {
+			if !streamUntypedTemporaryBody(nested, names) {
+				return false
+			}
+		}
+
+		return true
+	default:
+		return false
+	}
+}
+
+func untypedStreamConstructor(typeName, validation string) bool {
+	return typeName == "" && (validation == "" || validation == validationStrip)
 }

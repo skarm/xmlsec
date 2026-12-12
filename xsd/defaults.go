@@ -100,6 +100,10 @@ func (r *Result) materializeElement(ctx context.Context, original, target *tree.
 		r.elements[destination] = value
 	}
 
+	if r.skipped[source] {
+		r.skipped[destination] = true
+	}
+
 	for _, attr := range original.Attrs {
 		if value, ok := r.attributes[attributeKey{source, attr.Name}]; ok {
 			r.attributes[attributeKey{destination, attr.Name}] = value

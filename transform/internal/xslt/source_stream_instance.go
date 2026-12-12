@@ -349,6 +349,10 @@ func (s *streamSchemaInstance) assess(result *xsd.Result, node tree.Element, par
 
 	ann, known := result.Annotation(node.Node())
 	if !known {
+		if result.SkippedSubtree(node.Node()) {
+			return s.assessSkipped(node)
+		}
+
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -376,6 +380,31 @@ func (s *streamSchemaInstance) assess(result *xsd.Result, node tree.Element, par
 
 	for _, child := range node.Children() {
 		if err := s.assess(result, child, owner); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// A skipped subtree has no assessed XSD types. Its xml:id attributes
+// still participate in the same XDM document-wide identity checks.
+func (s *streamSchemaInstance) assessSkipped(node tree.Element) error {
+	if err := xpath.Charge(s.ctx, 1); err != nil {
+		return err
+	}
+
+	s.observe(node.Name(), tree.Name{Space: xsd.Namespace, Local: lexicon.TypeAnyType}, false)
+	s.owner++
+
+	if id, found := node.Attribute(tree.Name{Space: tree.XMLNamespace, Local: "id"}); found {
+		if err := s.identityValue(tree.Name{Space: xsd.Namespace, Local: lexicon.TypeID}, id, s.owner); err != nil {
+			return err
+		}
+	}
+
+	for _, child := range node.Children() {
+		if err := s.assessSkipped(child); err != nil {
 			return err
 		}
 	}

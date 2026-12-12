@@ -157,7 +157,7 @@ func (ec *execContext) applyCopyValidation(ctx context.Context, inst *copyInst, 
 	}
 
 	if sourceNode.Type() == xdm.DocumentNode && (validation == validationStrict || validation == validationLax) {
-		if err := ec.checkSchemaDocumentIDs(ctx, copiedElem); err != nil {
+		if err := ec.checkSchemaDocumentIDs(ctx, copiedElem, ""); err != nil {
 			return err
 		}
 	}
@@ -599,7 +599,7 @@ func (ec *execContext) validateCopyOfElement(ctx context.Context, source xdm.Nod
 	// XTTE1555 checks complete documents only: fragments may reference IDs
 	// outside the copied subtree.
 	if source.Type() == xdm.DocumentNode && (validation == validationStrict || validation == validationLax) {
-		if err := ec.checkSchemaDocumentIDs(ctx, copiedElem); err != nil {
+		if err := ec.checkSchemaDocumentIDs(ctx, copiedElem, ""); err != nil {
 			return err
 		}
 	}

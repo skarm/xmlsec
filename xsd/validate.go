@@ -49,6 +49,7 @@ type Result struct {
 	augmented  *document.Document
 	elements   map[document.Element]Annotation
 	attributes map[attributeKey]Annotation
+	skipped    map[document.Element]bool
 }
 
 // Document returns the validated XML snapshot.
@@ -108,6 +109,19 @@ func (r *Result) Attribute(element document.Element, name document.Name) (Annota
 	a.Values = slices.Clone(a.Values)
 
 	return a, found
+}
+
+// SkippedSubtree reports whether node is the root of a subtree admitted by an
+// element wildcard with processContents="skip". It accepts nodes from Document
+// or AugmentedDocument.
+func (r *Result) SkippedSubtree(node document.Node) bool {
+	if r == nil || node.Document() != r.doc && node.Document() != r.augmented {
+		return false
+	}
+
+	element, ok := node.Element()
+
+	return ok && r.skipped[element]
 }
 
 // Validate checks an instance against the global declaration of its root.

@@ -243,6 +243,11 @@ func (ec *execContext) beginTryOutput() (*xdm.Element, error) {
 }
 
 func (ec *execContext) executeTryBody(ctx context.Context, inst *tryCatchInst) error {
+	saved := ec.inTryBody
+
+	ec.inTryBody = true
+	defer func() { ec.inTryBody = saved }()
+
 	if inst.Select != nil {
 		result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
 		if err != nil {

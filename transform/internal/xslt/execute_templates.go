@@ -98,7 +98,10 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 	}
 
 	if ec.documentStream.owns(node) {
-		plan := streamEnvelopePlan{document: node.Type() == xdm.DocumentNode, validated: ec.documentStream.validation != nil}
+		plan := streamEnvelopePlan{
+			document: node.Type() == xdm.DocumentNode, validated: ec.documentStream.validation != nil,
+			resultDocuments: ec.canDispatchStreamedResultDocuments(),
+		}
 		if !ec.streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl, plan) {
 			return ErrSourceStreamingUnavailable
 		}
