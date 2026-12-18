@@ -195,7 +195,7 @@ func TestXSLT10RejectsModernPatternsAndFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, expr := range []string{`key('x','y',/)`, `generate-id()`, `function-available('sum',1)`, `unparsed-entity-uri('x',/)`, `matches('a','a')`} {
+	for _, expr := range []string{`key('x','y',/)`, `generate-id(.,.)`, `function-available('sum',1)`, `unparsed-entity-uri('x',/)`, `matches('a','a')`} {
 		s, err := e.CompileXSLT(ctx, []byte(xslt10(`<xsl:template match="/"><xsl:value-of select="`+expr+`"/></xsl:template>`)), transform.XSLTOptions{})
 		if err == nil {
 			_, err = s.Transform(ctx, d, transform.XSLTContext{})
@@ -297,4 +297,24 @@ func TestXSLT10SerializationDefaults(t *testing.T) {
 
 func xslt10(body string) string {
 	return `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0"><xsl:output method="text"/>` + body + `</xsl:stylesheet>`
+}
+
+func TestXSLT10VersionScopes(t *testing.T) {
+	run := xslt10Runner(t)
+	for _, version := range []string{"0.9", "1.000000000000000001", "2.0"} {
+		t.Run(version, func(t *testing.T) {
+			style := text10(`<o xsl:version="` + version + `"><xsl:future><xsl:fallback>F</xsl:fallback></xsl:future></o>`)
+			if got := run(t, "", style); got != "F" {
+				t.Errorf("fallback gave %q", got)
+			}
+		})
+	}
+}
+
+func TestXSLT10GenerateIDContext(t *testing.T) {
+	run := xslt10Runner(t)
+	style := text10(`<xsl:for-each select="r/n"><xsl:value-of select="generate-id()=generate-id(.) and generate-id()!=generate-id(..)"/></xsl:for-each>`)
+	if got := run(t, "", style); got != "truetrue" {
+		t.Errorf("node identities: %q", got)
+	}
 }

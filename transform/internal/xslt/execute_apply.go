@@ -156,9 +156,9 @@ func (ec *execContext) selectApplyTemplateItems(ctx context.Context, inst *apply
 		// match=".[. instance of array(*)]"). Flattening would destroy the
 		// array before template matching can see it.
 		items = xdm.Materialize(result.Sequence())
-		if ec.stylesheet.processorLanguage() == processorXSLT20 {
+		if ec.stylesheet.processorLanguage() < processorXSLT30 {
 			if _, nodesOnly := xdm.NodesFrom(items); !nodesOnly {
-				return nil, dynamicError(errCodeXTTE0520, "XSLT 2.0 apply-templates selection must contain only nodes")
+				return nil, dynamicError(errCodeXTTE0520, "apply-templates before XSLT 3.0 requires a node selection")
 			}
 		}
 	} else {

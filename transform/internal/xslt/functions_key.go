@@ -327,6 +327,12 @@ func introspectionSystemProperty(ctx context.Context, args []xdm.Sequence, sheet
 		return xdm.SingleString(""), nil
 	}
 
+	// XSLT 1.0 section 12.4 and erratum E9 reserve the XSLT namespace.
+	// Later processor properties are unknown to the 1.0 processor.
+	if processor == processorXSLT10 && local != systemPropertyVersion && local != systemPropertyVendor && local != systemPropertyVendorURL {
+		return xdm.SingleString(""), nil
+	}
+
 	if local == nameSupportsDynamicEvaluation {
 		if sheet.dynamicEvaluationDisabled {
 			return xdm.SingleString(lexicon.ValueNo), nil

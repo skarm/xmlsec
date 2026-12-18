@@ -1261,8 +1261,24 @@ func (c *compiler) compileLocalVariable(ctx context.Context, elem *xdm.Element) 
 		return nil, err
 	}
 
+	expanded := resolveQName(name, c.nsBindings)
+	if c.stylesheet.processorLanguage() == processorXSLT10 {
+		// Section 11.5 forbids shadowing another local, including a
+		// template parameter. Globals may be shadowed, so omit them.
+		scope := variableScopeChecker{names: make(map[*xdm.Element]string)}
+
+		visible, err := scope.visible(ctx, pendingVariableReference{node: elem, name: expanded})
+		if err != nil {
+			return nil, err
+		}
+
+		if visible {
+			return nil, staticError(errCodeXTSE0010, "XSLT 1.0 local binding %q shadows another local binding", name)
+		}
+	}
+
 	inst := &variableInst{
-		Name: resolveQName(name, c.nsBindings),
+		Name: expanded,
 		As:   asAttr,
 	}
 	if asAttr != "" {

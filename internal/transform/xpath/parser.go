@@ -1159,6 +1159,11 @@ loop:
 func (p *parseOptions) parseStep() (Step, error) {
 	tok := p.lexer.Peek()
 
+	// The XPath 1.0 AbbreviatedStep production has no Predicate tail.
+	if p.version == xpathVersion10 && (tok.Type == TokenDot || tok.Type == TokenDotDot) && p.lexer.PeekAt(1).Type == TokenLBracket {
+		return Step{}, profileError(lexicon.ErrXPST0003, "predicate on abbreviated step", xpathVersion10)
+	}
+
 	// Abbreviated step: .
 	if tok.Type == TokenDot {
 		p.lexer.Next()
@@ -2482,6 +2487,12 @@ func (p *parseOptions) looksLikeStep() bool {
 
 func (p *parseOptions) looksLikeStepOffset(offset int) bool {
 	tok := p.lexer.PeekAt(offset)
+	// In XPath 1.0 "." is an abbreviated self::node() step, including
+	// after a slash. Later grammars also allow an atomic context item.
+	if tok.Type == TokenDot && p.version == xpathVersion10 {
+		return true
+	}
+
 	if tok.Type == TokenDotDot || tok.Type == TokenAt || tok.Type == TokenStar {
 		return true
 	}

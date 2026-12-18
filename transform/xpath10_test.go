@@ -23,6 +23,9 @@ func TestXPath10CoreConformance(t *testing.T) {
 		query string
 		want  any
 	}{
+		{`count(/.)`, 1.0},
+		{`count(/r/./a/.)`, 2.0},
+		{`count((/r/a/.)[1])`, 1.0},
 		{`count(/r/child::*)`, 3.0},
 		{`count(/r/descendant::*)`, 4.0},
 		{`count(/r/a[1]/descendant-or-self::*)`, 2.0},
@@ -138,6 +141,15 @@ func testXPath10CoreConformanceCase(t *testing.T, e **transform.Engine, ctx *con
 
 func TestXPath10LanguageBoundaries(t *testing.T) {
 	e := engine(t, transform.Config{})
+	for _, source := range []string{`.[1]`, `/r/..[1]`, `/r/.[1]`} {
+		t.Run(source, func(t *testing.T) {
+			_, err := e.CompileXPath(t.Context(), source, transform.XPathOptions{Version: transform.XPath10})
+			if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XPST0003" {
+				t.Errorf("abbreviated step: expected XPST0003 at compile time, got %v", err)
+			}
+		})
+	}
+
 	for _, source := range []string{`1e2`, `+1`, `1 eq 1`, `1 idiv 2`, `(1,2)`, `()`, `1 to 3`, `if (true()) then 1 else 2`, `for $x in /r return $x`, `/element()`, `/processing-instruction(q)`, `/r/element()`, `/*:r`, `1 union /r`, `'a''b'`, `(:c:) 1`, `1 +2`, `xs:string(1)`, `fn:string(1)`, `matches('a','a')`, `count('a')`} {
 		t.Run(source, func(t *testing.T) {
 			q, err := e.CompileXPath(t.Context(), source, transform.XPathOptions{Version: transform.XPath10})

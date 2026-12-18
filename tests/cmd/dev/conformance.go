@@ -981,11 +981,12 @@ func checkConformanceRegister(root string, data []byte) (int, []error, error) {
 }
 
 func languageVerificationDocument(id string) bool {
-	return slices.Contains([]string{normXPath20, normXPath30, normXPath31, "FO20", "FO30", "FO31", "XSLT20", "XSLT30", "SER20", "SER30", "SER31"}, id)
+	return slices.Contains([]string{"XP10", "XSLT10", normXPath20, normXPath30, normXPath31, "FO20", "FO30", "FO31", "XSLT20", "XSLT30", "SER20", "SER30", "SER31"}, id)
 }
 
 func normativeAggregate(id string) bool {
 	return slices.Contains([]string{
+		"N-XP10-CONTEXT", "N-XPATH10-CONVERSION", "N-XSLT10-BASIC", "N-XSLT10-COMPILATION",
 		"N-XSLT20-BASIC", "N-XSLT30-BASIC", "N-XSLT20-COMPILATION", "N-XSLT30-COMPILATION",
 		"N-XP20-CONTEXT", "N-XP30-CONTEXT", "N-XP31-CONTEXT", "N-FO20-FUNCTION-FAMILIES", "N-FO30-FUNCTION-FAMILIES", "N-FO31-FUNCTION-FAMILIES",
 		"N-XPATH30-SERIALIZATION", "N-XPATH31-SERIALIZATION", "N-XSLT20-SERIALIZATION", "N-XSLT30-SERIALIZATION",

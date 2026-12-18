@@ -4,6 +4,40 @@ The language gate checks complete pinned QT3 and xslt30-test catalogs under
 thirteen configurations. [w3c-suites.json](../build/w3c-suites.json) pins publisher
 revisions; [language-suites](language-suites.md) gives commands and prerequisites.
 
+## Native XPath 1.0 and XSLT 1.0
+
+The 1.0 profiles use the [XPath Recommendation](https://www.w3.org/TR/1999/REC-xpath-19991116/)
+and the [XSLT Recommendation](https://www.w3.org/TR/1999/REC-xslt-19991116/)
+with the corrections selected in the [register](conformance.json).
+They have 32 and 75 registered contracts respectively. Each contract links
+a positive case and a boundary case to the matching independent comparison.
+The boundary may have a valid but different result. Additional rejection
+tests cover grammar, scope, types and required stylesheet errors.
+
+Run the paired cases and verify their captured evidence from the repository root
+with `xmllint` and `xsltproc` on PATH. Use a fresh directory outside the checkout.
+
+```sh
+work=$(mktemp -d)
+go run ./tests/cmd/dev proof capture -out "$work/legacy.json" -- \
+  -tags=interop -run='^Test(XPath10|XSLT10|CompareLibxmlXPath10|CompareLibxslt10)' ./transform
+go run ./tests/cmd/dev proof merge -out "$work/events.json" "$work/legacy.json"
+XMLSEC_P3_TEST_EVENTS="$work/events.json" go test -count=1 ./tests/cmd/dev \
+  -run='^TestLanguageNormativeEvidence$/^N-(XP10|XPATH10|XSLT10)-'
+```
+
+The comparator checks scalar XPath results and serialized XSLT results.
+For XML and HTML it tolerates an optional final newline and differences in
+XML declaration spacing and explicit UTF-8 encoding. The engine's declaration
+is separately checked for the XSLT E3 case. For embedded modules, libxml2
+selects the element by ID before libxslt loads it. XML 1.1 inputs exercise
+the engine's parser locally. The independent processor receives the equivalent
+normalized XML 1.0 tree. The register records these limits.
+
+These checks cover the selected host contracts. They do not establish full
+processor conformance or expand resource resolver permissions. Modern
+compatibility runs below use a different grammar and processor.
+
 ## Catalog profiles
 
 The five primary runs use XSD 1.0, enabled XSLT assertions, default engine budgets

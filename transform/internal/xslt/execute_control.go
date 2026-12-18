@@ -213,6 +213,10 @@ func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error
 	seq := result.Sequence()
 	nodes, isNodes := xdm.NodesFrom(seq)
 
+	if !isNodes && ec.stylesheet.processorLanguage() == processorXSLT10 {
+		return dynamicError(lexicon.ErrXPTY0004, "XSLT 1.0 for-each requires a node-set")
+	}
+
 	if len(inst.Sort) > 0 {
 		if isNodes {
 			nodes, err = sortNodes(ctx, ec, nodes, inst.Sort)

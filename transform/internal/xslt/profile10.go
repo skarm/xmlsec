@@ -4,8 +4,6 @@ package xslt
 
 import (
 	"context"
-	"math"
-	"strconv"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -89,20 +87,29 @@ func lookupXSLT10Attribute(key string) (string, bool) {
 
 func xslt10Attributes(key string) string { value, _ := lookupXSLT10Attribute(key); return value }
 
+// XSLT 1.0 section 2.5 tests inequality, even for declarations below
+// 1.0. Keep the decimal comparison consistent across validation and execution.
+func forwardsVersion10(version string) (forwards, valid bool) {
+	version = strings.Trim(version, lexicon.XMLWhitespace)
+	if strings.HasPrefix(version, "-") || strings.HasPrefix(version, "+") {
+		return false, false
+	}
+
+	comparison, valid := compareLanguageVersion(version, xsltMajorVersion1)
+
+	return valid && comparison != 0, valid
+}
+
 func forwards10(e *xdm.Element) bool {
 	for n := xdm.Node(e); n != nil; n = n.Parent() {
-		if elem, ok := n.(*xdm.Element); ok {
-			version := ""
-			if elem.URI() != lexicon.NamespaceXSLT {
-				version, _ = elem.GetAttributeNS(xslAttrVersion, lexicon.NamespaceXSLT)
-			} else if elem.LocalName() == nameStylesheet || elem.LocalName() == lexicon.XSLTElementTransform {
-				version = getAttr(elem, xslAttrVersion)
-			}
+		elem, ok := n.(*xdm.Element)
+		if !ok || elem.URI() == lexicon.NamespaceXSLT && elem.LocalName() != nameStylesheet && elem.LocalName() != lexicon.XSLTElementTransform {
+			continue
+		}
 
-			if version != "" {
-				v, err := strconv.ParseFloat(version, float64ParseBits)
-				return err == nil && v > xsltMajorVersion1
-			}
+		if version, ok := elementXSLTVersionAttribute(elem); ok {
+			forwards, _ := forwardsVersion10(version)
+			return forwards
 		}
 	}
 
@@ -412,30 +419,42 @@ func (c *compiler) checkFragment10(doc *xdm.Document, fragment string) error {
 }
 
 func (c *compiler) forwardsCompatible(version string) bool {
+	if c.stylesheet.processorLanguage() == processorXSLT10 {
+		forwards, _ := forwardsVersion10(version)
+		return forwards
+	}
+
 	comparison, valid := compareLanguageVersion(version, c.stylesheet.processorLanguage()/processorVersionScale)
+
 	return valid && comparison > 0
 }
 
 func checkLanguage10(root *xdm.Element) error {
-	return checkElementLanguage10(root, root, xsltMajorVersion1)
+	return checkElementLanguage10(root, root, false)
 }
 
-func checkElementLanguage10(root, elem *xdm.Element, inherited float64) error {
-	effective, err := elementLanguageVersion10(root, elem, inherited)
-	if err != nil {
-		return err
+func checkElementLanguage10(root, elem *xdm.Element, forwards bool) error {
+	if elem == root || elem.URI() != lexicon.NamespaceXSLT {
+		if version, ok := elementXSLTVersionAttribute(elem); ok {
+			var valid bool
+
+			forwards, valid = forwardsVersion10(version)
+			if !valid {
+				return staticError(errCodeXTSE0110, "invalid XSLT version")
+			}
+		}
 	}
 
 	if elem.URI() == lexicon.NamespaceXSLT {
-		if err := checkXSLTElement10(elem, effective); err != nil {
+		if err := checkXSLTElement10(elem, forwards); err != nil {
 			return err
 		}
-	} else if err := checkLiteralResultAttributes10(elem, effective); err != nil {
+	} else if err := checkLiteralResultAttributes10(elem, forwards); err != nil {
 		return err
 	}
 
 	for child := range xdm.ChildElements(elem) {
-		if err := checkElementLanguage10(root, child, effective); err != nil {
+		if err := checkElementLanguage10(root, child, forwards); err != nil {
 			return err
 		}
 	}
@@ -443,28 +462,9 @@ func checkElementLanguage10(root, elem *xdm.Element, inherited float64) error {
 	return nil
 }
 
-func elementLanguageVersion10(root, elem *xdm.Element, inherited float64) (float64, error) {
-	effective := inherited
-
-	if version, ok := elem.GetAttributeNS(xslAttrVersion, lexicon.NamespaceXSLT); ok {
-		n, err := strconv.ParseFloat(version, float64ParseBits)
-		if err != nil || !(n > 0) || math.IsInf(n, 0) {
-			return 0, staticError(errCodeXTSE0110, "invalid XSLT version")
-		}
-
-		effective = n
-	}
-
-	if elem == root && elem.URI() == lexicon.NamespaceXSLT {
-		effective, _ = strconv.ParseFloat(getAttr(root, xslAttrVersion), float64ParseBits)
-	}
-
-	return effective, nil
-}
-
-func checkXSLTElement10(elem *xdm.Element, effective float64) error {
+func checkXSLTElement10(elem *xdm.Element, forwards bool) error {
 	allowed, known := lookupXSLT10Attribute(elem.LocalName())
-	if !known && effective <= xsltMajorVersion1 {
+	if !known && !forwards {
 		return staticError(errCodeXTSE0010, "xsl:%s is unavailable in XSLT 1.0", elem.LocalName())
 	}
 
@@ -477,7 +477,7 @@ func checkXSLTElement10(elem *xdm.Element, effective float64) error {
 			return staticError(errCodeXTSE0090, "XSLT attributes on XSLT elements")
 		}
 
-		if attr.URI() == "" && effective <= xsltMajorVersion1 && !contains10Word(allowed, attr.LocalName()) {
+		if attr.URI() == "" && !forwards && !contains10Word(allowed, attr.LocalName()) {
 			return staticError(errCodeXTSE0090, "%s on xsl:%s is unavailable in XSLT 1.0", attr.LocalName(), elem.LocalName())
 		}
 	}
@@ -485,9 +485,9 @@ func checkXSLTElement10(elem *xdm.Element, effective float64) error {
 	return nil
 }
 
-func checkLiteralResultAttributes10(elem *xdm.Element, effective float64) error {
+func checkLiteralResultAttributes10(elem *xdm.Element, forwards bool) error {
 	for _, attr := range elem.Attributes() {
-		if attr.URI() == lexicon.NamespaceXSLT && effective <= xsltMajorVersion1 && !contains10Word(xslAttrVersion+" "+nameExtensionElementPrefixes+" "+nameExcludeResultPrefixes+" "+nameUseAttributeSets, attr.LocalName()) {
+		if attr.URI() == lexicon.NamespaceXSLT && !forwards && !contains10Word(xslAttrVersion+" "+nameExtensionElementPrefixes+" "+nameExcludeResultPrefixes+" "+nameUseAttributeSets, attr.LocalName()) {
 			return staticError(errCodeXTSE0090, "unknown XSLT 1.0 literal-result attribute %s", attr.LocalName())
 		}
 	}
@@ -515,7 +515,9 @@ func lookupXSLT10FunctionArity(key string) ([2]int, bool) {
 		return [2]int{2, 2}, true
 	case lexicon.FnFormatNumber:
 		return [2]int{2, 3}, true
-	case lexicon.FnGenerateID, nameUnparsedEntityURI, funcSystemProperty, fnNameElementAvailable, fnNameFunctionAvailable:
+	case lexicon.FnGenerateID:
+		return [2]int{0, 1}, true
+	case nameUnparsedEntityURI, funcSystemProperty, fnNameElementAvailable, fnNameFunctionAvailable:
 		return [2]int{1, 1}, true
 	}
 
@@ -626,6 +628,10 @@ func prepareKeyArguments10(ctx context.Context, args []xdm.Sequence) error {
 }
 
 func prepareGenerateIDArgument10(args []xdm.Sequence) error {
+	if len(args) == 0 {
+		return nil
+	}
+
 	if !isNodeSet10(args[0]) {
 		return staticError(lexicon.ErrXPTY0004, "generate-id() requires a node-set")
 	}
