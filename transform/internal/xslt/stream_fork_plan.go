@@ -23,14 +23,15 @@ type streamForkPlan struct {
 }
 
 type streamForkInput struct {
-	iterationMapApply map[*applyTemplatesInst]struct{}
 	inst              instruction
+	iterationMapApply map[*applyTemplatesInst]struct{}
 	expression        *xpath.Expression
-	path              []tree.RecordStep
 	filter            *xpath.Expression
 	aggregate         string
-	outermost         bool
+	path              []tree.RecordStep
 	round             []xdm.Sequence
+	checkedMode       bool
+	outermost         bool
 }
 
 func planStreamFork(inst *forkInst, relative bool) *streamForkPlan {
@@ -70,6 +71,13 @@ func (p *streamForkPlan) planForkInstruction(inst instruction, relative bool) bo
 	case *tryCatchInst:
 		return value.Select == nil && streamForkCatches(value.Catches) && p.planForkBody(value.Try, relative)
 	case *valueOfInst:
+		if relative && value.Select != nil && len(value.Body) == 0 && motionlessSourceAVT(value.Separator) && streamRecordChildPath(value.Select.AST()) {
+			if path, ok := value.Select.StreamingChildPath(value.Select.AST()); ok && len(path) == 1 {
+				p.inputs = append(p.inputs, streamForkInput{expression: value.Select, path: path})
+				return true
+			}
+		}
+
 		return value.Select != nil && len(value.Body) == 0 && motionlessSourceAVT(value.Separator) &&
 			p.planForkExpression(value.Select, relative)
 	case *xslSequenceInst:

@@ -188,3 +188,35 @@ func TestPrepareXHTMLCancellationBeforeNamespaceChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestXHTMLBlockIndentation(t *testing.T) {
+	t.Parallel()
+	const start = `<div xmlns="http://www.w3.org/1999/xhtml">`
+	for _, tc := range []struct{ name, body, want string }{
+		{"mixed block", "<p>text<span>a</span><b>b</b> end</p>", "<p>text<span>a</span><b>b</b> end\n   </p>"},
+		{"existing line", "<p>a\n <span>b</span></p>", "<p>a\n      <span>b</span></p>"},
+		{"inline boundary", "<p>a\n<span>b</span></p>", "<p>a\n<span>b</span></p>"},
+		{"formatted", "<pre>x\n <b>y</b> z</pre>", "<pre>x\n <b>y</b> z</pre>"},
+		{"preserved", "<p xml:space=\"preserve\">x\n <b>y</b> z</p>", "<p xml:space=\"preserve\">x\n <b>y</b> z</p>"},
+		{"foreign", "<r xmlns=\"urn:test\">a<b>b</b> c</r>", "<r xmlns=\"urn:test\">a<b>b</b> c</r>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc, err := (xdm.ParseOptions{}).Parse(t.Context(), []byte(start+tc.body+"</div>"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer := xdm.XMLSerialization{OmitDeclaration: true, Reconcile: true}
+			writer.Indent = true
+			html.ConfigureXHTML(&writer.XMLWriteOptions, false, true, 31)
+			var out bytes.Buffer
+			if err := writer.WriteTo(&out, doc); err != nil {
+				t.Fatal(err)
+			}
+			if want := start + "\n   " + tc.want + "\n</div>"; out.String() != want {
+				t.Fatalf("got %q, want %q", out.String(), want)
+			}
+		})
+	}
+}

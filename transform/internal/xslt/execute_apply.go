@@ -62,6 +62,10 @@ func (ec *execContext) execApplyTemplates(ctx context.Context, inst *applyTempla
 		return err
 	}
 
+	if source := ec.streamedDocumentCall(ctx, inst); source != nil {
+		return ec.execSourceDocument(ctx, source)
+	}
+
 	items, err := ec.selectApplyTemplateItems(ctx, inst)
 	if err != nil {
 		return err
@@ -897,4 +901,46 @@ func stripXPathComments(s string) string {
 
 func typeSyntaxPunctuation(ch byte) bool {
 	return ch == '(' || ch == ')' || ch == ','
+}
+
+// A single literal document() argument with a streamable target mode
+// can use the same guarded resource reader as xsl:source-document.
+func (ec *execContext) streamedDocumentCall(ctx context.Context, inst *applyTemplatesInst) *sourceDocumentInst {
+	if sourceStreamingRequirement(ctx) == nil || inst.Select == nil || len(inst.Params)+len(inst.Sort) != 0 || ec.documentStream != nil || inst.usesXSLT10() {
+		return nil
+	}
+
+	call, ok := forkFunctionCall(inst.Select.AST())
+	if !ok || len(call.Args) != 1 {
+		return nil
+	}
+
+	name, builtin := inst.Select.StreamingFunction(call)
+	if !builtin || name != "document" {
+		return nil
+	}
+
+	literal, ok := call.Args[0].(xpath.LiteralExpr)
+	if !ok {
+		return nil
+	}
+
+	uri, ok := literal.Value.(string)
+	if !ok || uri == "" || strings.Contains(uri, "#") {
+		return nil
+	}
+
+	apply := *inst
+
+	apply.Select = nil
+	if !ec.canDispatchStreamedDocument(&apply, false, true) {
+		return nil
+	}
+
+	base := inst.StaticBaseURI
+	if base == "" {
+		base = inst.SourceModule
+	}
+
+	return &sourceDocumentInst{Href: &avt{parts: []avtPart{{literal: uri}}}, BaseURI: base, Streamable: true, Body: []instruction{&apply}, StreamPlan: &sourceStreamPlan{rootApply: &apply}}
 }

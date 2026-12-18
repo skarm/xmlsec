@@ -11,6 +11,8 @@ import (
 )
 
 const (
+	suiteStreamNotRun         = "not-run"
+	suiteStreamPreflightError = "preflight-error"
 	suiteStreamingUnavailable = "streaming-unavailable"
 	suitePrincipal            = "principal"
 	suiteErrorElement         = "error"
@@ -23,6 +25,8 @@ const (
 )
 
 type suiteStreamingDiagnostic struct {
+	FallbackPassed       bool                      `json:"fallback_passed,omitempty"`
+	GlobalContextFailure bool                      `json:"global_context_failure,omitempty"`
 	Dependencies         []suiteApplicabilityIssue `json:"dependencies"`
 	Compilation          string                    `json:"compilation"`
 	CompilationErrorCode string                    `json:"compilation_error_code,omitempty"`
@@ -56,14 +60,6 @@ func prepareSuiteCase(options suiteOptions, item suiteCase, outcome *suiteOutcom
 
 	status, reason := suiteApplicabilityStatus(issues)
 	if status == "" {
-		if outcome.Streaming != nil && options.catalogRevision == suiteStreamingCatalogPin &&
-			outcome.Set == "system-property" && outcome.Name == "system-property-012" {
-			outcome.Status, outcome.Reason = suiteNotApplicable, "the current profile reports xsl:supports-streaming=no"
-			outcome.Streaming.Disposition = "profile-feature-disabled"
-
-			return false
-		}
-
 		return true
 	}
 
@@ -87,7 +83,7 @@ func selectSuiteStreamingDiagnostic(issues []suiteApplicabilityIssue, outcome *s
 	}
 
 	if len(dependencies) != 0 {
-		outcome.Streaming = &suiteStreamingDiagnostic{Dependencies: dependencies, Compilation: "not-run", Execution: "not-run"}
+		outcome.Streaming = &suiteStreamingDiagnostic{Dependencies: dependencies, Compilation: suiteStreamNotRun, Execution: suiteStreamNotRun}
 	}
 
 	return other
@@ -114,9 +110,22 @@ func (d *suiteStreamingDiagnostic) permitsFallback() bool {
 	return false
 }
 
+// Cases requesting both features still need their fallback run. Only
+// replay when the stylesheet also passed the strict static checks.
+func (d *suiteStreamingDiagnostic) needsStrictReplay() bool {
+	if d == nil || d.Invocation != suiteStreamFallbackPath || d.Compilation != suitePassed {
+		return false
+	}
+
+	return slices.ContainsFunc(d.Dependencies, func(dep suiteApplicabilityIssue) bool {
+		return dep.Kind == suiteDependencyFeature && dep.Value == suiteStreamingFeature
+	})
+}
+
 func compileStreamingDiagnostic(ctx context.Context, environment *preparedSuiteEnvironment, raw []byte, options transform.XSLTOptions) (*transform.Stylesheet, error) {
 	diagnostic := environment.streamingDiagnostic
 	options.CheckStreamability = true
+	options.Streaming = !environment.allowStreamingFallback
 
 	sheet, err := environment.engine.CompileXSLT(ctx, raw, options)
 	if err == nil {
@@ -134,6 +143,7 @@ func compileStreamingDiagnostic(ctx context.Context, environment *preparedSuiteE
 		return nil, err
 	}
 
+	options.Streaming = false
 	options.CheckStreamability = false
 
 	return environment.engine.CompileXSLT(ctx, raw, options)
@@ -161,7 +171,19 @@ func (d *suiteStreamingDiagnostic) startExecution(environment *preparedSuiteEnvi
 
 func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 	diagnostic := outcome.Streaming
-	if diagnostic == nil || diagnostic.Invocation == "" {
+	if diagnostic == nil {
+		return
+	}
+
+	// Called only after the actual compilation error matched the assertion.
+	if diagnostic.Compilation == suiteFailed && diagnostic.Execution == suiteStreamNotRun &&
+		strings.HasPrefix(diagnostic.CompilationErrorCode, "XTSE") {
+		diagnostic.Disposition = "static-error"
+
+		return
+	}
+
+	if diagnostic.Invocation == "" {
 		return
 	}
 
@@ -175,7 +197,11 @@ func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 	case revision == suiteStreamingCatalogPin && outcome.Set == lexicon.XSLTElementMerge &&
 		outcome.Name == "merge-075" && diagnostic.ExecutionErrorCode == "XTDE2210":
 		// Incompatible key options must fail before any merge source opens.
-		diagnostic.Disposition = "preflight-error"
+		diagnostic.Disposition = suiteStreamPreflightError
+	case diagnostic.Invocation == suitePrincipal && diagnostic.GlobalContextFailure && diagnostic.ExecutionErrorCode == "XPDY0002":
+		// ExecuteStream excludes the streamed selection from global focus.
+		// This failure precedes input dispatch, so it cannot attest a read.
+		diagnostic.Disposition = suiteStreamPreflightError
 	case diagnostic.ExecutionErrorCode != "":
 		diagnostic.Disposition = "matched-error-without-stream"
 	case revision == suiteStreamingCatalogPin && suiteGroundedStreamingResource(outcome):
@@ -185,7 +211,7 @@ func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 	}
 
 	switch diagnostic.Disposition {
-	case "stream-verified", suiteStreamFallbackPath, "grounded-control", "preflight-error":
+	case "stream-verified", suiteStreamFallbackPath, "grounded-control", suiteStreamPreflightError:
 		return
 	}
 
@@ -196,6 +222,9 @@ func markUnverifiedSuiteStreaming(revision string, outcome *suiteOutcome) {
 // or use ordinary sources. Still evaluate and check their assertions.
 func suiteGroundedStreamingControl(outcome *suiteOutcome) bool {
 	switch outcome.Set {
+	case "system-property":
+		// A named template queries the processor without an input document.
+		return outcome.Name == "system-property-012"
 	case "xml-to-json":
 		return strings.HasPrefix(outcome.Name, "xml-to-json-A2-") || strings.HasPrefix(outcome.Name, "xml-to-json-B2-")
 	case "mode":
@@ -244,12 +273,14 @@ func (d *suiteStreamingDiagnostic) recordExecution(evaluation *suiteEvaluation) 
 	d.Execution = "errored"
 	if detail, ok := errors.AsType[*transform.Error](evaluation.err); ok {
 		d.ExecutionErrorCode = detail.Code
+		d.GlobalContextFailure = detail.StreamedGlobalContextFailure()
 	}
 }
 
 func configureSuiteDiagnosticReport(options suiteOptions, report *suiteReport) {
 	if options.streamingDiagnostics {
 		report.Settings["streaming_diagnostics"] = true
+		report.Settings["bounded_streaming"] = true
 		report.Totals[suiteStreamingUnavailable] = 0
 		report.StreamingDispositions = make(map[string]int)
 	}

@@ -1893,6 +1893,8 @@ func xhtmlSerializationCases() []markupSerializationCase {
 		{"XHTML5 original URI values", v5, `<r xmlns="` + ns + `"><a href="cafe&#769; &#150;&quot;&lt;&gt;&amp;"/><p href="café"/></r>`, `<r xmlns="` + ns + `"><a href="caf%C3%A9 %C2%96&quot;&lt;>&amp;"></a><p href="café"></p></r>`, ""},
 		{"XHTML5 URI expansion exclusions", output("5", `normalization-form="NFD" use-character-maps="cm"`) + `<xsl:character-map name="cm"><xsl:output-character character="é" string="BAD"/></xsl:character-map>`, `<r xmlns="` + ns + `"><a href="cafe&#769;">é</a></r>`, `<r xmlns="` + ns + `"><a href="caf%C3%A9">BAD</a></r>`, ""},
 		{"XHTML5 CDATA markup immunity", output("5", `xmlns:h="`+ns+`" cdata-section-elements="h:script"`), `<r xmlns="` + ns + `"><script>&lt;img href="café"/&gt;&#13;</script><xsl:comment>&lt;br href="café"/&gt;</xsl:comment><xsl:processing-instruction name="p">href="café"</xsl:processing-instruction></r>`, `<r xmlns="` + ns + `"><script><![CDATA[<img href="café"/>]]>&#xD;</script><!--<br href="café"/>--><?p href="café"?></r>`, ""},
+		{"XHTML4 URI references", v4, `<a xmlns="` + ns + `" href="é&quot;&gt;"/>`, `<a xmlns="` + ns + `" href="%C3%A9&#34;&gt;"></a>`, ""},
+		{"XHTML4 literal references", output("4.01", `escape-uri-attributes="no"`), `<a xmlns="` + ns + `" href="é&quot;&gt;"/>`, `<a xmlns="` + ns + `" href="é&#34;&gt;"></a>`, ""},
 	}...)
 	for i := range cases {
 		test := &cases[i]
@@ -1939,6 +1941,9 @@ func xhtmlSerializationExpressions() []string {
 			contentType = "true()"
 		}
 		options := `'method':'xhtml','html-version':` + version + `,'include-content-type':` + contentType + `,'omit-xml-declaration':` + omit + `,'indent':false()`
+		if strings.Contains(test.declarations, `escape-uri-attributes="no"`) {
+			options += `,'escape-uri-attributes':false()`
+		}
 		if strings.Contains(test.declarations, `normalization-form="NFD"`) {
 			options += `,'normalization-form':'NFD'`
 		}

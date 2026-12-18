@@ -1507,3 +1507,81 @@ func lexicalFnLocalName(name, prefix string) (string, bool) {
 
 	return name, isFnNamespacePrefix(prefix)
 }
+
+// StreamSetPath describes an element anchor and an optional terminal selection.
+// Ancestor selections use only the open start tags of the source.
+type StreamSetPath struct {
+	Ancestors            *Expression
+	Steps                []StreamSetStep
+	Text, DescendantText bool
+	Attribute            bool
+}
+
+func (e *Expression) StreamingSetPath(operand Expr) (StreamSetPath, bool) {
+	if steps, ok := e.StreamingSetOperandPath(operand); ok {
+		return StreamSetPath{Steps: steps}, true
+	}
+
+	path, ok := sourceLocationPath(operand)
+	if !ok || len(path.Steps) < 2 {
+		return StreamSetPath{}, false
+	}
+
+	last := len(path.Steps) - 1
+	leaf := path.Steps[last]
+
+	var result StreamSetPath
+	if streamPlainTextStep(leaf) {
+		result.Text = true
+
+		result.DescendantText = leaf.Axis == AxisDescendant
+		if leaf.Axis == AxisChild && streamPlainNodeStep(path.Steps[last-1], AxisDescendantOrSelf) {
+			last--
+			result.DescendantText = true
+		}
+	} else {
+		last, result.Attribute = streamAncestorProjectionSuffix(path.Steps)
+		if last == 0 {
+			return StreamSetPath{}, false
+		}
+
+		selection, err := e.CompileFragment(LocationPath{Steps: path.Steps[last:]})
+		if err != nil {
+			return StreamSetPath{}, false
+		}
+
+		result.Ancestors = selection
+	}
+
+	path.Steps = path.Steps[:last]
+	result.Steps, ok = e.StreamingSetOperandPath(path)
+
+	return result, ok
+}
+
+// StreamingAncestorDataPath recognizes a final /data(@name) step on an
+// ancestor selection. Deduplicate owners before atomizing their attributes.
+func (e *Expression) StreamingAncestorDataPath(operand Expr) (StreamSetPath, bool) {
+	step, ok := operand.(PathStepExpr)
+	if !ok || step.DescOrSelf {
+		return StreamSetPath{}, false
+	}
+
+	call, ok := step.Right.(FunctionCall)
+	if !ok || len(call.Args) != 1 {
+		return StreamSetPath{}, false
+	}
+
+	name, builtin := e.StreamingFunction(call)
+	owners, ok := sourceLocationPath(step.Left)
+
+	attr, relative := sourceLocationPath(call.Args[0])
+	if !builtin || name != "data" || !ok || !relative || attr.Absolute || len(attr.Steps) != 1 || attr.Steps[0].Axis != AxisAttribute {
+		return StreamSetPath{}, false
+	}
+
+	owners.Steps = append(slices.Clone(owners.Steps), attr.Steps[0])
+	path, ok := e.StreamingSetPath(owners)
+
+	return path, ok && path.Ancestors != nil && path.Attribute
+}

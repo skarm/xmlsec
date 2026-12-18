@@ -438,3 +438,26 @@ func TestDecodeSuiteNodeChecksTrailingInput(t *testing.T) {
 		})
 	}
 }
+
+func TestSuiteSchemaXML11CatalogTimeout(t *testing.T) {
+	t.Parallel()
+	args := append(make([]string, 0, 7), "-dir", t.TempDir(), "-suite=xslt30", "-version=3.0", "-schema-aware", "-xml-version=1.1")
+	defaults, err := parseSuiteOptions(args, io.Discard)
+	if err != nil || suiteLimits(defaults).MaxOperations != suiteSchemaXML11Operations || defaults.timeout != suiteSchemaXML11Timeout {
+		t.Fatalf("XML 1.1 schema limits %+v, error %v", suiteLimits(defaults), err)
+	}
+
+	args = append(args, "-limits=stress")
+	for _, tc := range []struct {
+		extra []string
+		want  time.Duration
+	}{
+		{nil, 150 * time.Second},
+		{[]string{"-timeout=30s"}, 30 * time.Second},
+	} {
+		options, err := parseSuiteOptions(append(args, tc.extra...), io.Discard)
+		if err != nil || options.timeout != tc.want || suiteLimits(options).Timeout != tc.want {
+			t.Fatalf("case timeout %v, limits %+v, error %v", options.timeout, suiteLimits(options), err)
+		}
+	}
+}

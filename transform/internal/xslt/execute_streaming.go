@@ -167,6 +167,12 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 		defer ec.withDeclaredStreamability(true)()
 	}
 
+	if projection := sourceDocumentFragmentProjection(ctx, inst, fragment); projection != nil {
+		inst = projection
+		fragment = ""
+	}
+
+	inst = ec.selectSourceProjection(ctx, inst, resolvedURI, fragment)
 	if ec.canExecuteSourceStream(ctx, inst, resolvedURI, fragment) {
 		path, err := ec.prepareSourceStreamPath(ctx, inst.StreamPlan)
 		switch {
@@ -216,10 +222,40 @@ func (ec *execContext) execSourceDocument(ctx context.Context, inst *sourceDocum
 	return ec.executeSourceDocumentBody(ctx, inst, doc, uri, fragment)
 }
 
+func sourceDocumentFragmentProjection(ctx context.Context, inst *sourceDocumentInst, fragment string) *sourceDocumentInst {
+	if fragment == "" || sourceStreamingRequirement(ctx) == nil || !inst.Streamable || len(inst.UseAccumulators) != 0 || len(inst.Body) != 1 {
+		return nil
+	}
+
+	copyInst, ok := inst.Body[0].(*copyOfInst)
+	if !ok || !streamRecordResultCopy(copyInst) {
+		return nil
+	}
+
+	if _, dot := copyInst.Select.AST().(xpath.ContextItemExpr); !dot {
+		return nil
+	}
+
+	alt := *inst
+	alt.StreamPlan = &sourceStreamPlan{output: &streamOutputPlan{fragment: fragment, projection: &streamConstructorProjection{expression: copyInst.Select}}}
+
+	return &alt
+}
+
 func (ec *execContext) prepareSourceDocument(ctx context.Context, inst *sourceDocumentInst, doc *xdm.Document) error {
+	return ec.prepareSourceTree(ctx, doc, inst.Validation, inst.TypeName)
+}
+
+func (ec *execContext) prepareSourceTree(ctx context.Context, doc *xdm.Document, validation, typeName string) error {
 	if ec.effectiveStylesheet().schemaAware {
-		if err := ec.validateSchemaDocument(ctx, doc, ec.effectiveValidation(inst.Validation), inst.TypeName); err != nil {
+		validation = ec.effectiveValidation(validation)
+		if err := ec.validateSchemaDocument(ctx, doc, validation, typeName); err != nil {
 			return err
+		}
+
+		if typeName != "" || validation == validationStrict || validation == validationLax {
+			ec.stripValidatedSourceWhitespace(doc, false)
+			return nil
 		}
 	}
 
@@ -275,6 +311,10 @@ func (ec *execContext) executeSourceDocumentBody(ctx context.Context, inst *sour
 // execIterate executes xsl:iterate, processing each item in the selected
 // sequence with mutable iteration parameters.
 func (ec *execContext) execIterate(ctx context.Context, inst *iterateInst) error {
+	if s := ec.documentStream; s != nil && s.envelope != nil && ec.contextNode == s.envelope && streamEnvelopeIteration(inst) {
+		return s.iterateChildren(ctx, inst)
+	}
+
 	if stream := ec.activeDocumentSelection(); stream != nil && stream.iterate == inst {
 		return ec.executeDocumentSelection(ctx, stream)
 	}
@@ -1275,6 +1315,12 @@ func (ec *execContext) applyAccumulatorRules(ctx context.Context, node xdm.Node,
 			continue
 		}
 
+		// An ordinary accumulator may inspect children of a complete record,
+		// but the document element is still open when its rule runs.
+		if !def.Streamable && ec.documentStream.owns(node) && !accumulatorBody(rule.Body, false) {
+			return ErrSourceStreamingUnavailable
+		}
+
 		if def.CyclicDeps {
 			return dynamicError(errCodeXTDE3400,
 				"accumulator %q has a cyclic dependency on itself or other accumulators", def.Name)
@@ -1379,15 +1425,8 @@ func (ec *execContext) loadMergeDocument(ctx context.Context, uri string, src *m
 		return nil, dynamicErrorCause(lexicon.ErrFODC0002, err, "xsl:merge cannot parse %q: %v", uri, err)
 	}
 
-	if ec.effectiveStylesheet().schemaAware {
-		if err := ec.validateSchemaDocument(ctx, doc, ec.effectiveValidation(src.Validation), src.TypeName); err != nil {
-			return nil, err
-		}
-	}
-
-	// Apply xsl:strip-space.
-	if len(ec.effectiveStripSpace()) > 0 {
-		ec.stripWhitespaceFromDoc(doc)
+	if err := ec.prepareSourceTree(ctx, doc, src.Validation, src.TypeName); err != nil {
+		return nil, err
 	}
 
 	ec.storeAccumulatorResource(mergeCacheKey, doc, src.UseAccumulators)

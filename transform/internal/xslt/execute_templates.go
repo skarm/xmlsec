@@ -97,15 +97,8 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 		return ec.applyBuiltinRules(ctx, node, mode, params)
 	}
 
-	if stream := ec.documentStream; stream.owns(node) && (stream.independentTunnel.plan == nil || stream.independentTunnel.plan.rule != tmpl) {
-		plan := streamEnvelopePlan{
-			document: node.Type() == xdm.DocumentNode, validated: ec.documentStream.validation != nil,
-			resultDocuments: ec.canDispatchStreamedResultDocuments(),
-			argArithmetic:   ec.documentStream.sourceDocument && !ec.nonRollbackTry,
-		}
-		if !ec.streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl, plan) {
-			return ErrSourceStreamingUnavailable
-		}
+	if err := ec.checkStreamedTemplate(node, mode, tmpl); err != nil {
+		return err
 	}
 
 	if initialCall {
@@ -115,6 +108,34 @@ func (ec *execContext) applyTemplatesWithTail(ctx context.Context, node xdm.Node
 	}
 
 	return ec.executeTemplate(ctx, tmpl, node, mode, params)
+}
+
+func (ec *execContext) checkStreamedTemplate(node xdm.Node, mode string, tmpl *template) error {
+	stream := ec.documentStream
+	if !stream.owns(node) || stream.independentTunnel.plan != nil && stream.independentTunnel.plan.rule == tmpl {
+		return nil
+	}
+
+	plan := streamEnvelopePlan{
+		document: node.Type() == xdm.DocumentNode, validated: stream.validation != nil,
+		resultDocuments: ec.canDispatchStreamedResultDocuments(),
+		argArithmetic:   stream.sourceDocument && !ec.nonRollbackTry,
+	}
+	if stream.packageEntry && node == stream.document && ec.activeModePackage() != ec.stylesheet {
+		def := ec.lookupModeDef(mode)
+		if def == nil || !def.Streamable {
+			return ErrSourceStreamingUnavailable
+		}
+
+		stream.mode = mode
+		stream.packageEntry = false
+	}
+
+	if !stream.packageEntry && !(stream.accum != nil && accumulatorBody(tmpl.Body, false)) && !ec.streamEnvelopeTemplate(ec.effectiveStylesheet(), tmpl, plan) {
+		return ErrSourceStreamingUnavailable
+	}
+
+	return nil
 }
 
 func (ec *execContext) selectNodeTemplate(ctx context.Context, node xdm.Node, mode string) (*template, error) {

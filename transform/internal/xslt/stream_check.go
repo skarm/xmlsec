@@ -16,17 +16,18 @@ import (
 // CheckStreamability applies static streamability rules to declarations in an
 // already linked package. The ordinary stylesheet execution profile can use
 // materialized evaluation without invoking this check (XSLT 3.0 §19.10).
-func (ss *Stylesheet) CheckStreamability(ctx context.Context) error {
-	checker := streamCheck{ctx: ctx, sheet: ss}
+func (ss *Stylesheet) CheckStreamability(ctx context.Context, optimize bool) error {
+	checker := streamCheck{ctx: ctx, sheet: ss, optimize: optimize}
 	checker.checkPackage(make(map[*Stylesheet]bool))
 
 	return checker.failure()
 }
 
 type streamCheck struct {
-	ctx   context.Context
-	sheet *Stylesheet
-	err   error
+	ctx      context.Context
+	sheet    *Stylesheet
+	err      error
+	optimize bool
 }
 
 func (c *streamCheck) failure() error {
@@ -100,7 +101,7 @@ func (c *streamCheck) checkPackage(seen map[*Stylesheet]bool) {
 	}
 
 	for _, pkg := range c.sheet.usedPackages {
-		sub := streamCheck{ctx: c.ctx, sheet: pkg}
+		sub := streamCheck{ctx: c.ctx, sheet: pkg, optimize: c.optimize}
 		sub.checkPackage(seen)
 
 		if err := sub.failure(); err != nil && c.err == nil {

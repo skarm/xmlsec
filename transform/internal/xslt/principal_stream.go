@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
@@ -34,15 +33,19 @@ type documentSelectionPlan struct {
 
 type documentSelection struct {
 	documentSelectionPlan
-	reader       io.Reader
-	bytes        int64
-	inputError   error
-	label        string
-	owner        *xdm.Document
-	started      bool
-	completed    bool
-	whole        bool
-	validateOnly bool
+	reader         io.Reader
+	bytes          int64
+	inputError     error
+	label          string
+	owner          *xdm.Document
+	started        bool
+	completed      bool
+	whole          bool
+	packageCall    bool
+	textProjection *streamOutputPlan
+	validateOnly   bool
+	entities       bool
+	typed          *principalAttributePlan
 }
 
 type streamedPrincipalError struct{ cause error }
@@ -59,7 +62,7 @@ func StreamedPrincipalFailure(err error) bool {
 }
 
 // ExecuteStream uses a caller-owned XML reader as the initial match selection.
-func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, sourceURI string, maxInputBytes int64) (*Execution, error) {
+func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, sourceURI string, maxInputBytes int64, strict bool) (*Execution, error) {
 	if err := inv.validate(); err != nil {
 		return nil, err
 	}
@@ -71,11 +74,15 @@ func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, source
 	ss := inv.cfg.ss
 
 	plan := ss.planPrincipalStream(inv.cfg.mode)
+	if strict && plan != nil {
+		plan = ss.validatedPrincipalPlan(inv.cfg.mode)
+	}
+
 	if plan == nil {
 		return nil, ErrSourceStreamingUnavailable
 	}
 
-	if err := ss.CheckStreamability(ctx); err != nil {
+	if err := ss.CheckStreamability(ctx, true); err != nil {
 		return nil, err
 	}
 
@@ -102,7 +109,7 @@ func (inv Invocation) ExecuteStream(ctx context.Context, input io.Reader, source
 }
 
 func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
-	if ss.processorLanguage() != processorXSLT30 || len(ss.usedPackages) != 0 {
+	if ss.processorLanguage() != processorXSLT30 {
 		return nil
 	}
 
@@ -119,13 +126,21 @@ func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
 		def = ss.modeDefs[modeDefault]
 	}
 
-	if def == nil || !def.Streamable || def.Typed != "" && def.Typed != "no" {
+	if len(ss.usedPackages) != 0 {
+		return ss.packagePrincipal(mode, def)
+	}
+
+	if untypedModeCheck(ss, mode, def) {
+		return &documentSelection{whole: true}
+	}
+
+	if def == nil || !def.Streamable && !accumulatorMode(def) || def.Typed != "" && def.Typed != "no" {
 		return nil
 	}
 
 	if def.UseAccumulators != nil && *def.UseAccumulators != "" {
-		for accumulator := range streamedAccumulatorGrant(strings.Fields(*def.UseAccumulators), ss) {
-			if !rootStreamAccumulator(accumulator) {
+		for accumulator := range modeAccumulatorGrant(ss, def) {
+			if !recordAccumulator(accumulator) {
 				return nil
 			}
 		}
@@ -133,18 +148,53 @@ func (ss *Stylesheet) planPrincipalStream(mode string) *documentSelection {
 		return &documentSelection{whole: true}
 	}
 
-	rule := ss.principalDocumentRule(mode)
-	if rule != nil && len(rule.Params) == 0 && rule.ContextItemAs == "" && rule.ContextItemUse != ctxItemAbsent {
-		if plan := planDocumentSelection(rule.Body, true); plan != nil {
-			return &documentSelection{documentSelectionPlan: *plan}
-		}
+	if entities := ss.entityStream(mode); entities != nil {
+		return entities
+	}
 
-		if merge, independent := principalIndependentMergeBody(rule.Body); merge && independent {
+	if projection := ss.outermostValueProjection(mode); projection != nil {
+		return &documentSelection{whole: true, textProjection: projection}
+	}
+
+	if plan := ss.planPrincipalDocumentRule(ss.principalDocumentRule(mode)); plan != nil {
+		return plan
+	}
+
+	return &documentSelection{whole: true}
+}
+
+func (ss *Stylesheet) planPrincipalDocumentRule(rule *template) *documentSelection {
+	if rule == nil || len(rule.Params) != 0 || rule.ContextItemAs != "" || rule.ContextItemUse == ctxItemAbsent {
+		return nil
+	}
+
+	if len(rule.Body) == 1 {
+		if source, ok := rule.Body[0].(*sourceDocumentInst); ok && source.Streamable && source.StreamPlan != nil && independentOutputAVT(source.Href) {
 			return &documentSelection{validateOnly: true}
 		}
 	}
 
-	return &documentSelection{whole: true}
+	if plan := planDocumentSelection(rule.Body, true); plan != nil {
+		return &documentSelection{documentSelectionPlan: *plan}
+	}
+
+	if text := planPrincipalText(rule.Body); text != nil {
+		return &documentSelection{whole: true, textProjection: text}
+	}
+
+	if output := planStreamOutput(rule.Body); output != nil && output.principalProjection(ss) {
+		return &documentSelection{whole: true, textProjection: output}
+	}
+
+	if projection := ss.principalFunctionBody(rule.Body); projection != nil {
+		return &documentSelection{whole: true, textProjection: &streamOutputPlan{projection: projection}}
+	}
+
+	if merge, independent := principalIndependentMergeBody(rule.Body); merge && independent {
+		return &documentSelection{validateOnly: true}
+	}
+
+	return nil
 }
 
 // A merge may use the principal document URI to open independent sources
@@ -726,7 +776,20 @@ func (ec *execContext) documentSelectionInput(ctx context.Context, plan *documen
 	}
 
 	if hasDTD {
-		return options, nil, ErrSourceStreamingUnavailable
+		if !plan.whole || plan.typed != nil || !plan.entities {
+			return options, nil, ErrSourceStreamingUnavailable
+		}
+
+		source, ok, err := options.ReadEntityProlog(ctx, input, ec.sourceDoc)
+		if err != nil {
+			return options, nil, documentParsingError(plan.label, err)
+		}
+
+		if !ok {
+			return options, nil, ErrSourceStreamingUnavailable
+		}
+
+		return options, source, nil
 	}
 
 	return options, input, nil
@@ -750,9 +813,17 @@ func (ec *execContext) executeDocumentApplySelection(ctx context.Context, plan *
 		return err
 	}
 
+	var dispatch *documentStreamDispatch
+
 	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, ec.streamDispatchMode(apply.Mode), nil, nil, false, func() error {
+		dispatch = ec.documentStream
 		return ec.dispatchStreamedDocument(ctx, apply, root)
 	})
+	// A surrounding try runs after the dispatcher has drained the source
+	// and left scope. Preserve parser failures for activeSourceInputError.
+	if dispatch != nil {
+		plan.inputError = dispatch.resultInputError
+	}
 
 	return err
 }
@@ -771,8 +842,40 @@ func (ec *execContext) activeDocumentSelection() *documentSelection {
 
 func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *documentSelection, node xdm.Node, mode string, params map[string]xdm.Sequence) error {
 	plan.started = true
+	if plan.typed != nil {
+		return ec.executeValidatedPrincipal(ctx, plan, node, mode, params)
+	}
 
-	if !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}, false, false) {
+	if p := plan.textProjection; p != nil {
+		options, input, err := ec.documentSelectionInput(ctx, plan)
+		if err != nil {
+			return err
+		}
+
+		var value streamForkValue
+		if plan.entities || p.needsChildEvents() {
+			value, err = ec.readOutputChildren(ctx, p, options, input, ec.sourceDoc, plan.label)
+		} else {
+			records := tree.RecordOptions{Limits: options.Limits, MaxInputBytes: plan.bytes, ResolveXMLBase: xdm.BuildURI}
+
+			value, err = ec.readStreamProjectionValue(ctx, options, input, records, ec.sourceDoc, p.projection, plan.label)
+			if p.projection.continuation != nil {
+				value.continuation = p.projection.continuation
+			}
+		}
+
+		if err != nil {
+			return err
+		}
+
+		plan.completed = true
+
+		defer ec.pushStreamConstructorProjection(p.projection, value)()
+
+		return ec.applyTemplates(ctx, node, mode, params)
+	}
+
+	if !plan.packageCall && !ec.canDispatchStreamedDocument(&applyTemplatesInst{Mode: mode}, false, false) {
 		return ErrSourceStreamingUnavailable
 	}
 
@@ -786,13 +889,37 @@ func (ec *execContext) executePrincipalDocumentMode(ctx context.Context, plan *d
 	var accum *rootStreamAccumulators
 
 	if def := ec.lookupModeDef(streamMode); def != nil && def.UseAccumulators != nil && *def.UseAccumulators != "" {
-		state := newRootStreamAccumulators(ec.effectiveStylesheet(), strings.Fields(*def.UseAccumulators))
+		state := grantedRootAccumulators(ec.effectiveStylesheet(), modeAccumulatorGrant(ec.effectiveStylesheet(), def))
 		accum = &state
 	}
 
 	plan.completed, err = ec.withDocumentStream(ctx, options, input, plan.bytes, ec.sourceDoc, plan.label, streamMode, accum, nil, false, func() error {
-		return ec.applyTemplates(ctx, node, mode, params)
+		ec.documentStream.packageEntry = plan.packageCall
+		if err := ec.applyTemplates(ctx, node, mode, params); err != nil {
+			return err
+		}
+
+		if plan.packageCall && (ec.documentStream.packageEntry || !ec.documentStream.documentConsumed) {
+			return ErrSourceStreamingUnavailable
+		}
+
+		return nil
 	})
 
 	return err
+}
+
+func untypedModeCheck(ss *Stylesheet, mode string, def *modeDef) bool {
+	return def != nil && def.Typed == "yes" && def.OnNoMatch == onNoMatchShallowCopy && len(ss.modeTemplates[mode])+len(ss.modeTemplates[modeAll])+len(ss.accumulators) == 0
+}
+
+type principalGlobalError struct{ error }
+
+func (e *principalGlobalError) Unwrap() error { return e.error }
+
+// PrincipalGlobalFailure identifies the global initialization phase of
+// ExecuteStream when the streamed input is unavailable as global focus.
+func PrincipalGlobalFailure(err error) bool {
+	_, ok := errors.AsType[*principalGlobalError](err)
+	return ok
 }

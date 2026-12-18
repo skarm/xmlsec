@@ -244,6 +244,13 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 			<test><stylesheet file="style.xsl"/><initial-template name="start"/></test>
 			<result><assert-xml>&lt;out>body&lt;/out></assert-xml></result>
 		</test-case>
+		<test-case name="both">
+			<dependency type="feature" value="streaming"/>
+			<dependency type="feature" value="streaming-fallback"/>
+			<environment><source role="." file="input.xml" streaming="true"/></environment>
+			<test><stylesheet file="style.xsl"/></test>
+			<result><assert-xml>&lt;out>body&lt;/out></assert-xml></result>
+		</test-case>
 		<test-case name="merge-error">
 			<dependency type="feature" value="streaming"/>
 			<environment><source role="." file="input.xml" streaming="true"/></environment>
@@ -270,6 +277,7 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 		{suitePassed, suitePrincipal, "completed", "stream-verified", true, false},
 		{suiteStreamingUnavailable, "guarded", "completed", "no-stream-evidence", false, false},
 		{suitePassed, "fallback", "completed", "fallback", false, false},
+		{suitePassed, suitePrincipal, "completed", "stream-verified", true, false},
 		{suitePassed, "guarded-named-template", "errored", "stream-verified", false, true},
 		{suiteStreamingUnavailable, "guarded-named-template", "unavailable", "named-template-context-error", false, false},
 	} {
@@ -278,6 +286,7 @@ func TestSuiteStreamingDiagnosticEvidence(t *testing.T) {
 		got := executeSuiteCase(t.Context(), options, item, suiteOutcome{Name: node.attr("name")})
 		diagnostic := got.Streaming
 		if got.Status != want.status || diagnostic == nil || diagnostic.Compilation != "passed" ||
+			diagnostic.FallbackPassed != (got.Name == "both") ||
 			diagnostic.Invocation != want.invocation || diagnostic.Execution != want.execution ||
 			diagnostic.Disposition != want.disposition ||
 			got.StreamedPrincipal != want.principal || got.StreamedSourceDocument != want.secondary {
@@ -292,6 +301,7 @@ func TestSuiteStreamingDispositionForReviewedCatalogCases(t *testing.T) {
 	for _, test := range []struct {
 		set, name, revision, code, disposition, status string
 	}{
+		{"system-property", "system-property-012", suiteStreamingCatalogPin, "", "grounded-control", suitePassed},
 		{"mode", "mode-0002", suiteStreamingCatalogPin, "", "grounded-control", suitePassed},
 		{"mode", "mode-0002", "other", "", "no-stream-evidence", suiteStreamingUnavailable},
 		{"streamable", "streamable-099", suiteStreamingCatalogPin, "", "grounded-resource", suiteStreamingUnavailable},
@@ -716,5 +726,91 @@ func TestSuiteSchemaValidatesXML11Copy(t *testing.T) {
 	got, err := stylesheet.Transform(t.Context(), environment.document, transform.XSLTContext{})
 	if err != nil || string(got.Primary) != "1|ok" {
 		t.Fatalf("XML 1.1 schema-validated copy = %q, %v", got.Primary, err)
+	}
+}
+
+func TestSuiteStreamingStaticErrorEvidence(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, root, "invalid.xsl", `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+	<xsl:mode streamable="invalid"/>
+	</xsl:stylesheet>`)
+	const fixture = `<test-set name="mode">
+	<dependency type="feature" value="streaming"/>
+	<test-case name="match"><test><stylesheet file="invalid.xsl"/></test><result><error code="XTSE0020"/></result></test-case>
+	<test-case name="mismatch"><test><stylesheet file="invalid.xsl"/></test><result><error code="XTSE3430"/></result></test-case>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(fixture), filepath.Join(root, "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: 5 * time.Second, streamingDiagnostics: true}
+	for _, node := range set.children("test-case") {
+		item := suiteCase{base: root, setNode: set, node: node}
+		got := executeSuiteCase(t.Context(), options, item, suiteOutcome{Name: node.attr("name")})
+		want, disposition := suitePassed, "static-error"
+		if got.Name == "mismatch" {
+			want, disposition = suiteFailed, ""
+		}
+		d := got.Streaming
+		if got.Status != want || d == nil || d.CompilationErrorCode != "XTSE0020" || d.Execution != "not-run" || d.Disposition != disposition || got.StreamedSourceDocument || got.StreamedPrincipal {
+			t.Errorf("%s: outcome=%+v diagnostic=%+v", got.Name, got, d)
+		}
+	}
+}
+
+func TestSuiteAvailableDocumentScope(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const uri = "https://suite.invalid/latin"
+	const fixture = `<test-set name="text">
+	<test-case name="allowed"><dependencies><available_documents value="https://suite.invalid/latin"/><unparsed_text_encoding value="iso-8859-1"/></dependencies></test-case>
+	<test-case name="other"/>
+	</test-set>`
+	set, _, err := decodeSuiteNode([]byte(fixture), filepath.Join(root, "set.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := suiteOptions{kind: suiteXSLT, directory: root, version: suiteVersion30, timeout: time.Second}
+	for i, node := range set.children("test-case") {
+		item := suiteCase{base: root, setNode: set, node: node}
+		if i == 0 {
+			if status, _ := suiteApplicability(options, item); status != suiteNotApplicable {
+				t.Fatal(status)
+			}
+			options.resourceSnapshots = map[string]suiteResourceSnapshot{uri: {data: []byte("caf\xe9"), mediaType: "text/plain; charset=iso-8859-1"}}
+		}
+		if status, reason := suiteApplicability(options, item); status != "" {
+			t.Fatal(status, reason)
+		}
+		env, err := prepareSuiteEnvironment(t.Context(), options, item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := env.resources.resolveAtMost(t.Context(), uri, 4)
+		if i == 1 {
+			if err == nil {
+				t.Fatal("snapshot leaked into another case")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reader.MediaType() != "text/plain; charset=iso-8859-1" {
+			t.Error(reader.MediaType())
+		}
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.resources.resolveAtMost(t.Context(), uri, 3); !errors.Is(err, transform.ErrLimit) {
+			t.Fatal(err)
+		}
 	}
 }

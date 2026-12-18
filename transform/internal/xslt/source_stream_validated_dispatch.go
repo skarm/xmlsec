@@ -15,6 +15,7 @@ import (
 type streamedDocumentValidation struct {
 	instance   streamSchemaInstance
 	rootType   tree.Name
+	mixed      bool
 	attributes map[tree.Name]xsd.Annotation
 	failed     bool
 }
@@ -41,13 +42,15 @@ func (v *streamedDocumentValidation) open(doc *tree.Document) error {
 	}
 
 	model := v.instance.frames[0].model
-	for _, child := range model.Children {
-		if child.Envelope != nil {
-			return ErrSourceStreamingUnavailable
-		}
+	// The dispatcher receives complete child records. Each particle was
+	// resolved to an equivalent global declaration by PlanStreamEnvelope.
+	// Validate its nested model through the record validator.
+	for i := range model.Children {
+		model.Children[i].Envelope = nil
 	}
 
 	v.rootType = model.Type
+	v.mixed = model.Mixed
 	v.attributes = make(map[tree.Name]xsd.Annotation)
 
 	for _, declaration := range model.Attributes {

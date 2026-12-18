@@ -63,11 +63,12 @@ type ordinalSystem struct {
 }
 
 type numberFormatOptions struct {
-	picture           string
-	groupingSeparator string
-	groupingSize      int
-	lang              string
-	ordinal           string
+	explicitAlphabetic bool
+	picture            string
+	groupingSeparator  string
+	groupingSize       int
+	lang               string
+	ordinal            string
 }
 
 // numberMemo caches a backward count for level="single" or level="any".
@@ -126,7 +127,7 @@ func (ec *execContext) execNumber(ctx context.Context, inst *numberInst) error {
 		return err
 	}
 
-	formatted := formatBigNumberList(numbers, options.picture, options.groupingSeparator, options.groupingSize, options.lang, options.ordinal)
+	formatted := formatBigNumberList(numbers, options)
 
 	return ec.addNode(ec.resultDoc.CreateText(formatted))
 }
@@ -272,6 +273,8 @@ func (ec *execContext) evaluateNumberFormatOptions(ctx context.Context, inst *nu
 		if !validNumberOption(nameLetterValue, letterValue) {
 			return numberFormatOptions{}, dynamicError(errCodeXTDE0030, "invalid xsl:number letter-value %q", letterValue)
 		}
+
+		options.explicitAlphabetic = strings.Trim(letterValue, lexicon.XMLWhitespace) == numberAlphabetic
 	}
 
 	options.ordinal, err = ec.evaluateNumberAVT(ctx, inst.Ordinal, "")
@@ -805,8 +808,8 @@ func formatWithAlphaSystem(num int64, start rune, length int) string {
 // formatBigNumberList formats a list of *big.Int values according to an XSLT
 // format string, supporting all format tokens (decimal, alphabetic, roman,
 // non-ASCII digit systems) with prefix, suffix, separators, and grouping.
-func formatBigNumberList(bigNums []*big.Int, format string, groupSep string, groupSize int, lang string, ordinal string) string {
-	picture := parseNumberListPicture(format)
+func formatBigNumberList(bigNums []*big.Int, options numberFormatOptions) string {
+	picture := parseNumberListPicture(options.picture)
 
 	var buf strings.Builder
 	buf.WriteString(picture.prefix)
@@ -817,7 +820,7 @@ func formatBigNumberList(bigNums []*big.Int, format string, groupSep string, gro
 		}
 
 		token := picture.tokens[min(index, len(picture.tokens)-1)].format
-		buf.WriteString(formatNumberListToken(num, token, groupSep, groupSize, lang, ordinal))
+		buf.WriteString(formatNumberListToken(num, token, options))
 	}
 
 	buf.WriteString(picture.suffix)
@@ -887,12 +890,12 @@ func parseNumberListPicture(format string) numberListPicture {
 	return numberListPicture{prefix: prefix, suffix: suffix, tokens: tokens, defaultSeparator: defaultSep}
 }
 
-func formatNumberListToken(num *big.Int, token, groupSep string, groupSize int, lang, ordinal string) string {
+func formatNumberListToken(num *big.Int, token string, options numberFormatOptions) string {
 	first, width := utf8.DecodeRuneInString(token)
 	if first > utf8.RuneSelf-1 && unicode.IsLetter(first) {
 		if first == 'α' || first == 'Α' {
 			if width == len(token) || num.IsInt64() {
-				return xpath.FormatGreekAlphabetic(num, first == 'Α')
+				return xpath.FormatGreekAlphabetic(num, first == 'Α', options.explicitAlphabetic)
 			}
 		} else {
 			length := numberingAlphabetLength(first)
@@ -914,6 +917,10 @@ func formatNumberListToken(num *big.Int, token, groupSep string, groupSize int, 
 			}
 		}
 	}
+
+	lang, ordinal := options.lang, options.ordinal
+	groupSep, groupSize := options.groupingSeparator, options.groupingSize
+
 	// Word and alphabetic formats support all int64 values on any architecture.
 	// Other non-decimal formats require a native int.
 	if num.IsInt64() {

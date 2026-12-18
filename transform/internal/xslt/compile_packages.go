@@ -71,6 +71,7 @@ func (c *compiler) compileUsePackage(ctx context.Context, elem *xdm.Element) err
 		parseOptions:  c.parseOptions,
 		schema:        c.stylesheet.schema,
 		schemaImports: c.stylesheet.schemaImportsEnabled,
+		streaming:     c.stylesheet.streaming,
 	}
 
 	pkgSS, err := compile(ctx, doc, pkgCfg)
@@ -162,8 +163,12 @@ func (c *compiler) validatePackageOverrideConflicts(oset *overrideSet) error {
 			}
 		}
 
-		for fk := range oset.functions {
-			if _, exists := c.stylesheet.functions[fk]; exists {
+		for fk, override := range oset.functions {
+			if existing, exists := c.stylesheet.functions[fk]; exists {
+				if existing.AcceptedFrom == nil && existing.ImportPrec == override.ImportPrec {
+					return staticError(errCodeXTSE0770, "duplicate xsl:function %s with arity %d", fk.Name.Name, fk.Arity)
+				}
+
 				return staticError(errCodeXTSE3055,
 					"override function %s#%d conflicts with a local function of the same name",
 					fmt.Sprintf("{%s}%s", fk.Name.URI, fk.Name.Name), fk.Arity)

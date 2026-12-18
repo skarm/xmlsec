@@ -2199,6 +2199,9 @@ func TestXSLTStaticSyntaxErrorCategories(t *testing.T) {
 	}{
 		{`<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>`, errCodeXTSE0010},
 		{`<out/>`, "XTSE0150"},
+		{sheet(version30, `<xsl:key name="k" match="*" use="."><xsl:template match="/"/></xsl:key>`), errCodeXTSE0010},
+		{sheet(version30, `<xsl:template match="/"><out><xsl:iterate select="."><xsl:param name="x" export="yes"/></xsl:iterate><xsl:on-completion/></out></xsl:template>`), errCodeXTSE0010},
+		{sheet(version30, `<xsl:template match="/"><xsl:iterate select="."><xsl:next-iteration/><xsl:if test="true()"><xsl:on-completion/></xsl:if></xsl:iterate></xsl:template>`), errCodeXTSE0010},
 		{sheet(version30, `<xsl:template name="start"><xsl:unknown/></xsl:template>`), errCodeXTSE0010},
 		{sheet(version30, `<xsl:template name="start"><xsl:if/></xsl:template>`), errCodeXTSE0010},
 		{sheet(version30, `<xsl:template name="start"><xsl:choose><xsl:when/></xsl:choose></xsl:template>`), errCodeXTSE0010},
@@ -7537,4 +7540,31 @@ func TestXSLTTransformParameterMapErrors(t *testing.T) {
 			t.Fatalf("result=%v error=%v; want cancellation cause", value, err)
 		}
 	})
+}
+
+func TestStreamMergeFirstActionErrorBeforeLateInversion(t *testing.T) {
+	t.Parallel()
+	const body = `<xsl:template name="start"><xsl:merge>
+	  <xsl:merge-source name="rows" for-each-source="'input.xml'" select="/r/v" streamable="yes">
+	    <xsl:merge-key select="@k" data-type="number"/>
+	  </xsl:merge-source>
+	  <xsl:merge-action><xsl:value-of select="current-merge-group('missing')"/></xsl:merge-action>
+	</xsl:merge></xsl:template>`
+	for _, tc := range []struct{ input, code string }{
+		{`<r><v k="1"/><v k="3"/><v k="2"/></r>`, "XTDE3490"},
+		{`<r><v k="3"/><v k="2"/></r>`, "XTDE2220"},
+		{`<r><v k="1"/><v k="3"/><v k="2"/></bad>`, "FODC0002"},
+	} {
+		e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(tc.input)), nil
+		})})
+		s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, body)), transform.XSLTOptions{BaseURI: "https://example.test/merge.xsl", Streaming: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Execute(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: nameStart}})
+		if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != tc.code {
+			t.Errorf("input %s: got %v, want %s", tc.input, err, tc.code)
+		}
+	}
 }

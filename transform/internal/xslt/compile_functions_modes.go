@@ -241,7 +241,9 @@ func (c *compiler) compileFunction(ctx context.Context, elem *xdm.Element) error
 			return staticError(errCodeXTSE3050, "local function %s#%d conflicts with an accepted component", name, len(fn.Params))
 		}
 
-		if existing.IsOverride {
+		// Equal-precedence functions are duplicates even when one is an
+		// override. Across precedence levels only the override rule applies.
+		if existing.IsOverride && existing.ImportPrec != fn.ImportPrec {
 			return staticError(errCodeXTSE3055, "local function %s#%d conflicts with an overriding declaration", name, len(fn.Params))
 		}
 

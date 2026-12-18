@@ -396,6 +396,10 @@ func (ec *execContext) initializeTransformGlobals(ctx context.Context, cfg *tran
 	// execution begins.  This ensures that global-variable evaluation errors
 	// are non-recoverable and cannot be caught by xsl:try/xsl:catch.
 	if err := ec.evaluateAllGlobals(ctx); err != nil {
+		if cfg != nil && cfg.principalStream != nil && !cfg.principalStream.started && ec.globalContextAbsent {
+			return &principalGlobalError{err}
+		}
+
 		return err
 	}
 	// The non-node global-context-item was exposed as ec.contextItem only for

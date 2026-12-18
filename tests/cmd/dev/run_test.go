@@ -1326,6 +1326,7 @@ func TestSuiteResourceSnapshots(t *testing.T) {
 	}
 
 	for _, invalid := range []suiteSnapshotEntry{
+		{URL: remote, File: entry.File, SHA256: entry.SHA256, MediaType: "text/plain; charset="},
 		{URL: remote, File: entry.File, SHA256: strings.Repeat("0", sha256.Size*2)},
 		{URL: remote, File: filepath.Join(outside, "outside.txt"), SHA256: entry.SHA256},
 		{URL: remote, File: "escape.txt", SHA256: entry.SHA256},
@@ -2766,7 +2767,8 @@ type qtResidualProof struct {
 }
 
 // This table identifies original publisher cases, not replacement expectations.
-// The test keeps their non-passing assertions visible and separately checks why.
+// The XML attribute and namespace cases now pass the original assertions. Other cases still
+// require an independent explanation for the mismatch.
 // The original publisher serialization regex remains untouched. These controls
 // distinguish required character/namespace semantics from a particular spelling.
 func runXSLTResidualSerialization(t *testing.T, directory string) {
@@ -2786,8 +2788,9 @@ func runXSLTResidualSerialization(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
 			options := suiteOptions{kind: suiteXSLT, directory: directory, version: suiteVersion30, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
 			original := evaluateResidualCase(t, options, item)
-			if original.executionError() != nil || original.AssertionError == nil {
-				t.Fatal("unchanged original residual", original.executionError(), original.AssertionError)
+			wantPass := test.kind != "uri"
+			if original.executionError() != nil || (original.AssertionError == nil) != wantPass {
+				t.Fatal("unexpected publisher result", original.executionError(), original.AssertionError)
 			}
 			actual, err := original.Evaluation.serialized(t.Context())
 			if err != nil {
@@ -2847,8 +2850,8 @@ func runXSLTResidualSerialization(t *testing.T, directory string) {
 				t.Log("P3_ORACLE published-vector")
 			case "namespace":
 				originalBinding, originalAttribute := residualHTMLNamespaceState(t, actual)
-				if !originalBinding || test.name == "output-0603a" && !originalAttribute {
-					t.Fatal("ancestor namespace is not bound", originalBinding, originalAttribute, string(actual))
+				if originalBinding || test.name == "output-0603a" && !originalAttribute {
+					t.Fatal("unexpected HTML5 namespace scope", originalBinding, originalAttribute, string(actual))
 				}
 				controlled := residualXHTMLNamespaceControl(t, options, item, original.Environment)
 				bodyBinding, attribute := residualHTMLNamespaceState(t, controlled)
@@ -3284,6 +3287,30 @@ func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 	t.Run("Basic merge error precedence", func(t *testing.T) {
 		runXSLTBasicMergeErrorPrecedence(t, directory)
 	})
+	// The original structural error takes precedence. Remove just that
+	// construct and verify that the independent error is still diagnosed.
+	for _, test := range []struct {
+		name, file, before, after, code string
+	}{
+		{"key-092", "tests/fn/key/_key-test-set.xml", `<xsl:template match="/">
+      <xsl:value-of select="text()"/>
+    </xsl:template>`, `<xsl:value-of select="text()"/>`, "XTSE1205"},
+		{"iterate-023", "tests/insn/iterate/_iterate-test-set.xml", `<xsl:on-completion>`, `<xsl:on-completion use-when="false()">`, "XTSE3120"},
+		{"iterate-024", "tests/insn/iterate/_iterate-test-set.xml", `<xsl:on-completion>`, `<xsl:on-completion use-when="false()">`, "XTSE0090"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
+			options := suiteOptions{kind: suiteXSLT, directory: directory, version: suiteVersion30, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
+			original := evaluateResidualCase(t, options, item)
+			if original.AssertionError != nil || residualErrorCode(original.executionError()) != "XTSE0010" {
+				t.Fatal("expected invalid sequence member", original.executionError(), original.AssertionError)
+			}
+			controlled := evaluateXSLTResidualSourceVariant(t, options, item, test.before, test.after)
+			if residualErrorCode(controlled.executionError()) != test.code {
+				t.Fatal("expected independent error", test.code, controlled.executionError())
+			}
+		})
+	}
 	for _, test := range []struct {
 		name   string
 		file   string
@@ -3293,9 +3320,6 @@ func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 	}{
 		{"accumulator-038", "tests/decl/accumulator/_accumulator-test-set.xml", "XTDE0040", `name="main"`, `name="main" visibility="public"`},
 		{"package-200", "tests/decl/package/_package-test-set.xml", "XTSE0020", `package-version="'1.0.0'"`, `package-version="1.0.0"`},
-		{"key-092", "tests/fn/key/_key-test-set.xml", "XTSE1205", ` use=".//term"`, ``},
-		{"iterate-023", "tests/insn/iterate/_iterate-test-set.xml", "XTSE3120", `<xsl:next-iteration>`, `<xsl:next-iteration use-when="false()">`},
-		{"iterate-024", "tests/insn/iterate/_iterate-test-set.xml", "XTSE0090", ` export="yes"`, ``},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
@@ -3830,7 +3854,7 @@ func runXSLTResidualMetadataControls(t *testing.T, directory string) {
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			if original.AssertionError == nil || residualErrorCode(original.executionError()) != test.code {
+			if (original.AssertionError == nil) != (test.name == "analyze-string-097a") || residualErrorCode(original.executionError()) != test.code {
 				t.Fatal("unchanged catalog metadata residual", original.executionError(), original.AssertionError)
 			}
 			controlled := item
@@ -3890,7 +3914,7 @@ func runXSLTResidualSingleCorrections(t *testing.T, directory string) {
 		{"evaluate-042", "tests/insn/evaluate/_evaluate-test-set.xml", "XTDE3160", `xs:QName('p'||.)`, `xs:QName('p2')`, `count(/Result/out) = 9 and deep-equal(/Result/out/xs:integer(.), (21,22,23,24,20,21,22,23,24))`},
 		{"extension-functions-0105", "tests/fn/extension-functions/_extension-functions-test-set.xml", "XTSE0085", `xmlns:xs="http://www.w3.org/2001/XMLSchema"`, `xmlns:xs="urn:application-extension"`, `exists(/out) and empty(/out/*)`},
 		{"mode-1439", "tests/attr/mode/_mode-test-set.xml", "XTSE1660", `on-no-match="shallow-copy" typed="yes"`, `on-no-match="shallow-copy" typed="no"`, `deep-equal($result, $source)`},
-		{"override-f-020", "tests/decl/override/_override-test-set.xml", "XTSE3055", `select="'TWO'"`, `select="'TWO'"`, ""},
+		{"override-f-020", "tests/decl/override/_override-test-set.xml", "XTSE0770", `select="'TWO'"`, `select="'TWO'"`, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
@@ -3899,7 +3923,7 @@ func runXSLTResidualSingleCorrections(t *testing.T, directory string) {
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			if original.AssertionError == nil || residualErrorCode(original.executionError()) != test.code {
+			if (original.AssertionError == nil) != (test.name == "override-f-020") || residualErrorCode(original.executionError()) != test.code {
 				t.Fatal("original selected REC outcome", original.executionError(), original.AssertionError, test.code)
 			}
 			before, after := test.before, test.after
@@ -4784,8 +4808,8 @@ func runXSLTResidualNumberProfiles(t *testing.T, directory string) {
 			xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 		}
 		original := evaluateResidualCase(t, options, item)
-		if original.executionError() != nil || original.AssertionError == nil {
-			t.Fatal("the exact Greek-alphabet publisher vector must differ as a value", original.executionError(), original.AssertionError)
+		if original.executionError() != nil || original.AssertionError != nil {
+			t.Fatal("the explicit Greek alphabet must match the publisher vector", original.executionError(), original.AssertionError)
 		}
 		actual, err := original.Evaluation.assertionValue(t.Context(), `serialize($result,map{'method':'xml','omit-xml-declaration':true(),'indent':false()})`, nil)
 		if err != nil {
@@ -4812,9 +4836,9 @@ func runXSLTResidualNumberProfiles(t *testing.T, directory string) {
 			t.Fatal("the exact original engines may differ only in implementation-defined Greek numbering glyphs")
 		}
 		text := residualSequenceText(t, original.Evaluation.sequence)
-		for _, fragment := range []string{"σrrr", "τsss", "ωxxx", "ααyyy"} {
+		for _, fragment := range []string{"ςrrr", "σsss", "ωyyy", "ααzzz"} {
 			if !strings.Contains(text, fragment) {
-				t.Fatal("the declared 24-letter Greek alphabet vector", fragment)
+				t.Fatal("the explicit Greek alphabet vector", fragment)
 			}
 		}
 		controlled := evaluateXSLTResidualSourceVariant(t, options, item, `format="&#x03b1;"`, `format="1"`)

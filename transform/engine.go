@@ -22,11 +22,11 @@ import (
 // load, output and work caps cover the pinned XSLT catalog self-checks. The
 // node cap covers the largest QT3 map result, including its values.
 const (
-	defaultInputBytes    = 8 << 20
+	defaultInputBytes    = 10 << 20
 	defaultResourceBytes = 32 << 20
 	defaultResourceLoads = 6_832
 	defaultProgramBytes  = 64 << 10
-	defaultOutputBytes   = 48_949_386
+	defaultOutputBytes   = 56 << 20
 	defaultNodes         = 999_999
 	defaultOperations    = 54_851_990
 	defaultDepth         = 128
@@ -49,7 +49,7 @@ var (
 // defaults; negative values are rejected. MaxNodes also bounds intermediate
 // sequences and trees.
 type Limits struct {
-	// MaxInputBytes bounds XML input and each resolved resource; the default is 8 MiB.
+	// MaxInputBytes bounds XML input and each resolved resource; the default is 10 MiB.
 	MaxInputBytes int
 	// MaxResourceBytes bounds aggregate external bytes per invocation; the default is 32 MiB.
 	MaxResourceBytes int
@@ -58,7 +58,7 @@ type Limits struct {
 	// MaxProgramBytes bounds a program's source; the default is 64 KiB.
 	MaxProgramBytes int
 	// MaxOutputBytes bounds serialized output and intermediate value sizes;
-	// the default is 48,949,386 bytes. Numeric magnitudes use binary bytes (at least one
+	// the default is 56 MiB. Numeric magnitudes use binary bytes (at least one
 	// per integer; decimals count numerator plus denominator). Evaluated numeric
 	// occurrences and temporaries share the cumulative string/tree budget.
 	// Preflight bounds can exceed reduced results; see docs/transforms.md.

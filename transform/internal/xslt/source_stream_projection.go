@@ -13,6 +13,8 @@ import (
 )
 
 type streamConstructorProjection struct {
+	consumer     instruction
+	related      map[*xpath.Expression]*xpath.Expression
 	expression   *xpath.Expression
 	continuation *xpath.Expression
 	condition    *xpath.Expression
@@ -37,6 +39,10 @@ type streamProjectionPresence struct {
 }
 
 type streamProjectionBranch struct {
+	continuation    *xpath.Expression
+	outermost       bool
+	firstText       bool
+	allText         bool
 	path            []tree.RecordStep
 	mapRight        *xpath.Expression
 	filter          *xpath.Expression
@@ -76,6 +82,12 @@ func planStreamConstructorProjection(expr *xpath.Expression, use streamProjectio
 	if operation != "" {
 		call, _ := forkFunctionCall(selection)
 		selection = call.Args[0]
+	}
+
+	if operation == sourceAggregateCount || operation == sourceAggregateEmpty || operation == sourceAggregateExists || operation == lexicon.TypeBoolean || operation == streamFnNot {
+		if mixed := planMixedBoolean(expr, selection); mixed != nil {
+			return mixed
+		}
 	}
 
 	if conditional, ok := selection.(xpath.IfExpr); ok {
@@ -232,6 +244,18 @@ func (p *streamProjectionBranch) plan(expr *xpath.Expression, selection xpath.Ex
 		return p.planMap(expr, mapping, use)
 	}
 
+	if base, path := streamGroupPath(selection); path != nil {
+		// A child path normalizes its node input into document order. Unlike
+		// simple mapping, the insertion position cannot affect this result.
+		if left, right, _, ok := streamSpliceOperands(expr, base); ok {
+			base = xpath.UnionExpr{Left: left, Right: right}
+		}
+
+		if p.planSetChild(expr, base, *path, use) {
+			return true
+		}
+	}
+
 	if step, ok := selection.(xpath.PathStepExpr); ok {
 		return p.planRecordValue(expr, step)
 	}
@@ -373,9 +397,7 @@ func (p *streamProjectionBranch) planRecordValue(expr *xpath.Expression, step xp
 		return false
 	}
 
-	if !metadata && p.planSet(expr, step.Left, "", false) {
-		p.mapRight = local
-
+	if !metadata && p.planSetProjection(expr, step.Left, "", false, local) {
 		return true
 	}
 
@@ -518,6 +540,23 @@ func (p *streamProjectionBranch) planMap(expr *xpath.Expression, mapping xpath.S
 		return false
 	}
 
+	if p.planSetChild(expr, mapping.Left, mapping.Right, use) {
+		return true
+	}
+
+	if use == streamProjectionCopyOf && streamProjectionLocalExpression(right) {
+		_, union := mapping.Right.(xpath.UnionExpr)
+		_, otherSet := mapping.Right.(xpath.IntersectExceptExpr)
+
+		_, _, _, splice := streamSpliceOperands(expr, mapping.Right)
+		if union || otherSet || splice {
+			if path, ok := expr.StreamingPositionalChildPath(mapping.Left); ok {
+				p.path, p.mapRight, p.copyNodes = path, right, true
+				return true
+			}
+		}
+	}
+
 	if streamAncestorInspection(right) && p.planAncestorInspection(expr, mapping.Left, right) {
 		return true
 	}
@@ -539,9 +578,7 @@ func (p *streamProjectionBranch) planMap(expr *xpath.Expression, mapping xpath.S
 		return false
 	}
 
-	if atomic && !metadata && p.planSet(expr, mapping.Left, "", false) {
-		p.mapRight = right
-
+	if atomic && !metadata && p.planSetProjection(expr, mapping.Left, "", false, right) {
 		return true
 	}
 
@@ -626,6 +663,12 @@ func (p *streamProjectionBranch) planFilter(expr *xpath.Expression, filter xpath
 		return false
 	}
 
+	// Climbing sets retain only projected values. Predicates on the
+	// original nodes cannot run after the ancestor shells have gone.
+	if p.set != nil && p.set.climbing() {
+		return false
+	}
+
 	p.filter = predicate
 
 	return true
@@ -674,7 +717,7 @@ func (ec *execContext) executeStreamConstructorProjection(ctx context.Context, b
 		value.continuation = plan.continuation
 	}
 
-	defer ec.pushStreamConstructorProjection(plan.expression, value)()
+	defer ec.pushStreamConstructorProjection(plan, value)()
 
 	if guard.inst != nil {
 		ec.forkOutput.guard = guard
@@ -710,7 +753,7 @@ func (ec *execContext) readStreamProjectionValue(ctx context.Context, options xd
 		return streamForkValue{}, failure
 	}
 
-	value := streamForkValue{err: conditionErr}
+	value := streamForkValue{err: conditionErr, continuation: branch.continuation}
 	readErr := ec.readStreamConstructorProjection(ctx, options, input, records, branch, &value, original)
 
 	return value, readErr
@@ -762,6 +805,10 @@ func (ec *execContext) selectStreamProjectionBranch(ctx context.Context, plan *s
 }
 
 func (ec *execContext) readStreamConstructorProjection(ctx context.Context, options xdm.ParseOptions, input io.Reader, records tree.RecordOptions, branch streamProjectionBranch, result *streamForkValue, original string) error {
+	if branch.instance != nil && branch.instance.allDescendants {
+		return ec.readDescendantInstance(ctx, options, input, branch.instance, result, original)
+	}
+
 	if branch.ancestors != nil {
 		return ec.readStreamAncestorProjection(ctx, options, input, records, branch, result, original)
 	}
@@ -803,37 +850,33 @@ func (ec *execContext) readStreamConstructorProjection(ctx context.Context, opti
 		visit := func(record xdm.Node) error {
 			return ec.collectStreamProjection(ctx, branch, &state, record)
 		}
-		if branch.path[0].Descendants && branch.textSelection == nil && !branch.shallowMetadata {
+		if branch.path[0].Descendants && !branch.outermost && branch.textSelection == nil && !branch.shallowMetadata {
 			return walkSelectedRecords(ctx, node, branch.path[0], visit)
 		}
 
 		return visit(node)
 	})
 
-	if err == nil && state.err == nil && branch.comparison != nil {
-		return ec.finishStreamProjectionComparison(ctx, state, branch.comparison, result)
-	}
+	if err == nil && state.err == nil {
+		// These projections produce a result from the entire selection.
+		switch {
+		case branch.comparison != nil:
+			return ec.finishStreamProjectionComparison(ctx, state, branch.comparison, result)
+		case branch.quantifier != nil:
+			result.sequence = xdm.SingleBoolean(state.matched == branch.quantifier.some)
 
-	if err == nil && state.err == nil && branch.quantifier != nil {
-		result.sequence = xdm.SingleBoolean(state.matched == branch.quantifier.some)
+			return nil
+		case branch.instance != nil:
+			result.sequence = xdm.SingleBoolean(branch.instance.matches(state.typedItems, state.typeMismatch))
 
-		return nil
-	}
+			return nil
+		case branch.copiedSet != nil:
+			return ec.finishStreamCopiedSet(ctx, branch.copiedSet, state.values, result)
+		case state.deferredErr == nil && branch.requireItems && state.selectedItemCount(branch) == 0:
+			result.err = streamNonEmptyError(ctx)
 
-	if err == nil && state.err == nil && branch.instance != nil {
-		result.sequence = xdm.SingleBoolean(branch.instance.matches(state.typedItems, state.typeMismatch))
-
-		return nil
-	}
-
-	if err == nil && state.err == nil && branch.copiedSet != nil {
-		return ec.finishStreamCopiedSet(ctx, branch.copiedSet, state.values, result)
-	}
-
-	if err == nil && state.err == nil && state.deferredErr == nil && branch.requireItems && state.selectedItemCount(branch) == 0 {
-		result.err = streamNonEmptyError(ctx)
-
-		return nil
+			return nil
+		}
 	}
 
 	result.sequence, result.err = state.result(), state.err

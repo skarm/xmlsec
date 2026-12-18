@@ -77,6 +77,17 @@ engine limits. Storage includes one grounded subtree and its result, parser
 tokens and ancestor context. Partial output can precede a later input or
 output error. Unsupported stylesheet forms fail at compilation.
 
+## Bounded streaming profile
+
+See the [streaming case register](xslt-open-cases.md#streaming-28) for
+remaining W3C differences and execution evidence.
+
+Set `XSLTOptions.Streaming` for XSLT 3.0 to enable static checks, report
+`yes` for `xsl:supports-streaming`, and refuse materialized fallback for
+streamable resources. Use `ExecuteStream` for a streamed principal input.
+The default input limit is 10 MiB. Explicit limits still apply.
+The basic profile reports `no` even with static checks enabled.
+
 ## Static streamability checks
 
 Set `XSLTOptions.CheckStreamability` to check streamable declarations during
@@ -85,6 +96,25 @@ operand use, template modes, and separate streaming scopes introduced by
 `xsl:source-document`. It reports proven violations as `XTSE3430`. A successful
 check does not guarantee that the streaming executor supports every
 construct used by the stylesheet.
+
+With only `CheckStreamability` set, every sequence branch of `xsl:fork`
+must be grounded ([§19.8.4.20](https://www.w3.org/TR/2017/REC-xslt-30-20170608/#streamability-xsl-fork)).
+The `Streaming` profile also allows a final transmitting branch after
+motionless grounded branches. The executor can emit the prefix before
+consuming that branch. This is an optimization under [§19.10](https://www.w3.org/TR/2017/REC-xslt-30-20170608/#streamability-guarantees).
+
+For `fold-left`, `for-each` and `for-each-pair`, a known atomic callback
+parameter allows absorption of the corresponding input. The output planner
+projects one consuming population and retains the XPath call to handle
+conversion, pairing and empty input. Projected values can be buffered.
+`fold-right` requires reverse navigation.
+
+An inline function cannot capture a streamed node parameter. A parameter
+with the same expanded name declared inside the function shadows the
+outer binding. For `xsl:merge`, expressions supplying items or source URIs
+must be grounded and motionless in the containing focus. With neither
+attribute present, the same restriction applies to `select`. Analysis of
+a separate streamed merge source uses its own document focus.
 
 ## Streamed principal input
 
@@ -101,9 +131,18 @@ including one with the principal input URI. The result API returns the
 complete principal and secondary results.
 
 The caller supplies the input reader and can supply its absolute URI. A
-global context item, when needed, is supplied separately. This profile
-rejects document type declarations and checks the rest of the input even
-after the last selected element. `RequireStreamedSourceDocuments` can
+global context item, when needed, is supplied separately. The processor checks
+the remaining input even after the last selected element. The default XML
+profile rejects document type declarations. With DTD support enabled, a
+plan using unparsed entity metadata can read a limited internal subset in
+the first 64 KiB. It does not resolve external subsets or expand references.
+
+`ValidateStreamedPrincipal` requests strict validation for supported
+schema envelopes. The validator checks each child record and completes
+the envelope before publishing the result. A failure during global
+initialization with absent focus can report `StreamedGlobalContextFailure`
+before any principal input was read. It does not count as a streamed read.
+`RequireStreamedSourceDocuments` can
 separately require bounded reading for a nested source.
 
 ## Streamed source documents
@@ -177,12 +216,69 @@ from the same input. Each path can include a single descendant step, even
 between child steps. Counts and existence tests use start tags. Copying,
 atomizing and numeric aggregation ground the selected subtrees and visit
 each matching node once in document order.
+Guarded source documents support shallow `xsl:copy` on a root start tag
+and positional copies of its children. A forward selection can supply
+`xsl:on-non-empty` or `xsl:result-document` inside a constructor. The
+executor finishes parsing before replaying the constructor, so conditional
+content sees the actual sequence and malformed input takes priority over
+secondary output. Selected values, copied subtrees and buffered output
+can grow with the size of the result.
+
+Streamed output constructors can project a forward selection for `treat as`,
+`instance of`, `deep-equal()` and `subsequence()`. Type checks preserve node
+kinds. A subsequence over an ancestor path uses document order after duplicate
+removal. Literal result elements, `xsl:document` and `xsl:try` can consume
+these projections. Selected sequences may be buffered, and explicit `doc()`
+calls still use ordinary document loading.
+
+Conditional selections can choose a forward path before reading input or
+evaluate the condition on projected values. General comparisons retain both
+operand positions. Attribute names, namespaces, separators and values can
+use a single forward projection. An absorbing stylesheet function may run
+once per record or once on the selected sequence. In a streamed template,
+a child iteration still validates the remaining XML after `xsl:break`.
+
+`snapshot()` retains ancestor metadata for the selected nodes. A document
+snapshot builds the entire result document from events. A root selection
+can likewise require storage proportional to the input.
+
+For `boolean()` and `not()`, a run of selected elements contributes its
+presence at the original position in the sequence. A leading atomic item
+followed by a node still raises `FORG0006`. The output planner also supports
+`unordered()`, `trace()` and `fold-left()` with a named binary function.
+The projected population may be buffered before XPath runs the reducer.
+Tracing an ancestor before extracting its name requires the ancestor's
+complete string value. With an external trace writer the name-only plan
+declines that selection.
+
+An `xsl:iterate` over `outermost()` can process records one at a time.
+Other iterations can use snapshots with ancestor metadata or a sequence
+of projected names. A principal document can supply text nodes to a
+leading variable before iteration over its derived values.
+
+Square array constructors can mix a forward projection with local members.
+A sequence in one member stays together through lookup and filtering.
+Ancestor names and attributes are deduplicated by node identity before
+mapping. Computed elements can use a projected name or namespace, or
+construct content from the selected records.
+
 Set operations can also combine a forward `copy-of()` selection with a
 grounded operand. The XPath evaluator applies set membership, ordering
 and any supported filter or simple map to the resulting copies.
-A count or existence test can also combine a forward path with grounded
-nodes when the source has distinct identity. If the grounded operand can
-share the cached source document, evaluation uses the ordinary tree path.
+Forward selections can also combine with an independent node variable.
+The stream precedes the variable in cross-document order. Set membership
+uses node identity, including when two nodes have equal string values.
+Cached source documents that can share identity with the variable require
+ordinary tree evaluation. Selected elements can feed a local child path,
+a bounded loop or a streamable template mode. The constructor retains
+their output until the input has been checked.
+
+For child or descendant text sets, the reader grounds the matching parent
+subtree and visits its text nodes in document order. For ancestor names and
+attributes it reads start tags, matches each operand separately and retains
+projected values keyed by source element ordinal and node kind or attribute
+index. This allows different records to share an ancestor without duplicating
+it in the result.
 Computed elements, attributes, namespaces and processing instructions
 can use supported projections for their names or content. Documents and
 comments can wrap streamed results. The ordinary constructor still
@@ -191,6 +287,14 @@ Element and document constructors can also copy element selections emitted
 by `xsl:sequence`. This includes relative child paths and an intermediate
 predicate evaluated at the correct sibling position. The result retains
 the copied nodes.
+A two-operand comma expression or `insert-before()` with a literal integer
+position can combine a forward path and an independent node variable in
+either order. The reader counts selected items before applying an outer
+filter or map. Repeated nodes retain their positions. A simple map (`!`)
+preserves insertion order, while a child path (`/`) returns distinct nodes
+in document order. For ancestor attributes, a final `/data(@name)` can
+supply values after shared ancestors have been deduplicated.
+
 An atomic projection or explicit detached copy can supply a member of a
 square array or an operand of a comma expression. XPath evaluates the
 remaining expression with the resulting sequence, including array lookups,
@@ -364,8 +468,11 @@ Local variables can construct temporary documents when their mode only
 builds untyped output. Template rules in that mode still see the validated
 source annotations.
 A template can construct a result document with one literal result element
-from a complete record. On the open root, that constructor and its output
-attributes must use motionless expressions. A source evaluated inside
+from a complete record. On an untyped open root, one output attribute can
+consume a supported projection, including a child count or a replacement
+on the root string value. The latter buffers the text under the string
+budget. A document template can also send the default child application
+directly to a secondary result. A source evaluated inside
 `xsl:try` uses the ordinary tree path for these result-document templates,
 so a failure late in the input cannot leave partial secondary results.
 The root can have supported `xs:string` and
@@ -396,7 +503,13 @@ records and keeps node snapshots only for the current record. The scalar
 accumulator path can finish reading after an `exists()` result is known so
 that a following `accumulator-after()` sees the final value.
 
-On the principal input, a streamable mode can use compatible accumulators
+On the principal input, a mode using accumulators can also run without an
+explicit streaming declaration when its rules pass the record checks.
+A request for the final accumulator value consumes any unread records.
+Selected copies and snapshots retain accumulator values when requested.
+An accumulator can hold a growing map or sequence, subject to resource limits.
+
+A streamable mode can use compatible accumulators
 while dispatching records to fork branches. Every input record advances the
 accumulators, even when no branch selects it. Detached copies used for
 grouping keep their own before and after values.

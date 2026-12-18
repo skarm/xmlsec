@@ -199,8 +199,8 @@ func TestAnalyzeStringCaptureStructureASTAndVM(t *testing.T) {
 		},
 		{
 			name:       "empty_input_and_entirely_unmatched_input",
-			expression: `(count(analyze-string((),'[0-9]')/*),name(analyze-string('abc','[0-9]')/*),string(analyze-string('abc','[0-9]')/*))`,
-			want:       "0|fn:non-match|abc",
+			expression: `(count(analyze-string((),'[0-9]')/*),name(analyze-string('abc','[0-9]')/*),namespace-uri(analyze-string('abc','[0-9]')/*),string(analyze-string('abc','[0-9]')/*))`,
+			want:       "0|non-match|http://www.w3.org/2005/xpath-functions|abc",
 		},
 	})
 }

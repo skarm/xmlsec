@@ -177,3 +177,28 @@ func (o ParseOptions) limits() tree.Limits {
 
 	return o.Limits
 }
+
+// ReadEntityProlog configures metadata propagation for a principal stream.
+func (o *ParseOptions) ReadEntityProlog(ctx context.Context, r io.Reader, doc *Document) (io.Reader, bool, error) {
+	content := make(map[string]bool)
+
+	input, ok, err := o.parserOptions().ReadEntityProlog(ctx, r, doc.native, content)
+	if !ok || err != nil {
+		return nil, false, err
+	}
+
+	before := o.BeforeWrap
+	o.BeforeWrap = func(ctx context.Context, d *tree.Document) error {
+		if before != nil {
+			if err := before(ctx, d); err != nil {
+				return err
+			}
+		}
+
+		tree.ApplyRecordEntities(d, doc.native, content)
+
+		return nil
+	}
+
+	return input, true, nil
+}

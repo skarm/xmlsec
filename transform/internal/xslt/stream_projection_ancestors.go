@@ -13,6 +13,7 @@ import (
 )
 
 type streamAncestorProjection struct {
+	traceNames  bool
 	selectNodes *xpath.Expression
 	mapName     *xpath.Expression
 	window      *xpath.Expression

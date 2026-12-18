@@ -166,9 +166,9 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction, copiesConten
 	case *copyOfInst:
 		return p.planProjectedCopy(value)
 	case *forEachInst:
-		return !value.DiscardRange && p.planGroundedPopulation(value.Select, value.Sort, nil)
+		return p.planForEach(value)
 	case *applyTemplatesInst:
-		return p.planGroundedPopulation(value.Select, value.Sort, value.Params)
+		return p.planApplyTemplates(value)
 	case *xslSequenceInst:
 		return p.planSequence(value.Select, copiesContent)
 	case *variableInst:
@@ -195,6 +195,16 @@ func (p *sourceStreamConstructor) planInstruction(inst instruction, copiesConten
 	default:
 		return false
 	}
+}
+
+func (p *sourceStreamConstructor) planForEach(inst *forEachInst) bool {
+	return !inst.DiscardRange && (len(inst.Sort) == 0 && p.planSetConsumer(inst, inst.Select) ||
+		p.planGroundedPopulation(inst.Select, inst.Sort, nil))
+}
+
+func (p *sourceStreamConstructor) planApplyTemplates(inst *applyTemplatesInst) bool {
+	return len(inst.Sort) == 0 && len(inst.Params) == 0 && p.planSetConsumer(inst, inst.Select) ||
+		p.planGroundedPopulation(inst.Select, inst.Sort, inst.Params)
 }
 
 func (p *sourceStreamConstructor) planIf(inst *ifInst, copiesContent bool) bool {
@@ -407,6 +417,10 @@ func streamConstructorAccumulatorName(expr *xpath.Expression) string {
 
 func (ec *execContext) canExecuteStreamConstructor(inst *sourceDocumentInst, resolvedURI string) bool {
 	p := inst.StreamPlan.constructor
+	if p.projection != nil && (!ec.canStreamSet(p.projection.whenTrue.set, resolvedURI) || !ec.canStreamSet(p.projection.whenFalse.set, resolvedURI)) {
+		return false
+	}
+
 	if p.projection != nil && (p.projection.whenTrue.disjointSet != nil || p.projection.whenFalse.disjointSet != nil) &&
 		!ec.canStreamDisjointSet(resolvedURI) {
 		return false
@@ -464,7 +478,7 @@ func (ec *execContext) pushStreamConstructorFocus(doc *xdm.Document) func() {
 	}
 }
 
-func (ec *execContext) pushStreamConstructorProjection(expr *xpath.Expression, value streamForkValue) func() {
+func (ec *execContext) pushStreamConstructorProjection(plan *streamConstructorProjection, value streamForkValue) func() {
 	saved := ec.forkOutput
 	output := &streamForkOutput{expressions: make(map[*xpath.Expression]streamForkValue)}
 
@@ -474,7 +488,20 @@ func (ec *execContext) pushStreamConstructorProjection(expr *xpath.Expression, v
 		output.guard = saved.guard
 	}
 
-	output.expressions[expr] = value
+	if plan.consumer != nil {
+		instructions := make(map[instruction]streamForkValue)
+		maps.Copy(instructions, output.instructions)
+		instructions[plan.consumer] = value
+		output.instructions = instructions
+	} else {
+		output.expressions[plan.expression] = value
+		for expr, continuation := range plan.related {
+			other := value
+			other.continuation = continuation
+			output.expressions[expr] = other
+		}
+	}
+
 	ec.forkOutput = output
 
 	return func() { ec.forkOutput = saved }
@@ -825,6 +852,10 @@ func streamScalarAccumulatorName(p *pattern) (tree.Name, bool) {
 	}
 
 	name, ok := path.Steps[0].NodeTest.(xdm.NameTest)
+	if ok && name.Local == "*" && name.Prefix == "" && !name.URIQualified {
+		return tree.Name{Local: "*"}, true
+	}
+
 	if !ok || name.Local == "*" || name.Prefix == "*" {
 		return tree.Name{}, false
 	}
@@ -931,7 +962,7 @@ func (s *streamAccumulatorConstructorState) apply(name tree.Name, phase string) 
 	}
 
 	for _, selected := range slices.Backward(s.rules) {
-		if selected.name != name || selected.rule.Phase != phase {
+		if selected.name.Local != "*" && selected.name != name || selected.rule.Phase != phase {
 			continue
 		}
 

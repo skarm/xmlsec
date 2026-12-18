@@ -26,9 +26,15 @@ type XMLWriteOptions struct {
 	// InlineElement also prevents whitespace adjacent to selected children.
 	PreserveContent func(Name) bool
 	InlineElement   func(Name) bool
+	// IndentMixedContent enables block layout without inserting whitespace
+	// at inline boundaries. It is never applied to preserved content.
+	IndentMixedContent func(Name) bool
 	// AttributeWriter handles selected values before ordinary character expansion.
 	// A handled value is already escaped for its surrounding double quotes.
 	AttributeWriter func(context.Context, io.Writer, Name, Attribute) (bool, error)
+	// AttributeEscape optionally selects equivalent XML references for ASCII
+	// characters. An empty string selects the ordinary XML spelling.
+	AttributeEscape func(byte) string
 	// CanEncode reports the output character repertoire. Unrepresentable content
 	// is written as numeric references; markup names still have to be encodable.
 	CanEncode           func(rune) bool
@@ -399,7 +405,7 @@ func (w *xmlStream) escapedPart(s string, attribute bool) {
 		}
 
 		if w.err == nil {
-			w.err = w.escaper.write(w, s, func(c byte) string { return xmlEscape(c, attribute) })
+			w.err = w.escaper.write(w, s, func(c byte) string { return w.escapeASCII(c, attribute) })
 		}
 
 		return
@@ -434,6 +440,16 @@ func (w *xmlStream) escapedPart(s string, attribute bool) {
 	w.text(s[start:])
 }
 
+func (w *xmlStream) escapeASCII(c byte, attribute bool) string {
+	if attribute && w.options.AttributeEscape != nil {
+		if replacement := w.options.AttributeEscape(c); replacement != "" {
+			return replacement
+		}
+	}
+
+	return xmlEscape(c, attribute)
+}
+
 func (w *xmlStream) characterReplacement(r rune, attribute bool) (string, bool) {
 	if replacement, ok := w.options.CharacterMap[r]; ok {
 		return replacement, true
@@ -445,7 +461,7 @@ func (w *xmlStream) characterReplacement(r rune, attribute bool) (string, bool) 
 	}
 
 	if r >= 0 && r < utf8.RuneSelf {
-		if replacement := xmlEscape(byte(r), attribute); replacement != "" {
+		if replacement := w.escapeASCII(byte(r), attribute); replacement != "" {
 			return replacement, true
 		}
 	}
@@ -558,14 +574,14 @@ func (w *xmlStream) writeElement(n *Node) {
 	_, cdata := w.options.CDATA[key]
 	w.depth++
 
-	nodeChildren(n, pretty, w, cdata)
+	closeOnNewLine := nodeChildren(n, pretty, w, cdata)
 
 	w.depth--
 
 	w.options.Indent = indent
 
 	w.spacePreserve = previousSpace
-	if pretty && len(n.Children) > 0 {
+	if closeOnNewLine {
 		w.newline()
 	}
 
@@ -689,19 +705,57 @@ func (w *xmlStream) sibling(n *Node, doe *bool, cdata bool) {
 	}
 }
 
-func nodeChildren(n *Node, pretty bool, w *xmlStream, cdata bool) {
+func nodeChildren(n *Node, pretty bool, w *xmlStream, cdata bool) bool {
 	doe := false
+	block := w.options.Indent && !w.spacePreserve && !cdata &&
+		w.options.IndentMixedContent != nil && w.options.IndentMixedContent(n.Name)
+	seenElement, closeOnNewLine := false, false
 
-	for _, c := range n.Children {
-		if pretty {
+	for i, c := range n.Children {
+		compact := block && i > 0 && c.Kind == ElementNode && w.options.PreserveContent != nil && w.options.PreserveContent(c.Name)
+		if pretty && !compact {
 			w.newline()
 		}
 
-		w.sibling(c, &doe, cdata)
+		if block && !pretty && !doe && c.Kind == TextNode && len(w.options.CharacterMap) == 0 {
+			w.indentBlockText(c.Data)
+			closeOnNewLine = seenElement && c.Data != ""
+		} else {
+			w.sibling(c, &doe, cdata)
+
+			closeOnNewLine = pretty
+		}
+
+		seenElement = seenElement || c.Kind == ElementNode
 
 		if w.err != nil {
 			break
 		}
+	}
+
+	return closeOnNewLine
+}
+
+// Pad existing line indentation only. Keep the final space next to an
+// inline element and never insert a separator between adjacent inline nodes.
+func (w *xmlStream) indentBlockText(text string) {
+	for w.err == nil {
+		line, rest, found := strings.Cut(text, "\n")
+		if !found {
+			w.escaped(text, false)
+			return
+		}
+
+		w.escaped(text[:len(line)+1], false)
+
+		spaces := len(rest) - len(strings.TrimLeft(rest, " "))
+		if spaces != 0 {
+			for i := spaces; i < w.depth*len(w.options.IndentString) && w.err == nil; i++ {
+				w.text(" ")
+			}
+		}
+
+		text = rest
 	}
 }
 

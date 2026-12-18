@@ -410,6 +410,11 @@ func (ec *execContext) copyAttributeNodeToOutput(attr *xdm.Attribute) error {
 }
 
 func (ec *execContext) execCopyOf(ctx context.Context, inst *copyOfInst) error {
+	if s := ec.documentStream; s != nil && s.envelope != nil && ec.contextNode == s.envelope && inst.Select != nil && streamRecordCopyChildren(inst.Select.AST()) && streamRecordResultCopy(inst) {
+		return s.outputRecords(func(node xdm.Node) error {
+			return ec.execCopyOfNode(ctx, inst, node, inst.CopyNamespaces, ec.effectiveValidation(inst.Validation))
+		})
+	}
 	defer ec.pushDeclarationBaseURI(inst.StaticBaseURI)()
 
 	result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
@@ -450,32 +455,36 @@ func (ec *execContext) execCopyOf(ctx context.Context, inst *copyOfInst) error {
 			continue
 		}
 
-		switch value := item.(type) {
-		case xdm.NodeItem:
-			state.prevWasAtomic = false
-
-			if err := ec.execCopyOfNode(ctx, inst, value.Node, copyNS, effectiveVal); err != nil {
-				return err
-			}
-
-			state.prevHadOutput = out.prevHadOutput
-		case xdm.AtomicValue:
-			if err := ec.writeXSLSequenceAtomic(out, &state, value); err != nil {
-				return err
-			}
-		default:
-			if ec.isItemOutputMethod() && len(ec.streamMergeAccumulatorTrees) != 0 {
-				return ErrSourceStreamingUnavailable
-			}
-
-			if err := ec.outputSequence(xdm.ItemSlice{item}); err != nil {
-				return err
-			}
+		if err := ec.writeCopyOfItem(ctx, inst, item, copyNS, effectiveVal, out, &state); err != nil {
+			return err
 		}
 	}
 
 	out.prevWasAtomic = state.prevWasAtomic
 	out.prevHadOutput = state.prevHadOutput
+
+	return nil
+}
+
+func (ec *execContext) writeCopyOfItem(ctx context.Context, inst *copyOfInst, item xdm.Item, copyNS bool, validation string, out *outputFrame, state *sequenceOutputState) error {
+	switch value := item.(type) {
+	case xdm.NodeItem:
+		state.prevWasAtomic = false
+
+		if err := ec.execCopyOfNode(ctx, inst, value.Node, copyNS, validation); err != nil {
+			return err
+		}
+
+		state.prevHadOutput = out.prevHadOutput
+	case xdm.AtomicValue:
+		return ec.writeXSLSequenceAtomic(out, state, value)
+	default:
+		if ec.isItemOutputMethod() && len(ec.streamMergeAccumulatorTrees) != 0 {
+			return ErrSourceStreamingUnavailable
+		}
+
+		return ec.outputSequence(xdm.ItemSlice{item})
+	}
 
 	return nil
 }

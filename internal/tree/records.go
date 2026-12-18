@@ -83,9 +83,12 @@ type RootRecordHooks struct {
 // records. Returning true from Start selects the whole current subtree; End
 // and Text then skip that subtree. The attribute slice is borrowed for Start.
 type NestedRecordHooks struct {
-	Start func(Name, []Attribute) (ground bool, err error)
-	Text  func(whitespaceOnly bool) error
-	End   func() error
+	// Shallow emits only the selected start tag and continues delivering
+	// nested events, including End for the selected element.
+	Shallow bool
+	Start   func(Name, []Attribute) (ground bool, err error)
+	Text    func(whitespaceOnly bool) error
+	End     func() error
 }
 
 type recordHooks struct {
@@ -159,7 +162,7 @@ func (o ParseOptions) ReadNestedRecords(ctx context.Context, src io.Reader, opti
 	}
 
 	anyElement := RecordStep{AnyLocal: true, AnyNamespace: true}
-	_, err := o.readSelectedRecords(ctx, src, options, []RecordStep{anyElement}, true, false, emit, nil, recordHooks{nested: &hooks})
+	_, err := o.readSelectedRecords(ctx, src, options, []RecordStep{anyElement}, true, hooks.Shallow, emit, nil, recordHooks{nested: &hooks})
 
 	return err
 }

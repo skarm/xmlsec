@@ -56,11 +56,13 @@ const (
 	suiteStressTimeout         = 30 * time.Second
 	// Schema-aware self-checks validate the entire publisher catalog and its
 	// referenced test sets in one case.
-	suiteSchemaOperations = 138_650_000
-	suiteSchemaResources  = 6_842
-	suiteSchemaNodes      = 1_243_100
-	suiteSchemaBytes      = 52_318_000
-	suiteSchemaTimeout    = 45 * time.Second
+	suiteSchemaOperations      = 138_650_000
+	suiteSchemaResources       = 6_842
+	suiteSchemaNodes           = 1_243_100
+	suiteSchemaBytes           = 64 << 20
+	suiteSchemaXML11Operations = 145_000_000
+	suiteSchemaXML11Timeout    = 150 * time.Second
+	suiteSchemaTimeout         = 45 * time.Second
 )
 
 const suiteXSLTNamespace = "http://www.w3.org/2012/10/xslt-test-catalog"
@@ -413,6 +415,11 @@ func suiteLimits(options suiteOptions) transform.Limits {
 
 	if options.kind == suiteXSLT && options.schemaAware {
 		limits.MaxOperations = max(limits.MaxOperations, suiteSchemaOperations)
+		if options.xmlVersion == suiteVersion11 {
+			// catalog-005 validates every eligible stylesheet in one invocation.
+			limits.MaxOperations = max(limits.MaxOperations, suiteSchemaXML11Operations)
+		}
+
 		limits.MaxResources = max(limits.MaxResources, suiteSchemaResources)
 		limits.MaxNodes = max(limits.MaxNodes, suiteSchemaNodes)
 		limits.MaxOutputBytes = max(limits.MaxOutputBytes, suiteSchemaBytes)
@@ -483,6 +490,9 @@ func parseSuiteOptions(args []string, stderr io.Writer) (suiteOptions, error) {
 
 		if !explicit {
 			options.timeout = suiteSchemaTimeout
+			if options.xmlVersion == suiteVersion11 {
+				options.timeout = suiteSchemaXML11Timeout
+			}
 		}
 	}
 
@@ -892,12 +902,20 @@ func executeSuite(ctx context.Context, options suiteOptions, pin suitePin) (*sui
 		},
 	}
 	if len(options.resourceSnapshots) > 0 {
+		mediaTypes := make(map[string]string)
 		digests := make(map[string]string, len(options.resourceSnapshots))
+
 		for uri, snapshot := range options.resourceSnapshots {
 			digests[uri] = snapshot.digest
+			if snapshot.mediaType != "" {
+				mediaTypes[uri] = snapshot.mediaType
+			}
 		}
 
 		report.Settings["resource_snapshots_sha256"] = digests
+		if len(mediaTypes) != 0 {
+			report.Settings["resource_snapshot_media_types"] = mediaTypes
+		}
 	}
 
 	if options.applicabilityCorrections.digest != "" {
@@ -1039,7 +1057,23 @@ func suiteEnvironments(node *suiteNode, base string, previous map[string]suiteEn
 	return result
 }
 
-func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCase, outcome suiteOutcome) (result suiteOutcome) {
+func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCase, outcome suiteOutcome) suiteOutcome {
+	result := runSuiteInvocation(parent, options, item, outcome, false)
+	if result.Status != suitePassed || !result.Streaming.needsStrictReplay() {
+		return result
+	}
+
+	// Rebuild the environment so that a materialized fallback input cannot
+	// supply the second invocation. Check the same catalog assertion twice.
+	strict := runSuiteInvocation(parent, options, item, outcome, true)
+	if strict.Streaming != nil {
+		strict.Streaming.FallbackPassed = true
+	}
+
+	return strict
+}
+
+func runSuiteInvocation(parent context.Context, options suiteOptions, item suiteCase, outcome suiteOutcome, strict bool) (result suiteOutcome) {
 	result = outcome
 
 	var executionErr, assertionErr error
@@ -1060,7 +1094,7 @@ func executeSuiteCase(parent context.Context, options suiteOptions, item suiteCa
 		return result
 	}
 
-	options.streamingFallback = result.Streaming != nil && result.Streaming.permitsFallback()
+	options.streamingFallback = !strict && result.Streaming != nil && result.Streaming.permitsFallback()
 
 	ctx, cancel := context.WithTimeout(parent, options.timeout)
 	defer cancel()

@@ -288,6 +288,7 @@ func executeStreamedSuitePrincipal(ctx context.Context, compiled *transform.Styl
 		return nil, suiteHarness("open streamed principal input: %w", err)
 	}
 
+	invocation.ValidateStreamedPrincipal = environment.resources.DocumentValidation(uri) == transform.DocumentValidationStrict
 	result, err := compiled.ExecuteStream(ctx, reader, uri, invocation)
 
 	environment.streamedPrincipal = err == nil && result != nil

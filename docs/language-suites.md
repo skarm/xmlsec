@@ -49,9 +49,14 @@ reads to 32 MiB, aggregate resource/output budgets to 64 MiB, programs to 1 MiB,
 and nodes to two million. The operation budget and case deadline come from the
 default profile.
 
-For schema-aware XSLT, the runner allows 137,200,000 operations, 6,842
-resource loads, 1,243,100 items and 52,318,000 output bytes to cover the
-catalog self-checks. The default case deadline is 45 seconds. `-timeout`
+The default output and intermediate-value budget is 56 MiB. Absolute document
+URIs contribute to the charge in the catalog self-checks.
+
+For schema-aware XSLT, the runner allows 138,650,000 operations, 6,842
+resource loads, 1,243,100 items and 64 MiB of output to cover the
+catalog self-checks. The default case deadline is 45 seconds for XML 1.0 and
+150 seconds for XML 1.1, where catalog-005 validates the stylesheets
+and the runner allows 145,000,000 operations. `-timeout`
 overrides that deadline.
 
 For the large catalog and map fixtures, `-limits=stress -timeout=30s` selects
@@ -102,13 +107,28 @@ proof of streamed input. The `disposition` field and the report's
 restrictions, refusals from the engine, ordinary resource access and matching
 errors without a completed read. A matching error without evidence can have
 occurred after a partial read. Explicit fallback and reviewed grounded controls
-can pass without setting a stream flag. The diagnostic records the
-`xsl:supports-streaming` assertion as outside the current profile.
+can pass without setting a stream flag. The diagnostic evaluates
+`xsl:supports-streaming` in the bounded streaming profile as a grounded
+control. The assertion needs no source document. Explicit fallback runs
+use the basic profile. When a case requests both streaming and fallback
+and passes strict compilation, the runner first checks the fallback result.
+It then repeats the assertion with fresh inputs and fallback disabled.
+The report records the first success in `fallback_passed` and the strict
+invocation in the usual evidence fields. A matched static XSLT error
+has disposition `static-error` and execution `not-run`.
 Static mismatches still count as failures. Diagnostic
 failures produce a nonzero exit status after the report is written. The report
 continues to declare `w3c_streaming=false`.
 
-Unicode dependencies require an exact edition. A resource deadline cannot satisfy
+Unicode dependencies require an exact edition. The current toolchain uses
+Unicode 17.0. The unicode-90 and regex-classes sets depend on 9.0 and 6.0
+respectively. These sets check edition-specific character classes and counts.
+[Functions and Operators](https://www.w3.org/TR/xpath-functions-31/#conformance)
+allows the processor to select its Unicode edition. Historical tables are
+outside this profile. Numbering ranges are also exact because boundary
+cases check fallback beyond the last supported symbol.
+
+A resource deadline cannot satisfy
 an expected language error; unsupported assertions cannot pass through negation.
 
 For an evaluated case, `applicability_issues` lists each unmatched or unresolved
@@ -126,6 +146,9 @@ condition retained for that case. Reports identify corrected cases with
 queries, stylesheets and assertions are preserved by these dependency corrections.
 
 ## Reviewed expectations
+
+See the [open XSLT cases](xslt-open-cases.md) for the remaining differences
+by profile and the criteria for retiring corrections.
 
 The default reports use the original publisher assertions. For XPath 3.1
 and XSLT 3.0 runs, `-corrected-expectations` selects the matching
@@ -155,7 +178,8 @@ The thirteen required baseline reports continue to use original assertions.
 For a complete QT3 XML 1.1 run, add `-xml-version=1.1` to the QT3 command.
 For a complete XSLT XML 1.1 run, add `-xml-version=1.1 -limits=stress -timeout=30s`
 to the XSLT command. The additional XSLT catalog self-checks
-require the expanded finite budgets.
+require the expanded finite budgets. For XML 1.1 with `-schema-aware`,
+omit the explicit timeout to allow the longer check.
 
 ## Deterministic environment and boundaries
 
@@ -189,6 +213,12 @@ allows an offline snapshot. The manifest is a JSON array with `url`, `file`
 and lowercase hex `sha256` for each entry. Use the exact catalog file URL and
 a path relative to the manifest directory. The runner verifies the bytes before
 execution and records the supplied URLs and digests in `resource_snapshots_sha256`.
+An optional `media_type` supplies the transport charset when the catalog
+does not specify one. The report records these values separately.
+For `available_documents`, only an exact URL listed by the current case
+or set and present in the manifest is available. The HTTP resource and
+HTTPS dependencies in unparsed-text-2002 and unparsed-text-2003 need
+separate entries. The font document uses `text/html; charset=iso-8859-1`.
 The manifest does not authorize requests for undeclared remote URLs.
 
 The adapter supports scoped environments, typed parameters, sources, collections,

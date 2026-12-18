@@ -499,6 +499,68 @@ func serializeJSONXMLContent(elem *xdm.Element, meta xmlJSONMeta, opts xmlToJSON
 	}
 }
 
+// StreamJSONComposite serializes one completed child at a time. Only the
+// output fragments and the keys needed for duplicate detection survive.
+func StreamJSONComposite(root *xdm.Element, indent bool, children func(func(xdm.Node) error) error) (xdm.Sequence, error) {
+	meta, err := parseXMLJSONMeta(root, xmlJSONRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	if meta.kind != jsonKindMap && meta.kind != jsonKindArray {
+		return nil, &xdm.Error{Code: errCodeFOJS0006, Message: "xml-to-json: expected a map or array"}
+	}
+
+	opts := xmlToJSONOptions{indent: indent}
+
+	var (
+		parts []string
+		seen  map[string]struct{}
+	)
+
+	position := xmlJSONArrayMember
+	left, right := "[", "]"
+
+	if meta.kind == jsonKindMap {
+		seen = make(map[string]struct{})
+		position = xmlJSONMapMember
+		left, right = "{", "}"
+	}
+
+	err = children(func(child xdm.Node) error {
+		switch v := child.(type) {
+		case *xdm.Element:
+			value, member, err := serializeJSONXMLElement(v, position, opts, 1)
+			if err != nil {
+				return err
+			}
+
+			if seen != nil {
+				value, err = jsonMapPart(member, value, seen, opts)
+				if err != nil {
+					return err
+				}
+			}
+
+			parts = append(parts, value)
+		case *xdm.Text, *xdm.CDATASection:
+			if strings.Trim(xdm.CharacterData(v), lexicon.XMLWhitespace) != "" {
+				return &xdm.Error{Code: errCodeFOJS0006, Message: fmt.Sprintf("xml-to-json: %s contains non-whitespace text", meta.kind)}
+			}
+		case *xdm.Comment, *xdm.ProcessingInstruction:
+		default:
+			return &xdm.Error{Code: errCodeFOJS0006, Message: textXMLToJSONInvalidChildNode}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return xdm.SingleString(formatJSONComposite(left, right, parts, 0, indent)), nil
+}
+
 func serializeJSONXMLMap(elem *xdm.Element, opts xmlToJSONOptions, depth int) (string, error) {
 	const jsonMapUsesMapRules = true // select the parent-kind validation mode
 
@@ -516,16 +578,12 @@ func serializeJSONXMLMap(elem *xdm.Element, opts xmlToJSONOptions, depth int) (s
 			return "", err
 		}
 
-		if !meta.hasKey {
-			return "", &xdm.Error{Code: errCodeFOJS0006, Message: "xml-to-json: map child is missing key attribute"}
+		part, err := jsonMapPart(meta, value, seen, opts)
+		if err != nil {
+			return "", err
 		}
 
-		if _, exists := seen[meta.keyComparable]; exists {
-			return "", &xdm.Error{Code: errCodeFOJS0006, Message: fmt.Sprintf("xml-to-json: duplicate key %q", meta.keyComparable)}
-		}
-
-		seen[meta.keyComparable] = struct{}{}
-		parts = append(parts, "\""+meta.keyEncoded+"\":"+valueSeparator(opts.indent)+value)
+		parts = append(parts, part)
 	}
 
 	return formatJSONComposite("{", "}", parts, depth, opts.indent), nil
@@ -941,4 +999,18 @@ func buildJSONToXMLTreeMembersView(v *xdm.ArrayItem, doc *xdm.Document, opts *js
 	}
 
 	return nil
+}
+
+func jsonMapPart(meta xmlJSONMeta, value string, seen map[string]struct{}, opts xmlToJSONOptions) (string, error) {
+	if !meta.hasKey {
+		return "", &xdm.Error{Code: errCodeFOJS0006, Message: "xml-to-json: map child is missing key attribute"}
+	}
+
+	if _, exists := seen[meta.keyComparable]; exists {
+		return "", &xdm.Error{Code: errCodeFOJS0006, Message: fmt.Sprintf("xml-to-json: duplicate key %q", meta.keyComparable)}
+	}
+
+	seen[meta.keyComparable] = struct{}{}
+
+	return "\"" + meta.keyEncoded + "\":" + valueSeparator(opts.indent) + value, nil
 }

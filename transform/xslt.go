@@ -52,6 +52,12 @@ type XSLTOptions struct {
 	// CheckStreamability applies XSLT 3.0 static streamability checks to
 	// declared-streamable constructs. Proven violations return XTSE3430.
 	CheckStreamability bool
+	// Streaming selects the bounded XSLT 3.0 streaming profile, including
+	// static streamability checks and the xsl:supports-streaming property.
+	// Streaming permits single-pass optimizations beyond guaranteed streamability
+	// (§19.10). Set only CheckStreamability to disable these optimizations.
+	// Use ExecuteStream to supply a streamed principal input.
+	Streaming bool
 }
 
 // XSLTContext supplies invocation parameters and an optional named entry point.
@@ -67,6 +73,9 @@ type XSLTContext struct {
 	// to use the bounded reader and disables tree fallback for sources marked
 	// streamable. This checks source execution independently of streamable modes.
 	RequireStreamedSourceDocuments bool
+	// ValidateStreamedPrincipal requires strict XSD validation of ExecuteStream input.
+	// A principal plan without a validating reader returns ErrSourceStreamingUnavailable.
+	ValidateStreamedPrincipal bool
 	// DisallowStreamedResourceFallback requires bounded reading for each reached
 	// streamable xsl:source-document or URI-based xsl:merge-source. An
 	// invocation may reach none.
@@ -404,6 +413,10 @@ func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, optio
 		return nil, wrap(opCompileXSLT, ErrUnsupported)
 	}
 
+	if options.Streaming && version != int(XSLT30) {
+		return nil, wrap(opCompileXSLT, ErrUnsupported)
+	}
+
 	bindings, err := nativeBindings(ctx, options.StaticParameters, e.limits)
 	if err != nil {
 		return nil, wrap(opCompileXSLT, err)
@@ -415,6 +428,8 @@ func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, optio
 	}
 
 	compiler := xslt.NewCompiler().ProcessorVersion(version).ParseOptions(e.languageParseOptions()).BaseURI(options.BaseURI).StaticParameters(parameters).MaxResourceBytes(int64(e.limits.MaxInputBytes)).Schema(e.schema).EnableSchemaImports(e.xsltSchemaImports)
+
+	compiler = compiler.EnableStreaming(options.Streaming)
 	if e.packages != nil {
 		compiler = compiler.PackageResolver(packageAdapter{engine: e})
 	}
@@ -428,8 +443,8 @@ func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, optio
 		return nil, xsltError(opCompileXSLT, err)
 	}
 
-	if options.CheckStreamability {
-		if err := sheet.CheckStreamability(ctx); err != nil {
+	if options.CheckStreamability || options.Streaming {
+		if err := sheet.CheckStreamability(ctx, options.Streaming); err != nil {
 			return nil, xsltError(opCompileXSLT, err)
 		}
 	}

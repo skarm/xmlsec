@@ -164,11 +164,13 @@ func (ec *execContext) executeStreamMerge(ctx context.Context, inst *mergeInst, 
 		ec.releaseStreamMergeItems(&state, group.allItems)
 	}
 
-	if state.orderErr != nil {
-		return state.orderErr
+	// An action runs only while all keys seen so far are ordered. Draining
+	// the remaining inputs must not mask its error with a later inversion.
+	if actionErr != nil {
+		return actionErr
 	}
 
-	return actionErr
+	return state.orderErr
 }
 
 func (s *streamMergeState) close() {

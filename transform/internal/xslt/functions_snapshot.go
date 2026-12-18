@@ -496,6 +496,7 @@ func newSnapshotDocument(source *xdm.Document) *xdm.Document {
 	if source != nil {
 		// The copied ancestor has the original base URI and its own document identity.
 		xdm.SetNodeBaseURI(doc, xpath.NodeBaseURI(source))
+		xdm.CopyUnparsedEntities(source, doc)
 	}
 
 	return doc

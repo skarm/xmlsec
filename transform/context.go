@@ -211,6 +211,8 @@ type checkedTrace struct {
 	writer io.Writer
 }
 
+func (w checkedTrace) DiscardsTrace() bool { return w.writer == io.Discard }
+
 func (w checkedTrace) Write(p []byte) (int, error) {
 	if err := xpath.ChargeString(w.ctx, len(p)); err != nil {
 		return 0, err

@@ -336,7 +336,10 @@ func (ec *execContext) consumeForkItem(ctx context.Context, branch *streamForkBr
 		return ec.stepStreamIteration(ctx, branch.iteration, node)
 	case *applyTemplatesInst:
 		defer ec.pushDeclarationBaseURI(inst.StaticBaseURI)()
-		defer ec.pushForkRecordDispatch()()
+
+		if !branch.plan.checkedMode {
+			defer ec.pushForkRecordDispatch()()
+		}
 		defer ec.pushTunnelArguments(branch.arguments.tunnel)()
 		defer ec.leaveStreamedGroupingContext()()
 

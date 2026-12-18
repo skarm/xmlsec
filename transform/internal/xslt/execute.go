@@ -1976,6 +1976,28 @@ func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, no
 		}
 	}
 
+	if stream := ec.documentStream; stream.owns(node) && stream.accum != nil && len(stream.accum.names) > 0 {
+		if path, fn := accumulatorSelection(expr); path != nil {
+			if node != stream.document {
+				return nil, ErrSourceStreamingUnavailable
+			}
+
+			return stream.accumulatorSelection(path, fn)
+		}
+
+		if path := accumulatorCount(expr); path != nil {
+			if node != stream.envelope {
+				return nil, ErrSourceStreamingUnavailable
+			}
+
+			return stream.countAccumulatorRecords(path)
+		}
+	}
+
+	return ec.evalXPathInFocus(ctx, expr, node)
+}
+
+func (ec *execContext) evalXPathInFocus(ctx context.Context, expr *xpath.Expression, node xdm.Node) (*xpath.Result, error) {
 	if stream := ec.documentStream; stream != nil && stream.envelope != nil && node == stream.envelope {
 		if stream.validation != nil {
 			if plan := planStreamEnvelopeAggregate(expr); plan != nil {
@@ -2009,7 +2031,17 @@ func (ec *execContext) evalXPath(ctx context.Context, expr *xpath.Expression, no
 // its effective boolean value. A node path that is the whole expression
 // stops at its first node (xpath.Evaluator.EvaluateEBV).
 func (ec *execContext) evalXPathEBV(ctx context.Context, expr *xpath.Expression, node xdm.Node) (bool, error) {
+	if ec.hasForkExpression(expr) {
+		result, err := ec.evalXPath(ctx, expr, node)
+		if err != nil {
+			return false, err
+		}
+
+		return result.EBV()
+	}
+
 	eval := ec.withFocus(ec.scopedXPathEvaluator(ctx, ec.isCompatExpr(expr)))
+
 	return eval.EvaluateEBV(ec.xpathContext(ctx), expr, node)
 }
 

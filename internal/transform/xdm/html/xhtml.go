@@ -18,9 +18,39 @@ func XHTMLIsElement(uri, local string, html5 bool) bool {
 	return uri == lexicon.NamespaceXHTML || html5 && uri == "" && html5ElementName(LowerASCII(local))
 }
 
+// Use the same lexical form for legacy XHTML attributes whether or not
+// their values go through the specialized URI writer.
+func legacyXHTMLReference(c byte) string {
+	switch c {
+	case '"':
+		return "&#34;"
+	case '>':
+		return lexicon.EscapeGreaterThan
+	}
+
+	return ""
+}
+
 // ConfigureXHTML applies name-aware rules before markup generation. URI values
 // bypass maps and requested normalization; they always use NFC URI escaping.
 func ConfigureXHTML(options *tree.XMLWriteOptions, html5, escapeURI bool, serializationVersion int) {
+	mode := xmlAttributeMode
+	options.AttributeEscape = nil
+	options.IndentMixedContent = nil
+
+	if !html5 {
+		if options.IndentString == "" {
+			options.IndentString = "   "
+		}
+
+		options.IndentMixedContent = func(name tree.Name) bool {
+			return name.Space == lexicon.NamespaceXHTML && lookupElement(LowerASCII(name.Local)) != nil
+		}
+
+		mode = legacyXHTMLAttributeMode
+		options.AttributeEscape = legacyXHTMLReference
+	}
+
 	options.EmptyElement = func(name tree.Name) tree.EmptyElementMode {
 		if XHTMLIsElement(name.Space, name.Local, html5) && xhtmlEmpty(name.Local, html5, serializationVersion) {
 			return tree.EmptyElementSpaced
@@ -28,13 +58,14 @@ func ConfigureXHTML(options *tree.XMLWriteOptions, html5, escapeURI bool, serial
 
 		return tree.EmptyElementExpanded
 	}
+
 	if escapeURI {
 		options.AttributeWriter = func(ctx context.Context, out io.Writer, element tree.Name, attribute tree.Attribute) (bool, error) {
 			if attribute.Name.Space != "" || !XHTMLIsElement(element.Space, element.Local, html5) || !isURIAttr(LowerASCII(attribute.Name.Local), LowerASCII(element.Local), serializationVersion) {
 				return false, nil
 			}
 
-			return true, writeURIAttribute(ctx, out, attribute.Value, xmlAttributeMode)
+			return true, writeURIAttribute(ctx, out, attribute.Value, mode)
 		}
 	}
 

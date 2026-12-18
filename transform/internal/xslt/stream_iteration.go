@@ -15,7 +15,13 @@ func (p *documentSelectionPlan) planIteration(inst *iterateInst) bool {
 }
 
 func (p *documentSelectionPlan) planIterationWithMapApply(inst *iterateInst, deferred map[*applyTemplatesInst]struct{}) bool {
-	if p.hasSelection() || inst.usesXSLT10() || !p.planRecordPath(inst.Select) {
+	if p.hasSelection() || inst.usesXSLT10() {
+		return false
+	}
+
+	if path, _ := streamOutermostDescendantPath(inst.Select); len(path) > 0 {
+		p.path = path
+	} else if !p.planRecordPath(inst.Select) {
 		return false
 	}
 
@@ -330,4 +336,34 @@ func groundedStreamIterationState(values map[string]xdm.Sequence, streamed *xdm.
 	}
 
 	return true
+}
+
+func streamEnvelopeIteration(inst *iterateInst) bool {
+	if inst.Select == nil || outputPath(inst.Select.AST()).Absolute {
+		return false
+	}
+
+	var plan documentSelectionPlan
+
+	return plan.planIteration(inst) && len(plan.path) == 1 && !plan.path[0].Descendants && plan.path[0].Position == 0 && plan.filter == nil
+}
+
+func (s *documentStreamDispatch) iterateChildren(ctx context.Context, inst *iterateInst) error {
+	if err := consumeDocumentEvents(&s.envelopeConsumed); err != nil {
+		return err
+	}
+
+	state, err := s.ec.newStreamIteration(ctx, inst)
+	if err != nil {
+		return err
+	}
+
+	err = s.visitEnvelopeMatches(ctx, inst.Select, func(node xdm.Node) error {
+		return s.ec.stepStreamIteration(ctx, state, node)
+	})
+	if err != nil {
+		return err
+	}
+
+	return s.ec.finishStreamIteration(ctx, state)
 }

@@ -1123,6 +1123,29 @@ func (c *compiler) compileFallbackBody(ctx context.Context, elem *xdm.Element) (
 	return []instruction{block}, true, nil
 }
 
+// Validate direct sequence members before compiling their expressions.
+// xsl:iterate consumes its own on-completion clause separately. Do not
+// descend into extension payloads, inactive fallback or nested iterates.
+func (c *compiler) validateSequenceMembers(parent *xdm.Element) error {
+	if c.stylesheet.processorLanguage() < processorXSLT30 {
+		return nil
+	}
+
+	for child := range xdm.Children(parent) {
+		elem, ok := child.(*xdm.Element)
+		if !ok || elem.URI() != lexicon.NamespaceXSLT {
+			continue
+		}
+
+		switch elem.LocalName() {
+		case lexicon.XSLTElementTemplate, lexicon.XSLTElementOnCompletion:
+			return staticError(errCodeXTSE0010, "xsl:%s cannot appear in the sequence constructor of %s", elem.LocalName(), parent.Name())
+		}
+	}
+
+	return nil
+}
+
 func (c *compiler) compileChildren(ctx context.Context, parent *xdm.Element) ([]instruction, error) {
 	restorePolicy, err := c.pushResultNamespacePolicy(parent)
 	if err != nil {
@@ -1147,6 +1170,10 @@ func (c *compiler) compileChildren(ctx context.Context, parent *xdm.Element) ([]
 		return nil, err
 	}
 	defer func() { c.expandText = savedExpandText }()
+
+	if err := c.validateSequenceMembers(parent); err != nil {
+		return nil, err
+	}
 
 	state := &sequenceConstructorState{}
 

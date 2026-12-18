@@ -190,7 +190,10 @@ func (s *streamSchemaInstance) start(name tree.Name, attributes []tree.Attribute
 	var envelope *xsd.StreamEnvelope
 
 	if len(s.frames) == 0 {
-		s.schema = s.sheet.elementValidationSchema(name, lexicalStreamType(s.typeName))
+		if s.schema == nil {
+			s.schema = s.sheet.elementValidationSchema(name, lexicalStreamType(s.typeName))
+		}
+
 		if s.typeName.Local == "" {
 			if _, known := s.schema.LookupElement(name); !known {
 				return false, dynamicError(errCodeXTTE1512, "no global element declaration for %s", name.Local)

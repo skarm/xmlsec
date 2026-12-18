@@ -81,7 +81,7 @@ func (ec *execContext) execChoose(ctx context.Context, inst *chooseInst) error {
 			err error
 		)
 		// Override namespace bindings with per-clause bindings when present
-		if when.Namespaces != nil {
+		if when.Namespaces != nil && !ec.hasForkExpression(when.Test) {
 			eval := ec.withCompat(ec.xpathEvaluator(ctx).Namespaces(when.Namespaces).StrictPrefixes(), when.Test)
 			b, err = eval.EvaluateEBV(ec.xpathContext(ctx), when.Test, ec.contextNode)
 		} else {
@@ -182,8 +182,18 @@ func (ec *execContext) tryEnvelopeForEach(ctx context.Context, inst *forEachInst
 }
 
 func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error {
+	if s := ec.documentStream; s != nil && s.envelope != nil && ec.contextNode == s.envelope && streamChildLoop(inst) {
+		return ec.execForEachStreamEnvelope(ctx, inst, s)
+	}
+
 	if stream := ec.activeDocumentSelection(); stream != nil && stream.loop == inst {
 		return ec.executeDocumentSelection(ctx, stream)
+	}
+
+	if stream := ec.documentStream; stream.owns(ec.contextNode) && stream.accum != nil && len(stream.accum.names) > 0 {
+		if handled, err := ec.execForEachAccumulator(ctx, inst, stream); handled {
+			return err
+		}
 	}
 
 	if handled, err := ec.tryEnvelopeForEach(ctx, inst); handled {
@@ -244,6 +254,41 @@ func (ec *execContext) execForEach(ctx context.Context, inst *forEachInst) error
 	}
 
 	return nil
+}
+
+func (ec *execContext) execForEachStreamEnvelope(ctx context.Context, inst *forEachInst, stream *documentStreamDispatch) error {
+	if err := consumeDocumentEvents(&stream.envelopeConsumed); err != nil {
+		return err
+	}
+
+	pos := 0
+
+	return stream.visitEnvelopeMatches(ctx, inst.Select, func(node xdm.Node) error {
+		pos++
+		return ec.executeStreamLoopItem(ctx, inst, node, pos)
+	})
+}
+
+func (ec *execContext) execForEachAccumulator(ctx context.Context, inst *forEachInst, stream *documentStreamDispatch) (bool, error) {
+	path, ok := streamChildPath(inst.Select)
+	if !ok {
+		return false, nil
+	}
+
+	if ec.contextNode == stream.document && len(path) == 2 {
+		position := 0
+
+		return true, stream.visitAccumulatorRecords(path, func(node xdm.Node) error {
+			position++
+			return ec.executeStreamLoopItem(ctx, inst, node, position)
+		})
+	}
+
+	if ec.contextNode == stream.envelope && len(path) == 1 {
+		return true, ec.execForEachStreamEnvelope(ctx, inst, stream)
+	}
+
+	return true, ErrSourceStreamingUnavailable
 }
 
 func (ec *execContext) sortForEachItems(ctx context.Context, seq xdm.Sequence, keys []*sortKey) (xdm.Sequence, error) {

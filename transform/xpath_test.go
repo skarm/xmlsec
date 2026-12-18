@@ -772,6 +772,8 @@ func TestGreekAlphabeticNumbering(t *testing.T) {
 
 	for _, version := range []transform.XPathVersion{transform.XPath30, transform.XPath31} {
 		for expression, want := range map[string]string{
+			`string-join((17,18,19,25,26,650,651)!format-integer(.,'α;a'),' ')`:  "ρ ς σ ω αα ωω ααα",
+			`string-join((17,18,19,24,25)!format-integer(.,'Α;a'),' ')`:          "Ρ Σ Τ Ω ΑΑ",
 			`string-join((17,18,19,23,24,25,600,601)!format-integer(.,'α'),' ')`: "ρ σ τ ψ ω αα ωω ααα",
 			`string-join((17,18,19,23,24,25,600,601)!format-integer(.,'Α'),' ')`: "Ρ Σ Τ Ψ Ω ΑΑ ΩΩ ΑΑΑ",
 		} {
@@ -786,6 +788,11 @@ func TestGreekAlphabeticNumbering(t *testing.T) {
 		for _, nested := range []bool{false, true} {
 			got, err := resourceStylesheetResult(t, e, sheet(version, body), nested)
 			if err != nil || got != "ρ σ τ ψ ω αα ωω ααα" {
+				t.Fatal(version, nested, got, err)
+			}
+			explicit := strings.Replace(body, `format="α"`, `format="α" letter-value="{'alphabetic'}"`, 1)
+			got, err = resourceStylesheetResult(t, e, sheet(version, explicit), nested)
+			if err != nil || got != "ρ ς σ χ ψ ω χω ψα" {
 				t.Fatal(version, nested, got, err)
 			}
 		}

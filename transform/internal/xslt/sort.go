@@ -424,6 +424,10 @@ func (ec *execContext) sortNodeSequence(ctx context.Context, nodes []xdm.Node, k
 // performSortInput evaluates a select or sequence constructor without forcing
 // materialization before sort-attribute validation.
 func (ec *execContext) performSortInput(ctx context.Context, inst *performSortInst) (xdm.Sequence, error) {
+	if s := ec.documentStream; s != nil && s.envelope != nil && s.envelope == ec.contextNode && streamSortInput(inst) {
+		return s.sortedInput(ctx, inst.Select)
+	}
+
 	if inst.Select != nil {
 		result, err := ec.evalXPath(ctx, inst.Select, ec.contextNode)
 		if err != nil {

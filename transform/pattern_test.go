@@ -78,6 +78,7 @@ func TestXPathPatternFunctions(t *testing.T) {
 		`replace('αβ', '(α)(β)', '$2$1')`:                                                          "βα",
 		`string-join(tokenize('abracadabra', '(ab)|(a)'), '|')`:                                    "|r|c|d|r|",
 		`string-join(tokenize(concat('a',codepoints-to-string(10),'ab'), '^a', 'm'), '|')`:         "|\n|b",
+		`name(analyze-string('a','a'))`:                                                            "analyze-string-result",
 		`string-join(analyze-string('A1,C15', '([A-Z])([0-9]+)')/fn:match/fn:group[@nr='2'], '|')`: "1|15",
 		`string-join(analyze-string('abc', '(a(b))(c)')/fn:match/fn:group[@nr='1']/fn:group, '|')`: "b",
 	} {

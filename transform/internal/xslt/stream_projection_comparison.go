@@ -248,6 +248,7 @@ func (ec *execContext) finishStreamProjectionComparison(ctx context.Context, sta
 const streamProjectionComparisonBound = "stream projection comparison bound"
 
 type untypedEnvelopeComparison struct {
+	every        bool
 	selection    *xpath.Expression
 	bound        *xpath.Expression
 	continuation *xpath.Expression
@@ -256,6 +257,25 @@ type untypedEnvelopeComparison struct {
 func planUntypedEnvelopeComparison(expr *xpath.Expression) *untypedEnvelopeComparison {
 	if expr == nil {
 		return nil
+	}
+
+	if q, ok := expr.AST().(xpath.QuantifiedExpr); ok && len(q.Bindings) == 1 && boundedStreamModeSyntax(expr, q.Satisfies, streamModeUse{withVariables: true}) {
+		binding := q.Bindings[0]
+
+		domain := compileEnvelopeElementPath(expr, binding.Domain)
+		if domain == nil {
+			return nil
+		}
+
+		binding.Domain = xpath.VariableExpr{Name: streamProjectionInput}
+		q.Bindings = []xpath.QuantifiedBinding{binding}
+
+		cont, err := expr.CompileFragment(q)
+		if err != nil {
+			return nil
+		}
+
+		return &untypedEnvelopeComparison{selection: domain, continuation: cont, every: !q.Some}
 	}
 
 	comparison, ok := expr.AST().(xpath.BinaryExpr)
@@ -345,6 +365,18 @@ func independentEnvelopeCastPath(expr *xpath.Expression, source, argument xpath.
 func compileEnvelopeComparisonBound(expr *xpath.Expression, name string, syntax xpath.Expr) *xpath.Expression {
 	switch name {
 	case lexicon.TypeDecimal:
+		if values, ok := syntax.(xpath.SequenceExpr); ok {
+			for _, item := range values.Items {
+				if !streamModeArgumentSyntax(item, false) {
+					return nil
+				}
+			}
+
+			bound, _ := expr.CompileFragment(values)
+
+			return bound
+		}
+
 		return compileEnvelopeNumericLiteral(expr, syntax)
 	case lexicon.TypeDate:
 		call, ok := forkFunctionCall(syntax)
@@ -370,20 +402,21 @@ func (s *documentStreamDispatch) evaluateUntypedEnvelopeComparison(ctx context.C
 		return nil, err
 	}
 
-	bound, err := s.ec.evalXPath(ctx, plan.bound, s.envelope)
-	if err != nil {
-		return nil, err
-	}
-
 	s.ec.pushVarScope()
 	defer s.ec.popVarScope()
 
-	s.ec.setVar(streamProjectionComparisonBound, bound.Sequence())
+	if plan.bound != nil {
+		bound, err := s.ec.evalXPath(ctx, plan.bound, s.envelope)
+		if err != nil {
+			return nil, err
+		}
 
-	matched := false
+		s.ec.setVar(streamProjectionComparisonBound, bound.Sequence())
+	}
 
+	matched := plan.every
 	if err := s.visitEnvelopeSelections(ctx, plan.selection, func(sequence xdm.Sequence) error {
-		if matched {
+		if matched != plan.every {
 			return nil
 		}
 

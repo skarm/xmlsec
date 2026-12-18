@@ -165,7 +165,7 @@ func (ec *execContext) keyArgumentRoot(ctx context.Context, args []xdm.Sequence)
 
 // system-property(name) returns XSLT system properties.
 func (ec *execContext) fnSystemProperty(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-	return introspectionSystemProperty(ctx, args, ec.stylesheet.processorLanguage(), ec.stylesheet.dynamicEvaluationDisabled, ec.stylesheet.schemaAware)
+	return introspectionSystemProperty(ctx, args, ec.stylesheet)
 }
 
 // fnStreamAvailable implements XSLT stream-available(): it checks read policy
@@ -313,7 +313,9 @@ func keyArgumentName(ctx context.Context, arg xdm.Sequence, processor int) (stri
 	return xdm.ClarkName(resolved.URI, resolved.Local), nil
 }
 
-func introspectionSystemProperty(ctx context.Context, args []xdm.Sequence, processor int, disabled, schemaAware bool) (xdm.Sequence, error) {
+func introspectionSystemProperty(ctx context.Context, args []xdm.Sequence, sheet *Stylesheet) (xdm.Sequence, error) {
+	processor := sheet.processorLanguage()
+
 	name, err := introspectionArgumentName(ctx, args, "", errCodeXTDE1390, processor)
 	if err != nil {
 		return nil, err
@@ -326,14 +328,14 @@ func introspectionSystemProperty(ctx context.Context, args []xdm.Sequence, proce
 	}
 
 	if local == nameSupportsDynamicEvaluation {
-		if disabled {
+		if sheet.dynamicEvaluationDisabled {
 			return xdm.SingleString(lexicon.ValueNo), nil
 		}
 
 		return xdm.SingleString(lexicon.ValueYes), nil
 	}
 
-	if local == nameIsSchemaAware && schemaAware {
+	if local == nameIsSchemaAware && sheet.schemaAware || local == nameSupportsStreaming && sheet.streaming {
 		return xdm.SingleString(lexicon.ValueYes), nil
 	}
 

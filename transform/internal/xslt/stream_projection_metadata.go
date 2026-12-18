@@ -117,7 +117,7 @@ func streamAncestorInspection(expr *xpath.Expression) bool {
 	}
 
 	switch name {
-	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty:
+	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot:
 		return streamAncestorPathPredicates(call.Args[0], false, func(axis xpath.AxisType, predicate xpath.Expr) bool {
 			return streamInspectionPredicate(expr, axis, predicate)
 		})

@@ -254,7 +254,7 @@ func (s streamClassifier) classify(expr Expr, ctx StreamContext) StreamClass {
 			return StreamClass{Kinds: StreamAtomic}
 		}
 	case VariableExpr:
-		name := s.qualifiedName(e.Prefix, e.Name, "")
+		name := s.variableName(e.Name)
 		if ctx.Variable != nil {
 			if c, ok := ctx.Variable(name); ok {
 				return c
@@ -356,7 +356,9 @@ func (s streamClassifier) classifyComposite(expr Expr, ctx StreamContext) Stream
 		}
 
 		return StreamClass{Kinds: StreamFunction}
-	case InlineFunctionExpr, PlaceholderExpr:
+	case InlineFunctionExpr:
+		return s.inlineFunction(e, ctx)
+	case PlaceholderExpr:
 		return StreamClass{Kinds: StreamFunction}
 	case FLWORExpr:
 		return s.flwor(e, ctx)
@@ -365,6 +367,33 @@ func (s streamClassifier) classifyComposite(expr Expr, ctx StreamContext) Stream
 	default:
 		return StreamClass{Unknown: true, Kinds: StreamAll}
 	}
+}
+
+func (s streamClassifier) variableName(lexical string) QualifiedName {
+	key := VariableKey(lexical, s.namespaces)
+	if expanded, ok := strings.CutPrefix(key, "{"); ok {
+		uri, local, _ := strings.Cut(expanded, "}")
+		return QualifiedName{URI: uri, Name: local}
+	}
+
+	return QualifiedName{Name: key}
+}
+
+// §19.8.8.16 forbids capturing a streaming parameter. Resolve only
+// free variables so a shadowing declaration stays local.
+func (s streamClassifier) inlineFunction(e InlineFunctionExpr, ctx StreamContext) StreamClass {
+	if ctx.Variable != nil {
+		refs := staticRefCollector{bound: map[string]int{}, namespaces: s.namespaces}
+		refs.walkInlineFunction(e)
+
+		for _, lexical := range refs.freeVars {
+			if v, ok := ctx.Variable(s.variableName(lexical)); ok && v.Posture != StreamGrounded && v.Kinds&StreamNodes != 0 {
+				return StreamInvalid()
+			}
+		}
+	}
+
+	return StreamClass{Kinds: StreamFunction}
 }
 
 func streamResult(c StreamClass, kinds StreamKinds) StreamClass {

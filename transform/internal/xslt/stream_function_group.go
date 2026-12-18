@@ -120,9 +120,19 @@ func streamFunctionGroupPath(call *xpath.Expression, arg xpath.Expr, selectExpr 
 	switch selection := selectExpr.AST().(type) {
 	case xpath.VariableExpr:
 		kind, isNode := typ.ItemTest.(xdm.TypeTest)
+		element, typed := typ.ItemTest.(xdm.ElementTest)
+
+		_, anyItem := typ.ItemTest.(xdm.AnyItemTest)
 		if selection.Prefix != "" || selection.Name != parameter || typ.Occurrence != xdm.OccurrenceZeroOrMore ||
-			!isNode || kind.Kind != xdm.NodeKindNode {
+			!(isNode && kind.Kind == xdm.NodeKindNode || typed && element.TypeName == "" || anyItem) {
 			return nil, false
+		}
+
+		if typed && element.Name != "" {
+			step, ok := singleStreamFunctionStep(call, arg)
+			if !ok || step[0].AnyLocal || step[0].AnyNamespace || "Q{"+step[0].Space+"}"+step[0].Local != element.Name {
+				return nil, false
+			}
 		}
 
 		switch child := arg.(type) {

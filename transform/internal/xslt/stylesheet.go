@@ -161,6 +161,7 @@ type Stylesheet struct {
 	maxResourceBytes int64 // per-resource read cap from compiler; 0 = MaxResourceBytes default, <0 = unbounded
 	// dynamicEvaluationDisabled records whether the host disallows xsl:evaluate.
 	dynamicEvaluationDisabled bool
+	streaming                 bool
 	legacyExtensions          bool
 	schemaAware               bool // a pinned schema is available in this processor profile
 	schemaImported            bool
@@ -629,3 +630,6 @@ func (o *OutputDef) GetUseCharacterMaps() []string {
 
 	return o.UseCharacterMaps
 }
+
+// StreamingEnabled reports whether the bounded streaming profile is active.
+func (ss *Stylesheet) StreamingEnabled() bool { return ss.streaming }

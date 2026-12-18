@@ -127,14 +127,9 @@ func (s streamScope) groupInFork(inst *forEachGroupInst, inFork bool) xpath.Stre
 }
 
 func (s streamScope) fork(inst *forkInst) xpath.StreamClass {
-	var (
-		result    xpath.StreamClass
-		operands  []xpath.StreamOperand
-		streamed  bool
-		consuming int
-	)
+	var result xpath.StreamClass
 
-	for _, branch := range inst.Branches {
+	for i, branch := range inst.Branches {
 		if len(branch) == 1 {
 			if group, ok := branch[0].(*forEachGroupInst); ok {
 				return s.groupInFork(group, true)
@@ -142,28 +137,20 @@ func (s streamScope) fork(inst *forkInst) xpath.StreamClass {
 		}
 
 		value := s.body(branch)
-		if value.Sweep == xpath.StreamFreeRanging || streamed && value.Posture != xpath.StreamGrounded {
+		// §19.10 allows the execution profile to flatten a motionless
+		// prefix followed by a single transmitting branch. No reordering
+		// or buffering of streamed nodes is needed in this case.
+		if s.check.optimize && i == len(inst.Branches)-1 && result.Sweep == xpath.StreamMotionless && value.Posture != xpath.StreamGrounded {
+			return xpath.CombineStreamOperands(streamOperand(result, xpath.StreamTransmission), streamOperand(value, xpath.StreamTransmission))
+		}
+
+		// §19.8.4.20 requires every sequence branch to be grounded.
+		if value.Posture != xpath.StreamGrounded || value.Sweep == xpath.StreamFreeRanging {
 			return xpath.StreamInvalid()
 		}
 
-		if value.Sweep == xpath.StreamConsuming {
-			consuming++
-		}
-
-		streamed = streamed || value.Posture != xpath.StreamGrounded
-		operands = append(operands, streamOperand(value, xpath.StreamTransmission))
 		result = streamComposeFocus(value, result)
 		result.Kinds |= value.Kinds
-	}
-
-	// With a single transmitting branch, motionless grounded siblings
-	// can produce their results without competing for the input stream.
-	if streamed && consuming > 1 {
-		return xpath.StreamInvalid()
-	}
-
-	if streamed {
-		return xpath.CombineStreamOperands(operands...)
 	}
 
 	return result
@@ -192,15 +179,21 @@ func (s streamScope) merge(inst *mergeInst) xpath.StreamClass {
 
 	for _, source := range inst.Sources {
 		s.check.mergeAccumulators(source)
-		ops = append(ops, streamOperand(s.expression(source.ForEachSource), xpath.StreamAbsorption),
-			streamOperand(s.expression(source.ForEachItem), xpath.StreamNavigation))
+		// §19.8.4.25 limits reads in the containing focus. A separate
+		// merge population establishes its own focus for select.
+		if source.ForEachSource != nil && !streamGroundedMotionless(s.expression(source.ForEachSource)) ||
+			source.ForEachItem != nil && !streamGroundedMotionless(s.expression(source.ForEachItem)) {
+			return xpath.StreamInvalid()
+		}
 
 		contextItem := xpath.StreamClass{Kinds: xpath.StreamDocument}
 		if source.StreamableDeclared && source.ForEachSource != nil {
 			contextItem.Posture = xpath.StreamStriding
 		}
 
-		if source.ForEachSource == nil {
+		if source.ForEachItem != nil {
+			contextItem.Kinds = xpath.StreamAll
+		} else if source.ForEachSource == nil {
 			contextItem = s.xpath.Focus
 		}
 
@@ -219,8 +212,8 @@ func (s streamScope) merge(inst *mergeInst) xpath.StreamClass {
 			}
 		}
 
-		if source.ForEachSource == nil {
-			ops = append(ops, streamOperand(selection, xpath.StreamNavigation))
+		if source.ForEachSource == nil && source.ForEachItem == nil && !streamGroundedMotionless(selection) {
+			return xpath.StreamInvalid()
 		}
 
 		keyFocus := s.focus(xpath.StreamClass{Kinds: selection.Kinds})

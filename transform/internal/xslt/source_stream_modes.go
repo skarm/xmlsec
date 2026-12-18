@@ -128,6 +128,7 @@ func streamModeArgumentSyntax(expr xpath.Expr, arithmetic bool) bool {
 }
 
 type streamModeUse struct {
+	attributeRules    bool
 	recordMode        func(string) bool
 	textMode          func(string) bool
 	iterationMapApply map[*applyTemplatesInst]struct{}
@@ -257,6 +258,10 @@ func (ec *execContext) writeStreamProjection(ctx context.Context, plan *sourceSt
 }
 
 func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
+	return ec.canApplyStreamedModeAtDepth(plan, plan.modeMatchDepth())
+}
+
+func (ec *execContext) canApplyStreamedModeAtDepth(plan *sourceStreamPlan, available int) bool {
 	if len(ec.effectiveAccumulators()) != 0 {
 		return false
 	}
@@ -274,7 +279,7 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 		return false
 	}
 
-	depth := requiredStreamModeDepth(sheet, mode, plan.modeMatchDepth())
+	depth := requiredStreamModeDepth(sheet, mode, available)
 	use := streamModeUse{
 		mode: mode, defaultMode: sheet.defaultMode, localDispatch: !plan.applyCopy, position: !plan.applyCopy,
 		detached: plan.applyCopy, singleton: plan.applyCopy && !plan.applyProjection, withVariables: true,
@@ -288,7 +293,7 @@ func (ec *execContext) canApplyStreamedMode(plan *sourceStreamPlan) bool {
 			}
 
 			if !streamModeRuleParameters(rule.Params, use) || rule.ContextItemAs != "" ||
-				!boundedStreamModeMatch(rule.Match, depth) || !boundedStreamModeBody(rule.Body, use) {
+				!boundedStreamModeMatch(rule.Match, depth) || !boundedStreamModeBody(rule.Body, use) && !absorbingRecordBody(sheet, rule.Body) {
 				return false
 			}
 		}
@@ -310,7 +315,7 @@ func (p *sourceStreamPlan) allowsLocalModeGrouping(depth int) bool {
 }
 
 func (p *sourceStreamPlan) modeMatchDepth() int {
-	if p.requireItems && !p.applyCopy && len(p.path) > 1 {
+	if !p.applyCopy && len(p.path) > 1 && !p.path[0].Descendants {
 		return len(p.path)
 	}
 
@@ -513,6 +518,11 @@ func boundedStreamCompositeInstruction(inst instruction, use streamModeUse) bool
 	case *xslSequenceInst:
 		if use.validatedRecord && streamGroupSequenceAtomic(v.Select) && boundedStreamModeXPath(v.Select, use) {
 			return true
+		}
+	case *iterateInst:
+		if path, inner := streamOutermostDescendantPath(v.Select); len(path) > 0 && !outputPath(inner).Absolute {
+			var plan documentSelectionPlan
+			return plan.planIteration(v)
 		}
 	case *chooseInst:
 		return boundedStreamChoose(v, use)
@@ -944,11 +954,11 @@ func boundedStreamModePath(path xpath.LocationPath, use streamModeUse) bool {
 
 func boundedStreamModeFunction(name string, use streamModeUse) bool {
 	switch name {
-	case sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot, fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
+	case streamFnHasChildren, "current-dateTime", streamFnCurrentDate, streamFnHead, streamFnRemove, fnNameOutermost, "index-of", streamFnZeroOrOne, streamFnExactlyOne, streamFnReverse, streamFnXMLToJSON, streamFnUnordered, streamFnTrace, streamFnSubsequence, sourceAggregateCount, sourceAggregateExists, sourceAggregateEmpty, lexicon.TypeBoolean, streamFnNot, fnNameString, fnNameStringJoin, lexicon.TypeNumber, fnNameData, "concat",
 		"normalize-space", fnNameStringLength, lexicon.FnName, streamFnLocalName, streamFnNodeName, streamFnNamespaceURI, lexicon.ValueTrue, lexicon.ValueFalse,
-		"upper-case", "lower-case", "abs", sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum, sourceAggregateAverage, "year-from-date", "day-from-date", fnNameFormatDate,
-		streamFnInsertBefore, streamFnTail, streamFnOneOrMore, "tokenize", "ends-with", fnNameRound, "round-half-to-even", lexicon.FnFormatNumber, sourceAggregateDistinct,
-		"string-to-codepoints", "codepoints-to-string", "contains", "starts-with", "substring", "substring-before", fnNameSubstringAfter, "matches", "replace",
+		"upper-case", "lower-case", "abs", sourceAggregateSum, sourceAggregateMinimum, sourceAggregateMaximum, sourceAggregateAverage, "month-from-date", "year-from-date", "day-from-date", fnNameFormatDate,
+		streamFnInsertBefore, streamFnTail, streamFnOneOrMore, streamFnTokenize, "local-name-from-QName", "namespace-uri-from-QName", "ends-with", fnNameRound, "round-half-to-even", lexicon.FnFormatNumber, sourceAggregateDistinct,
+		"string-to-codepoints", "codepoints-to-string", "contains", "starts-with", streamSubstring, "substring-before", fnNameSubstringAfter, "matches", "replace",
 		lexicon.FnPosition:
 		return name != lexicon.FnPosition || use.singleton || use.position
 	case lexicon.FnLast:
@@ -965,7 +975,7 @@ func boundedStreamModeFunction(name string, use streamModeUse) bool {
 		return true
 	case nameBaseURI:
 		return use.detached || use.validatedRecord && use.ancestorMetadata && use.localDispatch
-	case "document-uri":
+	case streamFnDocumentURI:
 		return use.detached
 	default:
 		return false
@@ -1143,3 +1153,5 @@ func streamUntypedTemporaryInstruction(inst instruction, names []string) bool {
 func untypedStreamConstructor(typeName, validation string) bool {
 	return typeName == "" && (validation == "" || validation == validationStrip)
 }
+
+const streamFnTokenize = "tokenize"

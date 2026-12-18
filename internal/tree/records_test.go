@@ -290,3 +290,32 @@ func TestParseOptionsReadRecordsAppliesInputPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordEntityMetadataBoundaries(t *testing.T) {
+	t.Parallel()
+	const meta = `<!NOTATION image SYSTEM "image/png"><!ENTITY logo SYSTEM "logo.png" NDATA image>`
+	options := tree.ParseOptions{Limits: tree.DefaultLimits(), AllowDTD: true}
+	for _, prefix := range []string{
+		`<!DOCTYPE doc [` + meta + `]>`,
+		`<!DOCTYPE doc SYSTEM "external.dtd" [` + meta + `]>`,
+		`<!DOCTYPE doc [<!ENTITY x SYSTEM "external.txt">` + meta + `]>`,
+		`<!DOCTYPE doc [<!ENTITY x "expanded">` + meta + `]>`,
+		`<!DOCTYPE doc [` + strings.Repeat(" ", 65536) + meta + `]>`,
+	} {
+		doc := tree.FromNodes(nil, tree.DefaultLimits())
+		r, ok, err := options.ReadEntityProlog(t.Context(), strings.NewReader(prefix+"<doc/>"), doc, map[string]bool{})
+		if prefix != `<!DOCTYPE doc [`+meta+`]>` {
+			if ok || r != nil {
+				t.Fatalf("accepted unsupported subset %.60s", prefix)
+			}
+			continue
+		}
+		if err != nil || !ok {
+			t.Fatalf("internal metadata rejected: %v", err)
+		}
+		replay, err := io.ReadAll(r)
+		if err != nil || string(replay) != strings.Repeat(" ", len(prefix))+"<doc/>" {
+			t.Fatalf("replayed input %q, %v", replay, err)
+		}
+	}
+}

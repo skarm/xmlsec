@@ -245,11 +245,14 @@ func (s *Stylesheet) Execute(ctx context.Context, d *Document, options XSLTConte
 	return s.execute(ctx, d, options, xslt.Invocation.Execute)
 }
 
-// ExecuteStream applies a declared-streamable initial mode to the principal
-// XML input and returns complete XDM results. The bounded plan reads a forward
-// element selection and evaluates its body one grounded record at a time.
-// Unsupported stylesheet forms are rejected before reading input. A document
-// type declaration also returns ErrSourceStreamingUnavailable.
+// ExecuteStream applies a streamable initial mode or a supported record-local
+// accumulator mode to the principal XML input and returns complete XDM results.
+// The bounded plan processes a forward element selection one record at a time.
+// Unsupported forms return ErrSourceStreamingUnavailable. Some checks require
+// the name of the document element and run on its start tag. Document type
+// declarations are unsupported by default. With DTD support enabled, plans
+// using unparsed entities can read a limited internal subset in the first
+// 64 KiB without resolving external subsets or expanding references.
 // The caller owns input. Its URI, when supplied, must be absolute and identifies
 // the source in the invocation's resource and base-URI context. The global
 // context item is absent unless the caller supplies a separate ContextItem.
@@ -263,7 +266,7 @@ func (s *Stylesheet) ExecuteStream(ctx context.Context, input io.Reader, sourceU
 	}
 
 	return s.execute(ctx, nil, options, func(invocation xslt.Invocation, ctx context.Context) (*xslt.Execution, error) {
-		return invocation.ExecuteStream(ctx, input, sourceURI, int64(s.engine.limits.MaxInputBytes))
+		return invocation.ExecuteStream(ctx, input, sourceURI, int64(s.engine.limits.MaxInputBytes), options.ValidateStreamedPrincipal)
 	})
 }
 
@@ -284,7 +287,7 @@ func (s *Stylesheet) execute(ctx context.Context, d *Document, options XSLTConte
 	}()
 
 	switch {
-	case options.DisallowStreamedResourceFallback:
+	case options.DisallowStreamedResourceFallback || s.native.StreamingEnabled():
 		ctx, streaming = xslt.GuardStreamedResources(ctx)
 	case options.RequireStreamedSourceDocuments:
 		ctx, streaming = xslt.RequireSourceStreaming(ctx)
@@ -437,4 +440,10 @@ func (p *nodePublication) visit(items xdm.Sequence, depth int) error {
 	}
 
 	return nil
+}
+
+// StreamedGlobalContextFailure reports XPDY0002 during global initialization
+// with absent global focus, before ExecuteStream begins reading XML.
+func (e *Error) StreamedGlobalContextFailure() bool {
+	return e != nil && e.Code == "XPDY0002" && xslt.PrincipalGlobalFailure(e.cause)
 }

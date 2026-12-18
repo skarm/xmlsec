@@ -377,6 +377,29 @@ func (ec *execContext) stripWhitespaceFromNodeInto(root xdm.Node, removed map[xd
 }
 
 func (ec *execContext) stripWhitespaceWithSpace(root xdm.Node, preserve bool, removed map[xdm.Node]struct{}) {
+	ec.stripWhitespaceTree(root, preserve, removed, nil)
+}
+
+// XDM §6.7.4 discards element-content whitespace when constructing the
+// validated source, before stylesheet space rules and focus positions.
+// A streamed envelope has no complete typed value, so use its content
+// model directly instead of inferring it from the synthetic annotation.
+func (ec *execContext) stripValidatedSourceWhitespace(doc *xdm.Document, mixedEnvelope bool) {
+	root := doc.DocumentElement()
+	elementOnly := func(elem *xdm.Element) bool {
+		if mixedEnvelope && elem == root {
+			return false
+		}
+
+		value := ec.schemaValues[elem]
+
+		return value != nil && !value.Available
+	}
+
+	ec.stripWhitespaceTree(doc, false, nil, elementOnly)
+}
+
+func (ec *execContext) stripWhitespaceTree(root xdm.Node, preserve bool, removed map[xdm.Node]struct{}, elementOnly func(*xdm.Element) bool) {
 	const (
 		stripTraversalInitialCapacity = 32
 	)
@@ -392,7 +415,7 @@ func (ec *execContext) stripWhitespaceWithSpace(root xdm.Node, preserve bool, re
 		child := frame.node.FirstChild()
 		for child != nil {
 			next := child.NextSibling()
-			if elem, ok := whitespaceStripParent(child); ok && !frame.preserve && ec.stripVerdict(elem) {
+			if elem, ok := whitespaceStripParent(child); ok && (elementOnly != nil && elementOnly(elem) || !frame.preserve && ec.stripVerdict(elem)) {
 				if removed != nil {
 					removed[child] = struct{}{}
 				}

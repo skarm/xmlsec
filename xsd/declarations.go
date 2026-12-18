@@ -265,3 +265,20 @@ func contentKind(kind contentTypeKind) ContentKind {
 		return ContentEmpty
 	}
 }
+
+// AnonymousElementType reports whether the declaration requires a type
+// more specific than the nearest named base returned by LookupElement.
+func (s *Schema) AnonymousElementType(name document.Name) bool {
+	if s == nil {
+		return false
+	}
+
+	d, ok := s.elementDeclaration(name.Local, name.Space)
+	if !ok {
+		return false
+	}
+
+	typ := s.effectiveElementType(d)
+
+	return typ != nil && typ.Name.Local == ""
+}

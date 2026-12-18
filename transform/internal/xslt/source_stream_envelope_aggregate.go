@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"slices"
+	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
@@ -358,7 +359,38 @@ func planUntypedEnvelopeProjection(expr *xpath.Expression) *untypedEnvelopeProje
 	plan := &untypedEnvelopeProjection{operation: name}
 
 	switch name {
-	case sourceAggregateSum, sourceAggregateAverage:
+	case "replace":
+		if len(call.Args) != 3 && len(call.Args) != 4 {
+			return nil
+		}
+
+		first, ok := forkFunctionCall(call.Args[0])
+
+		fn, builtin := expr.StreamingFunction(first)
+		if !ok || !builtin || fn != fnNameString || len(first.Args) != 1 {
+			return nil
+		}
+
+		if _, dot := first.Args[0].(xpath.ContextItemExpr); !dot {
+			return nil
+		}
+
+		for _, arg := range call.Args[1:] {
+			if _, ok := arg.(xpath.LiteralExpr); !ok {
+				return nil
+			}
+		}
+
+		call.Args = slices.Clone(call.Args)
+		call.Args[0] = xpath.VariableExpr{Name: streamProjectionInput}
+
+		cont, err := expr.CompileFragment(call)
+		if err != nil {
+			return nil
+		}
+
+		return &untypedEnvelopeProjection{operation: fnNameString, continuation: cont}
+	case sourceAggregateCount, sourceAggregateSum, sourceAggregateAverage:
 		if len(call.Args) != 1 {
 			return nil
 		}
@@ -438,6 +470,34 @@ func compileEnvelopeStringTest(expr *xpath.Expression, call xpath.FunctionCall) 
 }
 
 func (s *documentStreamDispatch) evaluateUntypedEnvelopeProjection(ctx context.Context, plan *untypedEnvelopeProjection) (*xpath.Result, error) {
+	if plan.operation == fnNameString {
+		var text strings.Builder
+
+		if err := s.outputRecords(func(node xdm.Node) error {
+			if node.Type() != xdm.ElementNode && node.Type() != xdm.TextNode {
+				return nil
+			}
+
+			value := xdm.StringValue(node)
+			if err := xpath.ChargeString(ctx, len(value)); err != nil {
+				return err
+			}
+
+			text.WriteString(value)
+
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+
+		s.ec.pushVarScope()
+		defer s.ec.popVarScope()
+
+		s.ec.setVar(streamProjectionInput, xdm.SingleString(text.String()))
+
+		return s.ec.evalXPath(ctx, plan.continuation, s.envelope)
+	}
+
 	if err := consumeDocumentEvents(&s.envelopeConsumed); err != nil {
 		return nil, err
 	}

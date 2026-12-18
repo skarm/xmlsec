@@ -255,5 +255,7 @@ without changing the modern grammar. See [contexts](transforms.md#contexts-and-v
 
 `Execute` defaults to raw XDM values; document/default delivery is explicit.
 `fn:transform` retains the published F&O 3.1 empty principal-result entry.
-Greek alphabetic numbering uses 24 letters; publisher cases assuming 25 retain
-a documented implementation-defined difference.
+Greek numbering defaults to 24 letters. With an explicit alphabetic selector
+(`letter-value="alphabetic"` in XSLT or `α;a` in `format-integer`), lowercase
+numbering uses 25 symbols, including final sigma before sigma. Uppercase
+numbering always skips the unassigned code point U+03A2.

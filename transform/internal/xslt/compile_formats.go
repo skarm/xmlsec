@@ -240,6 +240,10 @@ func (c *compiler) compileKeyValue(ctx context.Context, elem *xdm.Element, kd *k
 	hasContent := c.hasEffectiveContent(ctx, elem)
 	// XTSE1205: must have either use attr or content, not both, and not neither
 	if hasUse && hasContent {
+		if err := c.validateSequenceMembers(elem); err != nil {
+			return err
+		}
+
 		return staticError(errCodeXTSE1205, "xsl:key must not have both a use attribute and content")
 	}
 

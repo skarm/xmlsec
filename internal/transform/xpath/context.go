@@ -142,6 +142,12 @@ func MatchesSchemaElement(declarations SchemaDeclarations, node xdm.Node, local,
 		annotation = xdm.TypeUntyped
 	}
 
+	if annotation == xdm.TypeUntyped {
+		if provider, ok := declarations.(interface{ AnonymousElementType(string, string) bool }); ok && provider.AnonymousElementType(actualLocal, actualNS) {
+			return false
+		}
+	}
+
 	return xdm.IsSubtypeOf(annotation, expected) || declarations.IsSubtypeOf(annotation, expected)
 }
 

@@ -59,6 +59,7 @@ type xsltCompilerCfg struct {
 	parseOptions  *xdm.ParseOptions
 	schema        *xsd.Schema
 	schemaImports bool
+	streaming     bool
 }
 
 // NewCompiler creates a new Compiler with default settings.
@@ -176,6 +177,14 @@ func (c Compiler) EnableSchemaImports(enabled bool) Compiler {
 	return out
 }
 
+// EnableStreaming selects the bounded streaming processor profile.
+func (c Compiler) EnableStreaming(enabled bool) Compiler {
+	out := c.clone()
+	out.cfg.streaming = enabled
+
+	return out
+}
+
 // ClearStaticParameters removes all static parameter bindings.
 func (c Compiler) ClearStaticParameters() Compiler {
 	out := c.clone()
@@ -231,6 +240,7 @@ func (c Compiler) toCompileConfig() *compileConfig {
 		parseOptions:  c.cfg.parseOptions,
 		schema:        c.cfg.schema,
 		schemaImports: c.cfg.schemaImports,
+		streaming:     c.cfg.streaming,
 	}
 	if c.cfg.staticParams != nil {
 		cfg.staticParams = maps.Clone(c.cfg.staticParams.toMap())
@@ -811,7 +821,7 @@ func (c *compiler) staticFnTransform(ctx context.Context, args []xdm.Sequence) (
 	// newNestedCompiler) and the transformConfig (consulted by runtime reads)
 	// so Compiler.MaxResourceBytes governs static-variable transform() loads.
 	ec := &execContext{
-		stylesheet:          &Stylesheet{baseURI: c.baseURI, uriResolver: c.resolver, packageResolver: c.packageResolver, maxResourceBytes: c.maxResourceBytes, parseOptions: c.parseOptions, schema: c.stylesheet.schema, schemaImportsEnabled: c.stylesheet.schemaImportsEnabled},
+		stylesheet:          &Stylesheet{baseURI: c.baseURI, uriResolver: c.resolver, packageResolver: c.packageResolver, maxResourceBytes: c.maxResourceBytes, parseOptions: c.parseOptions, schema: c.stylesheet.schema, schemaImportsEnabled: c.stylesheet.schemaImportsEnabled, streaming: c.stylesheet.streaming},
 		resultDoc:           xdm.NewDefaultDocument(),
 		globalVars:          make(map[string]xdm.Sequence),
 		outputStack:         []*outputFrame{{doc: xdm.NewDefaultDocument(), current: xdm.NewDefaultDocument()}},
@@ -831,14 +841,14 @@ func (c *compiler) staticFnTransform(ctx context.Context, args []xdm.Sequence) (
 }
 
 func (c *compiler) useWhenFunctions() map[string]xpath.Function {
-	processor, disabled := c.stylesheet.processorLanguage(), c.stylesheet.dynamicEvaluationDisabled
+	processor := c.stylesheet.processorLanguage()
 
 	return map[string]xpath.Function{
 		fnNameFunctionAvailable: newIntrospectionFunc(fnNameFunctionAvailable, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 			return useWhenFunctionAvailable(ctx, args, processor)
 		}),
 		funcSystemProperty: newIntrospectionFunc(funcSystemProperty, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
-			return introspectionSystemProperty(ctx, args, processor, disabled, c.stylesheet.schemaAware)
+			return introspectionSystemProperty(ctx, args, c.stylesheet)
 		}),
 		fnNameTypeAvailable: newIntrospectionFunc(fnNameTypeAvailable, func(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 			return introspectionTypeAvailable(ctx, args, processor, c.schemaDeclsForValidation())
@@ -1056,6 +1066,8 @@ func (c *compiler) readPackageMetadata(root *xdm.Element, localName string) erro
 func (c *compiler) applyPreparedConfig(cfg *compileConfig) {
 	if cfg != nil {
 		c.stylesheet.processorVersion = cfg.processorVersion
+
+		c.stylesheet.streaming = cfg.streaming && cfg.processorVersion == processorXSLT30
 		if cfg.processorVersion >= processorXSLT20 {
 			c.stylesheet.schema = cfg.schema
 			c.stylesheet.schemaAware = cfg.schema != nil || cfg.schemaImports

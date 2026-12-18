@@ -146,6 +146,12 @@ func (c *compiler) collectIterateChild(ctx context.Context, child xdm.Node, inst
 		switch elem.LocalName() {
 		case lexicon.XSLTElementParam:
 			return c.collectIterateParam(ctx, elem, inst, state)
+		case lexicon.XSLTElementIf:
+			// A conditional can carry a tail call. Check its structure
+			// before using its position to reject earlier tail calls.
+			if err := c.validateSequenceMembers(elem); err != nil {
+				return err
+			}
 		case lexicon.XSLTElementOnCompletion:
 			state.inParams = false
 			if state.seenOnCompletion {

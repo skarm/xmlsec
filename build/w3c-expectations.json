@@ -6,14 +6,53 @@
   "corrections": [
     {
       "suite": "xslt30",
-      "file": "tests/attr/streamable/_streamable-test-set.xml",
-      "name": "streamable-019",
+      "file": "tests/strm/si-copy-of/_si-copy-of-test-set.xml",
+      "name": "si-copy-of-801",
       "version": "3.0",
-      "schema_aware": true,
-      "xsd_version": "both",
-      "result": "<all-of><assert>count(//Loan) = 5</assert><assert>every $L in /*//* satisfies exists($L/@position)</assert><assert>max(//@position/number()) = 20</assert></all-of>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#element-apply-templates",
-      "reason": "The implicit select is child::node(), including retained indentation text nodes. The maximum position is 20. The paired test streamable-020 strips the whitespace and has a maximum of 10."
+      "streaming_diagnostics": true,
+      "result": "<assert-xml><![CDATA[<p>The <adjective>quick</adjective> brown fox <verb>jumps</verb> <span class=\"highlight\">quickly</span> over the lazy dog.</p>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#built-in-rule",
+      "reason": "The source paragraph has one space after the verb. The shallow-copy rule preserves that text node. The catalog inserts a newline and three additional spaces."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/si-for-each/_si-for-each-test-set.xml",
+      "name": "si-for-each-807",
+      "version": "3.0",
+      "streaming_diagnostics": true,
+      "result": "<assert-result-document uri=\"student001.xml\"><assert-xml><![CDATA[<class xmlns:xfa=\"soommmeee-tteexxxxtttttt\"><students><student>\n            <id>1</id>\n            <refObjectId>m9</refObjectId>\n            <subject>\n                <id>25</id>\n                <name>science</name>\n                <friend>popeye</friend>\n                <firstname>\n                    <isDisplay>true</isDisplay>\n                </firstname>\n                <lastname>\n                    <Detail>\n                        <lastNameDetail>\n                            <fragId>kullu</fragId>\n                            <znjdvgsc>nSVCm</znjdvgsc>\n                            <zmdcb>zmbvc</zmdcb>\n                        </lastNameDetail>\n                    </Detail>\n                </lastname>\n            </subject>\n        </student></students></class>]]></assert-xml></assert-result-document>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#func-snapshot",
+      "reason": "The student subtree copied by snapshot() retains all internal whitespace text nodes. The stylesheet has no strip-space declaration. The ancestor shells contain only the selected branch."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sx-MapExpr/_sx-MapExpr-test-set.xml",
+      "name": "sx-MapExpr-007",
+      "version": "3.0",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XQDY0137\"/>",
+      "reference": "https://www.w3.org/TR/xpath-31/#id-map-constructors",
+      "reason": "Duplicate keys in an XPath 3.1 map constructor raise XQDY0137. XTDE3365 applies to the XSLT map instruction."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-reverse/_sf-reverse-test-set.xml",
+      "name": "sf-reverse-001",
+      "version": "3.0",
+      "streaming_diagnostics": true,
+      "result": "<assert>/out = \"1 1.1 1.2 1.2.1 1.2.2 1.3\"</assert>",
+      "reference": "https://www.w3.org/TR/xpath-31/#id-path-expressions",
+      "reason": "The final /@id step returns nodes in document order even when reverse() supplies the input sequence."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
+      "name": "accumulator-054",
+      "version": "3.0",
+      "streaming_diagnostics": true,
+      "result": "<assert-xml><![CDATA[<root>\n    <item group-head=\"class1\" class=\"class1\">item 1</item>\n    <item group-head=\"class2\" class=\"class2\">item 2</item>\n    <item class=\"class1\">item 3</item>\n    <item class=\"class1\">item 4</item>\n    <item group-head=\"class3\" class=\"class3\">item 5</item>\n    <item class=\"class2\">item 6</item>\n</root>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#built-in-rule-shallow-copy",
+      "reason": "The stylesheet has no strip-space declaration. The shallow-copy built-in rules in section 6.7.3 preserve the source indentation text nodes. Retain them alongside the exact group-head attributes and item text."
     },
     {
       "suite": "xslt30",
@@ -36,15 +75,6 @@
       "result": "<error code=\"XTSE3195\"/>",
       "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
       "reason": "Both merge sources declare for-each-item and explicitly set streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/insn/merge/_merge-test-set.xml",
-      "name": "merge-077",
-      "version": "3.0",
-      "result": "<any-of><error code=\"XTDE3490\"/><error code=\"XTDE2220\"/></any-of>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-key",
-      "reason": "The city input is sorted using normalized names, but this stylesheet uses the original names as keys without sort-before-merge. The processor may reject that input before the merge action invokes current-merge-group with its undeclared source name."
     },
     {
       "suite": "xslt30",
@@ -87,6 +117,30 @@
       "result": "<error code=\"XTSE3195\"/>",
       "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
       "reason": "The merge source declares for-each-item and explicitly sets streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/si-copy/_si-copy-test-set.xml",
+      "name": "si-copy-117",
+      "version": "3.0",
+      "xsd_version": "both",
+      "schema_aware": true,
+      "result": "<error code=\"XTTE1540\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#err-XTTE1540",
+      "reason": "The copied version attribute has an explicit type of xs:date and an invalid lexical value. Section 25.4.1.2 requires XTTE1540 for named-type validation.",
+      "streaming_diagnostics": true
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/si-result-document/_si-result-document-test-set.xml",
+      "name": "si-result-document-024",
+      "version": "3.0",
+      "xsd_version": "both",
+      "schema_aware": true,
+      "result": "<assert-result-document uri=\"d-024.xml\"><assert>/out/* instance of element(*, xs:anyType) and not(/out/* instance of element(*, xs:untyped)) and local-name(/out/*) eq 'description' and namespace-uri(/out/*) eq 'http://www.opengis.net/gml' and string(/out/*) eq 'Exported by tridicon CityGML Exporter. GTA Geoinfomatik GmbH. (URL:www.tridicon.com)'</assert></assert-result-document>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#validation",
+      "reason": "The assertion assumes a non-schema-aware processor. In the schema-aware profile lax validation without a declaration assigns xs:anyType to elements with unknown validity (section 25.4.1.1). Check the copied description and its annotation.",
+      "streaming_diagnostics": true
     },
     {
       "suite": "xslt30",
@@ -310,56 +364,11 @@
     {
       "suite": "xslt30",
       "file": "tests/decl/output/_output-test-set.xml",
-      "name": "output-0102c",
-      "version": "3.0",
-      "result": "<serialization-matches><![CDATA[href=\"% %C2%96 %C2%96 a (&quot;|&#0*34;|&#x0*22;)  %C2%A1 (&lt;|&#0*60;|&#x0*3[cC];) (>|&gt;|&#0*62;|&#x0*3[eE];) (&amp;|&#0*38;|&#x0*26;) end\"]]></serialization-matches>",
-      "reference": "https://www.w3.org/TR/REC-xml/#sec-references",
-      "reason": "XML 1.0 permits equivalent named or numeric character references and a literal greater-than sign in this attribute. The complete href still checks percent encoding and all original lexical content after XML character expansion."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/output/_output-test-set.xml",
-      "name": "output-0103c",
-      "version": "3.0",
-      "result": "<serialization-matches><![CDATA[href=\"% %C2%96 (&#0*150;|&#x0*96;) a (&quot;|&#0*34;|&#x0*22;)  ¡ (&lt;|&#0*60;|&#x0*3[cC];) (>|&gt;|&#0*62;|&#x0*3[eE];) (&amp;|&#0*38;|&#x0*26;) end\"]]></serialization-matches>",
-      "reference": "https://www.w3.org/TR/REC-xml/#sec-references",
-      "reason": "XML 1.0 permits equivalent named or numeric character references and a literal greater-than sign in this attribute. The complete href still checks percent encoding and all original lexical content after XML character expansion."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/output/_output-test-set.xml",
-      "name": "output-0602a",
-      "version": "3.0",
-      "result": "<all-of><not><serialization-matches><![CDATA[<body(\\s[^<>]*)?\\sxmlns\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"']]]></serialization-matches></not><serialization-matches><![CDATA[<svg\\s[^<>]*xmlns\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"']]]></serialization-matches></all-of>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#html-output",
-      "reason": "The HTML output method preserves the SVG namespace on the outer SVG element. An unused SVG prefix declaration on body is allowed, while body itself remains an HTML element."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/output/_output-test-set.xml",
-      "name": "output-0603a",
-      "version": "3.0",
-      "result": "<all-of><assert><![CDATA[count($result//Q{http://www.w3.org/1998/Math/MathML}mi[@Q{http://www.w3.org/2000/svg}att = \"34\"]) eq 1]]></assert><any-of><serialization-matches><![CDATA[<mi(((\\s[^<>]*)?\\sxmlns:svg\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"'][^<>]*\\ssvg:att\\s*=\\s*[\"']34[\"'])|((\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*\\sxmlns:svg\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"']))[^<>]*>]]></serialization-matches><all-of>\n    <serialization-matches flags=\"s\"><![CDATA[<body(\\s[^<>]*)?\\sxmlns:svg\\s*=\\s*[\"']http://www.w3.org/2000/svg[\"'][^<>]*>.*<math(\\s[^<>]*)?>\\s*<mrow(\\s[^<>]*)?>\\s*<mi(\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*>]]></serialization-matches>\n    <not><serialization-matches><![CDATA[<(math|mrow)(\\s[^<>]*)?\\sxmlns:svg\\s*=]]></serialization-matches></not>\n    <not><serialization-matches><![CDATA[<mi((\\s[^<>]*)?\\sxmlns:svg\\s*=[^<>]*\\ssvg:att\\s*=\\s*[\"']34[\"']|(\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*\\sxmlns:svg\\s*=)]]></serialization-matches></not>\n    <not><serialization-matches flags=\"s\"><![CDATA[</body\\s*>.*<math(\\s[^<>]*)?>\\s*<mrow(\\s[^<>]*)?>\\s*<mi(\\s[^<>]*)?\\ssvg:att\\s*=\\s*[\"']34[\"'][^<>]*>]]></serialization-matches></not>\n  </all-of></any-of></all-of>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#html-output",
-      "reason": "The serialized MathML mi attribute retains value 34 and the SVG namespace. This vector accepts a correct binding on mi itself or a body binding inherited through math and mrow without a nearer redeclaration."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/output/_output-test-set.xml",
       "name": "output-0724",
       "version": "3.0",
       "result": "<any-of><serialization-matches><![CDATA[^(<!DOCTYPE (HTML|html)>\\s*)?<input value=\"%E2%9C%88\">$]]></serialization-matches><serialization-matches><![CDATA[^(<!DOCTYPE (HTML|html)>\\s*)?<input type=\"text\" value=\"%E2%9C%88\">$]]></serialization-matches><serialization-matches><![CDATA[^(<!DOCTYPE (HTML|html)>\\s*)?<input value=\"%E2%9C%88\" type=\"text\">$]]></serialization-matches></any-of>",
       "reference": "https://www.w3.org/TR/2017/REC-xslt-xquery-serialization-31-20170321/#list-of-uri-attributes",
       "reason": "Appendix D includes INPUT/@value among URI attributes. With URI escaping enabled, the airplane character becomes %E2%9C%88. Retain the publisher alternatives for optional type and attribute order."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/override/_override-test-set.xml",
-      "name": "override-f-020",
-      "version": "3.0",
-      "result": "<error code=\"XTSE3055\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE3055",
-      "reason": "An overriding component is homonymous with a locally declared function in the same using package. XTSE3055 specifically covers this conflict regardless of import precedence."
     },
     {
       "suite": "xslt30",
@@ -453,30 +462,12 @@
     },
     {
       "suite": "xslt30",
-      "file": "tests/fn/key/_key-test-set.xml",
-      "name": "key-092",
-      "version": "3.0",
-      "result": "<any-of><error code=\"XTSE0010\"/><error code=\"XTSE1205\"/></any-of>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE1205",
-      "reason": "The declaration simultaneously uses @use with nonempty content and places xsl:template in an invalid sequence constructor. Either actual static error can be diagnosed first; no success or arbitrary error is accepted."
-    },
-    {
-      "suite": "xslt30",
       "file": "tests/fn/type-available/_type-available-test-set.xml",
       "name": "type-available-0151",
       "version": "3.0",
       "result": "<assert>count(/out/*) eq 1 and /out/a = 'true'</assert>",
       "reference": "https://www.w3.org/TR/xslt-30/#testing-type-availability",
       "reason": "In this profile the builtin schema inventory includes the optional dateTimeStamp type even when XSD 1.0 is selected for validation rules. Minimal Basic inventories are also conforming; separate exact-provider and unknown-namespace controls secure this profile expectation."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/insn/analyze-string/_analyze-string-test-set.xml",
-      "name": "analyze-string-097a",
-      "version": "3.0",
-      "result": "<assert-xml ignore-prefixes=\"true\"><![CDATA[<analyze-string-result xmlns=\"http://www.w3.org/2005/xpath-functions\"\n            ><match><group nr=\"4\">SUM(</group></match\n            ><match><group nr=\"8\">A1</group></match\n            ><match><group nr=\"10\">:</group></match\n            ><match><group nr=\"8\">B2</group></match\n            ><match><group nr=\"5\">)</group></match\n            ></analyze-string-result>]]></assert-xml>",
-      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-analyze-string",
-      "reason": "Section 5.6.5 specifies expanded element names and content. Ignore the lexical choice of prefix while retaining exact comparison of namespaces, group numbers, and match text."
     },
     {
       "suite": "xslt30",
@@ -516,39 +507,12 @@
     },
     {
       "suite": "xslt30",
-      "file": "tests/insn/iterate/_iterate-test-set.xml",
-      "name": "iterate-023",
-      "version": "3.0",
-      "result": "<any-of><error code=\"XTSE0010\"/><error code=\"XTSE3120\"/></any-of>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE3120",
-      "reason": "The input contains both a misplaced on-completion instruction and a next-iteration outside tail position. Either actual static error can be reported; the separate edit isolates the on-completion rule."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/insn/iterate/_iterate-test-set.xml",
-      "name": "iterate-024",
-      "version": "3.0",
-      "result": "<any-of><error code=\"XTSE0010\"/><error code=\"XTSE0090\"/></any-of>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTSE0090",
-      "reason": "The input contains both a misplaced on-completion instruction and a disallowed export attribute. Either actual static error can be reported; the separate edit isolates the on-completion rule."
-    },
-    {
-      "suite": "xslt30",
       "file": "tests/insn/number/_number-test-set.xml",
       "name": "number-0111",
       "version": "3.0",
       "result": "<assert-xml><![CDATA[<out>[1:881676371:789154819:525050370(1:881676371:789154819:525050369)(١:٨٨١٦٧٦٣٧١:٧٨٩١٥٤٨١٩:٥٢٥٠٥٠٣٦٨)]</out>]]></assert-xml>",
       "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#formatting-supplied-number",
       "reason": "Section 12.2 rounds each supplied value after number() converts it to binary64, then applies the position-specific start-at offset. The expected XML checks all three values, grouping separators, and Arabic-Indic digit formatting."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/insn/number/_number-test-set.xml",
-      "name": "number-0902",
-      "version": "3.0",
-      "result": "<any-of><assert-xml><![CDATA[<out>\n  \n    αaaa\n    βbbb\n    γccc\n    δddd\n    εeee\n    ζfff\n    ηggg\n    θhhh\n    ιiii\n    κjjj\n    λkkk\n    μlll\n    νmmm\n    ξnnn\n    οooo\n    πppp\n    ρqqq\n    σrrr\n    τsss\n    υttt\n    φuuu\n    χvvv\n    ψwww\n    ωxxx\n    ααyyy\n    αβzzz\n    αγaab\n    αδaac\n    αεaad\n    αζaae\n    αηaaf\n    αθaag\n  \n  \n    αddd\n    βeee\n    γfff\n  \n</out>]]></assert-xml><assert-xml file=\"number-0902.out\"/></any-of>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#formatting-the-number",
-      "reason": "Section 12.4 leaves additional alphabetic sequences implementation-defined. Accept the conventional 24-letter sequence and the published alternative that treats final sigma as a distinct digit. Both assertions compare full XML, literal text, and numbering restart at each chapter."
     },
     {
       "suite": "xslt30",
@@ -775,13 +739,93 @@
     },
     {
       "suite": "xslt30",
-      "file": "tests/attr/validation/_validation-test-set.xml",
-      "name": "validation-0201",
+      "file": "tests/strm/su-absorbing/_su-absorbing-test-set.xml",
+      "name": "su-absorbing-201",
       "version": "3.0",
-      "xsd_version": "both",
-      "result": "<serialization-matches><![CDATA[^<\\?xml version=\"1\\.0\" encoding=\"iso-8859-1\"\\?><html xmlns=\"http://www\\.w3\\.org/1999/xhtml\">(\\n[ \\t]*)*<head>(\\n[ \\t]*)*<meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\" />(\\n[ \\t]*)*<style type=\"text/css\">\n\n\tH1 \\{\n\t    font-family: Verdana, Helvetica, sans-serif;\n\t    font-size: 18pt;\n\t    font-weight: bold;\n\t    color: \"#FF0080\"\n\t\\}\n\n\tH2 \\{\n\t    font-family: Verdana, Helvetica, sans-serif;\n\t    font-size: 14pt;\n\t    font-weight: bold;\n\t    color: black;\n\t\\}\n\n\tH3 \\{\n\t    font-family: Lucida Sans, Helvetica, sans-serif;\n\t    font-size: 11pt;\n\t    font-weight: bold;\n\t    color: black;\n\t\\}\n\n\tSPAN\\.surname \\{\n\t    font-weight: bold;\n        text-decoration: underline;\n\t\\}\n\n\tSPAN\\.label \\{\n\t    font-family: Lucida Sans, Helvetica, sans-serif;\n\t    font-size: 10pt;\n\t    font-weight: normal;\n        font-style: italic;\n\t    color: black;\n\t\\}\n\n    P,LI,TD \\{\n\t    font-family: Lucida Sans, Helvetica, sans-serif;\n\t    font-size: 10pt;\n\t    font-weight: normal;\n\t    color: black;       \n\t\\}\n\n    P\\.text \\{\n\t    font-family: Comic Sans MS, Helvetica, sans-serif;\n\t    font-size: 10pt;\n\t    font-weight: normal;\n\t    color: black;       \n\t\\}\n\n    </style>(\\n[ \\t]*)*<title>John Fitzgerald  Kennedy </title>(\\n[ \\t]*)*</head>(\\n[ \\t]*)*<body bgcolor=\"cyan\">(\\n[ \\t]*)*<h1>John Fitzgerald  <span class=\"surname\">Kennedy</span> (\\n[ \\t]*)*</h1>(\\n[ \\t]*)*<p><span class=\"label\">Father: </span><a href=\"I8\\.html\">Joseph Patrick  <span class=\"surname\">Kennedy</span> </a>\u00a0(\\n[ \\t]*)*<span class=\"label\">Mother: </span><a href=\"I9\\.html\">Rose Elizabeth  <span class=\"surname\">Fitzgerald</span> </a><a href=\"I9\\.html\"> <span class=\"surname\">Kennedy</span> </a>\u00a0 (\\n[ \\t]*)*</p>(\\n[ \\t]*)*<hr />(\\n[ \\t]*)*<table>(\\n[ \\t]*)*<tr>(\\n[ \\t]*)*<td width=\"50%\" valign=\"top\">(\\n[ \\t]*)*<h3>Birth</h3>(\\n[ \\t]*)*<p><span class=\"label\">Date: </span>29 May 1917<br /><span class=\"label\">Place: </span>Brookline, MA, USA<br /></p>(\\n[ \\t]*)*<h3>Marriage</h3>(\\n[ \\t]*)*<p><span class=\"label\">Wife: </span><a href=\"I2\\.html\">Jaqueline Lee  <span class=\"surname\">Bouvier</span> </a><br /><span class=\"label\">Date: </span>12 September 1953<br /><span class=\"label\">Place: </span>Newport, RI, USA<br /></p>(\\n[ \\t]*)*<h3>Death</h3>(\\n[ \\t]*)*<p><span class=\"label\">Date: </span>22 November 1963<br /><span class=\"label\">Place: </span>Dallas, TX, USA<br /></p>(\\n[ \\t]*)*<p class=\"text\">Assassinated by Lee Harvey Oswald\\.</p>(\\n[ \\t]*)*</td>(\\n[ \\t]*)*<td width=\"20%\"></td>(\\n[ \\t]*)*<td width=\"30%\" valign=\"top\">(\\n[ \\t]*)*<h2>Partner </h2>(\\n[ \\t]*)*<p><a href=\"I2\\.html\">Jaqueline Lee  <span class=\"surname\">Bouvier</span> </a></p>(\\n[ \\t]*)*<h3>Children:</h3>(\\n[ \\t]*)*<p> 1957 <a href=\"I5\\.html\">Caroline Bouvier  <span class=\"surname\">Kennedy</span> </a><br /> 1960 <a href=\"I6\\.html\">John Fitzgerald  <span class=\"surname\">Kennedy</span> </a><br /> 1963 <a href=\"I7\\.html\">Patrick Bouvier  <span class=\"surname\">Kennedy</span> </a><br /></p>(\\n[ \\t]*)*</td>(\\n[ \\t]*)*</tr>(\\n[ \\t]*)*</table>(\\n[ \\t]*)*<hr />(\\n[ \\t]*)*<p class=\"text\">Educated at Harvard University\\. Elected Congressman in 1945<br />aged 29; served three terms in the House of Representatives\\.<br />Elected Senator in 1952\\. Elected President in 1960, the<br />youngest ever President of the United States\\.(\\n[ \\t]*)*</p>(\\n[ \\t]*)*<hr />(\\n[ \\t]*)*</body>\n</html>$]]></serialization-matches>",
-      "reference": "https://www.w3.org/TR/xslt-xquery-serialization-31/#xhtml-indent",
-      "reason": "XHTML indent=yes permits indentation that preserves rendering. The complete publisher document is matched in its declared ISO-8859-1 encoding, allowing line indentation only at verified layout positions while preserving tags, attributes, textual content and all nonbreaking spaces."
+      "result": "<assert-xml><![CDATA[<html>\n    <head>\n        <title>Test</title>\n    </head>\n    <body><section><h1>Heading 1.1</h1><p>Paragraph 1.1.1</p><p>Paragraph 1.1.2</p><section><h2>Heading 2.1</h2><p>Paragraph 2.1.1</p><section><h3>Heading 3.1</h3></section></section><section><h2>Heading 2.2</h2><p>Paragraph 2.2.1</p></section></section><section><h1>Heading 1.2</h1><p>Paragraph 1.2.1</p><section><h2>Heading 2.3</h2><p>Paragraph 2.3.1</p></section></section></body>\n</html>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/xslt-30/#strip",
+      "reason": "The shallow-copy mode preserves the whitespace in html and head. Only body replaces its children with grouped elements. Keep every original section and include the source text outside body."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/su-absorbing/_su-absorbing-test-set.xml",
+      "name": "su-absorbing-204",
+      "version": "3.0",
+      "result": "<assert-xml><![CDATA[<out><in x=\"a\" y=\"a1\"/>\n<in x=\"b\" y=\"b1\"/>\n<in x=\"b\" y=\"b2\"/>\n<in x=\"b\" y=\"b3\"/>\n<in x=\"c\" y=\"c1\"/>\n<in x=\"c\" y=\"c2\"/>\n</out>]]></assert-xml>",
+      "reference": "https://www.w3.org/TR/xslt-30/#creating-text-nodes",
+      "reason": "Each recursive call emits an explicit line feed with xsl:text after the in element, including the final one. The expected XML must retain all six text nodes."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0201",
+      "version": "3.0",
+      "result": "<all-of><assert>count(/out/emp) = 13</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" dept=\"sales\" nr=\"E101\" hours=\"40\"/><emp name=\"John Doe 2\" dept=\"sales\" nr=\"E102\" hours=\"70 20\"/><emp name=\"Jane Doe 3\" dept=\"sales\" nr=\"E103\" hours=\"80\"/><emp name=\"John Doe 4\" dept=\"sales\" nr=\"E104\" hours=\"20 40\"/><emp name=\"Jane Doe 5\" dept=\"sales\" nr=\"E105\" hours=\"20 30\"/><emp name=\"John Doe 6\" dept=\"customer-support\" nr=\"E106\" hours=\"12\"/><emp name=\"Jane Doe 7\" dept=\"customer-support\" nr=\"E201\" hours=\"40\"/><emp name=\"John Doe 8\" dept=\"customer-support\" nr=\"E202\" hours=\"80\"/><emp name=\"Jane Doe 9\" dept=\"customer-support\" nr=\"E301\" hours=\"20\"/><emp name=\"John Doe 10\" dept=\"finance\" nr=\"E302\" hours=\"20\"/><emp name=\"Jane Doe 11\" dept=\"finance\" nr=\"E401\" hours=\"20\"/><emp name=\"John Doe 12\" dept=\"finance\" nr=\"E402\" hours=\"40\"/><emp name=\"Jane Doe 13\" dept=\"finance\" nr=\"E403\" hours=\"80\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0202",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" dept=\"sales\" nr=\"E101\" hours=\"40\"/><emp name=\"John Doe 2\" dept=\"sales\" nr=\"E102\" hours=\"70 20\"/><emp name=\"Jane Doe 3\" dept=\"sales\" nr=\"E103\" hours=\"80\"/><emp name=\"John Doe 4\" dept=\"sales\" nr=\"E104\" hours=\"20 40\"/><emp name=\"Jane Doe 5\" dept=\"sales\" nr=\"E105\" hours=\"20 30\"/><emp name=\"John Doe 6\" dept=\"customer-support\" nr=\"E106\" hours=\"12\"/><emp name=\"Jane Doe 7\" dept=\"customer-support\" nr=\"E201\" hours=\"40\"/><emp name=\"John Doe 8\" dept=\"customer-support\" nr=\"E202\" hours=\"80\"/><emp name=\"Jane Doe 9\" dept=\"customer-support\" nr=\"E301\" hours=\"20\"/><emp name=\"John Doe 10\" dept=\"finance\" nr=\"E302\" hours=\"20\"/><emp name=\"Jane Doe 11\" dept=\"finance\" nr=\"E401\" hours=\"20\"/><emp name=\"John Doe 12\" dept=\"finance\" nr=\"E402\" hours=\"40\"/><emp name=\"Jane Doe 13\" dept=\"finance\" nr=\"E403\" hours=\"80\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0203",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" gender=\"female\" dept=\"sales\"/><emp name=\"John Doe 2\" gender=\"male\" dept=\"sales\"/><emp name=\"Jane Doe 3\" gender=\"female\" dept=\"sales\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0204",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" dept=\"sales\" num=\"E101\" gender=\"female\"/><emp name=\"John Doe 6\" dept=\"customer-support\" num=\"E106\" gender=\"male\"/><emp name=\"John Doe 10\" dept=\"finance\" num=\"E302\" gender=\"male\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0206",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" gender=\"female\" dept=\"sales\"/><emp name=\"John Doe 2\" gender=\"male\" dept=\"sales\"/><emp name=\"Jane Doe 3\" gender=\"female\" dept=\"sales\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0207",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" dept=\"sales\" num=\"E101\" gender=\"female\"/><emp name=\"John Doe 10\" dept=\"finance\" num=\"E302\" gender=\"male\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0208",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" dept=\"sales\" num=\"E101\" gender=\"female\"/><emp name=\"John Doe 10\" dept=\"finance\" num=\"E302\" gender=\"male\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml",
+      "name": "sf-snapshot-0209",
+      "version": "3.0",
+      "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" dept=\"sales\" num=\"E101\" gender=\"female\"/><emp name=\"John Doe 10\" dept=\"finance\" num=\"E302\" gender=\"male\"/></out>\n]]></assert-xml></all-of>",
+      "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
+      "reason": "As in sf-snapshot-0205, the loop creates adjacent emp elements without intervening text. Remove only the indentation in the expected XML and retain all assertions, element order and attribute values."
     }
   ]
 }

@@ -38,6 +38,10 @@ func (s streamClassifier) function(call FunctionCall, ctx StreamContext) StreamC
 			return c
 		}
 
+		if c, ok := s.streamHigherOrder(name.Name, call.Args, args, ctx); ok {
+			return c
+		}
+
 		if c, ok := streamSpecialFunction(name.Name, args, ctx); ok {
 			return c
 		}
@@ -61,6 +65,67 @@ func (s streamClassifier) function(call FunctionCall, ctx StreamContext) StreamC
 	result.Unknown = result.Unknown || result.Sweep != StreamFreeRanging
 
 	return result
+}
+
+// XSLT 3.0 §19.8.9.8–11. The callback parameter receiving each item
+// determines its usage. fold-right always navigates the input in reverse.
+func (s streamClassifier) streamHigherOrder(name string, exprs []Expr, args []StreamClass, ctx StreamContext) (StreamClass, bool) {
+	switch name {
+	case nameFoldLeft, nameFoldRight, nameForEachPair:
+		if len(args) != 3 {
+			return StreamClass{}, false
+		}
+	case nameForEach:
+		if len(args) != 2 {
+			return StreamClass{}, false
+		}
+	default:
+		return StreamClass{}, false
+	}
+
+	last := len(args) - 1
+	params := make([]xdm.SequenceType, len(args))
+	params[last].ItemTest = xdm.FunctionTest{}
+
+	if name != nameFoldRight {
+		callback := s.streamCallbackParams(exprs[last], ctx)
+		if len(callback) == last {
+			if name == nameFoldLeft {
+				params[0] = callback[1]
+			} else {
+				copy(params, callback)
+			}
+		}
+	}
+
+	return streamSignature(args, params, false, nil), true
+}
+
+func (s streamClassifier) streamCallbackParams(expr Expr, ctx StreamContext) []xdm.SequenceType {
+	switch f := derefExpr(expr).(type) {
+	case InlineFunctionExpr:
+		params := make([]xdm.SequenceType, len(f.Params))
+		for i, param := range f.Params {
+			if param.TypeHint != nil {
+				params[i] = *param.TypeHint
+			}
+		}
+
+		return params
+	case NamedFunctionRef:
+		name := s.qualifiedName(f.Prefix, f.Name, NSFn)
+		if ctx.Function != nil {
+			if decl, ok := ctx.Function(name, f.Arity); ok {
+				return decl.Params
+			}
+		}
+
+		if sig := lookupFunctionSignature(s.version, name.URI, name.Name, f.Arity); sig != nil {
+			return sig.ParamTypes
+		}
+	}
+
+	return nil
 }
 
 func streamSpecialFunction(name string, args []StreamClass, ctx StreamContext) (StreamClass, bool) {
@@ -284,13 +349,7 @@ func (s streamClassifier) dynamicFunction(call DynamicFunctionCall, ctx StreamCo
 			c = streamOperation(StreamAll, StreamNavigation, args...)
 		}
 	case InlineFunctionExpr:
-		params := make([]xdm.SequenceType, len(f.Params))
-		for i, param := range f.Params {
-			if param.TypeHint != nil {
-				params[i] = *param.TypeHint
-			}
-		}
-
+		params := s.streamCallbackParams(f, ctx)
 		c = streamSignature(args, params, false, f.ReturnType)
 	default:
 		usage := StreamNavigation
@@ -372,7 +431,7 @@ func (s streamClassifier) bindXPathVariable(ctx StreamContext, lexical string, k
 }
 
 func (s streamClassifier) bindXPathVariableClass(ctx StreamContext, lexical string, value StreamClass) StreamContext {
-	name := s.qualifiedName("", lexical, "")
+	name := s.variableName(lexical)
 	prior := ctx.Variable
 	ctx.Variable = func(query QualifiedName) (StreamClass, bool) {
 		if name == query {

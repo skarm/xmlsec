@@ -20,22 +20,23 @@ import (
 // alphabets/ranges. Symbol count is per block; the Roman ceiling and CJK myriad
 // unit have different roles although their numeric values coincide.
 const (
-	greekAlphabetLower       = "αβγδεζηθικλμνξοπρστυφχψω"
-	greekAlphabetUpper       = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"
-	greekLowerFirst          = 0x03B1
-	greekLowerLast           = 0x03C9
-	greekUpperFirst          = 0x0391
-	greekUpperLast           = 0x03A9
-	circledSymbolFirst       = 0x2460
-	circledSymbolLast        = 0x2473
-	parenthesizedSymbolFirst = 0x2474
-	parenthesizedSymbolLast  = 0x2487
-	fullstopSymbolFirst      = 0x2488
-	fullstopSymbolLast       = 0x249B
-	sequentialSymbolCount    = 20
-	latinAlphabetSize        = 26
-	cjkMyriadUnit            = 10000
-	romanMaximumValue        = 10000
+	greekAlphabetWithFinalSigma = "αβγδεζηθικλμνξοπρςστυφχψω"
+	greekAlphabetLower          = "αβγδεζηθικλμνξοπρστυφχψω"
+	greekAlphabetUpper          = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"
+	greekLowerFirst             = 0x03B1
+	greekLowerLast              = 0x03C9
+	greekUpperFirst             = 0x0391
+	greekUpperLast              = 0x03A9
+	circledSymbolFirst          = 0x2460
+	circledSymbolLast           = 0x2473
+	parenthesizedSymbolFirst    = 0x2474
+	parenthesizedSymbolLast     = 0x2487
+	fullstopSymbolFirst         = 0x2488
+	fullstopSymbolLast          = 0x249B
+	sequentialSymbolCount       = 20
+	latinAlphabetSize           = 26
+	cjkMyriadUnit               = 10000
+	romanMaximumValue           = 10000
 )
 
 // Word-formatting control thresholds count numeric values, not string lengths.
@@ -85,10 +86,10 @@ const (
 
 const wordGermanSeven = "sieben"
 
-// FormatGreekAlphabetic uses the 24-letter Greek alphabet, excluding the
-// unassigned capital U+03A2 and the context-specific lowercase final sigma.
-// It is shared with XSLT numbering so both execution paths use the same digits.
-func FormatGreekAlphabetic(n *big.Int, upper bool) string {
+// FormatGreekAlphabetic defaults to the 24 Greek letters. The explicit
+// alphabetic selector uses the ordered lowercase symbols, including final
+// sigma. Uppercase has no corresponding symbol at U+03A2.
+func FormatGreekAlphabetic(n *big.Int, upper, explicitAlphabetic bool) string {
 	if n.Sign() <= 0 {
 		return n.String()
 	}
@@ -96,6 +97,8 @@ func FormatGreekAlphabetic(n *big.Int, upper bool) string {
 	alphabet := []rune(greekAlphabetLower)
 	if upper {
 		alphabet = []rune(greekAlphabetUpper)
+	} else if explicitAlphabetic {
+		alphabet = []rune(greekAlphabetWithFinalSigma)
 	}
 
 	value, one, size := new(big.Int).Set(n), big.NewInt(1), big.NewInt(int64(len(alphabet)))
@@ -269,7 +272,7 @@ func formatIntegerPicture(n *big.Int, picture, lang string) (string, error) {
 		}
 	default:
 		if tok := classifyFormatToken(primary); tok != fmtTokenDecimal {
-			result, fmtErr = formatSpecialToken(absN, primary, tok)
+			result, fmtErr = formatSpecialToken(absN, primary, tok, strings.HasSuffix(modifier, "a"))
 			if fmtErr != nil {
 				return "", fmtErr
 			}
@@ -341,12 +344,12 @@ func classifyFormatToken(primary string) formatTokenKind {
 	}
 }
 
-func formatSpecialToken(n *big.Int, primary string, kind formatTokenKind) (string, error) {
+func formatSpecialToken(n *big.Int, primary string, kind formatTokenKind, explicitAlphabetic bool) (string, error) {
 	switch kind {
 	case fmtTokenGreekLower:
-		return FormatGreekAlphabetic(n, formatLowercase), nil
+		return FormatGreekAlphabetic(n, formatLowercase, explicitAlphabetic), nil
 	case fmtTokenGreekUpper:
-		return FormatGreekAlphabetic(n, formatUppercase), nil
+		return FormatGreekAlphabetic(n, formatUppercase, explicitAlphabetic), nil
 	case fmtTokenCJK:
 		return formatCJK(n), nil
 	case fmtTokenCircled:

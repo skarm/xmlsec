@@ -211,3 +211,21 @@ func TestHTMLXMLIslandCDATAAndRepertoire(t *testing.T) {
 		t.Fatal("unrepresentable HTML text was not referenced", output.String(), err)
 	}
 }
+
+func TestHTMLForeignAttributeNamespaceScope(t *testing.T) {
+	t.Parallel()
+
+	const input = `<body xmlns:s="http://www.w3.org/2000/svg" xmlns:u="urn:other"><s:svg/><span s:a="1"><b s:b="2"/></span><i s:c="3"/></body>`
+	doc, err := (xdm.ParseOptions{}).Parse(t.Context(), []byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := html.NewWriter().DefaultDTD(false).Format(false).PreserveCase(true).ForeignNamespaces(true).WriteTo(&output, doc); err != nil {
+		t.Fatal(err)
+	}
+	const want = `<body xmlns:u="urn:other"><svg xmlns="http://www.w3.org/2000/svg"></svg><span xmlns:s="http://www.w3.org/2000/svg" s:a="1"><b s:b="2"></b></span><i xmlns:s="http://www.w3.org/2000/svg" s:c="3"></i></body>`
+	if output.String() != want {
+		t.Fatalf("got %s, want %s", output.String(), want)
+	}
+}

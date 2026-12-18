@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -176,8 +177,9 @@ func suiteDependencyIssue(options suiteOptions, dependency *suiteNode, scope str
 }
 
 const (
-	suiteSourceDocumentSet = "source-document"
-	suiteStreamingFeature  = "streaming"
+	suiteSourceDocumentSet  = "source-document"
+	suiteStreamingFeature   = "streaming"
+	suiteAvailableDocuments = "available_documents"
 )
 
 func requiresSuiteStreaming(kind, value, satisfied string) bool {
@@ -305,9 +307,13 @@ func streamedPrincipalRequested(source *suiteNode) bool {
 func supportedStreamedPrincipal(source *suiteNode) bool {
 	file, uri, validation := source.attr(suiteFile), source.attr(suiteURIAttribute), source.attr("validation")
 
+	if source.child("content") != nil {
+		return file == "" && uri == "" && source.attr(lexicon.AttrSelect) == "" && (validation == "" || validation == suiteSkipValidation)
+	}
+
 	return file != "" && !strings.Contains(file, "#") && !strings.Contains(uri, "#") &&
 		source.attr(lexicon.AttrSelect) == "" && source.child("content") == nil &&
-		(validation == "" || validation == suiteSkipValidation)
+		(validation == "" || validation == suiteSkipValidation || validation == suiteStrictValidation)
 }
 
 func suiteSourceIssues(source *suiteNode, allowXML11, allowPrincipalStream bool) []suiteApplicabilityIssue {
@@ -325,7 +331,7 @@ func suiteSourceIssues(source *suiteNode, allowXML11, allowPrincipalStream bool)
 		} else if name == suiteStreamingFeature && allowPrincipalStream && streamedPrincipalRequested(source) {
 			if !supportedStreamedPrincipal(source) {
 				issue.Status = suiteNotApplicable
-				issue.Reason = "the streamed principal input requires a complete XML file without source validation"
+				issue.Reason = "the streamed principal input requires a complete XML file with skipped or strict validation"
 			}
 		} else if name == "xinclude" || source.attr(suiteRoleAttribute) == "." {
 			issue.Status = suiteNotApplicable
@@ -456,13 +462,13 @@ func suiteImplementationDependency(options suiteOptions, kind, value string) (bo
 	case "ignore_doc_failure":
 		return false, true
 	case "unparsed_text_encoding":
-		return strings.EqualFold(value, lexicon.EncodingUTF8U), true
+		return strings.EqualFold(value, lexicon.EncodingUTF8U) || strings.EqualFold(value, "iso-8859-1"), true
 	case "default_html_version":
 		return value == "5", true
-	case "available_documents":
-		// The runner has no implicit remote documents. Declared environment
-		// resources are installed separately and never enable network fallback.
-		return false, true
+	case suiteAvailableDocuments:
+		_, available := options.resourceSnapshots[value]
+
+		return available, true
 	case "extension-function":
 		if value == "Q{http://relaxng.org/ns/structure/1.0}schema-report#1" {
 			return false, true
@@ -672,6 +678,7 @@ type suiteResourceResolver struct {
 	documentValidation   map[string]transform.DocumentValidationMode
 	root                 string
 	streamedPrincipalURI string
+	inlinePrincipal      *string
 	packages             []suitePackage
 	fileLimit            int
 	directoryCollections bool
@@ -736,6 +743,10 @@ func (r *suiteResourceResolver) openStreamedPrincipal(ctx context.Context) (io.R
 		return nil, err
 	}
 
+	if r.inlinePrincipal != nil {
+		return io.NopCloser(strings.NewReader(*r.inlinePrincipal)), nil
+	}
+
 	path := r.resources[r.streamedPrincipalURI]
 
 	relative, err := filepath.Rel(r.root, path)
@@ -793,7 +804,7 @@ func (r *suiteResourceResolver) resolveAtMost(ctx context.Context, uri string, l
 				return nil, transform.ErrLimit
 			}
 
-			return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(snapshot.data)), mediaType: r.mediaTypes[uri], size: len(snapshot.data)}, nil
+			return &suiteMediaReader{ReadCloser: io.NopCloser(bytes.NewReader(snapshot.data)), mediaType: cmp.Or(r.mediaTypes[uri], snapshot.mediaType), size: len(snapshot.data)}, nil
 		}
 
 		return nil, fmt.Errorf("declared resource %q is unavailable in the offline suite profile", remote)
@@ -965,14 +976,16 @@ type suiteMediaReader struct {
 func (r *suiteMediaReader) MediaType() string { return r.mediaType }
 
 type suiteResourceSnapshot struct {
-	data   []byte
-	digest string
+	mediaType string
+	data      []byte
+	digest    string
 }
 
 type suiteSnapshotEntry struct {
-	URL    string `json:"url"`
-	File   string `json:"file"`
-	SHA256 string `json:"sha256"`
+	MediaType string `json:"media_type,omitempty"`
+	URL       string `json:"url"`
+	File      string `json:"file"`
+	SHA256    string `json:"sha256"`
 }
 
 func loadSuiteResourceSnapshots(manifest string) (map[string]suiteResourceSnapshot, error) {
@@ -1031,7 +1044,13 @@ func loadSuiteResourceSnapshots(manifest string) (map[string]suiteResourceSnapsh
 			return nil, fmt.Errorf("resource snapshot SHA-256 mismatch for %q", entry.URL)
 		}
 
-		snapshots[entry.URL] = suiteResourceSnapshot{data: data, digest: digest}
+		if entry.MediaType != "" {
+			if _, _, err := mime.ParseMediaType(entry.MediaType); err != nil {
+				return nil, fmt.Errorf("invalid resource snapshot media type: %w", err)
+			}
+		}
+
+		snapshots[entry.URL] = suiteResourceSnapshot{data: data, digest: digest, mediaType: entry.MediaType}
 		remaining -= len(data)
 	}
 
@@ -1091,6 +1110,10 @@ func prepareSuiteEnvironmentWithLimits(ctx context.Context, options suiteOptions
 		uriCollections: make(map[string][]string), snapshots: options.resourceSnapshots, directoryCollections: options.kind == suiteXSLT,
 		lowestPackageVersion: options.packageResolution() == suitePackageLowest,
 	}
+	if len(resources.snapshots) != 0 {
+		resources.bindAvailableDocuments(item)
+	}
+
 	if options.limitsProfile == suiteLanguage || options.limitsProfile == suiteStress {
 		resources.fileLimit = limits.MaxInputBytes
 	}
@@ -1535,8 +1558,18 @@ func loadSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 	}
 
 	if streamPrincipal {
-		if !supportedStreamedPrincipal(node) {
+		if !supportedStreamedPrincipal(node) || node.attr("validation") == suiteStrictValidation && !environment.hasSchema {
 			environment.principalStreamUnsupported = true
+			return nil
+		}
+
+		if content := node.child("content"); content != nil {
+			resources.inlinePrincipal = &content.Text
+
+			resources.streamedPrincipalURI = content.baseURI
+			if resources.streamedPrincipalURI == "" {
+				resources.streamedPrincipalURI = environment.baseURI
+			}
 
 			return nil
 		}
@@ -1548,7 +1581,7 @@ func loadSuiteSource(ctx context.Context, root, base string, resources *suiteRes
 
 		resources.streamedPrincipalURI = uri
 
-		return nil
+		return registerSuiteSourceValidation(environment, uri, node.attr("validation"))
 	}
 	// Sources without a role only declare retrievable resources. Defer their
 	// XML parse to doc()/document(), where the test can assert loading errors.
@@ -2121,4 +2154,25 @@ func suiteDynamicContext(currentTime time.Time, language string) transform.Dynam
 	}
 
 	return transform.DynamicContext{CurrentTime: currentTime, ImplicitTimezone: time.UTC, DefaultLanguage: language}
+}
+
+func (r *suiteResourceResolver) bindAvailableDocuments(item suiteCase) {
+	// A snapshot alone never grants access. Bind only the exact URLs declared
+	// by this test or its set, without inferring aliases between HTTP and HTTPS.
+	for _, scope := range []*suiteNode{item.setNode, item.node} {
+		for _, dep := range suiteNodeDependencies(scope) {
+			m := suiteDependencyMatcherFor(dep)
+			if m.Kind != suiteAvailableDocuments || m.Satisfied == suiteFalse || m.Satisfied == "0" {
+				continue
+			}
+
+			if _, ok := r.snapshots[m.Value]; ok {
+				if r.unavailable == nil {
+					r.unavailable = make(map[string]string)
+				}
+
+				r.unavailable[m.Value] = m.Value
+			}
+		}
+	}
 }

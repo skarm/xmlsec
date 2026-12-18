@@ -99,6 +99,7 @@ type compileConfig struct {
 	maxResourceBytes int64 // per-resource read cap; 0 = MaxResourceBytes default, <0 = unbounded
 	isSubPackage     bool  // true when compiling a sub-package (via xsl:use-package)
 	schemaImports    bool
+	streaming        bool
 }
 
 // --- Transform configuration (internal) ---

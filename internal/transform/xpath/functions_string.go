@@ -1247,7 +1247,7 @@ func buildAnalyzeStringResult(ctx context.Context, re compiledXPathRegex, s, pat
 		return nil, &xdm.Error{Code: errCodeFOER0000, Message: fmt.Sprintf("analyze-string: failed to build result: %v", err)}
 	}
 
-	if err := root.DeclareNamespace(prefixFn, NSFn); err != nil {
+	if err := root.DeclareNamespace("", NSFn); err != nil {
 		return nil, &xdm.Error{Code: errCodeFOER0000, Message: fmt.Sprintf("analyze-string: failed to build result: %v", err)}
 	}
 
@@ -1701,7 +1701,7 @@ func createAnalyzeStringElement(doc *xdm.Document, localName string) (*xdm.Eleme
 		return nil, err
 	}
 
-	if err := elem.SetActiveNamespace(prefixFn, NSFn); err != nil {
+	if err := elem.SetActiveNamespace("", NSFn); err != nil {
 		return nil, err
 	}
 

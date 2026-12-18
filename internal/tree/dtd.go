@@ -776,19 +776,9 @@ func (m *dtdMetadata) visitElement(node *Node) error {
 
 	m.baseIndex++
 
-	name := node.Name.Local
-	if node.Prefix != "" {
-		name = node.Prefix + ":" + name
-	}
-
+	name := dtdElementName(node)
 	if m.state.elementOnly[name] {
-		// XDM construction discards whitespace classified by the DTD as
-		// element-content whitespace, independent of XSLT strip rules.
-		node.Children = slices.DeleteFunc(node.Children, func(child *Node) bool {
-			return child.Kind == TextNode && strings.IndexFunc(child.Data, func(r rune) bool {
-				return !xmlchar.IsSpace(r)
-			}) < 0
-		})
+		stripElementOnlyWhitespace(node)
 	}
 
 	for i := range node.Attrs {
@@ -815,4 +805,23 @@ func (m *dtdMetadata) visitElement(node *Node) error {
 	}
 
 	return nil
+}
+
+func dtdElementName(node *Node) string {
+	name := node.Name.Local
+	if node.Prefix != "" {
+		name = node.Prefix + ":" + name
+	}
+
+	return name
+}
+
+func stripElementOnlyWhitespace(node *Node) {
+	// XDM construction discards whitespace classified by the DTD as
+	// element-content whitespace, independent of XSLT strip rules.
+	node.Children = slices.DeleteFunc(node.Children, func(child *Node) bool {
+		return child.Kind == TextNode && strings.IndexFunc(child.Data, func(r rune) bool {
+			return !xmlchar.IsSpace(r)
+		}) < 0
+	})
 }

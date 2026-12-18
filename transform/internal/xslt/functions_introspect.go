@@ -207,6 +207,12 @@ func (ec *execContext) accumulatorLookup(
 		}
 	}
 
+	if s := ec.documentStream; fnName == lexicon.FnAccumulatorAfter && s.owns(node) && s.accum != nil {
+		if err := s.completeAccumulatorNode(node); err != nil {
+			return nil, err
+		}
+	}
+
 	// Merge keys prefer after-values before looking at phase-specific maps.
 	if value, found, err := ec.mergeKeyAccumulatorValue(node, stateKey); found {
 		return value, err

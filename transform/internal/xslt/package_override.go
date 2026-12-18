@@ -384,6 +384,7 @@ func (c *compiler) compileOverrideFunction(ctx context.Context, elem *xdm.Elemen
 		As:           getAttr(elem, nameAs),
 		Visibility:   getAttr(elem, xslAttrVisibility),
 		IsOverride:   true,
+		ImportPrec:   c.importPrec,
 		OwnerPackage: c.stylesheet,
 	}
 	fn.signatureTypeKey = c.declarationTypeKey(elem, fn.As)

@@ -34,8 +34,10 @@ func (s rootStreamAccumulatorSnapshot) install(ec *execContext, node xdm.Node) {
 }
 
 func newRootStreamAccumulators(sheet *Stylesheet, names []string) rootStreamAccumulators {
-	allowed := streamedAccumulatorGrant(names, sheet)
+	return grantedRootAccumulators(sheet, streamedAccumulatorGrant(names, sheet))
+}
 
+func grantedRootAccumulators(sheet *Stylesheet, allowed map[*accumulatorDef]struct{}) rootStreamAccumulators {
 	state := rootStreamAccumulators{allowed: allowed}
 	if len(allowed) != 0 {
 		state.values = make(map[string]xdm.Sequence, len(allowed))

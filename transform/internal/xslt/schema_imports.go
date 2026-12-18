@@ -635,3 +635,8 @@ func schemaCompileBase(base string) string {
 
 	return u.String()
 }
+
+func (s schemaImportSet) AnonymousElementType(local, ns string) bool {
+	name := document.Name{Space: ns, Local: local}
+	return s.forElement(name).AnonymousElementType(name)
+}

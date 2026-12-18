@@ -125,13 +125,19 @@ const (
 // Profile arguments distinguish ordinary/mapped segments, text escaping,
 // HTML versus XML URI-attribute expansion and raw versus percent-encoded URI
 // output. XML islands and namespace values retain control-character escaping.
+type uriAttributeMode uint8
+
+const (
+	htmlAttributeMode uriAttributeMode = iota
+	xmlAttributeMode
+	legacyXHTMLAttributeMode
+)
+
 const (
 	ordinarySegment            = false
 	mappedSegment              = true
 	escapedTextMode            = false
 	rawTextMode                = true
-	htmlAttributeMode          = true
-	xmlAttributeMode           = false
 	rawURIMode                 = true
 	encodedURIMode             = false
 	nonURIAttribute            = false
@@ -930,7 +936,7 @@ func (d *htmlDumper) rawTextElement(element *xdm.Element) bool {
 }
 
 func (d *htmlDumper) foreign(e *xdm.Element) bool {
-	return d.foreignNamespaces && e.Prefix() != "" && (e.URI() == lexicon.NamespaceSVG || e.URI() == lexicon.NamespaceMathML || e.URI() == lexicon.NamespaceXHTML)
+	return d.foreignNamespaces && e.Prefix() != "" && xhtml5Namespace(e.URI())
 }
 
 // Special HTML element/attribute rules never apply within an XML island.
@@ -943,25 +949,24 @@ func (d *htmlDumper) namespaceAllowed(e *xdm.Element, ns *xdm.Namespace) bool {
 		return false
 	}
 
-	if !d.foreign(e) {
+	if ns.Prefix() == "" {
+		return !d.foreign(e) || ns.URI() == e.URI()
+	}
+
+	if !d.foreignNamespaces || !xhtml5Namespace(ns.URI()) {
 		return true
 	}
 
-	if ns.Prefix() == "" {
-		return ns.URI() == e.URI()
-	}
-
-	if ns.Prefix() == e.Prefix() {
-		for _, attr := range e.Attributes() {
-			if attr.Prefix() == ns.Prefix() {
-				return true
-			}
+	// HTML5 drops element prefixes in these namespaces. Keep declarations
+	// used by this element's attributes in their original order. Descendants
+	// get their own binding from emitAttrNSDecls when needed.
+	for _, attr := range e.Attributes() {
+		if attr.Prefix() == ns.Prefix() && attr.URI() == ns.URI() {
+			return true
 		}
-
-		return false
 	}
 
-	return true
+	return false
 }
 
 func (d *htmlDumper) metadataHead(e *xdm.Element) bool {
@@ -1555,14 +1560,22 @@ func modernBooleanAttributeElements(attribute string) string {
 	}
 }
 
+func (mode uriAttributeMode) legacyReference(c byte) string {
+	if mode == legacyXHTMLAttributeMode {
+		return legacyXHTMLReference(c)
+	}
+
+	return ""
+}
+
 // writeURIAttribute normalizes an IRI to NFC and emits percent-encoded bytes,
 // escaping ampersands for the surrounding HTML attribute. Output scratch is
 // capped; normalization may retain an incomplete combining sequence.
-func writeURIAttribute(ctx context.Context, out io.Writer, s string, htmlAttribute bool) error {
-	return writeURIAttributeMode(ctx, out, s, htmlAttribute, encodedURIMode)
+func writeURIAttribute(ctx context.Context, out io.Writer, s string, mode uriAttributeMode) error {
+	return writeURIAttributeMode(ctx, out, s, mode, encodedURIMode)
 }
 
-func writeURIAttributeMode(ctx context.Context, out io.Writer, s string, htmlAttribute, raw bool) error {
+func writeURIAttributeMode(ctx context.Context, out io.Writer, s string, mode uriAttributeMode, raw bool) error {
 	if s == "" {
 		return ctx.Err()
 	}
@@ -1608,13 +1621,15 @@ func writeURIAttributeMode(ctx context.Context, out io.Writer, s string, htmlAtt
 			case raw && c >= uriPrintableASCIIStart && c <= uriPrintableASCIIEnd:
 				buffer[n] = c
 				n++
-			case c == '&' && htmlAttribute:
+			case c == '&' && mode == htmlAttributeMode:
 				pendingAmp = true
 			case c == '&':
 				n += copy(buffer[n:], htmlAttrEscAmp)
+			case mode.legacyReference(c) != "":
+				n += copy(buffer[n:], mode.legacyReference(c))
 			case c == '"':
 				n += copy(buffer[n:], htmlAttrEscQuot)
-			case c == '<' && !htmlAttribute:
+			case c == '<' && mode != htmlAttributeMode:
 				n += copy(buffer[n:], htmlAttrEscLt)
 			case c >= uriPrintableASCIIStart && c <= uriPrintableASCIIEnd:
 				buffer[n] = c

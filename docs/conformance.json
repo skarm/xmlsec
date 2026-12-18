@@ -3219,7 +3219,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The schema-aware host can preserve validated inputs, resolve embedded and resolver-authorized schema imports, and apply strict, lax or named-type validation. Full schema-aware conformance still requires coverage of the remaining normative clauses.",
+      "gap": "The schema-aware host supports typed inputs, authorized schema imports and strict, lax and named-type validation. Catalog checks exercise XML 1.0 and 1.1 and separate XSD editions. Corrected source validation and publisher assertions must be tracked separately. Independent schema-aware processor agreement remains open.",
       "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
       "matrix": [
         {
@@ -3397,7 +3397,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "One absolute child-name path grounds each selected subtree once before bounded rendering to text. The streaming entry point rejects other shapes. Independent output agreement does not imply full W3C streaming support.",
+      "gap": "CompileStreamableXSLT provides forward selection and text output. The bounded XSLT 3.0 profile also checks streamability, reads principal input with ExecuteStream and guards streamed document and merge resources. Static errors, grounded controls and fallback executions provide no evidence of a completed stream. Independent comparison covers only selected forward paths.",
       "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
       "matrix": [
         {
@@ -10011,7 +10011,7 @@
       "tests": [
         "transform/xslt_schema_test.go"
       ],
-      "notes": "The schema-aware host can preserve validated inputs, resolve embedded and resolver-authorized schema imports, and apply strict, lax or named-type validation. Full schema-aware conformance still requires coverage of the remaining normative clauses."
+      "notes": "The schema-aware host supports typed inputs, authorized schema imports and strict, lax and named-type validation. Catalog checks exercise XML 1.0 and 1.1 and separate XSD editions. Corrected source validation and publisher assertions must be tracked separately. Independent schema-aware processor agreement remains open."
     },
     {
       "id": "XML11-INPUT",
@@ -10074,13 +10074,16 @@
       "implementation": [
         "transform/streamable.go",
         "transform/streamable_plan.go",
+        "transform/internal/xslt/stream_output.go",
+        "transform/internal/xslt/stream_merge.go",
+        "transform/result.go",
         "internal/tree/records.go"
       ],
       "tests": [
         "transform/streamable_test.go",
         "transform/streamable_interop_test.go"
       ],
-      "notes": "One absolute child-name path grounds each selected subtree once before bounded rendering to text. The streaming entry point rejects other shapes. Independent output agreement does not imply full W3C streaming support."
+      "notes": "CompileStreamableXSLT provides forward selection and text output. The bounded XSLT 3.0 profile also checks streamability, reads principal input with ExecuteStream and guards streamed document and merge resources. Static errors, grounded controls and fallback executions provide no evidence of a completed stream. Independent comparison covers only selected forward paths."
     },
     {
       "id": "XML-LIMITS",
@@ -15736,6 +15739,10 @@
           {
             "file": "transform/xslt_schema_test.go",
             "name": "TestXSLTSchemaAwareNestedTransform"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTStreamedNestedSchemaTypeTestAndDocumentIDs"
           }
         ],
         "negative": [
@@ -15758,6 +15765,10 @@
           {
             "file": "transform/xslt_schema_test.go",
             "name": "TestXSLTSchemaAwareNestedTransform"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTSchemaImportAuthorizationAndSyntax"
           }
         ]
       },
@@ -15777,7 +15788,7 @@
           "reason": "The selected policy applies."
         }
       },
-      "gap": "The schema-aware host can preserve validated inputs, resolve embedded and resolver-authorized schema imports, and apply strict, lax or named-type validation. Full schema-aware conformance still requires coverage of the remaining normative clauses.",
+      "gap": "The schema-aware host supports typed inputs, authorized schema imports and strict, lax and named-type validation. Catalog checks exercise XML 1.0 and 1.1 and separate XSD editions. Corrected source validation and publisher assertions must be tracked separately. Independent schema-aware processor agreement remains open.",
       "closure": "Extend normative and independent coverage for remaining mechanisms."
     },
     {
@@ -16428,12 +16439,20 @@
         "status": "limited",
         "apis": [
           "transform.Engine.CompileStreamableXSLT",
-          "transform.StreamableStylesheet.Write"
+          "transform.StreamableStylesheet.Write",
+          "transform.Engine.CompileXSLT",
+          "transform.Stylesheet.ExecuteStream"
         ],
         "code": [
           "transform/streamable.go",
           "transform/streamable_plan.go",
-          "internal/tree/records.go"
+          "internal/tree/records.go",
+          "transform/result.go",
+          "transform/internal/xslt/stream_merge.go",
+          "transform/internal/xslt/stream_output.go",
+          "transform/internal/xslt/stream_output_function.go",
+          "transform/internal/xslt/stream_check_flow.go",
+          "internal/transform/xpath/stream_classify_calls.go"
         ]
       },
       "tests": {
@@ -16442,6 +16461,14 @@
         "positive": [
           {
             "file": "transform/streamable_test.go",
+            "name": "TestXSLTStaticStreamability"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestXSLTStreamedForkMotionlessPrefix"
+          },
+          {
+            "file": "transform/streamable_test.go",
             "name": "TestGuaranteedStreamableChildSelection"
           },
           {
@@ -16455,11 +16482,23 @@
           {
             "file": "transform/streamable_test.go",
             "name": "TestGuaranteedStreamableDeclarationsMayFollowTemplates"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestXSLTStreamingProfile"
           }
         ],
         "negative": [
           {
             "file": "transform/streamable_test.go",
+            "name": "TestXSLTStaticStreamability"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestXSLTStreamedForkMotionlessPrefix"
+          },
+          {
+            "file": "transform/streamable_test.go",
             "name": "TestGuaranteedStreamableChildSelection"
           },
           {
@@ -16473,6 +16512,10 @@
           {
             "file": "transform/streamable_test.go",
             "name": "TestGuaranteedStreamableDeclarationsMayFollowTemplates"
+          },
+          {
+            "file": "transform/xslt_test.go",
+            "name": "TestStreamMergeFirstActionErrorBeforeLateInversion"
           }
         ]
       },
@@ -16488,7 +16531,7 @@
           "transform/streamable_test.go",
           "transform/streamable_interop_test.go"
         ],
-        "reason": "Selected behavior compared with an independent implementation."
+        "reason": "Independent comparison covers forward selection only. The bounded streaming profile has separate publisher diagnostics."
       },
       "policy": {
         "default": {
@@ -16500,7 +16543,7 @@
           "reason": "The selected policy applies."
         }
       },
-      "gap": "One absolute child-name path grounds each selected subtree once before bounded rendering to text. The streaming entry point rejects other shapes. Independent output agreement does not imply full W3C streaming support.",
+      "gap": "CompileStreamableXSLT provides forward selection and text output. The bounded XSLT 3.0 profile also checks streamability, reads principal input with ExecuteStream and guards streamed document and merge resources. Static errors, grounded controls and fallback executions provide no evidence of a completed stream. Independent comparison covers only selected forward paths.",
       "closure": "Extend normative and independent coverage for remaining mechanisms.",
       "evidence": [
         {
@@ -872223,7 +872266,7 @@
       "file": "tests/misc/catalog/_catalog-test-set.xml",
       "name": "catalog-006b",
       "disposition": "fixed",
-      "reason": "The unchanged publisher assertion passes under the default budgets. Execution requests 6576 distinct URIs in 6579 calls and accounts for 48949386 bytes against the output and intermediate-value budget.",
+      "reason": "The unchanged publisher assertion passes under the 56 MiB output and intermediate-value budget. The stylesheet requests 6576 distinct URIs in 6579 calls. Absolute URI lengths affect the charge, so a byte count measured in one checkout is not a portable limit.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",

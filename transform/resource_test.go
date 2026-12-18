@@ -603,6 +603,18 @@ func packageOverrideCases() []packageBindingCase {
 		tests = append(tests, packageBindingCase{test.name, library, using, test.want, ""})
 	}
 
+	const local = `<xsl:function name="p:f"/>`
+	const use = `<xsl:use-package name="urn:binding-library"><xsl:override>` + local + `</xsl:override></xsl:use-package>`
+
+	for _, tc := range []struct{ name, declarations string }{
+		{"local function before override", local + use},
+		{"local function after override", use + local},
+	} {
+		library := packageSheet(`name="urn:binding-library"`, `<xsl:function name="p:f" visibility="public"/>`)
+		using := packageSheet(`name="urn:binding-user"`, tc.declarations)
+		tests = append(tests, packageBindingCase{tc.name, library, using, "XTSE0770", ""})
+	}
+
 	return tests
 }
 

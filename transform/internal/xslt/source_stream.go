@@ -22,28 +22,30 @@ const (
 )
 
 type sourceStreamPlan struct {
-	constructor     *sourceStreamConstructor
-	result          *streamResultConstructor
-	recordResult    *streamRecordResult
-	documentResult  *streamDocumentResult
-	copy            *copyOfInst
-	shallow         *copyInst
-	apply           *applyTemplatesInst
-	rootApply       *applyTemplatesInst
-	selection       *documentSelectionPlan
-	typeTest        *streamedTypeTest
-	valueOf         *valueOfInst
-	aggregate       string
-	projection      string
-	path            []tree.RecordStep
-	predicates      []xpath.StreamAttributeEquality
-	tail            []instruction
-	applyCopy       bool
-	applyProjection bool
-	applyOutermost  bool
-	motionless      bool
-	textNodes       bool
-	requireItems    bool
+	output            *streamOutputPlan
+	constructor       *sourceStreamConstructor
+	result            *streamResultConstructor
+	recordResult      *streamRecordResult
+	documentResult    *streamDocumentResult
+	copy              *copyOfInst
+	shallow           *copyInst
+	apply             *applyTemplatesInst
+	rootApply         *applyTemplatesInst
+	selection         *documentSelectionPlan
+	typeTest          *streamedTypeTest
+	valueOf           *valueOfInst
+	aggregate         string
+	projection        string
+	path              []tree.RecordStep
+	predicates        []xpath.StreamAttributeEquality
+	tail              []instruction
+	accumulatorSource bool
+	applyCopy         bool
+	applyProjection   bool
+	applyOutermost    bool
+	motionless        bool
+	textNodes         bool
+	requireItems      bool
 }
 
 // ErrSourceStreamingUnavailable reports that guarded execution could not use
@@ -106,13 +108,25 @@ func planSourceStream(inst *sourceDocumentInst) *sourceStreamPlan {
 		return plan
 	}
 
+	if accumulatorSource(inst) {
+		return &sourceStreamPlan{accumulatorSource: true}
+	}
+
 	if len(inst.UseAccumulators) == 0 {
 		if plan := planDocumentSelection(inst.Body, false); plan != nil {
+			if output := planStreamOutput(inst.Body); output != nil && output.defaultApply {
+				return &sourceStreamPlan{selection: plan, output: output}
+			}
+
 			return &sourceStreamPlan{selection: plan}
 		}
 
 		if plan := planGroupedSourceLoop(inst.Body); plan != nil {
 			return &sourceStreamPlan{selection: plan}
+		}
+
+		if output := planStreamOutput(inst.Body); output != nil {
+			return &sourceStreamPlan{output: output}
 		}
 	}
 
@@ -396,8 +410,18 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 		return false
 	}
 
+	requiresValidation := validation == validationStrict || inst.TypeName != ""
+
+	if inst.StreamPlan.accumulatorSource {
+		return sourceStreamingRequirement(ctx) != nil && !requiresValidation && !ec.nonRollbackTry && ec.canStreamAccumulatorSource(inst)
+	}
+
+	if output := inst.StreamPlan.output; output != nil {
+		return ec.canExecuteSourceStreamOutput(ctx, inst, output, validation)
+	}
+
 	if inst.StreamPlan.selection != nil {
-		return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == ""
+		return sourceStreamingRequirement(ctx) != nil && !requiresValidation
 	}
 
 	if inst.StreamPlan.result != nil || inst.StreamPlan.recordResult != nil || inst.StreamPlan.documentResult != nil {
@@ -405,7 +429,7 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	if inst.StreamPlan.constructor != nil {
-		return validation != validationStrict && inst.TypeName == "" && ec.canExecuteStreamConstructor(inst, resolvedURI)
+		return !requiresValidation && ec.canExecuteStreamConstructor(inst, resolvedURI)
 	}
 
 	if inst.StreamPlan.rootApply != nil {
@@ -413,7 +437,7 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 	}
 
 	if inst.StreamPlan.apply != nil {
-		return validation != validationStrict && inst.TypeName == "" && (ec.canApplyStreamedMode(inst.StreamPlan) ||
+		return !requiresValidation && (ec.canApplyStreamedMode(inst.StreamPlan) ||
 			sourceStreamingRequirement(ctx) != nil && len(inst.UseAccumulators) == 0 && ec.streamedRootSelection(inst.StreamPlan, true) != nil)
 	}
 
@@ -422,18 +446,28 @@ func (ec *execContext) canExecuteSourceStream(ctx context.Context, inst *sourceD
 			return false
 		}
 
-		if validation == validationStrict || inst.TypeName != "" {
+		if requiresValidation {
 			return inst.StreamPlan.projection == xdm.TypeUntypedAtomic && ec.canValidateSourceStream(ctx, inst)
 		}
 
 		return true
 	}
 
-	if validation == validationStrict || inst.TypeName != "" {
+	if requiresValidation {
 		return ec.canValidateSourceStream(ctx, inst)
 	}
 
 	return true
+}
+
+func (ec *execContext) canExecuteSourceStreamOutput(ctx context.Context, inst *sourceDocumentInst, output *streamOutputPlan, validation string) bool {
+	if !output.supportsTrace(ec.traceWriter) {
+		return false
+	}
+
+	return sourceStreamingRequirement(ctx) != nil && validation != validationStrict && inst.TypeName == "" &&
+		!ec.nonRollbackTry && len(ec.effectiveAccumulators()) == 0 && (len(ec.stylesheet.usedPackages) == 0 || output.absorbing != nil && output.projection.whenTrue.mapRight != nil) &&
+		output.streamableAttributes(ec.stylesheet)
 }
 
 func (ec *execContext) canDispatchSourceStream(ctx context.Context, inst *sourceDocumentInst, validation string) bool {
@@ -516,15 +550,7 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 		}
 
 		if hasDTD {
-			if sourceStreamingRequirement(ctx) != nil {
-				if err := errors.Join(reader.Close(), ctx.Err()); err != nil {
-					return documentParsingError(original, err)
-				}
-
-				return ErrSourceStreamingUnavailable
-			}
-
-			return ec.executeStreamSourceWithDTD(ctx, inst, options, replay, reader, original, resolved)
+			return ec.handleSourceStreamDTD(ctx, inst, options, replay, reader, original, resolved)
 		}
 
 		input = replay
@@ -535,6 +561,14 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 	plan := &invocationPlan
 
 	defer ec.withoutTemplateRule()()
+
+	if plan.accumulatorSource {
+		return ec.executeAccumulatorSource(ctx, inst, options, input, reader, original, resolved)
+	}
+
+	if plan.output != nil {
+		return ec.executeStreamOutput(ctx, inst, options, input, reader, original, resolved)
+	}
 
 	if plan.selection != nil {
 		return ec.executeSourceDocumentSelection(ctx, inst, options, input, reader, original, resolved)
@@ -580,6 +614,18 @@ func (ec *execContext) executeSourceStream(ctx context.Context, inst *sourceDocu
 	}
 
 	return ec.executeStreamRecordPlan(ctx, inst, plan, options, input, reader, original, resolved)
+}
+
+func (ec *execContext) handleSourceStreamDTD(ctx context.Context, inst *sourceDocumentInst, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {
+	if sourceStreamingRequirement(ctx) != nil {
+		if err := errors.Join(reader.Close(), ctx.Err()); err != nil {
+			return documentParsingError(original, err)
+		}
+
+		return ErrSourceStreamingUnavailable
+	}
+
+	return ec.executeStreamSourceWithDTD(ctx, inst, options, input, reader, original, resolved)
 }
 
 type streamRecordEmitter func(*tree.Document) error
