@@ -45,11 +45,10 @@ func ParseBER(ctx context.Context, b []byte, l Limits) (*SignedData, error) {
 	return parseBER(ctx, b, l)
 }
 
-// ParseBERReader accepts definite or indefinite ContentInfo, SignedData and
-// encapContentInfo wrappers, and recursively constructed eContent OCTET STRINGs.
-// Other fields, including SignerInfos and signed attributes, retain the strict
-// encoding rules of ParseReader. Signed attribute bytes are never repaired,
-// reordered or re-encoded. There is no implicit BER support in Parse/ParseReader.
+// ParseBERReader accepts definite and indefinite CMS wrappers, signer sets,
+// SignerInfo sequences, certificate and revocation bags and constructed
+// OCTET STRINGs. Individual certificates and CRLs retain DER encoding.
+// Signed attribute bytes are never repaired, reordered or re-encoded. There is no implicit BER support in Parse/ParseReader.
 //
 // Both source and normalized encodings obey MaxBytes; flattened content obeys
 // MaxContentBytes. Structural parsing permits at most 33 levels (root depth one)

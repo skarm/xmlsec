@@ -30,7 +30,7 @@ type OCSPAuthority struct {
 	IssuerCertificateDER []byte
 }
 
-func normalizeOCSPAuthorities(input []OCSPAuthority) ([]OCSPAuthority, error) {
+func normalizeOCSPAuthorities(input []OCSPAuthority, legacy bool) ([]OCSPAuthority, error) {
 	if len(input) > maxOCSPAuthorities {
 		return nil, ErrPolicy
 	}
@@ -56,7 +56,7 @@ func normalizeOCSPAuthorities(input []OCSPAuthority) ([]OCSPAuthority, error) {
 		seen[identity] = struct{}{}
 
 		responder, err := x509cert.ParseDefault(authority.ResponderCertificateDER)
-		if err != nil || allowedPublicKey(responder.PublicKey) != nil || len(responder.UnhandledCriticalExtensions) != 0 || responder.KeyUsage != 0 && responder.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		if err != nil || allowedPublicKey(responder.PublicKey) != nil && !(legacy && legacyDSAKey(responder.PublicKey)) || len(responder.UnhandledCriticalExtensions) != 0 || responder.KeyUsage != 0 && responder.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
 			return nil, fmt.Errorf("%w: OCSP authority certificate", ErrPolicy)
 		}
 

@@ -26,7 +26,20 @@ Missing code does not make a mandatory requirement inapplicable.
 
 Incomplete profiles retain their gaps and closure criteria. A full claim needs a
 complete reviewed inventory, implemented applicable requirements and sufficient
-local and independent evidence. No profile currently claims full conformance.
+local and independent evidence. The full claims for PKI and CMS apply to the
+specific roles and operations in their matrices. The December 2026 review
+covers 142 applicable PKI and 70 CMS contracts. Three PKI issuance duties
+do not apply to the verifier role.
+
+The PKI profile uses explicit roots and offline evidence. Historical Teletex
+characters outside the invariant repertoire require exact DER comparison.
+The CMS profile supports RSA-OAEP, ephemeral-static ECDH with SHA-256 and
+pre-shared AES wrapping keys. Password recipients and private recipient
+algorithms are outside this set. BER input is schema-specific. Protected
+attributes, certificates and CRLs retain DER requirements. Embedded revocation
+evidence requires explicit configuration and authentication. The register
+does not claim every optional algorithm, private syntax or application policy.
+See the [independent review](../testdata/pkix-review/README.md).
 
 ## Evidence and validation
 

@@ -62,6 +62,10 @@ type Signer struct {
 // SignOptions selects CMS content placement, embedded certificates and processing
 // limits.
 type SignOptions struct {
+	// CertificateChoicesDER embeds untrusted non-X.509 choices with their implicit context tags.
+	CertificateChoicesDER [][]byte
+	// RevocationChoicesDER embeds unauthenticated CRLs or tagged other revocation information.
+	RevocationChoicesDER [][]byte
 	// ContentType defaults to id-data.
 	ContentType asn1.ObjectIdentifier
 	// ExtraCertificates embeds untrusted path-building candidates.
@@ -142,6 +146,10 @@ func signReader(ctx context.Context, dst io.Writer, src io.Reader, resident []by
 		}
 	}
 
+	if err := encoder.addChoices(ctx, o); err != nil {
+		return 0, err
+	}
+
 	var (
 		embedded bytes.Buffer
 		retain   io.Writer
@@ -190,7 +198,10 @@ func signReader(ctx context.Context, dst io.Writer, src io.Reader, resident []by
 
 	var metadata bytes.Buffer
 
-	err = encoder.encodeTo(&metadata, detached)
+	check := encoder
+	check.revocations = nil
+
+	err = check.encodeTo(&metadata, detached)
 	if err != nil {
 		return 0, err
 	}
@@ -205,12 +216,15 @@ func signReader(ctx context.Context, dst io.Writer, src io.Reader, resident []by
 	}
 
 	writer := &streamio.Writer{Context: ctx, Target: dst, Limit: int64(l.MaxBytes), LimitError: ErrPolicy}
+	encoder.version = max(encoder.version, encoder.bagVersion)
 	err = encoder.encodeTo(writer, o)
 
 	return writer.Written, errors.Join(err, ctx.Err())
 }
 
 type signedDataEncoder struct {
+	revocations    []byte
+	bagVersion     int
 	content        []byte
 	contentType    []byte
 	contentDigests map[crypto.Hash][]byte
@@ -380,7 +394,7 @@ func (e *signedDataEncoder) encodeTo(dst io.Writer, o SignOptions) error {
 	}
 
 	encapLength := derSize(contentLength)
-	signedLength := len(version) + len(digests) + encapLength + certificateSize + derSize(infosLength)
+	signedLength := len(version) + len(digests) + encapLength + certificateSize + len(e.revocations) + derSize(infosLength)
 
 	outerLength := len(oid) + derSize(derSize(signedLength))
 	if derSize(outerLength) > e.limits.MaxBytes {
@@ -410,6 +424,12 @@ func (e *signedDataEncoder) encodeTo(dst io.Writer, o SignOptions) error {
 			if err := writeDERPart(dst, certificate); err != nil {
 				return err
 			}
+		}
+	}
+
+	if len(e.revocations) > 0 {
+		if err := writeDERPart(dst, e.revocations); err != nil {
+			return err
 		}
 	}
 

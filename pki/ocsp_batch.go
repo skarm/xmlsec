@@ -94,6 +94,11 @@ func ValidateOCSPClientTargets(ctx context.Context, request *OCSPRequestMessage,
 // OCSPResponseEntry is the explicitly supplied certificate status and validity
 // interval for one CertID in the original OCSPRequestMessage.
 type OCSPResponseEntry struct {
+	// InvalidityDate is the optional CRL entry date for a revoked certificate.
+	InvalidityDate time.Time `json:"invalidity_date,omitzero"`
+	// ArchiveCutoff is the optional retention boundary for this certificate.
+	ArchiveCutoff    time.Time `json:"archive_cutoff,omitzero"`
+	CRLReference     *OCSPCRLReference
 	Target           OCSPTarget
 	Status           OCSPStatus
 	ThisUpdate       time.Time
@@ -108,10 +113,11 @@ type OCSPBatchResponseOptions struct {
 	ProducedAt time.Time
 	// ResponderCRLs supplies offline revocation evidence for a delegated
 	// signing certificate without id-pkix-ocsp-nocheck.
-	ResponderCRLs [][]byte
-	Hash          crypto.Hash
-	Profile       OCSPProfile
-	RSAPSS        bool
+	ResponderCRLs   [][]byte
+	Hash            crypto.Hash
+	ExtendedRevoked bool
+	Profile         OCSPProfile
+	RSAPSS          bool
 	// OmitNonce selects a responder that does not use a request nonce.
 	OmitNonce bool
 }
@@ -191,7 +197,7 @@ func WriteOCSPBatchResponse(ctx context.Context, dst io.Writer, request *OCSPReq
 		}
 
 		value, err := encodeOCSPResponseEntry(request.ids[i], OCSPResponseTemplate{
-			Status: entry.Status, ProducedAt: options.ProducedAt, ThisUpdate: entry.ThisUpdate,
+			InvalidityDate: entry.InvalidityDate, ArchiveCutoff: entry.ArchiveCutoff, CRLReference: entry.CRLReference, ExtendedRevoked: options.ExtendedRevoked, Status: entry.Status, ProducedAt: options.ProducedAt, ThisUpdate: entry.ThisUpdate,
 			NextUpdate: entry.NextUpdate, RevokedAt: entry.RevokedAt, RevocationReason: entry.RevocationReason,
 		})
 		if err != nil {
@@ -205,6 +211,8 @@ func WriteOCSPBatchResponse(ctx context.Context, dst io.Writer, request *OCSPReq
 	if options.OmitNonce {
 		nonce = nil
 	}
+
+	request.negotiation.selectSignature(responder, &options)
 
 	parts, err := signOCSPResponse(ctx, encoded, nonce, responder, signer, embedResponder, options)
 	if err != nil {

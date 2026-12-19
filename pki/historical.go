@@ -59,6 +59,9 @@ type CryptoConstraint struct {
 // It applies to historical sessions separately from current Verify operations.
 // Construction copies maps, slices and pointed-to values.
 type HistoricalOptions struct {
+	// AllowLegacyOCSPSHA1Signatures permits archival OCSP verification only.
+	// DSA requires a pinned responder and issuer. Disabled in FIPS mode.
+	AllowLegacyOCSPSHA1Signatures bool
 	// Model selects the certificate validity model. Empty selects ShellModel.
 	Model ValidityModel
 	// MaxPaths bounds candidate paths per target. Zero selects 16. The maximum is 256.
@@ -126,7 +129,7 @@ type HistoricalSession struct {
 
 // NewHistoricalSession snapshots an explicit trust configuration and operation.
 func NewHistoricalSession(ctx context.Context, config HistoricalConfig, now time.Time, input Evidence) (*HistoricalSession, error) {
-	verifier, err := NewVerifier(config.PKI)
+	verifier, err := newVerifier(config.PKI, config.AllowLegacyOCSPSHA1Signatures)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +524,7 @@ func validHistoricalCryptoRule(rule CryptoConstraint) bool {
 	selectors := 0
 
 	if rule.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
-		if !allowedSignature(rule.SignatureAlgorithm) {
+		if !allowedSignature(rule.SignatureAlgorithm) && rule.SignatureAlgorithm != x509.SHA1WithRSA && rule.SignatureAlgorithm != x509.DSAWithSHA1 {
 			return false
 		}
 
@@ -537,7 +540,7 @@ func validHistoricalCryptoRule(rule CryptoConstraint) bool {
 	}
 
 	if rule.PublicKeyAlgorithm != x509.UnknownPublicKeyAlgorithm {
-		if rule.PublicKeyAlgorithm != x509.RSA && rule.PublicKeyAlgorithm != x509.ECDSA && rule.PublicKeyAlgorithm != x509.Ed25519 {
+		if rule.PublicKeyAlgorithm != x509.DSA && rule.PublicKeyAlgorithm != x509.RSA && rule.PublicKeyAlgorithm != x509.ECDSA && rule.PublicKeyAlgorithm != x509.Ed25519 {
 			return false
 		}
 

@@ -44,7 +44,7 @@ func (v *Verifier) WithIntermediateCertificates(raw [][]byte) (*Verifier, error)
 			return nil, err
 		}
 
-		out.intermediates.AddCert(view)
+		addPathCertificate(out.intermediates, view)
 		out.originalCertificates[sha256.Sum256(c.Raw)] = c
 		out.issuerCertificates = append(out.issuerCertificates, c.Raw)
 	}

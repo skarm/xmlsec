@@ -59,7 +59,9 @@ type SignedData struct {
 	// countersignatureCount tracks the total nested SignerInfos in the container.
 	countersignatureCount int
 	// certificates holds embedded DER candidates without establishing trust.
-	certificates [][]byte
+	certificates                   [][]byte
+	extraCertificates, revocations []BagChoice
+	bagVersion                     int
 	// limits retains the normalized parsing and verification budgets.
 	limits Limits
 }
@@ -242,7 +244,7 @@ func (s *SignedData) parseSigners(ctx context.Context, value asn1.RawValue, dige
 		s.signers = append(s.signers, p)
 	}
 
-	if version != wanted {
+	if version != max(wanted, s.bagVersion) {
 		return fmt.Errorf("%w: version", ErrSyntax)
 	}
 
@@ -307,7 +309,7 @@ func parseOwned(ctx context.Context, v asn1.RawValue, l Limits) (*SignedData, er
 
 	i := signedDataRequiredPrefixFields
 	if i < len(f) && der.Is(f[i], asn1.ClassContextSpecific, 0, true) {
-		certificates, e := parseCertificateBag(ctx, f[i], l)
+		certificates, e := s.parseCertificateBag(ctx, f[i], l)
 		if e != nil {
 			return nil, e
 		}
@@ -316,7 +318,15 @@ func parseOwned(ctx context.Context, v asn1.RawValue, l Limits) (*SignedData, er
 
 		i++
 	}
-	// CMS revocationInfoChoices and attribute certificates are not implemented.
+
+	if i < len(f) && der.Is(f[i], asn1.ClassContextSpecific, 1, true) {
+		if err := s.parseRevocations(ctx, f[i]); err != nil {
+			return nil, err
+		}
+
+		i++
+	}
+
 	if i+1 != len(f) {
 		return nil, ErrSyntax
 	}
@@ -361,7 +371,7 @@ func parseDigestAlgorithms(value asn1.RawValue, l Limits) (map[crypto.Hash]struc
 	return digests, nil
 }
 
-func parseCertificateBag(ctx context.Context, value asn1.RawValue, l Limits) ([][]byte, error) {
+func (s *SignedData) parseCertificateBag(ctx context.Context, value asn1.RawValue, l Limits) ([][]byte, error) {
 	var certificates [][]byte
 	// OpenSSL emits a definite-length BER CertificateSet in insertion order. Only
 	// this untrusted certificate bag may be unsorted; signedAttrs remain strict DER.
@@ -375,6 +385,14 @@ func parseCertificateBag(ctx context.Context, value asn1.RawValue, l Limits) ([]
 	for _, rv := range cs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+
+		if rv.Class == asn1.ClassContextSpecific {
+			if !seen.add(rv.FullBytes) || !s.addCertificateChoice(rv) {
+				return nil, ErrSyntax
+			}
+
+			continue
 		}
 
 		if !der.Is(rv, asn1.ClassUniversal, asn1.TagSequence, true) {

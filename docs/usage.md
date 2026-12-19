@@ -161,7 +161,27 @@ policy. Retrieval time and HTTPS do not establish historical existence.
 
 CMS `Parse` is unauthenticated. `Verify` checks supplied signer certificates;
 `VerifyWithTrust` also applies explicit PKIX/revocation policy to every signer.
-Selected BER wrappers require `ParseBER` / `ParseBERReader`; signed attributes
+Use `pki.Config.PathPolicy` for the initial policy OIDs, explicit-policy
+requirement, mapping inhibition and anyPolicy inhibition. An empty set accepts
+any policy. Set `RequireExplicitPolicy` to require a surviving policy.
+`cms.TrustOptions.RequireESSPolicies` additionally requires a matching path
+policy from each signed ESS list when present. Qualifiers remain advisory.
+`Result.CertificatePolicies()` returns the user-constrained policy OIDs.
+The verifier shares policy graph nodes across mappings. Signed ESS identifiers
+after the first must all match issuer certificates on the same path, including
+the anchor. An unrelated certificate in the container cannot satisfy this check.
+`cms.SignOptions.CertificateChoicesDER` and `RevocationChoicesDER` carry the
+complete DER choices including implicit tags. Inspect copies with
+`ExtraCertificates()` and `RevocationChoices()`. These unsigned bags supply
+neither authenticated attributes nor automatic revocation evidence.
+Set `TrustOptions.UseEmbeddedRevocation` to offer embedded CRLs and OCSP
+responses to the configured verifier. Configure `RequireCRL` or `RequireOCSP`
+to require authenticated evidence. Private formats need a `DecodeRevocation`
+callback that returns CRL or OCSP bytes for the same verification process.
+`PathPolicy.CheckQualifier` can reject a candidate path using the policy OID,
+qualifier OID and value from each certificate below the trust anchor.
+
+BER signer sets, signer sequences, bag wrappers and constructed OCTET STRINGs require `ParseBER` / `ParseBERReader`; signed attributes
 remain strict DER. Normalized output does not replay the original BER.
 Authenticate the parent or otherwise establish that its signature value is
 authorized before calling `SignedData.Countersign`. To verify a countersignature,
@@ -174,12 +194,19 @@ authentication. `Authenticate` and `ParseAuthenticatedData` provide an HMAC
 whose key is wrapped separately for each recipient. The verifier selects
 authenticated attributes by default and can explicitly configure direct MAC for
 id-data. Authenticate recipient certificates before creating AuthenticatedData or
-EnvelopedData.
+EnvelopedData. For ECDH set `KeyAgreement` on the recipient and provide
+the matching `AgreementKey` and certificate for recovery. The sender generates
+a fresh ephemeral key and derives an AES-256 wrapping key with SHA-256.
+For pre-shared keys set `KEK` on both sides with an application-assigned ID
+and a 16, 24 or 32 byte AES key. Keep these keys separate from content keys.
 Use `Envelop` for recipient key transport or `Encrypt` with an externally managed
 AES key. Authenticate the full CMS encoding and any detached ciphertext before
 calling `DecryptUnauthenticated`. The corresponding `Parse*BER` functions enable
 selected BER input for these four content types. CMS RSA key transport calls
 the supplied `crypto.Decrypter` synchronously and checks the context around the call.
+EnvelopedData and AuthenticatedData accept implicitly tagged `OriginatorInfoDER`.
+EncryptedData and EnvelopedData expose `UnprotectedAttributes()`. These values
+do not select keys or establish trust.
 
 Timestamp verification binds a response to its request or a token to its expected
 imprint, with configured TSA trust, policies and revocation. `UnverifiedInfo`
@@ -203,6 +230,27 @@ targets in request order to `pki.VerifyOCSPBatch`. Its results can carry GOOD,
 REVOKED or UNKNOWN status, so check each `Report().Status` explicitly. The
 application verifies its signed data and establishes certificate-chain trust
 before requesting OCSP status.
+
+Set `pki.OCSPRequestOptions.NonceSize` to 32 through 128 for a fresh random
+nonce on each request. A supplied nonce and a generated nonce are mutually
+exclusive. Authenticated reports distinguish `InvalidityDate` from the
+revocation time and expose the responder retention boundary as `ArchiveCutoff`.
+
+In `pki.OCSPRequestOptions`, an explicit `AcceptableResponses` list must
+include BasicOCSPResponse. `PreferredSignatures` takes ordered DER sequences
+containing a signature AlgorithmIdentifier and optional public-key identifier.
+Explicit responder signing settings take precedence. `IncludeServiceLocator`
+copies issuer and optional AIA data. Service locators and signed CRL references
+never trigger network access. `NeverIssued` identifies the extended-revoked
+marker and preserves the revoked decision.
+
+Only for archival verification, `pki.OCSPOptions.AllowLegacySHA1Signatures`
+permits RSA/SHA-1 and pinned DSA/SHA-1 (1024/160) outside FIPS mode.
+DSA requires an exact responder and issuer pair in `Authorities`.
+In historical sessions set `HistoricalOptions.AllowLegacyOCSPSHA1Signatures`
+and configure pins in `Config.OCSPAuthorities`. This setting has no effect
+on `VerifyCurrent`. Response generation uses SHA-2 with RSA or ECDSA,
+or Ed25519 with no external digest.
 
 Use `ocsphttp.NewClient` from `github.com/skarm/xmlsec/pki/ocsphttp` for explicit
 HTTP retrieval. Configure the responder endpoint out of band or select it from

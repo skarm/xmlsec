@@ -10,6 +10,12 @@
 // [Evidence]. System roots are never used. Successful [Result] values expose
 // the verified chain and revocation outcome; [Report] is diagnostic.
 //
+// [PathPolicy] controls the initial policy set, explicit policy, policy mappings,
+// anyPolicy and optional application checks on certificate policy qualifiers.
+// Directory names support UTF-8, PrintableString, BMPString, UniversalString
+// and invariant Teletex characters. Other Teletex values require exact DER.
+// OCSP response signatures support Ed25519 without an external digest.
+//
 // NoRevocation performs no revocation check. RequireCRL authenticates bounded
 // v1/v2 complete CRLs, scoped/indirect CRLs and applicable base/delta composites.
 // Issuer-qualified entries, distribution points and reason coverage determine
@@ -46,6 +52,14 @@
 // [OCSPOptions.Authorities] explicitly binds local responder certificates to
 // exact issuer certificates. Embedded certificates cannot create that authority.
 // Unknown noncritical extensions are ignored; unknown critical meaning fails.
+//
+// The Appendix B.1 wire types replace RFC 2560 Appendix B and RFC 6277
+// Appendix A.2. Appendix B.2 replaces RFC 5912 section 4 and RFC 6277
+// Appendix A.1. The 2008 module uses Extensions and EXTENSION from
+// PKIX-CommonTypes-2009 and CRLReason from PKIX1Implicit-2009
+// (RFC 6960 errata 7961, 7962 and 5891). The codec uses the same DER
+// for both schema editions. [OCSPRequestOptions.NonceSize] selects
+// cryptographically random nonce generation.
 //
 // [CreateOCSPRequestMessage] and [ParseOCSPRequestMessage] handle bounded signed
 // and multi-certificate transactions. [OCSPRequestMessage.VerifySignature]

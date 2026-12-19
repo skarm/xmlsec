@@ -1321,6 +1321,14 @@ func TestCMSSemanticIssuerBindings(t *testing.T) {
 
 func TestCMSAuthenticatedESSStructure(t *testing.T) {
 	chain := testcert.New(t)
+	policy, _ := x509.ParseOID("1.2.3.4")
+	leaf := *chain.Leaf
+	leaf.Policies = []x509.OID{policy}
+	chain.Leaf = testcert.Issue(t, &leaf, chain.Root, chain.Leaf.PublicKey, chain.RootKey)
+	verifier, err := pki.NewVerifier(pki.Config{Roots: [][]byte{chain.Root.Raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw, err := cms.Sign(t.Context(), []byte("ESS schema with valid signature"), []cms.Signer{{Key: chain.LeafKey, CertificateDER: chain.Leaf.Raw}}, cms.SignOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -1358,6 +1366,7 @@ func TestCMSAuthenticatedESSStructure(t *testing.T) {
 		{"empty policies", der.Seq(der.Seq(id), der.Seq()), cms.ErrSyntax},
 		{"wrong policies type", der.Seq(der.Seq(id), der.Int(1)), cms.ErrSyntax},
 		{"advisory policy", policyValue(policyOID), nil},
+		{"unmatched policy", policyValue(der.OID(asn1.ObjectIdentifier{1, 2, 3, 7})), nil},
 		{"policy qualifier", policyValue(policyOID, der.Seq(der.Seq(qualifierOID, der.Octets([]byte("qualifier"))))), nil},
 		{"wrong policy information type", der.Seq(der.Seq(id), der.Seq(der.Int(1))), cms.ErrSyntax},
 		{"empty policy information", policyValue(), cms.ErrSyntax},
@@ -1422,6 +1431,14 @@ func TestCMSAuthenticatedESSStructure(t *testing.T) {
 				if result == nil || err != nil {
 					t.Fatal("advisory ESS policy became a certification-path restriction", err)
 				}
+				trusted, err := parsed.VerifyWithTrust(t.Context(), [][]byte{chain.Leaf.Raw}, cms.VerifyOptions{ExpectedContentType: cms.DataOID()}, cms.TrustOptions{Verifier: verifier, VerificationTime: testcert.Now(), RequireESSPolicies: true})
+				if tc.name == "unmatched policy" {
+					if trusted != nil || !errors.Is(err, cms.ErrTrust) {
+						t.Fatal("unmatched policy trusted", err)
+					}
+				} else if err != nil || trusted == nil {
+					t.Fatal("ESS trust failed", err)
+				}
 			}
 		})
 	}
@@ -1449,8 +1466,24 @@ func TestCMSTrustRejectsUnevaluatedESSPathRestrictions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trusted, err := parsed.VerifyWithTrust(t.Context(), [][]byte{chain.Leaf.Raw}, options, cms.TrustOptions{Verifier: verifier, VerificationTime: testcert.Now(), Evidence: pki.Evidence{CRLs: [][]byte{testcert.CRL(t, chain)}}}); trusted != nil || !errors.Is(err, cms.ErrUnsupported) {
-		t.Fatal("unevaluated signed path restriction became trusted", err)
+	trust := cms.TrustOptions{Verifier: verifier, VerificationTime: testcert.Now(), Evidence: pki.Evidence{CRLs: [][]byte{testcert.CRL(t, chain)}}}
+	if trusted, err := parsed.VerifyWithTrust(t.Context(), [][]byte{chain.Leaf.Raw}, options, trust); err != nil || !trusted.TrustChecked() {
+		t.Fatal("matching ESS issuer", err)
+	}
+	wrong := rewriteSigner(t, raw, func(fields []asn1.RawValue) [][]byte {
+		return addESSPathRestriction(t, fields, chain.TSA.Raw, chain.LeafKey)
+	})
+	parsed, err = cms.Parse(t.Context(), wrong, cms.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust.Evidence.Intermediates = [][]byte{chain.TSA.Raw}
+	if trusted, err := parsed.VerifyWithTrust(t.Context(), [][]byte{chain.Leaf.Raw}, options, trust); trusted != nil || !errors.Is(err, cms.ErrTrust) || !errors.Is(err, cms.ErrCertificate) {
+		t.Fatal("unrelated ESS certificate accepted", err)
+	}
+	options.RequireUnrestrictedCertificatePath = true
+	if _, err := parsed.Verify(t.Context(), [][]byte{chain.Leaf.Raw}, options); !errors.Is(err, cms.ErrUnsupported) {
+		t.Fatal("crypto-only restriction ignored", err)
 	}
 }
 

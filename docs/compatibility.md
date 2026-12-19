@@ -76,16 +76,19 @@ rejected. The supported profiles below define the scope of interoperability.
   The caller supplies the past validation time, observation time and offline TSA
   trust evidence. The operation reports certificate acceptance at the requested time.
 - CMS SignedData includes bounded, explicitly verified nested countersignatures.
-  Trusted operations check all selected signer policies and reject optional ESS
-  multi-certificate path restrictions. DigestedData supports SHA-2.
-  AuthenticatedData supports SHA-2 HMAC and RSA-OAEP key transport.
-  EnvelopedData supports the same key transport with AES-CBC, and EncryptedData
+  Trusted operations check additional ESS certificate identifiers on the
+  same selected path. DigestedData supports SHA-2. AuthenticatedData uses
+  SHA-2 HMAC. Both AuthenticatedData and EnvelopedData support RSA-OAEP,
+  ephemeral-static ECDH and pre-shared AES wrapping keys.
+  EnvelopedData uses AES-CBC, and EncryptedData
   uses AES-CBC with caller-managed keys. The CBC formats provide confidentiality.
   The application authenticates the full CMS encoding and any detached ciphertext
   before decrypting.
-  BER input is opt-in for selected envelopes and payload octet strings. Signed
-  and authenticated attributes require DER. General BER, alternative recipient
-  mechanisms and attribute certificates remain unsupported.
+  BER input is opt-in for selected containers, bag and signer wrappers and
+  payload octet strings. Signed and authenticated attributes require DER.
+  Attribute certificates are available for inspection without validating
+  their signatures. Embedded CRL and OCSP data require explicit opt-in and
+  verification under the configured revocation policy.
 - The RFC 3161/5816 TSA issues responses over HTTP POST or through a DER API.
   The application supplies trusted time, durable unique serial allocation,
   signing key custody and HTTP server policy. TSA certificates must permit

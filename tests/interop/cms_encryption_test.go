@@ -137,3 +137,51 @@ func cmsOpenSSLRecipient(t *testing.T, fixture *interopFixture, key testKey, ser
 	}))
 	return key
 }
+
+func TestCMSAgreementOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	chain := testcert.New(t)
+	tpl := *chain.Leaf
+	tpl.KeyUsage = x509.KeyUsageKeyAgreement
+	cert := testcert.Issue(t, &tpl, chain.Root, chain.LeafKey.Public(), chain.RootKey)
+	ec, err := chain.LeafKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(chain.LeafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := write(t, filepath.Join(fixture.work, "ec.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+	kp := write(t, filepath.Join(fixture.work, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}))
+	plain := []byte("CMS agreement round trip")
+	run := func(t *testing.T, r cms.KeyTransportRecipient, k cms.KeyTransportKey, enc, dec []string) {
+		t.Helper()
+		wire, err := cms.Envelop(t.Context(), plain, []cms.KeyTransportRecipient{r}, cms.EncryptionOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := command(t, fixture, true, wire.DER, "openssl", append([]string{"cms", "-decrypt", "-binary", "-inform", "DER"}, dec...)...)
+		if !bytes.Equal(plain, got) {
+			t.Fatal("OpenSSL plaintext mismatch")
+		}
+		raw, _ := command(t, fixture, true, plain, "openssl", append([]string{"cms", "-encrypt", "-binary", "-aes256", "-outform", "DER"}, enc...)...)
+		parsed, err := cms.ParseEnvelopedData(t.Context(), raw, cms.Limits{})
+		if err != nil {
+			t.Fatalf("parse %x: %v", raw, err)
+		}
+		got, err = parsed.DecryptUnauthenticated(t.Context(), k, nil)
+		if err != nil || !bytes.Equal(plain, got) {
+			t.Fatalf("decrypt: %v", err)
+		}
+	}
+	t.Run("ECDH", func(t *testing.T) {
+		run(t, cms.KeyTransportRecipient{CertificateDER: cert.Raw, KeyAgreement: true}, cms.KeyTransportKey{CertificateDER: cert.Raw, AgreementKey: ec}, []string{"-recip", cp, "-keyopt", "ecdh_kdf_md:sha256"}, []string{"-recip", cp, "-inkey", kp})
+	})
+	for _, n := range []int{16, 24, 32} {
+		k := &cms.KEK{ID: []byte("key"), Key: bytes.Repeat([]byte{7}, n)}
+		args := []string{"-secretkey", hex.EncodeToString(k.Key), "-secretkeyid", hex.EncodeToString(k.ID)}
+		t.Run("KEK", func(t *testing.T) { run(t, cms.KeyTransportRecipient{KEK: k}, cms.KeyTransportKey{KEK: k}, args, args) })
+	}
+}

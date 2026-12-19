@@ -177,6 +177,7 @@ func TestResponderProtocolStatuses(t *testing.T) {
 		wantLookup int
 	}{
 		{name: "invalid DER", der: []byte{0x30, 0x00}, want: pki.OCSPMalformedRequest},
+		{name: "oversized nonce", der: requestWithNonce(t, msg, make([]byte, 129)), want: pki.OCSPMalformedRequest},
 		{name: "invalid nonce length", der: requestWithNonce(t, msg, nil), want: pki.OCSPMalformedRequest},
 		{name: "no record", der: msg.DER(), lookup: pki.OCSPUnauthorized, want: pki.OCSPUnauthorized, wantLookup: 1},
 		{name: "source outage", der: msg.DER(), lookup: pki.OCSPTryLater, want: pki.OCSPTryLater, wantLookup: 1},

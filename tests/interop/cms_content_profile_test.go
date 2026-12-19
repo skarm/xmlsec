@@ -78,7 +78,7 @@ func TestCMSAuthenticatedDataOpenSSLKeysAndMAC(t *testing.T) {
 	})
 	t.Run("OpenSSL transport and MAC", func(t *testing.T) {
 		secret := bytes.Repeat([]byte{0x2d}, 32)
-		raw := cmsAuthFixtureWithOpenSSL(t, fixture, dir, content, contentPath, key.public, cert, secret)
+		raw := cmsAuthFixtureWithOpenSSL(t, fixture, dir, content, contentPath, key.public, cert, secret, "direct")
 		parsed, err := cms.ParseAuthenticatedData(t.Context(), raw, cms.Limits{})
 		if err != nil {
 			t.Fatal(err)
@@ -88,6 +88,21 @@ func TestCMSAuthenticatedDataOpenSSLKeysAndMAC(t *testing.T) {
 			t.Fatalf("Go verification of OpenSSL primitives = %v, %v", verified != nil, err)
 		}
 	})
+	for _, mode := range []string{"protected", "wrong digest", "wrong MAC", "wrong tag"} {
+		t.Run(mode, func(t *testing.T) {
+			secret := bytes.Repeat([]byte{0x5d}, 32)
+			raw := cmsAuthFixtureWithOpenSSL(t, fixture, dir, content, contentPath, key.public, cert, secret, mode)
+			parsed, err := cms.ParseAuthenticatedData(t.Context(), raw, cms.Limits{})
+			var result *cms.AuthenticatedContent
+			if err == nil {
+				result, err = parsed.Verify(t.Context(), cms.KeyTransportKey{CertificateDER: cert.Raw, PrivateKey: decrypter}, cms.AuthenticatedVerifyOptions{})
+			}
+			ok := mode == "protected"
+			if (err == nil) != ok || (result != nil) != ok || ok && !bytes.Equal(result.Content(), content) {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func cmsAuthCheckWithOpenSSL(t *testing.T, fixture *interopFixture, dir string, raw []byte, private string) {
@@ -129,14 +144,14 @@ func cmsAuthCheckWithOpenSSL(t *testing.T, fixture *interopFixture, dir string, 
 	}
 }
 
-func cmsAuthFixtureWithOpenSSL(t *testing.T, fixture *interopFixture, dir string, content []byte, contentPath, public string, cert *x509.Certificate, secret []byte) []byte {
+func cmsAuthFixtureWithOpenSSL(t *testing.T, fixture *interopFixture, dir string, content []byte, contentPath, public string, cert *x509.Certificate, secret []byte, mode string) []byte {
 	t.Helper()
 
 	keyPath := write(t, filepath.Join(dir, "mac-key.bin"), secret)
 	wrapped := filepath.Join(dir, "wrapped-openssl.bin")
 	command(t, fixture, true, nil, "openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", public, "-in", keyPath, "-out", wrapped,
 		"-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256", "-pkeyopt", "rsa_mgf1_md:sha256")
-	mac := cmsAuthOpenSSLMAC(t, fixture, dir, contentPath, secret)
+
 	digestAlgorithm := der.Seq(der.OID(asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}))
 	mgf := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 8}), digestAlgorithm)
 	oaep := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 7}), der.Seq(der.Ctx(0, digestAlgorithm), der.Ctx(1, mgf)))
@@ -147,7 +162,36 @@ func cmsAuthFixtureWithOpenSSL(t *testing.T, fixture *interopFixture, dir string
 	recipient := der.Seq(der.Int(0), der.Seq(cert.RawIssuer, serial), oaep, der.Octets(read(t, wrapped)))
 	algorithm := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 2, 9}))
 	encap := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 1}), der.Ctx(0, der.Octets(content)))
-	body := der.Seq(der.Int(0), der.Set(recipient), algorithm, encap, der.Octets(mac))
+	var hashField, attrs []byte
+	if mode != "direct" {
+		sum, _ := command(t, fixture, true, nil, "openssl", "dgst", "-sha256", "-binary", contentPath)
+		if len(sum) != 32 {
+			t.Fatal("digest")
+		}
+		macID := bytes.Clone(algorithm)
+		macID[0] = 0xa2
+		protectedHash := bytes.Clone(digestAlgorithm)
+		if mode == "wrong MAC" {
+			macID[len(macID)-1] = 10
+		}
+		if mode == "wrong digest" {
+			protectedHash[len(protectedHash)-1] = 2
+		}
+		attribute := func(arc int, value []byte) []byte {
+			return der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, arc}), der.Set(value))
+		}
+		set := der.Set(attribute(3, der.OID(cms.DataOID())), attribute(4, der.Octets(sum)), attribute(52, der.Seq(protectedHash, macID)))
+		hashField = bytes.Clone(digestAlgorithm)
+		hashField[0] = 0xa1
+		attrs = bytes.Clone(set)
+		attrs[0] = 0xa2
+		if mode == "wrong tag" {
+			set = attrs
+		}
+		contentPath = write(t, filepath.Join(dir, "attrs.bin"), set)
+	}
+	mac := cmsAuthOpenSSLMAC(t, fixture, dir, contentPath, secret)
+	body := der.Seq(der.Int(0), der.Set(recipient), algorithm, hashField, encap, attrs, der.Octets(mac))
 	return der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 2}), der.Ctx(0, body))
 }
 

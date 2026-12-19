@@ -162,7 +162,8 @@ func TestCMSEnvelopedDataSyntax(t *testing.T) {
 		{name: "wrong recipient version", info: der.Set(der.Seq(der.Int(2), issuer[1].FullBytes, issuer[2].FullBytes, issuer[3].FullBytes)), want: ErrSyntax},
 		{name: "empty recipients", info: der.Set(), want: ErrSyntax},
 		{name: "duplicate recipient", info: der.Set(fields[1].Bytes, fields[1].Bytes), want: ErrSyntax},
-		{name: "unsupported recipient choice", info: der.Set(der.Ctx(2, der.Int(4))), want: ErrUnsupported},
+		{name: "unsupported recipient choice", info: der.Set(der.Ctx(4, der.Int(4))), want: ErrUnsupported},
+		{name: "truncated KEK recipient", info: der.Set(der.Ctx(2, der.Int(4))), want: ErrSyntax},
 		{name: "missing OAEP params", info: recipientWithAlgorithm(der.Seq(der.OID(oidRSAOAEP()))), want: ErrSyntax},
 		{name: "default SHA1 OAEP", info: recipientWithAlgorithm(emptyParams), want: ErrUnsupported},
 		{name: "default SHA1 mask", info: recipientWithAlgorithm(wrongMask), want: ErrUnsupported},
@@ -243,4 +244,70 @@ func cmsRecipientTestCertificate(t *testing.T, key *rsa.PrivateKey, serial int64
 		KeyUsage:     usage,
 	}
 	return testcert.Issue(t, template, template, &key.PublicKey, key)
+}
+
+func TestCMSAlternativeRecipients(t *testing.T) {
+	c := testcert.New(t)
+	tpl := *c.Leaf
+	tpl.SubjectKeyId = []byte{4, 5, 6}
+	tpl.KeyUsage = x509.KeyUsageKeyAgreement
+	cert := testcert.Issue(t, &tpl, c.Root, c.LeafKey.Public(), c.RootKey)
+	ec, err := c.LeafKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := c.RootKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &KEK{ID: []byte("shared"), Key: bytes.Repeat([]byte{7}, 32)}
+	rs := []KeyTransportRecipient{{KEK: k}, {CertificateDER: cert.Raw, KeyAgreement: true, UseSubjectKeyID: true}}
+	data := []byte("mixed recipients")
+	raw, err := Authenticate(t.Context(), data, rs, AuthenticateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseAuthenticatedData(t.Context(), raw, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, key := range []KeyTransportKey{{KEK: k}, {CertificateDER: cert.Raw, AgreementKey: ec}, {KEK: &KEK{ID: k.ID, Key: make([]byte, 32)}}, {KEK: &KEK{ID: []byte("other"), Key: k.Key}}, {CertificateDER: cert.Raw, AgreementKey: wrong}, {KEK: k, AgreementKey: ec}} {
+		got, e := parsed.Verify(t.Context(), key, AuthenticatedVerifyOptions{})
+		if i < 2 {
+			if e != nil || !bytes.Equal(got.Content(), data) {
+				t.Fatal(i, e)
+			}
+		} else if e == nil || got != nil {
+			t.Fatal("wrong recipient accepted", i)
+		}
+	}
+	if _, err := Envelop(t.Context(), data, []KeyTransportRecipient{rs[0], rs[0]}, EncryptionOptions{}); err == nil {
+		t.Fatal("duplicate KEK")
+	}
+}
+
+func TestCMSGroupedAgreementBounds(t *testing.T) {
+	c := testcert.New(t)
+	key, err := c.LeafKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := der.Wrap(0, 3, false, append([]byte{0}, key.PublicKey().Bytes()...))
+	sender := der.Ctx(0, der.Ctx(1, der.Seq(ecKeyOID()), point))
+	entry := func(id byte) []byte { return der.Seq(der.Ctx(0, der.Octets([]byte{id})), der.Octets(make([]byte, 40))) }
+	for _, tc := range []struct {
+		id   byte
+		max  int
+		want error
+	}{{2, 2, nil}, {2, 1, ErrPolicy}, {1, 2, ErrSyntax}} {
+		raw := der.Set(der.Ctx(1, der.Int(3), sender, der.Seq(agreementOID(), wrapAlgorithm(32)), der.Seq(entry(1), entry(tc.id))))
+		v, err := der.Read(raw, len(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := parseKeyTransportRecipients(v, Limits{MaxCertificates: tc.max})
+		if !errors.Is(err, tc.want) || err == nil && len(got) != 2 {
+			t.Fatal(tc, err)
+		}
+	}
 }

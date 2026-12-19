@@ -49,7 +49,7 @@ func newOCSPEvidence(v *ocspVerification, entry *singleResponse, at time.Time) *
 		dependencies = append(dependencies, dependency.FingerprintSHA256())
 	}
 
-	return &VerifiedEvidence{revoked: entry.revoked, reason: entry.reason, signatureOID: v.parsed.alg.Algorithm.String(), sources: append([]*evidence.Observation(nil), v.source.sources...), dependencies: dependencies, authenticated: true, kind: EvidenceOCSP, raw: raw, fingerprint: fingerprint, target: sha256.Sum256(v.certificate.Raw), issuer: sha256.Sum256(v.issuer.RawSubjectPublicKeyInfo), signer: sha256.Sum256(v.responder.Raw), issued: v.parsed.produced, this: entry.this, next: entry.next, validation: at, status: string(entry.status), scope: hex.EncodeToString(scope[:])}
+	return &VerifiedEvidence{invalidity: entry.invalidity, revoked: entry.revoked, reason: entry.reason, signatureOID: v.parsed.alg.Algorithm.String(), sources: append([]*evidence.Observation(nil), v.source.sources...), dependencies: dependencies, authenticated: true, kind: EvidenceOCSP, raw: raw, fingerprint: fingerprint, target: sha256.Sum256(v.certificate.Raw), issuer: sha256.Sum256(v.issuer.RawSubjectPublicKeyInfo), signer: sha256.Sum256(v.responder.Raw), issued: v.parsed.produced, this: entry.this, next: entry.next, validation: at, status: string(entry.status), scope: hex.EncodeToString(scope[:])}
 }
 
 // Evidence returns immutable authenticated assertions, including stale or

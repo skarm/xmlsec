@@ -165,7 +165,7 @@ func TestCMSEncryptedDataSyntaxAndBER(t *testing.T) {
 		err  error
 	}{
 		{"wrong version", der.Seq(der.Int(2), fields[1].FullBytes), ErrSyntax},
-		{"unprotected attributes", der.Seq(der.Int(2), fields[1].FullBytes, der.Ctx(1, der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 3}), der.Set(der.Int(1))))), ErrUnsupported},
+		{"misplaced protected attribute", der.Seq(der.Int(2), fields[1].FullBytes, der.Ctx(1, der.Seq(der.OID(oidAlgorithmProtect()), der.Set(der.Int(1))))), ErrSyntax},
 		{"cipher parameters missing", der.Seq(fields[0].FullBytes, der.Seq(encryption[0].FullBytes, der.Seq(algorithm[0].FullBytes), encryption[2].FullBytes)), ErrSyntax},
 		{"short IV", der.Seq(fields[0].FullBytes, der.Seq(encryption[0].FullBytes, der.Seq(algorithm[0].FullBytes, der.Octets(make([]byte, aes.BlockSize-1))), encryption[2].FullBytes)), ErrSyntax},
 		{"wrong ciphertext tag", der.Seq(fields[0].FullBytes, der.Seq(encryption[0].FullBytes, encryption[1].FullBytes, der.Ctx(0, der.Octets(encrypted)))), ErrSyntax},

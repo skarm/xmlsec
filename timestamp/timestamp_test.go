@@ -1260,8 +1260,8 @@ func TestTimestampRejectsUnevaluatedESSPathRestrictions(t *testing.T) {
 		t.Fatal("re-signed first-certificate binding invalid", err)
 	}
 	want := timestamp.Expectation{Imprint: request.Imprint(), Nonce: request.Nonce(), Policy: request.Policy()}
-	if result, err := verifier(t, chain).VerifyToken(t.Context(), token, want, testcert.Now(), pki.Evidence{CRLs: [][]byte{testcert.CRL(t, chain)}}); result != nil || !errors.Is(err, cms.ErrUnsupported) {
-		t.Fatal("unsupported ESS path restriction returned trusted assertion", err)
+	if result, err := verifier(t, chain).VerifyToken(t.Context(), token, want, testcert.Now(), pki.Evidence{CRLs: [][]byte{testcert.CRL(t, chain)}}); result != nil || !errors.Is(err, cms.ErrCertificate) || !errors.Is(err, cms.ErrTrust) {
+		t.Fatal("invalid ESS path restriction returned trusted assertion", err)
 	}
 }
 

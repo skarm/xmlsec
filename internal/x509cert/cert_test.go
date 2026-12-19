@@ -293,3 +293,17 @@ func publicStructureFields(t *testing.T, raw []byte) [][]byte {
 	}
 	return parts
 }
+
+func TestUniversalNameSignedBytes(t *testing.T) {
+	c := testcert.New(t)
+	tpl := *c.Leaf
+	tpl.RawSubject = der.Seq(der.Set(der.Seq(der.OID(asn1.ObjectIdentifier{2, 5, 4, 3}), der.Wrap(0, der.TagUniversalString, false, []byte{0, 0, 0, 65, 0, 0, 4, 16}))))
+	raw, err := x509.CreateCertificate(rand.Reader, &tpl, c.Root, c.LeafKey.Public(), c.RootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509cert.ParseDefault(raw)
+	if err != nil || cert.Subject.CommonName != "A\u0410" || !bytes.Equal(cert.RawSubject, tpl.RawSubject) || cert.CheckSignatureFrom(c.Root) != nil || len(cert.Extensions) == 0 {
+		t.Fatal("universal subject or signature", err)
+	}
+}

@@ -386,7 +386,10 @@ func (s *HistoricalSession) authenticateOCSPCandidate(ctx context.Context, path 
 		return nil, fmt.Errorf("%w: %w: historical signature work", ErrPolicy, ErrLimit)
 	}
 
-	validSignature := signature.Verify(candidate.PublicKey, parsed.alg, parsed.tbs, parsed.sig) == nil
+	options := s.verifier.ocspOptions
+	options.AllowLegacySHA1Signatures = s.options.AllowLegacyOCSPSHA1Signatures
+
+	validSignature := verifyOCSPSignature(candidate, issuer, *parsed, options) == nil
 	if !validSignature {
 		return nil, nil
 	}
@@ -431,7 +434,8 @@ func (s *HistoricalSession) authenticateOCSPCandidate(ctx context.Context, path 
 }
 
 func historicalResponderAuthority(ctx context.Context, responder, issuer *x509.Certificate, issued time.Time, local bool) (bool, bool, error) {
-	validKey := allowedPublicKey(responder.PublicKey) == nil
+	// Local authorities have already passed key and issuer validation during configuration.
+	validKey := local || allowedPublicKey(responder.PublicKey) == nil
 	if issued.Before(responder.NotBefore) || issued.After(responder.NotAfter) || !validKey {
 		return false, false, nil
 	}
@@ -494,6 +498,14 @@ func historicalChainBytes(path *HistoricalPath) [][]byte {
 func historicalAlgorithm(algorithm pkix.AlgorithmIdentifier) x509.SignatureAlgorithm {
 	hash, mode, err := signature.Details(algorithm)
 	if err != nil {
+		if algorithm.Algorithm.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 5}) && signature.NullOrAbsent(algorithm.Parameters) {
+			return x509.SHA1WithRSA
+		}
+
+		if algorithm.Algorithm.Equal(asn1.ObjectIdentifier{1, 2, 840, 10040, 4, 3}) && len(algorithm.Parameters.FullBytes) == 0 {
+			return x509.DSAWithSHA1
+		}
+
 		if algorithm.Algorithm.Equal(asn1.ObjectIdentifier{1, 3, 101, 112}) && len(algorithm.Parameters.FullBytes) == 0 {
 			return x509.PureEd25519
 		}

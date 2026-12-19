@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -33,32 +34,43 @@ type OCSPCertID struct {
 
 // OCSPRequestOptions controls creation of an RFC 6960 request.
 type OCSPRequestOptions struct {
-	// Hash selects the CertID digest. Zero selects SHA-256.
-	Hash crypto.Hash
+	// Signer and SignerCertificateDER enable signing when supplied together.
+	Signer crypto.Signer
+	// AcceptableResponses must include id-pkix-ocsp-basic when nonempty.
+	AcceptableResponses []asn1.ObjectIdentifier
+	// PreferredSignatures lists DER PreferredSignatureAlgorithm sequences in preference order.
+	PreferredSignatures [][]byte
 	// Nonce is optional. When supplied, it contains 32 to 128 bytes generated
 	// by the caller with a cryptographically strong random source.
-	Nonce []byte
-	// Signer and SignerCertificateDER enable signing when supplied together.
-	Signer               crypto.Signer
+	Nonce                []byte
 	SignerCertificateDER []byte
-	// SignatureHash selects the request signature digest. Zero selects SHA-256.
-	SignatureHash crypto.Hash
-	// RSAPSS selects fixed-parameter RSA-PSS for an RSA signer.
-	RSAPSS bool
-	// OmitSignerCertificate keeps the signing certificate out of the unsigned
-	// certificate hints. It still supplies the identity used to sign.
-	OmitSignerCertificate bool
 	// AdditionalCertificatesDER supplies optional untrusted certificate hints.
 	// With the signing certificate, at most eight certificates may be embedded.
 	AdditionalCertificatesDER [][]byte
 	// RequestorNameDER optionally selects an encoded GeneralName from the signing
 	// certificate's subject or subject alternative names. The default uses the subject.
 	RequestorNameDER []byte
+	// NonceSize generates a fresh crypto/rand nonce of 32 to 128 bytes.
+	// Zero leaves generation disabled. Mutually exclusive with Nonce.
+	NonceSize int
+	// Hash selects the CertID digest. Zero selects SHA-256.
+	Hash crypto.Hash
+	// SignatureHash selects the request signature digest. Zero selects SHA-256.
+	SignatureHash crypto.Hash
+	// IncludeServiceLocator copies each certificate issuer and optional AIA into its request.
+	IncludeServiceLocator bool
+	// RSAPSS selects fixed-parameter RSA-PSS for an RSA signer.
+	RSAPSS bool
+	// OmitSignerCertificate keeps the signing certificate out of the unsigned
+	// certificate hints. It still supplies the identity used to sign.
+	OmitSignerCertificate bool
 }
 
 // OCSPRequestMessage retains the original bounded RFC 6960 request. Its
 // identifiers, name and certificate hints are untrusted input.
 type OCSPRequestMessage struct {
+	negotiation             ocspNegotiation
+	locators                [][2][]byte
 	ids                     []certID
 	nonce                   []byte
 	raw                     []byte
@@ -164,6 +176,10 @@ func (r *OCSPRequestMessage) parseTBS(value asn1.RawValue) error {
 			return err
 		}
 
+		if err := r.negotiation.parse(extensions); err != nil {
+			return err
+		}
+
 		r.nonce, err = nonceFrom(extensions, true)
 
 		return err
@@ -195,6 +211,7 @@ func (r *OCSPRequestMessage) parseRequestList(value asn1.RawValue) error {
 		}
 
 		r.ids = append(r.ids, id)
+		r.locators = append(r.locators, [2][]byte{})
 
 		if len(fields) == 2 {
 			extensions, err := requestExtensions(fields[1], 0)
@@ -203,6 +220,11 @@ func (r *OCSPRequestMessage) parseRequestList(value asn1.RawValue) error {
 			}
 
 			if _, err := nonceFrom(extensions, false); err != nil {
+				return err
+			}
+
+			r.locators[len(r.ids)-1], err = parseLocator(extensions)
+			if err != nil {
 				return err
 			}
 
@@ -443,6 +465,17 @@ func CreateOCSPRequestMessage(ctx context.Context, targets []OCSPTarget, options
 		return nil, fmt.Errorf("%w: OCSP request signature options require a signer", ErrPolicy)
 	}
 
+	if options.NonceSize != 0 {
+		if len(options.Nonce) != 0 || options.NonceSize < minimumOCSPRequestNonceBytes || options.NonceSize > maximumOCSPNonceBytes {
+			return nil, ErrPolicy
+		}
+
+		options.Nonce = make([]byte, options.NonceSize)
+		if _, err := rand.Read(options.Nonce); err != nil {
+			return nil, err
+		}
+	}
+
 	if len(options.Nonce) > 0 && len(options.Nonce) < minimumOCSPRequestNonceBytes || len(options.Nonce) > maximumOCSPNonceBytes {
 		return nil, fmt.Errorf("%w: OCSP request nonce length", ErrPolicy)
 	}
@@ -451,14 +484,20 @@ func CreateOCSPRequestMessage(ctx context.Context, targets []OCSPTarget, options
 		return nil, err
 	}
 
-	entries, err := encodeOCSPRequestEntries(ctx, targets, options.Hash)
+	entries, err := encodeOCSPRequestEntries(ctx, targets, options.Hash, options.IncludeServiceLocator)
 	if err != nil {
 		return nil, err
 	}
 
 	tbs := [][]byte{entries}
-	if len(options.Nonce) > 0 {
-		tbs = append(tbs, der.Ctx(ocspRequestExtensionsTag, nonceExtensions(options.Nonce)))
+
+	hints, err := requestHints(options)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(hints) > 0 {
+		tbs = append(tbs, hints)
 	}
 
 	if options.Signer == nil {
@@ -466,14 +505,21 @@ func CreateOCSPRequestMessage(ctx context.Context, targets []OCSPTarget, options
 			return nil, err
 		}
 
-		return der.Seq(der.Seq(tbs...)), nil
+		raw := der.Seq(der.Seq(tbs...))
+		if len(raw) > maximumOCSPRequestBytes {
+			return nil, ErrLimit
+		}
+
+		return raw, nil
 	}
 
 	return signOCSPRequest(ctx, tbs, options)
 }
 
-func encodeOCSPRequestEntries(ctx context.Context, targets []OCSPTarget, hash crypto.Hash) ([]byte, error) {
+func encodeOCSPRequestEntries(ctx context.Context, targets []OCSPTarget, hash crypto.Hash, locator bool) ([]byte, error) {
 	ids := make([]certID, 0, len(targets))
+
+	remaining := maximumOCSPRequestBytes
 
 	entries := make([][]byte, 0, len(targets))
 	for _, target := range targets {
@@ -501,7 +547,38 @@ func encodeOCSPRequestEntries(ctx context.Context, targets []OCSPTarget, hash cr
 		}
 
 		ids = append(ids, id)
-		entries = append(entries, der.Seq(encodeCertID(id)))
+
+		var ext []byte
+
+		if locator {
+			var aia []byte
+
+			for _, e := range certificate.Extensions {
+				if e.Id.Equal(asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 1, 1}) {
+					aia = e.Value
+				}
+			}
+
+			if len(certificate.RawIssuer)+len(aia) > remaining {
+				return nil, ErrLimit
+			}
+
+			value := der.Seq(certificate.RawIssuer, aia)
+			if _, err := parseLocator([]pkix.Extension{{Id: ocspOID(locatorID), Value: value}}); err != nil {
+				return nil, err
+			}
+
+			ext = der.Ctx(0, der.Seq(ocspExtension(locatorID, value)))
+		}
+
+		raw := der.Seq(encodeCertID(id), ext)
+
+		remaining -= len(raw)
+		if remaining < 0 {
+			return nil, ErrLimit
+		}
+
+		entries = append(entries, raw)
 	}
 
 	return der.Seq(entries...), nil

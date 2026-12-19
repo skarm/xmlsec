@@ -30,12 +30,13 @@ import (
 	"crypto/cipher"
 	"crypto/subtle"
 	"encoding/binary"
+
+	"github.com/skarm/xmlsec/internal/aeskw"
 )
 
 const (
 	// Size of one RFC 3394 register, in bytes; also the wrapped-key overhead.
 	keyWrapBlockBytes = 8
-	keyWrapRounds     = 6
 )
 
 const keyWrapIV uint64 = 0xa6a6a6a6a6a6a6a6
@@ -122,28 +123,7 @@ func wrapKey(block cipher.Block, key []byte) ([]byte, error) {
 	return out, nil
 }
 
-// wrapKeyRounds applies the shared RFC 3394 round function. Wrapped has an
-// empty leading register followed by two or more key-data registers.
-func wrapKeyRounds(block cipher.Block, wrapped []byte, a uint64) {
-	var buffer [aes.BlockSize]byte
-	defer clear(buffer[:])
-
-	var counter uint64
-
-	for range keyWrapRounds {
-		for offset := keyWrapBlockBytes; offset < len(wrapped); offset += keyWrapBlockBytes {
-			counter++
-
-			binary.BigEndian.PutUint64(buffer[:keyWrapBlockBytes], a)
-			copy(buffer[keyWrapBlockBytes:], wrapped[offset:offset+keyWrapBlockBytes])
-			block.Encrypt(buffer[:], buffer[:])
-			a = binary.BigEndian.Uint64(buffer[:keyWrapBlockBytes]) ^ counter
-			copy(wrapped[offset:offset+keyWrapBlockBytes], buffer[keyWrapBlockBytes:])
-		}
-	}
-
-	binary.BigEndian.PutUint64(wrapped[:keyWrapBlockBytes], a)
-}
+func wrapKeyRounds(block cipher.Block, wrapped []byte, a uint64) { aeskw.WrapRounds(block, wrapped, a) }
 
 // unwrapKey validates the expected wrapped session-key size before RFC 3394
 // unwrapping. A failed integrity check clears recovered key bytes and returns
@@ -171,28 +151,6 @@ func unwrapKey(block cipher.Block, wrapped []byte, keyBytes int) ([]byte, error)
 	return out, nil
 }
 
-// unwrapKeyRounds reverses the shared RFC 3394 rounds and returns the
-// unverified integrity register. The caller must validate it before using out.
 func unwrapKeyRounds(block cipher.Block, out, wrapped []byte) uint64 {
-	copy(out, wrapped[keyWrapBlockBytes:])
-
-	a := binary.BigEndian.Uint64(wrapped[:keyWrapBlockBytes])
-
-	var buffer [aes.BlockSize]byte
-	defer clear(buffer[:])
-
-	counter := uint64(len(out) / keyWrapBlockBytes * keyWrapRounds)
-	for range keyWrapRounds {
-		for offset := len(out) - keyWrapBlockBytes; offset >= 0; offset -= keyWrapBlockBytes {
-			binary.BigEndian.PutUint64(buffer[:keyWrapBlockBytes], a^counter)
-			counter--
-
-			copy(buffer[keyWrapBlockBytes:], out[offset:offset+keyWrapBlockBytes])
-			block.Decrypt(buffer[:], buffer[:])
-			a = binary.BigEndian.Uint64(buffer[:keyWrapBlockBytes])
-			copy(out[offset:offset+keyWrapBlockBytes], buffer[keyWrapBlockBytes:])
-		}
-	}
-
-	return a
+	return aeskw.UnwrapRounds(block, out, wrapped)
 }

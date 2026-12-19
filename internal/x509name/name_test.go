@@ -36,7 +36,7 @@ func TestNamePreparationStructureAndFallback(t *testing.T) {
 	if err != nil || !strings.HasSuffix(key, " foo  bar ") {
 		t.Fatal("RFC4518 stored space preparation", key, err)
 	}
-	optional := testName(asn1.TagT61String, "Alice")
+	optional := testName(asn1.TagIA5String, "Alice")
 	if same, err := Equal(t.Context(), optional, optional); same || !errors.Is(err, ErrUnsupported) {
 		t.Fatal("optional semantic claim", same, err)
 	}
@@ -86,8 +86,8 @@ func TestEqualDomainComponent(t *testing.T) {
 func TestEqualOrExactRejectsDifferentUnsupportedNames(t *testing.T) {
 	t.Parallel()
 
-	left := testName(asn1.TagT61String, "Alice")
-	right := testName(asn1.TagT61String, "Bob")
+	left := testName(asn1.TagIA5String, "Alice")
+	right := testName(asn1.TagIA5String, "Bob")
 	got, err := EqualOrExact(t.Context(), left, right)
 	if got || !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("EqualOrExact(different unsupported names) = (%t, %v), want (false, %v)", got, err, ErrUnsupported)
@@ -350,4 +350,17 @@ func BenchmarkNameKeyUnicode(b *testing.B) {
 
 func testName(tag int, value string) []byte {
 	return der.Seq(der.Set(der.Seq(der.OID(asn1.ObjectIdentifier{2, 5, 4, 3}), der.Wrap(0, tag, false, []byte(value)))))
+}
+
+func TestHistoricalDirectoryStrings(t *testing.T) {
+	for tag, value := range map[int]string{asn1.TagT61String: "Alice", asn1.TagBMPString: "\x00A\x00l\x00i\x00c\x00e", der.TagUniversalString: "\x00\x00\x00A\x00\x00\x00l\x00\x00\x00i\x00\x00\x00c\x00\x00\x00e"} {
+		if same, err := Equal(t.Context(), testName(tag, value), testName(asn1.TagUTF8String, "alice")); err != nil || !same {
+			t.Fatal(tag, err)
+		}
+	}
+	for _, v := range []string{"x", "\x00\x00\xd8\x00", "\x00\x11\x00\x00"} {
+		if _, err := Key(t.Context(), testName(der.TagUniversalString, v)); err == nil {
+			t.Fatal("invalid UCS-4")
+		}
+	}
 }

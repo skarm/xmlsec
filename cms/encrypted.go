@@ -31,6 +31,10 @@ const (
 // Applications that require integrity must authenticate the complete container
 // and any detached ciphertext independently before decryption.
 type EncryptionOptions struct {
+	// UnprotectedAttributes are outside confidentiality and authentication.
+	UnprotectedAttributes []Attribute
+	// OriginatorInfoDER is the complete IMPLICIT [0] value for Envelop only.
+	OriginatorInfoDER []byte
 	// ContentType defaults to id-data.
 	ContentType asn1.ObjectIdentifier
 	// Detached stores the ciphertext outside the CMS container.
@@ -56,9 +60,10 @@ type encryptedContentInfo struct {
 }
 
 type parsedCMSCiphertext struct {
-	content encryptedContentInfo
-	raw     []byte
-	limits  Limits
+	unprotected []Attribute
+	content     encryptedContentInfo
+	raw         []byte
+	limits      Limits
 }
 
 // EncryptedData is an immutable parsed CMS encrypted-data value. Its AES-CBC
@@ -82,7 +87,21 @@ func Encrypt(ctx context.Context, content, key []byte, options EncryptionOptions
 		return EncryptionOutput{}, err
 	}
 
-	body := der.Seq(der.Int(encryptedDataVersion), encoded)
+	if len(options.OriginatorInfoDER) > 0 {
+		return EncryptionOutput{}, ErrPolicy
+	}
+
+	attrs, err := unprotectedDER(options.UnprotectedAttributes, l)
+	if err != nil {
+		return EncryptionOutput{}, err
+	}
+
+	version := encryptedDataVersion
+	if len(attrs) > 0 {
+		version = 2
+	}
+
+	body := der.Seq(der.Int(version), encoded, attrs)
 
 	out, err := marshalContentInfo(oidEncryptedData(), body, l)
 	if err != nil {
@@ -98,7 +117,7 @@ func Encrypt(ctx context.Context, content, key []byte, options EncryptionOptions
 
 // ParseEncryptedData copies and validates a bounded DER CMS EncryptedData
 // container. Its profile includes AES-CBC with caller-managed keys and optional
-// detached encrypted content. Unprotected attributes are unsupported.
+// detached encrypted content. Unprotected attributes are untrusted metadata.
 func ParseEncryptedData(ctx context.Context, input []byte, limits Limits) (*EncryptedData, error) {
 	return parseEncryptedData(ctx, input, limits, false)
 }
@@ -125,16 +144,21 @@ func parseEncryptedData(ctx context.Context, input []byte, limits Limits, ber bo
 		return nil, ErrSyntax
 	}
 
+	var attrs []Attribute
+
+	required := encryptedDataVersion
+
 	if len(fields) == encryptedDataMaxFields {
-		if der.Is(fields[encryptedDataFixedFields], asn1.ClassContextSpecific, encryptedContentUnprotectedTag, true) {
-			return nil, ErrUnsupported
+		attrs, err = parseUnprotected(fields[2], l)
+		if err != nil {
+			return nil, err
 		}
 
-		return nil, ErrSyntax
+		required = 2
 	}
 
 	var version int
-	if err := der.Decode(fields[0], &version); err != nil || version != encryptedDataVersion {
+	if err := der.Decode(fields[0], &version); err != nil || version != required {
 		return nil, ErrSyntax
 	}
 
@@ -147,7 +171,7 @@ func parseEncryptedData(ctx context.Context, input []byte, limits Limits, ber bo
 		return nil, err
 	}
 
-	return &EncryptedData{data: parsedCMSCiphertext{content: content, raw: body.FullBytes, limits: l}}, nil
+	return &EncryptedData{data: parsedCMSCiphertext{unprotected: attrs, content: content, raw: body.FullBytes, limits: l}}, nil
 }
 
 // DER returns an owned copy of the definite ContentInfo encoding.

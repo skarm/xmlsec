@@ -3,6 +3,7 @@
 package x509cert
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/der"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/x509name"
 )
 
 const (
@@ -103,8 +105,24 @@ func Parse(raw []byte, limits Limits) (*x509.Certificate, error) {
 		return nil, err
 	}
 
+	offset := 0
+	if body[0].Class == asn1.ClassContextSpecific {
+		offset++
+	}
+
+	if len(body) < offset+tbsMinimumFields {
+		return nil, der.ErrInvalidDER
+	}
+
+	views, err := directoryViews(body, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	namesChanged := views[0] != nil || views[1] != nil
+
 	certificate, originalError := x509.ParseCertificate(raw)
-	if originalError == nil {
+	if originalError == nil && !namesChanged {
 		if err := validateCertificatePublicKey(body, certificate, limits); err != nil {
 			return nil, err
 		}
@@ -136,7 +154,13 @@ func Parse(raw []byte, limits Limits) (*x509.Certificate, error) {
 		}
 	}
 
-	if !changed {
+	for j, view := range views {
+		if view != nil {
+			parts[offset+2+j*2] = view
+		}
+	}
+
+	if !changed && !namesChanged {
 		return nil, originalError
 	}
 
@@ -145,25 +169,20 @@ func Parse(raw []byte, limits Limits) (*x509.Certificate, error) {
 		return nil, err
 	}
 
-	offset := 0
-	if body[0].Class == asn1.ClassContextSpecific {
-		offset++
-	}
-
-	if len(body) < offset+tbsMinimumFields {
-		return nil, der.ErrInvalidDER
-	}
-
 	certificate.Raw, certificate.RawTBSCertificate = raw, outer[0].FullBytes
 	certificate.RawIssuer, certificate.RawSubject = body[offset+2].FullBytes, body[offset+4].FullBytes
 	certificate.RawSubjectPublicKeyInfo = body[offset+5].FullBytes
-	certificate.RawSignatureAlgorithm, certificate.Extensions = body[offset+1].FullBytes, original
+
+	certificate.RawSignatureAlgorithm = body[offset+1].FullBytes
+	if changed {
+		certificate.Extensions = original
+	}
 
 	if err := validateCertificatePublicKey(body, certificate, limits); err != nil {
 		return nil, err
 	}
 
-	certificate.CRLDistributionPoints, err = originalCRLURIs(original)
+	certificate.CRLDistributionPoints, err = originalCRLURIs(certificate.Extensions)
 	if err != nil {
 		return nil, err
 	}
@@ -571,4 +590,72 @@ func asciiGeneralName(name asn1.RawValue) error {
 	}
 
 	return nil
+}
+
+// universalNameView supplies crypto/x509 with a private UTF-8 view. The
+// certificate retains its original signed name encodings and TBS bytes.
+func universalNameView(name asn1.RawValue) ([]byte, error) {
+	if !der.Is(name, 0, asn1.TagSequence, true) {
+		return nil, der.ErrInvalidDER
+	}
+
+	var rdns [][]byte
+
+	changed := false
+
+	for set := range der.ValidatedChildren(name) {
+		if !der.Is(set, 0, asn1.TagSet, true) {
+			return nil, der.ErrInvalidDER
+		}
+
+		var fields [][]byte
+
+		for ava := range der.ValidatedChildren(set) {
+			pair, err := der.Sequence(ava, 2, 2)
+			if err != nil {
+				return nil, err
+			}
+
+			encoded := ava.FullBytes
+
+			if der.Is(pair[1], 0, der.TagUniversalString, false) {
+				str, err := x509name.DirectoryString(pair[1])
+				if err != nil {
+					return nil, err
+				}
+
+				encoded = der.Seq(pair[0].FullBytes, der.Wrap(0, asn1.TagUTF8String, false, []byte(str)))
+				changed = true
+			}
+
+			fields = append(fields, encoded)
+		}
+
+		rdns = append(rdns, der.Set(fields...))
+	}
+
+	if !changed {
+		return nil, nil
+	}
+
+	return der.Seq(rdns...), nil
+}
+
+func directoryViews(body []asn1.RawValue, offset int) ([2][]byte, error) {
+	var views [2][]byte
+
+	for j, i := range []int{offset + 2, offset + 4} {
+		if bytes.IndexByte(body[i].FullBytes, der.TagUniversalString) < 0 {
+			continue
+		}
+
+		view, err := universalNameView(body[i])
+		if err != nil {
+			return views, err
+		}
+
+		views[j] = view
+	}
+
+	return views, nil
 }

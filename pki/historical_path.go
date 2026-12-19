@@ -167,7 +167,7 @@ func (s *HistoricalSession) checkPathUsages(ctx context.Context, path *Historica
 		return nil, err
 	}
 
-	if err := s.verifier.validateChainPolicy(path.chain); err != nil {
+	if err := s.verifier.validateChainPolicy(ctx, path.chain); err != nil {
 		return nil, err
 	}
 
@@ -200,10 +200,10 @@ func (s *HistoricalSession) checkPathUsages(ctx context.Context, path *Historica
 	}
 
 	roots, intermediates := x509.NewCertPool(), x509.NewCertPool()
-	roots.AddCert(views[len(views)-1])
+	addPathCertificate(roots, views[len(views)-1])
 
 	for _, view := range historicalIntermediates(views) {
-		intermediates.AddCert(view)
+		addPathCertificate(intermediates, view)
 	}
 
 	chains, err := views[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, CurrentTime: reference, KeyUsages: append([]x509.ExtKeyUsage(nil), usages...), MaxConstraintComparisions: maxNameConstraintComparisons})

@@ -37,6 +37,9 @@ const (
 // The caller must authenticate the issuer separately. SHA-1 CertID and ResponderID
 // hashes serve as identifiers and do not select a SHA-1 signature algorithm.
 type OCSPOptions struct {
+	// AllowLegacySHA1Signatures enables verification only, outside FIPS mode.
+	// DSA additionally requires an exact issuer-scoped responder pin.
+	AllowLegacySHA1Signatures bool
 	// Sources optionally binds untrusted acquisition metadata to exact supplied
 	// response/certificate/CRL bytes, with at most 1024 observations totaling
 	// 8 MiB. It never establishes trust or freshness.
@@ -87,7 +90,18 @@ const (
 // Diagnostic assertions can remain available after a failed check; accepting a
 // response requires a successful verification result.
 type OCSPReport struct {
-	evidence []*VerifiedEvidence
+	// InvalidityDate is the optional CRL entry date for a revoked certificate.
+	InvalidityDate time.Time `json:"invalidity_date,omitzero"`
+	// ArchiveCutoff is the optional retention boundary for this certificate.
+	ArchiveCutoff time.Time `json:"archive_cutoff,omitzero"`
+	// CRLReference contains signed hints when HasCRLReference is true.
+	CRLReference    OCSPCRLReference `json:"crl_reference,omitzero"`
+	HasCRLReference bool             `json:"has_crl_reference,omitempty"`
+	// ExtendedRevoked reports support for the extended revoked definition.
+	ExtendedRevoked bool `json:"extended_revoked,omitempty"`
+	// NeverIssued reports the RFC 6960 marker. Status remains OCSPRevoked.
+	NeverIssued bool `json:"never_issued,omitempty"`
+	evidence    []*VerifiedEvidence
 	// Signature records the response signature check outcome.
 	Signature Status `json:"signature"`
 	// Status records the certificate status asserted by the selected response entry.
@@ -149,9 +163,10 @@ func (r *OCSPResult) Report() OCSPReport {
 // OCSPRequest is an unsigned request within the supported profile. Parsing rejects
 // signed requests, requestorName and unsupported extensions.
 type OCSPRequest struct {
-	id    certID
-	nonce []byte
-	raw   []byte
+	negotiation ocspNegotiation
+	id          certID
+	nonce       []byte
+	raw         []byte
 }
 
 // ParseOCSPRequest parses one complete bounded OCSP request without authenticating its
@@ -221,6 +236,10 @@ func ParseOCSPRequest(b []byte) (*OCSPRequest, error) {
 			if !x.Id.Equal(oidOCSPNonce()) && x.Critical {
 				return nil, ErrUnsupported
 			}
+		}
+
+		if err := r.negotiation.parse(ext); err != nil {
+			return nil, err
 		}
 
 		r.nonce, e = nonceFrom(ext, true)

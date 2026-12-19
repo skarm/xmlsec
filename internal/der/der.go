@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/asn1"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,12 @@ import (
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
 )
+
+// TagVisibleString identifies the printable ASCII repertoire of VisibleString.
+const TagVisibleString = 26
+
+// TagUniversalString identifies UCS-4 DirectoryString values.
+const TagUniversalString = 28
 
 const (
 	defaultMaxNodes              = 100000
@@ -478,7 +485,7 @@ func validateUniversalDER(v asn1.RawValue) error {
 		if v.IsCompound || !validDEROID(v.Bytes) {
 			return ErrInvalidDER
 		}
-	case asn1.TagOctetString, asn1.TagUTF8String, asn1.TagPrintableString, asn1.TagT61String, asn1.TagIA5String, asn1.TagUTCTime, asn1.TagGeneralizedTime, asn1.TagGeneralString, asn1.TagBMPString, asn1.TagNumericString:
+	case TagVisibleString, TagUniversalString, asn1.TagOctetString, asn1.TagUTF8String, asn1.TagPrintableString, asn1.TagT61String, asn1.TagIA5String, asn1.TagUTCTime, asn1.TagGeneralizedTime, asn1.TagGeneralString, asn1.TagBMPString, asn1.TagNumericString:
 		if v.IsCompound || !validDERContent(v.Tag, v.Bytes) {
 			return ErrInvalidDER
 		}
@@ -529,11 +536,24 @@ func validDERContent(tag int, b []byte) bool {
 	switch tag {
 	case asn1.TagUTF8String:
 		return utf8.Valid(b)
-	case asn1.TagPrintableString, asn1.TagIA5String, asn1.TagNumericString:
+	case TagVisibleString, asn1.TagPrintableString, asn1.TagIA5String, asn1.TagNumericString:
 		for _, c := range b {
 			if !validDERCharacter(tag, c) {
 				return false
 			}
+		}
+	case TagUniversalString:
+		if len(b)%4 != 0 {
+			return false
+		}
+
+		for len(b) > 0 {
+			c := binary.BigEndian.Uint32(b)
+			if c > utf8.MaxRune || c >= 0xd800 && c <= 0xdfff {
+				return false
+			}
+
+			b = b[4:]
 		}
 	case asn1.TagBMPString:
 		const (
@@ -561,6 +581,8 @@ func validDERContent(tag int, b []byte) bool {
 
 func validDERCharacter(tag int, c byte) bool {
 	switch tag {
+	case TagVisibleString:
+		return c >= 32 && c <= 126
 	case asn1.TagIA5String:
 		return c < utf8.RuneSelf
 	case asn1.TagNumericString:

@@ -1,6 +1,8 @@
 package pki
 
 import (
+	"bytes"
+	"context"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -21,13 +23,18 @@ const (
 )
 
 type singleResponse struct {
-	id            certID
-	status        OCSPStatus
-	this          time.Time
-	next          time.Time
-	revoked       time.Time
-	archiveCutoff time.Time
-	reason        int
+	invalidity        time.Time
+	hasEntryExtension bool
+	hasReason         bool
+	crl               OCSPCRLReference
+	hasCRL            bool
+	id                certID
+	status            OCSPStatus
+	this              time.Time
+	next              time.Time
+	revoked           time.Time
+	archiveCutoff     time.Time
+	reason            int
 }
 
 func (s *singleResponse) parseStatus(v asn1.RawValue) error {
@@ -69,6 +76,7 @@ func (s *singleResponse) parseRevokedInfo(v asn1.RawValue) error {
 		return ErrEvidence
 	}
 
+	s.hasReason = true
 	s.reason = int(code)
 
 	return nil
@@ -105,24 +113,8 @@ func (s *singleResponse) parseOptionalFields(fields []asn1.RawValue) error {
 			return err
 		}
 
-		for _, extension := range ext {
-			if !extension.Id.Equal(asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 48, 1, 6}) {
-				continue
-			}
-
-			if extension.Critical {
-				return ErrEvidence
-			}
-
-			value, err := der.Read(extension.Value, maxScalarExtensionBytes)
-			if err != nil {
-				return ErrEvidence
-			}
-
-			s.archiveCutoff, err = generalized(value)
-			if err != nil {
-				return err
-			}
+		if err := s.parseSingleExtensions(ext); err != nil {
+			return err
 		}
 
 		i++
@@ -150,6 +142,7 @@ func generalized(v asn1.RawValue) (time.Time, error) {
 }
 
 type parsedOCSP struct {
+	extended bool
 	tbs      []byte
 	alg      pkix.AlgorithmIdentifier
 	sig      []byte
@@ -243,6 +236,16 @@ func (p *parsedOCSP) parseResponseExtensions(v asn1.RawValue) error {
 	ext, err := extensions(x)
 	if err != nil {
 		return err
+	}
+
+	for _, e := range ext {
+		if e.Id.Equal(ocspOID(extendedID)) {
+			if !bytes.Equal(e.Value, asn1.NullBytes) {
+				return ErrEvidence
+			}
+
+			p.extended = true
+		}
 	}
 
 	p.nonce, err = nonceFrom(ext, true)
@@ -394,4 +397,78 @@ func parseBasicOCSP(data []byte, maximum int) (parsedOCSP, asn1.RawValue, error)
 	}
 
 	return p, fields[0], nil
+}
+
+func (s *singleResponse) parseSingleExtensions(ext []pkix.Extension) error {
+	var err error
+
+	for _, extension := range ext {
+		if extension.Id.String() == oidInvalidityDate || extension.Id.String() == oidReasonCode {
+			if err := s.parseEntryMetadata(extension); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if extension.Id.Equal(ocspOID(crlRefID)) {
+			s.crl, err = parseCRLReference(extension.Value)
+			if err != nil {
+				return err
+			}
+
+			s.hasCRL = true
+
+			continue
+		}
+
+		if !extension.Id.Equal(asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 48, 1, 6}) {
+			continue
+		}
+
+		if extension.Critical {
+			return ErrEvidence
+		}
+
+		value, err := der.Read(extension.Value, maxScalarExtensionBytes)
+		if err != nil {
+			return ErrEvidence
+		}
+
+		s.archiveCutoff, err = generalized(value)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// RFC 6960 section 4.4.5 permits CRL entry metadata in singleExtensions.
+// It cannot turn a good or unknown assertion into a revoked assertion.
+func (s *singleResponse) parseEntryMetadata(ext pkix.Extension) error {
+	if s.status != OCSPRevoked {
+		return ErrEvidence
+	}
+
+	var (
+		entry crlEntry
+		list  parsedCRL
+	)
+	if err := list.parseEntryExtension(context.Background(), &entry, ext); err != nil {
+		return err
+	}
+
+	s.hasEntryExtension = true
+	if ext.Id.String() == oidReasonCode {
+		if s.hasReason && s.reason != entry.reason {
+			return ErrEvidence
+		}
+
+		s.reason = entry.reason
+	} else {
+		s.invalidity = entry.invalidity
+	}
+
+	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -38,32 +39,40 @@ const (
 	rsaoaepMaximumParameterCount = 3
 )
 
-// KeyTransportRecipient identifies an RSA key transport recipient. The caller
-// selects and authenticates CertificateDER before use. The certificate must
+// KeyTransportRecipient identifies a CMS recipient. The caller
+// selects and authenticates CertificateDER before use. For RSA, the certificate must
 // have an RSA key of 2048 to 16384 bits and permit key encipherment if it
 // includes a key usage extension.
 type KeyTransportRecipient struct {
+	// KEK selects a pre-shared AES key instead of a certificate.
+	KEK            *KEK
 	CertificateDER []byte
+	// KeyAgreement selects ephemeral-static ECDH with SHA-256 and AES-256 wrap.
+	KeyAgreement bool
 	// UseSubjectKeyID uses the certificate's nonempty subject key identifier.
 	// The zero value uses issuer and serial number.
 	UseSubjectKeyID bool
 }
 
-// KeyTransportKey supplies a certificate and the matching RSA private key.
+// KeyTransportKey supplies a KEK or a certificate and its RSA or ECDH key.
 // The caller selects the recipient and authenticates CertificateDER before
 // use. PrivateKey must support SHA-256 RSA-OAEP with MGF1-SHA256 and the empty
 // label. A provider must return key material in caller-owned storage. Context
 // is checked before and after the provider's synchronous calls.
 type KeyTransportKey struct {
+	KEK            *KEK
+	AgreementKey   *ecdh.PrivateKey
 	CertificateDER []byte
 	PrivateKey     crypto.Decrypter
 }
 
 type keyTransportRecipient struct {
-	issuer    []byte
-	serial    *big.Int
-	ski       []byte
-	encrypted []byte
+	kekID, point, ukm []byte
+	wrapSize          int
+	issuer            []byte
+	serial            *big.Int
+	ski               []byte
+	encrypted         []byte
 }
 
 type keyTransportRecipients []keyTransportRecipient
@@ -85,13 +94,31 @@ func marshalKeyTransportRecipients(ctx context.Context, recipients []KeyTranspor
 	encodedRecipients := make([][]byte, 0, len(recipients))
 	bindings := make([]keyTransportBinding, 0, len(recipients))
 	allVersionZero = true
+	seenKEK := map[string]bool{}
 
 	for _, recipient := range recipients {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
 
-		cert, public, err := keyTransportCertificate(recipient.CertificateDER)
+		if k := recipient.KEK; k != nil {
+			if len(recipient.CertificateDER) != 0 || recipient.KeyAgreement || recipient.UseSubjectKeyID || len(k.ID) > maximumSubjectKeyIDBytes || seenKEK[string(k.ID)] {
+				return nil, false, ErrPolicy
+			}
+
+			info, err := encodeKEK(k, key)
+			if err != nil {
+				return nil, false, err
+			}
+
+			encodedRecipients = append(encodedRecipients, info)
+			seenKEK[string(k.ID)] = true
+			allVersionZero = false
+
+			continue
+		}
+
+		cert, public, ec, err := recipient.certificateKeys()
 		if err != nil {
 			return nil, false, err
 		}
@@ -108,6 +135,18 @@ func marshalKeyTransportRecipients(ctx context.Context, recipients []KeyTranspor
 
 		bindings = append(bindings, binding)
 		allVersionZero = allVersionZero && version == keyTransportIssuerVersion
+
+		if ec != nil {
+			info, err := encodeAgreement(ec, identity, key, recipient.UseSubjectKeyID)
+			if err != nil {
+				return nil, false, err
+			}
+
+			encodedRecipients = append(encodedRecipients, info)
+			allVersionZero = false
+
+			continue
+		}
 
 		wrapped, err := rsa.EncryptOAEPWithOptions(rand.Reader, public, key, keyTransportOAEPOptions())
 		if err != nil {
@@ -204,6 +243,34 @@ func parseKeyTransportRecipients(field asn1.RawValue, l Limits) (keyTransportRec
 	seen := make(map[string]bool, len(fields))
 
 	for _, value := range fields {
+		if len(recipients) >= l.MaxCertificates {
+			return nil, ErrPolicy
+		}
+
+		if der.Is(value, 2, 1, true) {
+			base, entries, err := parseAgreement(value, l.MaxCertificates-len(recipients))
+			if err != nil {
+				return nil, err
+			}
+
+			for _, entry := range entries {
+				recipient, identity, err := parseAgreementEntry(base, entry)
+				if err != nil {
+					return nil, err
+				}
+
+				if seen[string(identity)] {
+					return nil, ErrSyntax
+				}
+
+				seen[string(identity)] = true
+
+				recipients = append(recipients, recipient)
+			}
+
+			continue
+		}
+
 		recipient, identity, err := parseKeyTransportRecipient(value)
 		if err != nil {
 			return nil, err
@@ -222,6 +289,10 @@ func parseKeyTransportRecipients(field asn1.RawValue, l Limits) (keyTransportRec
 }
 
 func parseKeyTransportRecipient(value asn1.RawValue) (keyTransportRecipient, []byte, error) {
+	if der.Is(value, 2, 2, true) {
+		return parseKEK(value)
+	}
+
 	if value.Class == asn1.ClassContextSpecific && value.IsCompound {
 		return keyTransportRecipient{}, nil, ErrUnsupported
 	}
@@ -303,7 +374,7 @@ func validRecipientRSAKey(public *rsa.PublicKey) bool {
 
 func (r keyTransportRecipients) allVersionZero() bool {
 	for _, recipient := range r {
-		if recipient.ski != nil {
+		if recipient.ski != nil || recipient.kekID != nil || recipient.point != nil {
 			return false
 		}
 	}
@@ -314,6 +385,10 @@ func (r keyTransportRecipients) allVersionZero() bool {
 func (r keyTransportRecipients) unwrap(ctx context.Context, key KeyTransportKey, expectedKeySize int) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	if key.KEK != nil || key.AgreementKey != nil {
+		return r.unwrapAlternative(ctx, key, expectedKeySize)
 	}
 
 	if nilcheck.IsNil(key.PrivateKey) {
@@ -367,6 +442,10 @@ func (r keyTransportRecipients) forCertificate(ctx context.Context, cert *x509.C
 	for _, recipient := range r {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+
+		if recipient.kekID != nil || recipient.point != nil {
+			continue
 		}
 
 		match, err := recipient.matches(ctx, cert)
@@ -497,4 +576,15 @@ func checkRecipientOAEPParameter(tag int, id pkix.AlgorithmIdentifier) error {
 	}
 
 	return nil
+}
+
+func (recipient KeyTransportRecipient) certificateKeys() (*x509.Certificate, *rsa.PublicKey, *ecdh.PublicKey, error) {
+	if recipient.KeyAgreement {
+		c, k, e := agreementCertificate(recipient.CertificateDER)
+		return c, nil, k, e
+	}
+
+	c, k, e := keyTransportCertificate(recipient.CertificateDER)
+
+	return c, k, nil, e
 }

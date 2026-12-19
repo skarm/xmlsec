@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/fips140"
+	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
@@ -1266,5 +1268,33 @@ func TestOCSPConfiguredAuthoritySourceBindings(t *testing.T) {
 				t.Fatal("unmatched provenance acquired authority", result != nil, report, err)
 			}
 		})
+	}
+}
+
+func TestOCSPEd25519(t *testing.T) {
+	c := testcert.New(t)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := testcert.Issue(t, c.Responder, c.Root, pub, c.RootKey)
+	req, err := pki.CreateOCSPRequest(c.Leaf.Raw, c.Root.Raw, crypto.SHA256, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(tpl pki.OCSPResponseTemplate) ([]byte, error) {
+		return pki.CreateOCSPResponse(t.Context(), req, c.Leaf.Raw, c.Root.Raw, cert.Raw, key, tpl)
+	}
+	raw, err := issue(ocspTemplate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pki.VerifyOCSP(t.Context(), raw, c.Leaf.Raw, c.Root.Raw, testcert.Now(), pki.OCSPOptions{ResponderCRLs: [][]byte{testcert.CRL(t, c)}}); err != nil {
+		t.Fatal(err)
+	}
+	tpl := ocspTemplate()
+	tpl.Hash = crypto.SHA256
+	if _, err := issue(tpl); err == nil {
+		t.Fatal("external digest with Ed25519")
 	}
 }

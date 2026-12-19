@@ -453,7 +453,16 @@ func validateCRLIA5Name(field asn1.RawValue) error {
 		}
 	}
 
-	if field.Tag == lexicon.GeneralNameURI {
+	switch field.Tag {
+	case lexicon.GeneralNameDNS:
+		if !validDNSName(string(field.Bytes), true) {
+			return ErrEvidence
+		}
+	case lexicon.GeneralNameRFC822:
+		if !validMailboxDomain(string(field.Bytes)) {
+			return ErrEvidence
+		}
+	case lexicon.GeneralNameURI:
 		if !validCRLURI(string(field.Bytes)) {
 			return ErrEvidence
 		}

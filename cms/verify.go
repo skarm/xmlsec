@@ -41,7 +41,7 @@ type VerifyOptions struct {
 	// RequireUnrestrictedCertificatePath rejects additional ESS certificate
 	// identifiers that restrict path selection. Advisory ESS policies do not
 	// change the caller's PKIX policy. Historical trust workflows must set it,
-	// just as VerifyWithTrust always rejects such unsupported restrictions.
+	// while VerifyWithTrust checks additional IDs on each candidate path.
 	RequireUnrestrictedCertificatePath bool
 }
 

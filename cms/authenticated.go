@@ -23,8 +23,10 @@ const (
 )
 
 // AuthenticateOptions selects content placement, HMAC, and authenticated
-// attributes. The generated profile uses RSA-OAEP key transport.
+// attributes. Recipients use RSA-OAEP, ECDH or a pre-shared KEK.
 type AuthenticateOptions struct {
+	// OriginatorInfoDER is optional unauthenticated IMPLICIT [0] metadata.
+	OriginatorInfoDER []byte
 	// ContentType defaults to id-data.
 	ContentType asn1.ObjectIdentifier
 	// Hash selects HMAC-SHA-256 (default), HMAC-SHA-384 or HMAC-SHA-512.
@@ -57,6 +59,7 @@ type AuthenticatedVerifyOptions struct {
 // public certificate can create such a container. Authenticate sender identity
 // separately when an application requires it.
 type AuthenticatedData struct {
+	originator []byte
 	encap      encapsulatedContent
 	recipients keyTransportRecipients
 	macHash    crypto.Hash
@@ -147,7 +150,12 @@ func Authenticate(ctx context.Context, content []byte, recipients []KeyTransport
 		return nil, err
 	}
 
-	fields := [][]byte{der.Int(0), recipientInfos, signature.EncAlgorithm(macAlgorithm)}
+	version, err := originatorVersion(ctx, options.OriginatorInfoDER, l, true)
+	if err != nil {
+		return nil, err
+	}
+
+	fields := [][]byte{der.Int(version), options.OriginatorInfoDER, recipientInfos, signature.EncAlgorithm(macAlgorithm)}
 	macInput := content
 
 	if options.OmitAttributes {

@@ -192,6 +192,8 @@ func (l *parsedCRL) parseExtension(ctx context.Context, ext pkix.Extension) erro
 
 		return l.parseFreshest(ctx, ext.Value)
 
+	case oidAuthorityAccess:
+		return validateAccess(ctx, ext)
 	case oidIssuerAltName:
 		value, err := der.Read(ext.Value, maxCRLExtensionBytes)
 		if err != nil {

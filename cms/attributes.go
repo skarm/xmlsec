@@ -476,7 +476,15 @@ func attributeValue(attrs []Attribute, oid asn1.ObjectIdentifier) ([]byte, bool,
 }
 
 func encodeAttributes(attrs []Attribute, maximum int) ([]byte, error) {
-	if len(attrs) < minimumAttributes || len(attrs) > maximum {
+	if len(attrs) < minimumAttributes {
+		return nil, ErrPolicy
+	}
+
+	return encodeAttributeSet(attrs, maximum, signedAttributesTag)
+}
+
+func encodeAttributeSet(attrs []Attribute, maximum, tag int) ([]byte, error) {
+	if len(attrs) < 1 || len(attrs) > maximum {
 		return nil, ErrPolicy
 	}
 
@@ -488,7 +496,7 @@ func encodeAttributes(attrs []Attribute, maximum int) ([]byte, error) {
 
 	for _, x := range attrs {
 		key := x.OID.String()
-		if _, exists := seen[key]; exists || len(x.ValuesDER) < 1 || len(x.ValuesDER) > maximumAttributeValues || !attributePlacement(x.OID, signedAttributesTag) {
+		if _, exists := seen[key]; exists || len(x.ValuesDER) < 1 || len(x.ValuesDER) > maximumAttributeValues || !attributePlacement(x.OID, tag) || x.OID.Equal(oidCountersignature()) {
 			return nil, ErrPolicy
 		}
 

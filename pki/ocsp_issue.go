@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
 	"io"
@@ -37,8 +40,10 @@ const (
 // at whole-second precision. Encoding does not determine whether a certificate is
 // revoked.
 type OCSPResponseTemplate struct {
-	// Status is the certificate status asserted by the issuer of this response.
-	Status OCSPStatus
+	// InvalidityDate is the optional CRL entry date for a revoked certificate.
+	InvalidityDate time.Time `json:"invalidity_date,omitzero"`
+	// ArchiveCutoff is the optional retention boundary for this certificate.
+	ArchiveCutoff time.Time `json:"archive_cutoff,omitzero"`
 	// ProducedAt is the required response production time.
 	ProducedAt time.Time
 	// ThisUpdate is the required time at which the asserted certificate status was known.
@@ -46,11 +51,15 @@ type OCSPResponseTemplate struct {
 	// NextUpdate is omitted when zero, subject to the verifier's freshness policy.
 	NextUpdate time.Time
 	// RevokedAt is required when Status is OCSPRevoked.
-	RevokedAt time.Time
+	RevokedAt    time.Time
+	CRLReference *OCSPCRLReference
+	// Status is the certificate status asserted by the issuer of this response.
+	Status OCSPStatus
 	// RevocationReason applies only to OCSPRevoked; zero omits the reason.
 	RevocationReason int
-	// Hash defaults to SHA-256.
-	Hash crypto.Hash
+	// Hash defaults to SHA-256 for RSA and ECDSA. Leave zero for Ed25519.
+	Hash            crypto.Hash
+	ExtendedRevoked bool
 	// RSAPSS selects fixed-parameter RSA-PSS for an RSA key.
 	RSAPSS bool
 }
@@ -202,7 +211,8 @@ func prepareOCSPResponse(ctx context.Context, requestDER, certificateDER, issuer
 		return nil, err
 	}
 
-	options := OCSPBatchResponseOptions{ProducedAt: t.ProducedAt, Hash: t.Hash, RSAPSS: t.RSAPSS}
+	options := OCSPBatchResponseOptions{ProducedAt: t.ProducedAt, Hash: t.Hash, RSAPSS: t.RSAPSS, ExtendedRevoked: t.ExtendedRevoked}
+	r.negotiation.selectSignature(responder, &options)
 
 	return signOCSPResponse(ctx, [][]byte{entry}, r.nonce, responder, signer, !bytes.Equal(responder.Raw, issuer.Raw), options)
 }
@@ -254,15 +264,61 @@ func encodeOCSPResponseEntry(id certID, t OCSPResponseTemplate) ([]byte, error) 
 		f = append(f, der.Ctx(0, nt))
 	}
 
+	exts, err := t.singleExtensions()
+	if err != nil {
+		return nil, err
+	}
+
+	if len(exts) > 0 {
+		f = append(f, der.Ctx(1, der.Seq(exts...)))
+	}
+
 	return der.Seq(f...), nil
+}
+
+func (t OCSPResponseTemplate) singleExtensions() ([][]byte, error) {
+	var exts [][]byte
+
+	if !t.ArchiveCutoff.IsZero() {
+		raw, err := genTime(t.ArchiveCutoff)
+		if err != nil {
+			return nil, err
+		}
+
+		exts = append(exts, ocspExtension(6, raw))
+	}
+
+	if !t.InvalidityDate.IsZero() {
+		if t.Status != OCSPRevoked || t.ExtendedRevoked && t.RevocationReason == 6 && t.RevokedAt.Equal(time.Unix(0, 0)) {
+			return nil, ErrPolicy
+		}
+
+		raw, err := genTime(t.InvalidityDate)
+		if err != nil {
+			return nil, err
+		}
+
+		exts = append(exts, der.Seq(der.OID(asn1.ObjectIdentifier{2, 5, 29, 24}), der.Octets(raw)))
+	}
+
+	if t.CRLReference != nil {
+		if t.ExtendedRevoked && t.Status == OCSPRevoked && t.RevocationReason == 6 && t.RevokedAt.Equal(time.Unix(0, 0)) {
+			return nil, ErrPolicy
+		}
+
+		ext, err := t.CRLReference.encode()
+		if err != nil {
+			return nil, err
+		}
+
+		exts = append(exts, ext)
+	}
+
+	return exts, nil
 }
 
 // signOCSPResponse shares the streaming envelope with the single-entry issuer.
 func signOCSPResponse(ctx context.Context, entries [][]byte, nonce []byte, responder *x509.Certificate, signer crypto.Signer, embedResponder bool, options OCSPBatchResponseOptions) ([][]byte, error) {
-	if options.Hash == 0 {
-		options.Hash = crypto.SHA256
-	}
-
 	produced, err := genTime(options.ProducedAt)
 	if err != nil {
 		return nil, err
@@ -274,18 +330,23 @@ func signOCSPResponse(ctx context.Context, entries [][]byte, nonce []byte, respo
 	}
 
 	responseData := [][]byte{responderID, produced, der.Seq(entries...)}
+
+	var extensions [][]byte
 	if len(nonce) > 0 {
-		responseData = append(responseData, der.Ctx(1, nonceExtensions(nonce)))
+		extensions = append(extensions, ocspExtension(2, der.Octets(nonce)))
+	}
+
+	if options.ExtendedRevoked {
+		extensions = append(extensions, ocspExtension(extendedID, asn1.NullBytes))
+	}
+
+	if len(extensions) > 0 {
+		responseData = append(responseData, der.Ctx(1, der.Seq(extensions...)))
 	}
 
 	tbs := der.Seq(responseData...)
 
-	algorithm, err := signature.Select(responder.PublicKey, options.Hash, options.RSAPSS)
-	if err != nil {
-		return nil, err
-	}
-
-	value, err := signature.Sign(ctx, signer, algorithm, tbs)
+	algorithm, value, err := signOCSPData(ctx, signer, responder, options, tbs)
 	if err != nil {
 		return nil, err
 	}
@@ -310,4 +371,44 @@ func frameOCSP(tag byte, parts [][]byte) [][]byte {
 	}
 
 	return append([][]byte{der.Header(tag, size)}, parts...)
+}
+
+func signOCSPData(ctx context.Context, signer crypto.Signer, c *x509.Certificate, o OCSPBatchResponseOptions, tbs []byte) (pkix.AlgorithmIdentifier, []byte, error) {
+	var a pkix.AlgorithmIdentifier
+
+	if pub, ok := c.PublicKey.(ed25519.PublicKey); ok {
+		if o.Hash != 0 || o.RSAPSS {
+			return a, nil, ErrPolicy
+		}
+
+		if err := ctx.Err(); err != nil {
+			return a, nil, err
+		}
+
+		a.Algorithm = asn1.ObjectIdentifier{1, 3, 101, 112}
+
+		sig, err := signature.SignDigest(ctx, signer, rand.Reader, tbs, crypto.Hash(0))
+		if err != nil {
+			return a, nil, err
+		}
+
+		if !ed25519.Verify(pub, tbs, sig) {
+			return a, nil, ErrEvidence
+		}
+
+		return a, sig, ctx.Err()
+	}
+
+	if o.Hash == 0 {
+		o.Hash = crypto.SHA256
+	}
+
+	a, err := signature.Select(c.PublicKey, o.Hash, o.RSAPSS)
+	if err != nil {
+		return a, nil, err
+	}
+
+	sig, err := signature.Sign(ctx, signer, a, tbs)
+
+	return a, sig, err
 }

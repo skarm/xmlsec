@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"net"
 	"net/url"
 	"strings"
 
@@ -271,4 +272,54 @@ func validCRLURI(raw string) bool {
 	}
 
 	return true
+}
+
+// RFC 5280 section 4.2.1.6 uses the preferred DNS syntax, including
+// the RFC 1123 relaxation for an initial digit. Count encoded octets.
+func validDNSName(name string, wildcard bool) bool {
+	const (
+		maxName  = 253
+		maxLabel = 63
+	)
+
+	if len(name) > maxName {
+		return false
+	}
+
+	if wildcard {
+		name = strings.TrimPrefix(name, "*.")
+	}
+
+	for label := range strings.SplitSeq(name, ".") {
+		if len(label) == 0 || len(label) > maxLabel || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func validMailboxDomain(mailbox string) bool {
+	sep := crlMailboxSeparator(mailbox)
+	if sep <= 0 {
+		return false
+	}
+
+	domain := mailbox[sep+1:]
+	if strings.HasPrefix(domain, "[") && strings.HasSuffix(domain, "]") {
+		literal := domain[1 : len(domain)-1]
+		if len(literal) > 5 && strings.EqualFold(literal[:5], "IPv6:") {
+			return strings.Contains(literal[5:], ":") && net.ParseIP(literal[5:]) != nil
+		}
+
+		return !strings.Contains(literal, ":") && net.ParseIP(literal) != nil
+	}
+
+	return validDNSName(domain, false)
 }

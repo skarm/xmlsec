@@ -183,7 +183,7 @@ func newCRLAuthentication(ctx context.Context, chain []*x509.Certificate, lists 
 		maximumDepth:  maximumDepth,
 		key:           certificatePathFingerprint(chain),
 	}
-	auth.roots.AddCert(anchorView)
+	addPathCertificate(auth.roots, anchorView)
 
 	for _, candidate := range candidates {
 		view, err := normalizedCertificate(ctx, candidate)
@@ -191,7 +191,7 @@ func newCRLAuthentication(ctx context.Context, chain []*x509.Certificate, lists 
 			return nil, err
 		}
 
-		auth.intermediates.AddCert(view)
+		addPathCertificate(auth.intermediates, view)
 	}
 
 	return auth, nil

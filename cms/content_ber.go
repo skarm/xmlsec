@@ -35,6 +35,11 @@ func normalizeContentBER(ctx context.Context, input []byte, contentType asn1.Obj
 
 	oid, explicit := root.Children[0], root.Children[1]
 
+	oid.Full, err = normalizeField(ctx, oid, plainField, l.MaxBytes)
+	if err != nil {
+		return nil, err
+	}
+
 	var received asn1.ObjectIdentifier
 	if err := der.Unmarshal(oid.Full, &received); err != nil {
 		return nil, ErrSyntax
@@ -71,7 +76,13 @@ func normalizeContentBER(ctx context.Context, input []byte, contentType asn1.Obj
 
 	for i, field := range body.Children {
 		if i != index {
-			bodySize += len(field.Full)
+			normalized, e := normalizeField(ctx, field, bodyRole(contentType, i, index, len(body.Children)-1, field.Tag), l.MaxBytes)
+			if e != nil {
+				return nil, e
+			}
+
+			body.Children[i].Full = normalized
+			bodySize += len(normalized)
 		}
 	}
 
@@ -175,6 +186,15 @@ func readBERContent(ctx context.Context, value ber.Value, encrypted bool, l Limi
 	}
 
 	c := berContent{prefix: value.Children[:required]}
+	for i, f := range c.prefix {
+		b, err := normalizeField(ctx, f, plainField, l.MaxBytes)
+		if err != nil {
+			return berContent{}, err
+		}
+
+		c.prefix[i].Full = b
+	}
+
 	if len(value.Children) == required+1 {
 		field := value.Children[required]
 		maximum := l.MaxContentBytes

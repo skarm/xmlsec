@@ -17,16 +17,17 @@ const (
 )
 
 // EnvelopedData is an immutable parsed CMS enveloped-data value. Its AES-CBC
-// ciphertext has no authentication. The RSA-OAEP recipient set transports the
-// content-encryption key to callers with a matching private key.
+// ciphertext has no authentication. The recipient set carries the content key
+// wrapped separately for each recipient.
 type EnvelopedData struct {
+	originator []byte
 	data       parsedCMSCiphertext
 	recipients keyTransportRecipients
 }
 
 // Envelop returns DER CMS EnvelopedData using AES-256-CBC with a random key and
-// IV. Each trusted recipient receives the same content key using RSA-OAEP
-// with SHA-256, MGF1-SHA256 and the empty label. The caller independently
+// IV. Each recipient receives the same content key via RSA-OAEP,
+// ECDH or a pre-shared KEK. The caller independently
 // authenticates DER and any detached ciphertext. Inputs are borrowed until
 // the call returns. Errors produce no partial output.
 func Envelop(ctx context.Context, content []byte, recipients []KeyTransportRecipient, options EncryptionOptions) (EncryptionOutput, error) {
@@ -46,9 +47,18 @@ func Envelop(ctx context.Context, content []byte, recipients []KeyTransportRecip
 		return EncryptionOutput{}, err
 	}
 
-	version := envelopedDataVersionTwo
-	if versionZero {
-		version = envelopedDataVersionZero
+	version, err := originatorVersion(ctx, options.OriginatorInfoDER, l, false)
+	if err != nil {
+		return EncryptionOutput{}, err
+	}
+
+	attrs, err := unprotectedDER(options.UnprotectedAttributes, l)
+	if err != nil {
+		return EncryptionOutput{}, err
+	}
+
+	if version == 0 && (!versionZero || len(attrs) > 0) {
+		version = envelopedDataVersionTwo
 	}
 
 	encoded, detached, err := encryptContent(ctx, content, key, contentType, options.Detached, l)
@@ -56,7 +66,7 @@ func Envelop(ctx context.Context, content []byte, recipients []KeyTransportRecip
 		return EncryptionOutput{}, err
 	}
 
-	body := der.Seq(der.Int(version), infos, encoded)
+	body := der.Seq(der.Int(version), options.OriginatorInfoDER, infos, encoded, attrs)
 
 	out, err := marshalContentInfo(oidEnvelopedData(), body, l)
 	if err != nil {
@@ -71,9 +81,7 @@ func Envelop(ctx context.Context, content []byte, recipients []KeyTransportRecip
 }
 
 // ParseEnvelopedData copies and validates a bounded DER CMS EnvelopedData
-// container. AES-CBC and RSA-OAEP recipient infos with issuer and serial or
-// subject key identifiers are supported. Other recipient choices, originator
-// info, and unprotected attributes are unsupported.
+// container. It accepts AES-CBC with RSA-OAEP, ECDH and AES KEK recipients.
 func ParseEnvelopedData(ctx context.Context, input []byte, limits Limits) (*EnvelopedData, error) {
 	return parseEnvelopedData(ctx, input, limits, false)
 }
@@ -100,17 +108,28 @@ func parseEnvelopedData(ctx context.Context, input []byte, limits Limits, ber bo
 		return nil, ErrSyntax
 	}
 
-	if der.Is(fields[1], asn1.ClassContextSpecific, envelopedOriginatorTag, true) ||
-		len(fields) > envelopedDataFixedFields && der.Is(fields[len(fields)-1], asn1.ClassContextSpecific, encryptedContentUnprotectedTag, true) {
-		return nil, ErrUnsupported
-	}
-
-	if len(fields) != envelopedDataFixedFields {
+	var version int
+	if der.Decode(fields[0], &version) != nil {
 		return nil, ErrSyntax
 	}
 
-	var version int
-	if err := der.Decode(fields[0], &version); err != nil {
+	var originator []byte
+	if der.Is(fields[1], asn1.ClassContextSpecific, envelopedOriginatorTag, true) {
+		originator = fields[1].FullBytes
+		fields = fields[1:]
+	}
+
+	var attrs []Attribute
+	if len(fields) == envelopedDataFixedFields+1 {
+		attrs, err = parseUnprotected(fields[len(fields)-1], l)
+		if err != nil {
+			return nil, err
+		}
+
+		fields = fields[:len(fields)-1]
+	}
+
+	if len(fields) != envelopedDataFixedFields {
 		return nil, ErrSyntax
 	}
 
@@ -119,9 +138,13 @@ func parseEnvelopedData(ctx context.Context, input []byte, limits Limits, ber bo
 		return nil, err
 	}
 
-	requiredVersion := envelopedDataVersionTwo
-	if recipients.allVersionZero() {
-		requiredVersion = envelopedDataVersionZero
+	requiredVersion, err := originatorVersion(ctx, originator, l, false)
+	if err != nil {
+		return nil, err
+	}
+
+	if requiredVersion == envelopedDataVersionZero && (!recipients.allVersionZero() || len(attrs) > 0) {
+		requiredVersion = envelopedDataVersionTwo
 	}
 
 	if version != requiredVersion {
@@ -137,7 +160,7 @@ func parseEnvelopedData(ctx context.Context, input []byte, limits Limits, ber bo
 		return nil, err
 	}
 
-	return &EnvelopedData{data: parsedCMSCiphertext{content: content, raw: body.FullBytes, limits: l}, recipients: recipients}, nil
+	return &EnvelopedData{originator: originator, data: parsedCMSCiphertext{unprotected: attrs, content: content, raw: body.FullBytes, limits: l}, recipients: recipients}, nil
 }
 
 // DER returns an owned copy of the definite ContentInfo encoding.

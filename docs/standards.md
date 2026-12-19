@@ -43,6 +43,8 @@ Supported behavior and exclusions are in [compatibility](compatibility.md).
   and EncryptedData profiles
 - [RFC 3560](https://www.rfc-editor.org/rfc/rfc3560.html) and [RFC 3565](https://www.rfc-editor.org/rfc/rfc3565.html):
   CMS RSA-OAEP key transport and AES-CBC content encryption
+- [RFC 5753](https://www.rfc-editor.org/rfc/rfc5753.html) and [RFC 3394](https://www.rfc-editor.org/rfc/rfc3394.html) cover the selected ECDH and AES key wrap modes.
+- [RFC 5940](https://www.rfc-editor.org/rfc/rfc5940.html) defines the embedded OCSP response choice.
 - [RFC 6211](https://www.rfc-editor.org/rfc/rfc6211.html): Algorithm Identifier Protection
 - [RFC 5035](https://www.rfc-editor.org/rfc/rfc5035.html): ESSCertIDv2
 - [RFC 6960](https://www.rfc-editor.org/rfc/rfc6960.html) and [RFC 9654](https://www.rfc-editor.org/rfc/rfc9654.html): OCSP and nonce

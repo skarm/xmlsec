@@ -226,7 +226,7 @@ func authorizeResponder(ctx context.Context, r, issuer *x509.Certificate, at, pr
 }
 
 func normalizeOCSP(o OCSPOptions) (OCSPOptions, error) {
-	authorities, err := normalizeOCSPAuthorities(o.Authorities)
+	authorities, err := normalizeOCSPAuthorities(o.Authorities, o.AllowLegacySHA1Signatures)
 	if err != nil {
 		return o, err
 	}
@@ -304,6 +304,12 @@ func authenticateOCSPResponder(ctx context.Context, verification *ocspVerificati
 
 func recordAuthenticatedOCSPEntry(report *OCSPReport, verification *ocspVerification, entry *singleResponse, at time.Time) {
 	report.recordEntry(verification.parsed.produced, entry)
+	report.InvalidityDate = entry.invalidity
+	report.ArchiveCutoff = entry.archiveCutoff
+	report.CRLReference = entry.crl
+	report.HasCRLReference = entry.hasCRL
+	report.ExtendedRevoked = verification.parsed.extended
+	report.NeverIssued = report.ExtendedRevoked && !entry.hasCRL && !entry.hasEntryExtension && entry.status == OCSPRevoked && entry.reason == 6 && entry.revoked.Equal(time.Unix(0, 0))
 
 	if verification.source == nil {
 		verification.source = &ocspSource{owned: verification.response}
@@ -355,7 +361,7 @@ func selectOCSPResponder(ctx context.Context, p parsedOCSP, issuer *x509.Certifi
 			continue
 		}
 
-		if err := signature.Verify(candidate.PublicKey, p.alg, p.tbs, p.sig); err != nil {
+		if err := verifyOCSPSignature(candidate, issuer, p, options); err != nil {
 			if status == NotChecked {
 				status = Invalid
 				failure = fmt.Errorf("%w: OCSP signature: %w", ErrEvidence, err)

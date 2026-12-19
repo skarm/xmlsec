@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/dsa" //nolint:staticcheck // Count the key bits of explicitly pinned historical responders.
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -778,6 +779,8 @@ func historicalViews(group []*authenticatedCRL, disableDelta bool) []completeCRL
 
 func historicalKeyBits(certificate *x509.Certificate) int {
 	switch key := certificate.PublicKey.(type) {
+	case *dsa.PublicKey:
+		return key.P.BitLen()
 	case *rsa.PublicKey:
 		return key.N.BitLen()
 	case *ecdsa.PublicKey:
@@ -797,7 +800,7 @@ func historicalSignatureHash(algorithm x509.SignatureAlgorithm) crypto.Hash {
 		return crypto.SHA384
 	case x509.SHA512WithRSA, x509.SHA512WithRSAPSS, x509.ECDSAWithSHA512:
 		return crypto.SHA512
-	case x509.SHA1WithRSA, x509.ECDSAWithSHA1:
+	case x509.SHA1WithRSA, x509.ECDSAWithSHA1, x509.DSAWithSHA1:
 		return crypto.SHA1
 	}
 

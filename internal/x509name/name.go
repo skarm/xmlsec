@@ -36,7 +36,8 @@ var (
 )
 
 // Key returns an unambiguous comparison key under RFC5280 section7.1.
-// UTF8String and PrintableString use RFC4518 caseIgnoreMatch/Unicode3.2;
+// UTF8String, PrintableString, BMPString, UniversalString and the invariant
+// Teletex subset use RFC 4518 caseIgnoreMatch with Unicode 3.2.
 // domainComponent IA5String uses the exact ASCII case-insensitive rule in7.3.
 // Other attribute encodings return ErrUnsupported. Empty RDNSequence is allowed;
 // each present RDN must contain at least one AVA. The input is never modified.
@@ -247,11 +248,12 @@ func avaKey(ctx context.Context, ava asn1.RawValue) (string, error) {
 		prepared = strings.ToLower(string(value.Bytes)) // DER scanner already enforces ASCII.
 		kind = domainMatchKind
 	} else {
-		if value.Tag != asn1.TagUTF8String && value.Tag != asn1.TagPrintableString {
-			return "", ErrUnsupported
+		decoded, err := DirectoryString(value)
+		if err != nil {
+			return "", err
 		}
 
-		prepared, err = prepare(ctx, string(value.Bytes))
+		prepared, err = prepare(ctx, decoded)
 		if err != nil {
 			return "", err
 		}
@@ -271,4 +273,57 @@ func nameDERError(err error) error {
 	}
 
 	return fmt.Errorf("%w: %w", ErrInvalid, err)
+}
+
+// DirectoryString decodes a validated primitive DirectoryString. Ambiguous
+// Teletex bytes outside the invariant repertoire require exact DER matching.
+func DirectoryString(v asn1.RawValue) (string, error) {
+	if v.Class != 0 || v.IsCompound {
+		return "", ErrUnsupported
+	}
+
+	b := v.Bytes
+
+	var out strings.Builder
+
+	switch v.Tag {
+	case asn1.TagUTF8String, asn1.TagPrintableString:
+		return string(b), nil
+	case asn1.TagBMPString:
+		if len(b)%2 != 0 {
+			return "", ErrInvalid
+		}
+
+		for len(b) > 0 {
+			out.WriteRune(rune(binary.BigEndian.Uint16(b)))
+			b = b[2:]
+		}
+	case der.TagUniversalString:
+		if len(b)%4 != 0 {
+			return "", ErrInvalid
+		}
+
+		for len(b) > 0 {
+			c := binary.BigEndian.Uint32(b)
+			if c > 0x10ffff {
+				return "", ErrInvalid
+			}
+
+			out.WriteRune(rune(c))
+
+			b = b[4:]
+		}
+	case asn1.TagT61String:
+		for _, c := range b {
+			if c < 32 || c > 126 || strings.ContainsRune("#$^\\~`{}|", rune(c)) {
+				return "", ErrUnsupported
+			}
+		}
+
+		return string(b), nil
+	default:
+		return "", ErrUnsupported
+	}
+
+	return out.String(), nil
 }

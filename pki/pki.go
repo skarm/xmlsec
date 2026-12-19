@@ -89,6 +89,7 @@ const (
 // Config supplies explicit trust anchors, certificate usages and offline revocation
 // policy. It never selects system roots.
 type Config struct {
+	PathPolicy PathPolicy
 	// Roots supplies the required DER trust anchors. System roots are never consulted.
 	Roots [][]byte
 	// Intermediates supplies untrusted DER certificates for building paths to the
@@ -147,6 +148,7 @@ type Evidence struct {
 // Verifier retains immutable PKIX and offline revocation policy for concurrent
 // verification calls.
 type Verifier struct {
+	pathPolicies []PathPolicy
 	// roots contains only explicitly configured trust anchors.
 	roots *x509.CertPool
 	// intermediates contains configured untrusted path-building candidates.
@@ -202,6 +204,7 @@ type Report struct {
 // It does not establish acceptance under other trust policies or the historical
 // validation requirements of AdES.
 type Result struct {
+	policies []x509.OID
 	// chain retains the accepted DER path, including its trust anchor.
 	chain [][]byte
 	// spki retains the accepted leaf's SubjectPublicKeyInfo DER.
@@ -227,11 +230,19 @@ type KeyPin struct {
 
 // NewVerifier validates and snapshots explicit trust and revocation policy for concurrent use.
 func NewVerifier(c Config) (*Verifier, error) {
+	return newVerifier(c, false)
+}
+
+// A historical session can retain a pinned legacy responder. Issuance
+// and current-time verification never inherit the archival signature opt-in.
+func newVerifier(c Config, archival bool) (*Verifier, error) {
 	if err := normalizeVerifierPolicy(&c); err != nil {
 		return nil, err
 	}
 
-	opts, err := normalizeOCSP(OCSPOptions{MaxAge: c.OCSPMaxAge, ClockSkew: c.OCSPClockSkew, Authorities: c.OCSPAuthorities})
+	opts, err := normalizeOCSP(OCSPOptions{MaxAge: c.OCSPMaxAge, ClockSkew: c.OCSPClockSkew, Authorities: c.OCSPAuthorities, AllowLegacySHA1Signatures: archival})
+	opts.AllowLegacySHA1Signatures = false
+
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +263,13 @@ func NewVerifier(c Config) (*Verifier, error) {
 		usages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
 	}
 
+	policy, err := c.PathPolicy.snapshot()
+	if err != nil {
+		return nil, err
+	}
+
 	v := &Verifier{
+		pathPolicies:  []PathPolicy{policy},
 		roots:         x509.NewCertPool(),
 		intermediates: x509.NewCertPool(),
 		usages:        usages,
@@ -296,6 +313,13 @@ func NewKeyPin(public crypto.PublicKey) (*KeyPin, error) {
 // Outputs expose no mutable verifier state. x509 path building has no context API, so
 // cancellation is checked around that bounded standard-library operation.
 func (v *Verifier) Verify(ctx context.Context, leafDER []byte, at time.Time, e Evidence) (result *Result, report Report, err error) {
+	return v.VerifyWithPathCheck(ctx, leafDER, at, e, nil)
+}
+
+// VerifyWithPathCheck applies an additional veto to each candidate path
+// before revocation processing. The callback receives private DER copies
+// from leaf to anchor. A nil callback is equivalent to Verify.
+func (v *Verifier) VerifyWithPathCheck(ctx context.Context, leafDER []byte, at time.Time, e Evidence, check func([][]byte) error) (result *Result, report Report, err error) {
 	report = Report{Chain: NotChecked, Revocation: NotChecked, VerificationTime: at}
 
 	defer func() {
@@ -366,7 +390,7 @@ func (v *Verifier) Verify(ctx context.Context, leafDER []byte, at time.Time, e E
 	ocsp := ocspEvidence{raw: e.OCSPResponses, options: v.ocspOptions, provenanceSources: sources}
 	ocsp.options.ResponderCRLs = e.CRLs
 
-	selected, chainErr := v.selectVerifiedChain(ctx, chains, lists, at, &ocsp)
+	selected, chainErr := v.selectVerifiedChain(ctx, chains, lists, at, &ocsp, check)
 	for _, list := range lists {
 		report.evidence = append(report.evidence, list.authenticated...)
 	}
@@ -415,6 +439,10 @@ func (v *Verifier) Verify(ctx context.Context, leafDER []byte, at time.Time, e E
 	result.evidence = canonicalEvidence(append(result.evidence, ocsp.used...))
 	bindVerifiedSources(result.evidence, sources)
 
+	if len(v.pathPolicies) > 0 {
+		result.policies, _ = v.pathPolicies[0].evaluate(selected)
+	}
+
 	for _, cert := range selected {
 		result.chain = append(result.chain, cert.Raw)
 	}
@@ -458,7 +486,7 @@ func (v *Verifier) snapshotCertificates(roots, intermediates [][]byte) error {
 				return err
 			}
 
-			group.pool.AddCert(view)
+			addPathCertificate(group.pool, view)
 
 			v.originalCertificates[sha256.Sum256(cert.Raw)] = cert
 
@@ -567,7 +595,7 @@ func (v *Verifier) evidenceIntermediatePool(ctx context.Context, ders [][]byte, 
 			return nil, err
 		}
 
-		pool.AddCert(view)
+		addPathCertificate(pool, view)
 
 		originals[sha256.Sum256(cert.Raw)] = cert
 	}
@@ -577,7 +605,7 @@ func (v *Verifier) evidenceIntermediatePool(ctx context.Context, ders [][]byte, 
 
 // selectVerifiedChain keeps x509's candidate order and the final rejected
 // candidate's diagnostic, accepting the first chain that passes every policy.
-func (v *Verifier) selectVerifiedChain(ctx context.Context, chains [][]*x509.Certificate, lists []*parsedCRL, at time.Time, ocsp *ocspEvidence) ([]*x509.Certificate, error) {
+func (v *Verifier) selectVerifiedChain(ctx context.Context, chains [][]*x509.Certificate, lists []*parsedCRL, at time.Time, ocsp *ocspEvidence, check func([][]byte) error) ([]*x509.Certificate, error) {
 	var chainErr error
 
 	for _, chain := range chains {
@@ -586,39 +614,40 @@ func (v *Verifier) selectVerifiedChain(ctx context.Context, chains [][]*x509.Cer
 			list.used = nil
 		}
 
-		chainErr = v.validateChainPolicy(chain)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		chainErr = v.validateChainPolicy(ctx, chain)
+		if chainErr == nil && check != nil {
+			chainErr = checkCandidate(chain, check)
+		}
+
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		if chainErr != nil {
 			continue
 		}
 
-		if v.revocation == RequireCRL {
+		switch v.revocation {
+		case RequireCRL:
 			chainErr = checkChainCRLs(ctx, chain, lists, at, v.crlOptions)
-			if cause := ctx.Err(); cause != nil {
-				return nil, errors.Join(chainErr, cause)
-			}
-
-			if errors.Is(chainErr, ErrLimit) {
-				return nil, chainErr
-			}
-
-			if chainErr != nil {
-				continue
-			}
+		case RequireOCSP:
+			chainErr = ocsp.checkChain(ctx, chain, at)
 		}
 
-		if v.revocation == RequireOCSP {
-			chainErr = ocsp.checkChain(ctx, chain, at)
-			if cause := ctx.Err(); cause != nil {
-				return nil, errors.Join(chainErr, cause)
-			}
+		if cause := ctx.Err(); cause != nil {
+			return nil, errors.Join(chainErr, cause)
+		}
 
-			if errors.Is(chainErr, ErrLimit) {
-				return nil, chainErr
-			}
+		if errors.Is(chainErr, ErrLimit) {
+			return nil, chainErr
+		}
 
-			if chainErr != nil {
-				continue
-			}
+		if chainErr != nil {
+			continue
 		}
 
 		return chain, nil
@@ -627,7 +656,7 @@ func (v *Verifier) selectVerifiedChain(ctx context.Context, chains [][]*x509.Cer
 	return nil, chainErr
 }
 
-func (v *Verifier) validateChainPolicy(chain []*x509.Certificate) error {
+func (v *Verifier) validateChainPolicy(ctx context.Context, chain []*x509.Certificate) error {
 	for i, cert := range chain {
 		if err := allowedPublicKey(cert.PublicKey); err != nil {
 			return err
@@ -640,6 +669,18 @@ func (v *Verifier) validateChainPolicy(chain []*x509.Certificate) error {
 
 	if len(chain) > v.maxDepth {
 		return fmt.Errorf("%w: chain depth", ErrPolicy)
+	}
+
+	if len(v.pathPolicies) > 0 && v.pathPolicies[0].CheckQualifier != nil {
+		if err := checkQualifiers(ctx, chain, v.pathPolicies[0]); err != nil {
+			return fmt.Errorf("%w: policy qualifier: %w", ErrPolicy, err)
+		}
+	}
+
+	for _, policy := range v.pathPolicies {
+		if !policy.accepts(chain) {
+			return fmt.Errorf("%w: certificate policy", ErrPolicy)
+		}
 	}
 
 	return nil
@@ -857,4 +898,17 @@ func parseBorrowedCertificate(der []byte) (*x509.Certificate, error) {
 	}
 
 	return c, nil
+}
+
+func checkCandidate(chain []*x509.Certificate, check func([][]byte) error) error {
+	raw := make([][]byte, len(chain))
+	for i, c := range chain {
+		raw[i] = bytes.Clone(c.Raw)
+	}
+
+	if err := check(raw); err != nil {
+		return fmt.Errorf("%w: path constraint: %w", ErrPolicy, err)
+	}
+
+	return nil
 }

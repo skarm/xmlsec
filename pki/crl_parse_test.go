@@ -201,7 +201,7 @@ func TestRelativeCRLNamePreservesOpaqueRDN(t *testing.T) {
 	rdn := func(tag int, value string) []byte {
 		return der.Set(der.Seq(der.OID(commonName), der.Wrap(0, tag, false, []byte(value))))
 	}
-	issuer := rdn(asn1.TagT61String, "legacy issuer")
+	issuer := rdn(asn1.TagIA5String, "legacy issuer")
 	partition := rdn(asn1.TagUTF8String, "partition")
 	resolved, err := crlPointNames(t.Context(), crlDistributionPoint{relative: partition}, der.Seq(issuer))
 	if err != nil || len(resolved) != 1 {

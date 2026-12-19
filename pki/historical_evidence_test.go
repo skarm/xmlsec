@@ -26,6 +26,9 @@ func TestHistoricalAlgorithmClassifiesEvidenceSignatures(t *testing.T) {
 		params []byte
 		want   x509.SignatureAlgorithm
 	}{
+		{"rsa_sha1", asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 5}, asn1.NullBytes, x509.SHA1WithRSA},
+		{"dsa_sha1", asn1.ObjectIdentifier{1, 2, 840, 10040, 4, 3}, nil, x509.DSAWithSHA1},
+		{"dsa_sha1_parameters", asn1.ObjectIdentifier{1, 2, 840, 10040, 4, 3}, asn1.NullBytes, x509.UnknownSignatureAlgorithm},
 		{"rsa_sha256", asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 11}, nil, x509.SHA256WithRSA},
 		{"rsa_sha384", asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 12}, nil, x509.SHA384WithRSA},
 		{"rsa_sha512", asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 13}, nil, x509.SHA512WithRSA},
@@ -40,7 +43,14 @@ func TestHistoricalAlgorithmClassifiesEvidenceSignatures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			id := pkix.AlgorithmIdentifier{Algorithm: tc.oid, Parameters: asn1.RawValue{FullBytes: tc.params}}
+			id := pkix.AlgorithmIdentifier{Algorithm: tc.oid}
+			if len(tc.params) > 0 {
+				params, err := der.Read(tc.params, len(tc.params))
+				if err != nil {
+					t.Fatal(err)
+				}
+				id.Parameters = params
+			}
 			if got := historicalAlgorithm(id); got != tc.want {
 				t.Errorf("historicalAlgorithm(%s, %x) = %v, want %v", tc.oid, tc.params, got, tc.want)
 			}

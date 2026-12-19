@@ -1,14 +1,18 @@
 package cms
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/asn1"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/skarm/xmlsec/internal/der"
+	"github.com/skarm/xmlsec/internal/x509cert"
 	"github.com/skarm/xmlsec/pki"
 )
 
@@ -24,13 +28,21 @@ const (
 // The caller supplies trust anchors through Verifier; CMS SigningTime cannot
 // supply a trusted validation time.
 type TrustOptions struct {
-	// Verifier supplies the required signer trust and offline revocation policy.
-	Verifier *pki.Verifier
 	// VerificationTime is the explicit time for certificate validation. It must be nonzero.
 	VerificationTime time.Time
+	// DecodeRevocation converts private OtherRevocationInfoFormat values into
+	// untrusted CRL or OCSP DER. It cannot supply trust anchors or verdicts.
+	DecodeRevocation func(context.Context, BagChoice) (pki.RevocationMode, []byte, error)
+	// Verifier supplies the required signer trust and offline revocation policy.
+	Verifier *pki.Verifier
 	// Evidence supplies untrusted intermediates and offline revocation data for signer
 	// validation.
 	Evidence pki.Evidence
+	// UseEmbeddedRevocation adds CRLs and RFC 5940 OCSP responses as untrusted evidence.
+	// The verifier still decides which evidence is required and authenticates it.
+	UseEmbeddedRevocation bool
+	// RequireESSPolicies requires an explicit path policy from each signed ESS policy list, when present. Qualifiers are advisory.
+	RequireESSPolicies bool
 }
 
 // VerifyWithTrust authenticates all content/signers and then applies the supplied
@@ -66,6 +78,12 @@ func (s *SignedData) VerifyReaderWithTrust(ctx context.Context, src io.Reader, e
 }
 
 func (s *SignedData) applyTrust(ctx context.Context, result *Result, options TrustOptions) (*Result, error) {
+	if options.UseEmbeddedRevocation {
+		if err := s.mergeRevocations(ctx, &options); err != nil {
+			return nil, err
+		}
+	}
+
 	evidence, err := s.signerTrustEvidence(ctx, options.Evidence)
 	if err != nil {
 		return nil, err
@@ -73,11 +91,21 @@ func (s *SignedData) applyTrust(ctx context.Context, result *Result, options Tru
 
 	for i := range result.signers {
 		signer := &result.signers[i]
-		if err := unrestrictedESSBinding(signer.signed); err != nil {
+
+		restrictions, err := essRestrictions(signer.signed)
+		if err != nil {
 			return nil, err
 		}
 
-		trusted, _, err := options.Verifier.Verify(ctx, signer.certificate, options.VerificationTime, evidence)
+		verifier := options.Verifier
+		if options.RequireESSPolicies {
+			verifier, err = withESSPolicies(verifier, restrictions.policies)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		trusted, _, err := verifier.VerifyWithPathCheck(ctx, signer.certificate, options.VerificationTime, evidence, essPathCheck(ctx, restrictions.checks))
 		if err != nil {
 			return nil, fmt.Errorf("%w: signer%d: %w", ErrTrust, i, err)
 		}
@@ -206,10 +234,76 @@ func (r SignerResult) Trust() *pki.Result { return r.trust }
 // The crypto-only API binds the first certificate. A trusted result cannot
 // silently ignore signed restrictions on the rest of the certification path.
 func unrestrictedESSBinding(attrs []Attribute) error {
+	restrictions, err := essRestrictions(attrs)
+	if err != nil {
+		return err
+	}
+
+	if len(restrictions.checks) > 0 {
+		return fmt.Errorf("%w: ESS certification-path restrictions", ErrUnsupported)
+	}
+
+	return nil
+}
+
+type essRestriction struct {
+	id asn1.RawValue
+	v2 bool
+}
+
+// Every additional public-key certificate ID must match on the same path.
+// Neither an unrelated certificate in the bag nor a second candidate suffices.
+func essPathCheck(ctx context.Context, checks []essRestriction) func([][]byte) error {
+	if len(checks) == 0 {
+		return nil
+	}
+
+	return func(path [][]byte) error {
+		chain := make([]*x509.Certificate, 0, len(path)-1)
+		for _, raw := range path[1:] {
+			c, err := x509cert.ParseDefault(raw)
+			if err != nil {
+				return ErrCertificate
+			}
+
+			chain = append(chain, c)
+		}
+
+		for _, check := range checks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
+			matched := false
+
+			for _, c := range chain {
+				if verifyESSCertID(ctx, check.id, c, check.v2, true) == nil {
+					matched = true
+					break
+				}
+			}
+
+			if !matched {
+				return ErrCertificate
+			}
+		}
+
+		return nil
+	}
+}
+
+type essConstraints struct {
+	checks   []essRestriction
+	policies []asn1.RawValue
+}
+
+func essRestrictions(attrs []Attribute) (*essConstraints, error) {
+	var out essConstraints
+
 	for _, oid := range []asn1.ObjectIdentifier{oidSigningCertificate(), oidSigningCertificateV2()} {
 		raw, present, err := attributeValue(attrs, oid)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		if !present {
@@ -218,21 +312,111 @@ func unrestrictedESSBinding(attrs []Attribute) error {
 
 		value, err := der.Read(raw, maximumAttributeBytes)
 		if err != nil {
-			return ErrSyntax
+			return nil, ErrSyntax
 		}
 
 		fields, err := der.Sequence(value, signingCertificateMinimumFields, signingCertificateMaximumFields)
 		if err != nil {
-			return ErrSyntax
+			return nil, ErrSyntax
 		}
 
 		ids, err := der.Sequence(fields[0], 1, maximumSigningCertificateIDs)
 		if err != nil {
-			return ErrSyntax
+			return nil, ErrSyntax
 		}
 
-		if len(ids) > 1 {
-			return fmt.Errorf("%w: ESS certification-path restrictions", ErrUnsupported)
+		for _, id := range ids[1:] {
+			out.checks = append(out.checks, essRestriction{id, oid.Equal(oidSigningCertificateV2())})
+		}
+
+		if len(fields) == 2 {
+			out.policies = append(out.policies, fields[1])
+		}
+	}
+
+	return &out, nil
+}
+
+func withESSPolicies(v *pki.Verifier, sets []asn1.RawValue) (*pki.Verifier, error) {
+	for _, set := range sets {
+		var ids []x509.OID
+
+		for policy := range der.ValidatedChildren(set) {
+			parts, err := der.Sequence(policy, 1, 2)
+
+			var id x509.OID
+			if err != nil || id.UnmarshalBinary(parts[0].Bytes) != nil {
+				return nil, ErrSyntax
+			}
+
+			ids = append(ids, id)
+		}
+
+		var err error
+
+		v, err = v.WithRequiredPolicies(ids)
+		if err != nil {
+			return nil, fmt.Errorf("%w: ESS policies: %w", ErrTrust, err)
+		}
+	}
+
+	return v, nil
+}
+
+func (s *SignedData) mergeRevocations(ctx context.Context, o *TrustOptions) error {
+	e := &o.Evidence
+	if len(e.CRLs) > maximumEvidenceCRLs || len(e.OCSPResponses) > maximumEvidenceOCSPResponses {
+		return ErrPolicy
+	}
+
+	e.CRLs = slices.Clone(e.CRLs)
+	e.OCSPResponses = slices.Clone(e.OCSPResponses)
+	remaining := maximumEvidenceBytes
+
+	for _, c := range s.revocations {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		mode, raw := pki.RequireCRL, c.DER
+		switch {
+		case c.Tag == -1:
+		case c.Format.Equal(asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 16, 2}):
+			v, err := der.Read(c.DER, len(c.DER))
+			if err != nil {
+				return ErrSyntax
+			}
+
+			f, err := der.ChildrenLimit(v, 2)
+			if err != nil || len(f) != 2 {
+				return ErrSyntax
+			}
+
+			mode, raw = pki.RequireOCSP, f[1].FullBytes
+		case o.DecodeRevocation != nil:
+			var err error
+
+			mode, raw, err = o.DecodeRevocation(ctx, cloneChoices([]BagChoice{c})[0])
+			if err != nil {
+				return err
+			}
+		default:
+			return ErrUnsupported
+		}
+
+		if len(raw) == 0 || len(raw) > remaining {
+			return ErrPolicy
+		}
+
+		remaining -= len(raw)
+
+		switch mode {
+		case pki.RequireCRL:
+			e.CRLs = append(e.CRLs, bytes.Clone(raw))
+		case pki.RequireOCSP:
+			e.OCSPResponses = append(e.OCSPResponses, bytes.Clone(raw))
+		default:
+			return ErrUnsupported
 		}
 	}
 

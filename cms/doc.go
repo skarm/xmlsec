@@ -23,8 +23,8 @@
 // and constructed content OCTET STRINGs, preserving original signed attributes.
 // They produce a normalized definite representation for DER/Size/WriterTo;
 // the source encoding, metadata and intermediate buffers coexist temporarily.
-// Default Parse/ParseReader retain their strict encoding rules. Other BER forms,
-// including indefinite SignerInfos and certificate bags, remain unsupported.
+// Indefinite signer and bag wrappers are accepted. Embedded certificates,
+// CRLs and protected attribute sets must retain their original DER.
 // A parsed [SignedData] is unverified: embedded certificates and
 // UnverifiedContent are inspection data, not authenticated results.
 //
@@ -46,8 +46,8 @@
 // after a partial trust failure; [Result.TrustChecked] and [SignerResult.Trust]
 // distinguish full configured-policy checks from cryptographic authentication.
 // Signed ESS identifiers after the signer constrain certification-path selection.
-// This profile does not evaluate those optional restrictions: trusted operations
-// return ErrUnsupported when they are present. Ordinary Verify binds only the
+// Trusted operations require each additional identifier to match an issuer
+// on the same path, including the anchor. Ordinary Verify binds only the
 // first signer certificate and does not claim PKIX or ESS path-policy validation.
 //
 // # Countersignatures
@@ -64,19 +64,19 @@
 // [Digest] and [DigestedData.Check] provide a SHA-2 content digest check for
 // attached or detached content. The digest offers no sender authentication.
 // [Authenticate] and [AuthenticatedData.Verify] provide a SHA-2 HMAC profile
-// with RSA-OAEP key transport. The verifier fixes the MAC input mode for each
+// with RSA-OAEP, ephemeral-static ECDH or pre-shared AES wrapping keys. The verifier fixes the MAC input mode for each
 // operation. A MAC proves possession of a transported key; use SignedData for
 // sender identity.
 //
-// [Envelop] encrypts for multiple certificate-bound RSA-OAEP recipients.
+// [Envelop] encrypts for one or more [KeyTransportRecipient] values.
 // [Encrypt] uses an externally managed AES key. Both use CBC for confidentiality
 // and allow detached ciphertext. Authenticate the full CMS encoding and any
 // detached ciphertext before calling the respective DecryptUnauthenticated method.
 //
 // Each content type has a strict DER parser and a separate BER entry point for
 // selected sequence wrappers and constructed content OCTET STRINGs. Protected
-// attribute encodings must remain DER. Alternate CMS recipient mechanisms,
-// originator information and generic BER normalization are outside these profiles.
+// attribute encodings must remain DER. Originator information and unprotected
+// attributes are untrusted metadata. BER conversion is specific to the CMS fields described here.
 //
 // [Limits] bounds bytes and collections; zero fields use the documented
 // defaults. Resources and trust anchors come from the caller.

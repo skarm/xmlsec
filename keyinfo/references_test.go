@@ -759,8 +759,11 @@ func TestDistinguishedNameStructureAndFailure(t *testing.T) {
 			t.Fatal("malformed DER/name", k, err)
 		}
 	}
-	if k, err := x509name.Key(t.Context(), distinguishedCN(asn1.TagBMPString, "\x00A")); k != "" || !errors.Is(err, x509name.ErrUnsupported) {
-		t.Fatal("optional encoding not explicit", k, err)
+	if same, err := x509name.Equal(t.Context(), distinguishedCN(asn1.TagBMPString, "\x00A"), distinguishedCN(asn1.TagUTF8String, "a")); err != nil || !same {
+		t.Fatal("BMPString comparison", same, err)
+	}
+	if k, err := x509name.Key(t.Context(), distinguishedCN(asn1.TagBMPString, "\xd8\x00")); k != "" || !errors.Is(err, x509name.ErrInvalid) {
+		t.Fatal("BMP surrogate", k, err)
 	}
 	if got, err := x509name.Equal(t.Context(), der.Seq(), der.Seq()); err != nil || !got {
 		t.Fatal("empty RDNSequence", got, err)
@@ -811,18 +814,21 @@ func TestDistinguishedNameBoundsAndCache(t *testing.T) {
 }
 
 func TestDistinguishedNameExactFallback(t *testing.T) {
-	t61 := distinguishedCN(asn1.TagT61String, "Alice")
+	if same, err := x509name.Equal(t.Context(), distinguishedCN(asn1.TagT61String, "Alice"), distinguishedCN(asn1.TagUTF8String, "alice")); err != nil || !same {
+		t.Fatal("Teletex comparison", same, err)
+	}
+	t61 := distinguishedCN(asn1.TagT61String, "A\x1blice")
 	if got, err := x509name.Equal(t.Context(), t61, t61); got || !errors.Is(err, x509name.ErrUnsupported) {
 		t.Fatal("strict optional encoding", got, err)
 	}
 	if got, err := x509name.EqualOrExact(t.Context(), t61, t61); err != nil || !got {
 		t.Fatal("exact optional encoding", got, err)
 	}
-	if got, err := x509name.EqualOrExact(t.Context(), t61, distinguishedCN(asn1.TagT61String, "alice")); got || !errors.Is(err, x509name.ErrUnsupported) {
+	if got, err := x509name.EqualOrExact(t.Context(), t61, distinguishedCN(asn1.TagT61String, "a\x1blice")); got || !errors.Is(err, x509name.ErrUnsupported) {
 		t.Fatal("optional semantic claim", got, err)
 	}
-	badSupported := der.Seq(der.Set(distinguishedAVA(asn1.ObjectIdentifier{2, 5, 4, 3}, asn1.TagT61String, "a"), distinguishedAVA(asn1.ObjectIdentifier{2, 5, 4, 3}, asn1.TagUTF8String, "\ue000")))
-	badStructure := der.Seq(der.Set(distinguishedAVA(asn1.ObjectIdentifier{2, 5, 4, 3}, asn1.TagT61String, "a")), der.Set())
+	badSupported := der.Seq(der.Set(distinguishedAVA(asn1.ObjectIdentifier{2, 5, 4, 3}, asn1.TagT61String, "\x1ba"), distinguishedAVA(asn1.ObjectIdentifier{2, 5, 4, 3}, asn1.TagUTF8String, "\ue000")))
+	badStructure := der.Seq(der.Set(distinguishedAVA(asn1.ObjectIdentifier{2, 5, 4, 3}, asn1.TagT61String, "\x1ba")), der.Set())
 	for _, bad := range [][]byte{badSupported, badStructure, append(bytes.Clone(t61), 0)} {
 		if got, err := x509name.EqualOrExact(t.Context(), bad, bad); got || !errors.Is(err, x509name.ErrInvalid) {
 			t.Fatal("unsupported masked invalid remainder", got, err)

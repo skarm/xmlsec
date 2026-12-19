@@ -43,16 +43,26 @@ func parseAuthenticatedData(ctx context.Context, input []byte, limits Limits, re
 		return nil, ErrSyntax
 	}
 
-	if der.Is(fields[1], asn1.ClassContextSpecific, 0, true) {
-		return nil, ErrUnsupported
-	}
+	a := &AuthenticatedData{body: body.FullBytes, limits: l}
 
 	var version int
-	if der.Decode(fields[0], &version) != nil || version != 0 {
+	if der.Decode(fields[0], &version) != nil {
 		return nil, ErrSyntax
 	}
 
-	a := &AuthenticatedData{body: body.FullBytes, limits: l}
+	if der.Is(fields[1], asn1.ClassContextSpecific, 0, true) {
+		a.originator = fields[1].FullBytes
+		fields = fields[1:]
+	}
+
+	required, err := originatorVersion(ctx, a.originator, l, true)
+	if err != nil {
+		return nil, err
+	}
+
+	if version != required || len(fields) < authenticatedDataMinimumFields {
+		return nil, ErrSyntax
+	}
 
 	a.recipients, err = parseKeyTransportRecipients(fields[1], l)
 	if err != nil {
