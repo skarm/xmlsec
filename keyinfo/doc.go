@@ -11,6 +11,8 @@
 // fill omitted P/Q/G only from [Options.DSAParameters], an explicit, snapshotted
 // application context. Optional generation hints establish neither provenance
 // nor trust. Other DSA parameter sizes remain unsupported.
+// [ParseECParameters] and [ParseRFC4050KeyValue] inspect explicit and
+// legacy descriptions separately. They do not construct verification keys.
 //
 // [Parse] reads an explicitly selected KeyInfo in an immutable document and
 // returns a [Result] containing [Candidate] values, names and [X509Group]
@@ -25,12 +27,21 @@
 // against certificates. Selector-only groups produce no key candidates and cause
 // no lookup. Use signed references to KeyInfo/X509Data when their metadata must be
 // authenticated, then apply the application's selector and certificate policy.
+// [FormatDistinguishedName] formats certificate names for these selectors.
+// [Result.CheckX509Data] optionally checks grouping and path relationships
+// against existing PKIX results for the selected key.
 //
 // # References and representation policy
 //
-// [Options.AllowedKeyData] selects expanded QNames: nil permits supported
+// [Options.AllowedKeyData] selects expanded QNames: nil permits default
 // forms, while an explicit empty list denies all. KeyInfoReference and the
 // supported RetrievalMethod forms use bounded resolution with cycle detection.
+// PGPData, SPKIData and deprecated MgmtData are opt-in untrusted metadata.
+// They do not select a key or initiate key distribution.
+// The PGP profile accepts eight-octet identifiers and definite V4 public
+// packets with RSA, DSA or Elgamal MPI syntax. It uses SHA-1 only to derive
+// the legacy packet identifier. SPKIData retains canonical S-expression lists.
+// Explicit foreign element names retain opaque extension subtrees.
 // External resources require an exact URI allowlist and [ResourceResolver].
 // [ExternalResources.BaseURI] explicitly enables relative URI and inherited
 // xml:base resolution, using the containing resource's retrieval URI for nested

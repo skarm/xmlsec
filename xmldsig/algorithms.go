@@ -15,6 +15,7 @@ import (
 	"crypto/rsa"
 	_ "crypto/sha1" // #nosec G505 -- Explicit legacy policy only; disabled in FIPS mode.
 	_ "crypto/sha256"
+	_ "crypto/sha3"
 	_ "crypto/sha512"
 	"encoding/asn1"
 	"errors"
@@ -22,6 +23,8 @@ import (
 	"math/big"
 
 	"github.com/cloudflare/circl/sign/ed448"
+	//nolint:staticcheck // Legacy RFC 9231 HMAC only on explicit allowlists outside FIPS mode.
+	_ "golang.org/x/crypto/ripemd160" // #nosec G507 -- Explicit legacy policy only, excluded in FIPS mode.
 
 	"github.com/skarm/xmlsec/internal/ecdsakey"
 	"github.com/skarm/xmlsec/internal/ed448key"
@@ -36,10 +39,7 @@ const (
 	// Caps decoded SignatureValue bytes before cryptographic verification or publication.
 	maximumSignatureBytes = 2048
 	// Smallest permitted odd RSA public exponent in the supported signature profile.
-	minimumRSAExponent      = 3
-	legacyDSAComponentBytes = 20
-	legacyDSASignatureBytes = 2 * legacyDSAComponentBytes
-	legacySHA1DigestBytes   = 20
+	minimumRSAExponent = 3
 )
 
 const (
@@ -47,8 +47,17 @@ const (
 	Namespace = lexicon.NamespaceDSig
 	// EnvelopedSignature identifies the transform that removes its containing Signature.
 	EnvelopedSignature = lexicon.TransformEnvelopedSignature
+	// RIPEMD160 identifies the optional legacy reference digest.
+	RIPEMD160 = "http://www.w3.org/2001/04/xmlenc#ripemd160"
+	// HMACRIPEMD160 requires explicit method and RIPEMD160 digest permission.
+	HMACRIPEMD160 = "http://www.w3.org/2001/04/xmldsig-more#hmac-ripemd160"
 	// SHA1 is the legacy SHA-1 digest URI. It requires an explicit compatibility policy.
 	SHA1 = lexicon.DigestSHA1
+	// DSASHA256 requires an explicit allowlist and 2048/256 or 3072/256
+	// parameters. An external crypto.Signer must return DER-encoded r and s.
+	DSASHA256 = "http://www.w3.org/2009/xmldsig11#dsa-sha256"
+	// ECDSASHA1 is an explicitly allowlisted verification-only legacy method.
+	ECDSASHA1 = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha1"
 	// DSASHA1 is the legacy DSA-SHA1 URI, supported for verification only.
 	DSASHA1 = Namespace + "dsa-sha1"
 	// RSASHA1 is the legacy RSA-SHA1 URI. Generation requires AllowLegacySigning.
@@ -92,6 +101,28 @@ const (
 	Ed448ph = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448ph"
 )
 
+// Additional RFC 9231 identifiers require explicit signature and digest
+// allowlists. Fixed PSS uses MGF1 with the same hash and a digest-sized salt.
+const (
+	SHA224            = lexicon.DigestSHA224
+	RSASHA224         = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha224"
+	HMACSHA224        = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha224"
+	ECDSASHA224       = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha224"
+	RSAPSSSHA224      = "http://www.w3.org/2007/05/xmldsig-more#sha224-rsa-MGF1"
+	SHA3Bits224       = "http://www.w3.org/2007/05/xmldsig-more#sha3-224"
+	RSAPSSSHA3Bits224 = "http://www.w3.org/2007/05/xmldsig-more#sha3-224-rsa-MGF1"
+	ECDSASHA3Bits224  = "http://www.w3.org/2021/04/xmldsig-more#ecdsa-sha3-224"
+	SHA3Bits256       = "http://www.w3.org/2007/05/xmldsig-more#sha3-256"
+	RSAPSSSHA3Bits256 = "http://www.w3.org/2007/05/xmldsig-more#sha3-256-rsa-MGF1"
+	ECDSASHA3Bits256  = "http://www.w3.org/2021/04/xmldsig-more#ecdsa-sha3-256"
+	SHA3Bits384       = "http://www.w3.org/2007/05/xmldsig-more#sha3-384"
+	RSAPSSSHA3Bits384 = "http://www.w3.org/2007/05/xmldsig-more#sha3-384-rsa-MGF1"
+	ECDSASHA3Bits384  = "http://www.w3.org/2021/04/xmldsig-more#ecdsa-sha3-384"
+	SHA3Bits512       = "http://www.w3.org/2007/05/xmldsig-more#sha3-512"
+	RSAPSSSHA3Bits512 = "http://www.w3.org/2007/05/xmldsig-more#sha3-512-rsa-MGF1"
+	ECDSASHA3Bits512  = "http://www.w3.org/2021/04/xmldsig-more#ecdsa-sha3-512"
+)
+
 var (
 	// ErrStructure reports invalid XMLDSig structure.
 	ErrStructure = errors.New("invalid XMLDSig structure")
@@ -111,12 +142,28 @@ var (
 
 func hashForDigest(uri string) (crypto.Hash, error) {
 	switch uri {
+	case RIPEMD160:
+		if fips140.Enabled() {
+			return 0, ErrPolicy
+		}
+
+		return crypto.RIPEMD160, nil
 	case SHA1:
 		if fips140.Enabled() {
 			return 0, fmt.Errorf("%w: legacy SHA-1 is disabled in FIPS mode", ErrPolicy)
 		}
 
 		return crypto.SHA1, nil
+	case SHA224:
+		return crypto.SHA224, nil
+	case SHA3Bits224:
+		return crypto.SHA3_224, nil
+	case SHA3Bits256:
+		return crypto.SHA3_256, nil
+	case SHA3Bits384:
+		return crypto.SHA3_384, nil
+	case SHA3Bits512:
+		return crypto.SHA3_512, nil
 	case SHA256:
 		return crypto.SHA256, nil
 	case SHA384:
@@ -130,12 +177,27 @@ func hashForDigest(uri string) (crypto.Hash, error) {
 
 func signatureAlgorithm(uri string) (crypto.Hash, bool, error) {
 	switch uri {
-	case DSASHA1, RSASHA1, HMACSHA1:
+	case Poly1305:
+		if fips140.Enabled() {
+			return 0, false, ErrPolicy
+		}
+
+		return 0, false, nil
+	case HMACRIPEMD160:
+		h, err := hashForDigest(RIPEMD160)
+		return h, false, err
+	case DSASHA256:
+		if fips140.Enabled() {
+			return 0, false, fmt.Errorf("%w: DSA disabled in FIPS mode", ErrPolicy)
+		}
+
+		return crypto.SHA256, false, nil
+	case DSASHA1, ECDSASHA1, RSASHA1, HMACSHA1:
 		if fips140.Enabled() {
 			return 0, false, fmt.Errorf("%w: legacy methods are disabled in FIPS mode", ErrPolicy)
 		}
 
-		return crypto.SHA1, false, nil
+		return crypto.SHA1, uri == ECDSASHA1, nil
 	case Ed25519:
 		return 0, false, nil
 	case Ed25519ctx, Ed448, Ed448ph:
@@ -146,6 +208,18 @@ func signatureAlgorithm(uri string) (crypto.Hash, bool, error) {
 		// The provider accepts whole messages for all three variants and
 		// performs any required prehash itself.
 		return 0, false, nil
+	case RSASHA224, RSAPSSSHA224, HMACSHA224:
+		return crypto.SHA224, false, nil
+	case ECDSASHA224:
+		return crypto.SHA224, true, nil
+	case RSAPSSSHA3Bits224, ECDSASHA3Bits224:
+		return crypto.SHA3_224, uri == ECDSASHA3Bits224, nil
+	case RSAPSSSHA3Bits256, ECDSASHA3Bits256:
+		return crypto.SHA3_256, uri == ECDSASHA3Bits256, nil
+	case RSAPSSSHA3Bits384, ECDSASHA3Bits384:
+		return crypto.SHA3_384, uri == ECDSASHA3Bits384, nil
+	case RSAPSSSHA3Bits512, ECDSASHA3Bits512:
+		return crypto.SHA3_512, uri == ECDSASHA3Bits512, nil
 	case RSASHA256, RSAPSSSHA256, RSAPSS, HMACSHA256:
 		return crypto.SHA256, false, nil
 	case RSASHA384, RSAPSSSHA384, HMACSHA384:
@@ -216,8 +290,8 @@ func validateKey(key crypto.PublicKey, p Policy) error {
 			return fmt.Errorf("%w: legacy DSA is disabled in FIPS mode", ErrPolicy)
 		}
 
-		if err := signature.LegacyDSAKey(k); err != nil {
-			return fmt.Errorf("%w: invalid legacy DSA public key", ErrKey)
+		if signature.LegacyDSAKey(k) != nil && signature.DSASHA256Key(k) != nil {
+			return fmt.Errorf("%w: invalid DSA public key", ErrKey)
 		}
 	default:
 		return fmt.Errorf("%w: unsupported public key type", ErrKey)
@@ -235,12 +309,15 @@ func matchKeyAlgorithm(uri string, key crypto.PublicKey) error {
 	ok := false
 
 	switch {
+	case uri == Poly1305:
+		return ErrKey
 	case uri == Ed25519 || uri == Ed25519ph || uri == Ed25519ctx:
 		_, ok = key.(ed25519.PublicKey)
 	case uri == Ed448 || uri == Ed448ph:
 		_, ok = key.(ed448.PublicKey)
-	case uri == DSASHA1:
-		_, ok = key.(*dsa.PublicKey)
+	case uri == DSASHA1 || uri == DSASHA256:
+		k, isDSA := key.(*dsa.PublicKey)
+		ok = isDSA && k != nil && k.Q != nil && ((uri == DSASHA1 && k.Q.BitLen() == 160) || (uri == DSASHA256 && k.Q.BitLen() == 256))
 	case ec:
 		_, ok = key.(*ecdsa.PublicKey)
 	default:
@@ -254,14 +331,22 @@ func matchKeyAlgorithm(uri string, key crypto.PublicKey) error {
 	return nil
 }
 
-func isPSS(uri string) bool { return uri == RSAPSSSHA256 || uri == RSAPSSSHA384 || uri == RSAPSSSHA512 }
+func isPSS(uri string) bool {
+	switch uri {
+	case RSAPSSSHA224, RSAPSSSHA256, RSAPSSSHA384, RSAPSSSHA512,
+		RSAPSSSHA3Bits224, RSAPSSSHA3Bits256, RSAPSSSHA3Bits384, RSAPSSSHA3Bits512:
+		return true
+	}
+
+	return false
+}
 
 func signPreparedValue(ctx context.Context, uri string, signer crypto.Signer, pub crypto.PublicKey, h crypto.Hash, edContext string, digest []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	if uri == DSASHA1 {
+	if uri == DSASHA1 || uri == ECDSASHA1 {
 		return nil, fmt.Errorf("%w: legacy signature generation is disabled", ErrPolicy)
 	}
 
@@ -295,21 +380,15 @@ func signPreparedValue(ctx context.Context, uri string, signer crypto.Signer, pu
 		return nil, fmt.Errorf("%w: signer output size", ErrSignature)
 	}
 
-	if k, ok := pub.(*ecdsa.PublicKey); ok {
-		var pair struct {
-			R *big.Int
-			S *big.Int
-		}
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		raw, err = encodeSignaturePair(raw, k.Params().N)
+	case *dsa.PublicKey:
+		raw, err = encodeSignaturePair(raw, k.Q)
+	}
 
-		rest, err := asn1.Unmarshal(raw, &pair)
-		if err != nil || len(rest) != 0 || pair.R == nil || pair.S == nil || pair.R.Sign() <= 0 || pair.S.Sign() <= 0 || pair.R.Cmp(k.Params().N) >= 0 || pair.S.Cmp(k.Params().N) >= 0 {
-			return nil, fmt.Errorf("%w: signer returned invalid ECDSA DER", ErrSignature)
-		}
-
-		n := (k.Params().BitSize + signatureOctetBits - 1) / signatureOctetBits
-		raw = make([]byte, 2*n)
-		pair.R.FillBytes(raw[:n])
-		pair.S.FillBytes(raw[n:])
+	if err != nil {
+		return nil, err
 	}
 	// Do not release a document if an external signer returned a mismatched key,
 	// algorithm, or malformed signature. This check is deliberately unconditional.
@@ -371,11 +450,12 @@ func verifyPreparedValue(uri string, pub crypto.PublicKey, h crypto.Hash, edCont
 			return fmt.Errorf("%w: ECDSA", ErrSignature)
 		}
 	case *dsa.PublicKey:
-		if uri != DSASHA1 || h != crypto.SHA1 || len(digest) != legacySHA1DigestBytes || len(sig) != legacyDSASignatureBytes {
-			return fmt.Errorf("%w: DSA-SHA1 requires fixed-width r || s", ErrSignature)
+		size := k.Q.BitLen() / signatureOctetBits
+		if (uri != DSASHA1 || h != crypto.SHA1) && (uri != DSASHA256 || h != crypto.SHA256) || len(digest) != size || len(sig) != 2*size {
+			return fmt.Errorf("%w: DSA requires fixed-width r || s", ErrSignature)
 		}
 
-		if !dsa.Verify(k, digest, new(big.Int).SetBytes(sig[:legacyDSAComponentBytes]), new(big.Int).SetBytes(sig[legacyDSAComponentBytes:])) {
+		if !dsa.Verify(k, digest, new(big.Int).SetBytes(sig[:size]), new(big.Int).SetBytes(sig[size:])) {
 			return fmt.Errorf("%w: DSA", ErrSignature)
 		}
 	default:
@@ -383,4 +463,23 @@ func verifyPreparedValue(uri string, pub crypto.PublicKey, h crypto.Hash, edCont
 	}
 
 	return nil
+}
+
+func encodeSignaturePair(raw []byte, order *big.Int) ([]byte, error) {
+	var pair struct {
+		R *big.Int
+		S *big.Int
+	}
+
+	rest, err := asn1.Unmarshal(raw, &pair)
+	if err != nil || len(rest) != 0 || pair.R == nil || pair.S == nil || pair.R.Sign() <= 0 || pair.S.Sign() <= 0 || pair.R.Cmp(order) >= 0 || pair.S.Cmp(order) >= 0 {
+		return nil, fmt.Errorf("%w: signer returned invalid DER signature", ErrSignature)
+	}
+
+	n := (order.BitLen() + signatureOctetBits - 1) / signatureOctetBits
+	raw = make([]byte, 2*n)
+	pair.R.FillBytes(raw[:n])
+	pair.S.FillBytes(raw[n:])
+
+	return raw, nil
 }

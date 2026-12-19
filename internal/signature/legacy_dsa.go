@@ -32,6 +32,19 @@ func LegacyDSAKey(k *dsa.PublicKey) error {
 		return Err
 	}
 
+	return validateDSAGroup(k)
+}
+
+// DSASHA256Key checks only the two XMLDSig 1.1 SHA-256 parameter sets.
+func DSASHA256Key(k *dsa.PublicKey) error {
+	if k == nil || k.P == nil || k.Q == nil || k.G == nil || k.Y == nil || k.P.Sign() <= 0 || k.Q.Sign() <= 0 || k.Q.BitLen() != 256 || k.P.BitLen() != 2048 && k.P.BitLen() != 3072 {
+		return Err
+	}
+
+	return validateDSAGroup(k)
+}
+
+func validateDSAGroup(k *dsa.PublicKey) error {
 	one := big.NewInt(1)
 	if k.G.Cmp(one) <= 0 || k.G.Cmp(k.P) >= 0 || k.Y.Cmp(one) <= 0 || k.Y.Cmp(k.P) >= 0 {
 		return Err
@@ -65,7 +78,7 @@ func MarshalPublicKey(key crypto.PublicKey) ([]byte, error) {
 		return x509.MarshalPKIXPublicKey(key)
 	}
 
-	if err := LegacyDSAKey(k); err != nil {
+	if err := LegacyDSAKey(k); err != nil && DSASHA256Key(k) != nil {
 		return nil, err
 	}
 

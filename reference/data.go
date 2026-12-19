@@ -147,6 +147,8 @@ type Transform struct {
 	// InclusivePrefixes applies only to Exclusive C14N. #default denotes the
 	// default namespace; prefixes do not change an explicit node selection.
 	InclusivePrefixes []string `json:"inclusive_prefixes,omitempty"`
+	// XPointer is the explicit RFC 9231 transform parameter, without a URI fragment marker.
+	XPointer string `json:"xpointer,omitempty"`
 	// XPath contains one XPath expression or the ordered Filter2 expressions.
 	XPath []XPathExpression `json:"xpath,omitempty"`
 	// Stylesheet is complete XSLT 1.0 source for an XSLT transform.

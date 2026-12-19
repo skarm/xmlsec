@@ -344,13 +344,13 @@ func elementChildren(n *tree.Node) ([]*tree.Node, error) {
 		switch c.Kind {
 		case tree.ElementNode:
 			children = append(children, c)
-		case tree.CommentNode:
+		case tree.CommentNode, tree.PINode:
 		case tree.TextNode:
 			if !tree.IsXMLSpace(c.Data) {
 				return nil, fmt.Errorf("%w: unexpected text in %s", ErrStructure, n.Name.Local)
 			}
 		default:
-			return nil, fmt.Errorf("%w: processing instruction in signature structure", ErrStructure)
+			return nil, fmt.Errorf("%w: unexpected node in signature structure", ErrStructure)
 		}
 	}
 
@@ -633,7 +633,8 @@ func (r ReferenceResult) CoversElement(e document.Element) bool {
 // Type returns the Reference Type URI.
 func (r ReferenceResult) Type() string { return r.typeURI }
 
-// URI returns the reference URI.
+// URI returns the signed URI. An omitted URI returns an empty string
+// with a nonempty ResourceURI, distinct from an explicit empty URI.
 func (r ReferenceResult) URI() string { return r.uri }
 
 // ResourceURI returns the exact URI supplied to the external resolver, including

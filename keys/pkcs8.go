@@ -42,11 +42,11 @@ type PrivateParseOptions struct {
 // EncryptedPrivateParseOptions explicitly enables compatibility during import.
 // Export policy and the default strict DER/SHA-2 profile are unchanged.
 type EncryptedPrivateParseOptions struct {
+	// SaltSource pins a PBKDF2 otherSource identifier and its resolved bytes.
+	SaltSource *SaltSource
 	// AllowLegacyPBE permits import of SHA-1/DES PBES1 and SHA-1/3DES PKCS#12
 	// keys from trusted offline sources only. Disabled in FIPS mode.
 	AllowLegacyPBE bool
-	// SaltSource pins a PBKDF2 otherSource identifier and its resolved bytes.
-	SaltSource *SaltSource
 	// AllowLegacy permits PBKDF2-HMAC-SHA-1, including an omitted default PRF.
 	// It is unavailable when the FIPS backend is enabled.
 	AllowLegacy bool

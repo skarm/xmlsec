@@ -49,6 +49,13 @@ type ExternalReferences struct {
 	// existing literal-URI contract. Empty and #fragment references always select
 	// the containing document, independently of BaseURI and xml:base.
 	BaseURI string
+	// EncapsulatingURI and RetrievalURI are absolute trusted bases for
+	// SignatureOptions.MapAnyURI. The encapsulating document takes priority
+	// over the final retrieval URI, followed by BaseURI. Embedded xml:base
+	// attributes apply within that context. Separately fetched Manifests
+	// establish their own retrieval context.
+	EncapsulatingURI string
+	RetrievalURI     string
 	// Limits bounds individual and aggregate external resource reads, including Manifest
 	// traversal.
 	Limits ResourceLimits
@@ -74,10 +81,11 @@ type resourceSession struct {
 	// captureTransformed enables retaining transformed Manifest input.
 	captureTransformed bool
 	// baseURI optionally enables trusted relative URI resolution.
-	baseURI *url.URL
+	baseURI    *url.URL
+	xmlContext *uriref.Context
 }
 
-func newResourceSession(opt *ExternalReferences) (*resourceSession, error) {
+func newResourceSession(opt *ExternalReferences, mapAnyURI bool) (*resourceSession, error) {
 	if opt == nil {
 		return nil, nil
 	}
@@ -93,32 +101,22 @@ func newResourceSession(opt *ExternalReferences) (*resourceSession, error) {
 
 	s := &resourceSession{source: opt.Resolver, allowed: make(map[string]struct{}), cache: make(map[[sha256.Size]byte]ReferenceResult), fingerprints: make(map[string][]byte), limits: limits, remaining: limits.MaxTotalResourceBytes}
 
+	if mapAnyURI {
+		s.xmlContext = &uriref.Context{Encapsulating: opt.EncapsulatingURI, Retrieval: opt.RetrievalURI, Application: opt.BaseURI}
+		if _, err := s.xmlContext.XMLBase(nil); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrPolicy, err)
+		}
+	} else if opt.EncapsulatingURI != "" || opt.RetrievalURI != "" {
+		return nil, fmt.Errorf("%w: additional URI contexts require MapAnyURI", ErrPolicy)
+	}
+
 	s.baseURI, err = resourceBaseURI(opt.BaseURI)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, uri := range opt.AllowedURIs {
-		if err := validExternalReferenceURI(uri); err != nil {
-			return nil, err
-		}
-
-		if s.baseURI != nil {
-			parsed, err := url.Parse(uri)
-			if err != nil {
-				return nil, fmt.Errorf("%w: invalid external URI: %w", ErrPolicy, err)
-			}
-
-			if !parsed.IsAbs() {
-				return nil, fmt.Errorf("%w: resolved absolute URI allowlist required with BaseURI", ErrPolicy)
-			}
-		}
-
-		if _, exists := s.allowed[uri]; exists {
-			return nil, fmt.Errorf("%w: duplicate external URI allowlist entry", ErrPolicy)
-		}
-
-		s.allowed[uri] = struct{}{}
+	if err := s.setAllowedURIs(opt.AllowedURIs); err != nil {
+		return nil, err
 	}
 
 	if opt.replay != nil {
@@ -158,14 +156,40 @@ func (s *resourceSession) replayOptions() *ExternalReferences {
 		opt.BaseURI = s.baseURI.String()
 	}
 
+	if s.xmlContext != nil {
+		opt.EncapsulatingURI = s.xmlContext.Encapsulating
+		opt.RetrievalURI = s.xmlContext.Retrieval
+		opt.BaseURI = s.xmlContext.Application
+	}
+
 	return opt
 }
 
 // referenceURI does not authorize or fetch anything. Same-document references
 // are handled by taskTarget before this method, including under xml:base.
 func (s *resourceSession) referenceURI(scope *manifestScope, ref coreReference) (string, error) {
+	if ref.binding != "" {
+		return ref.binding, nil
+	}
+
 	if err := validExternalReferenceURI(ref.uri); err != nil {
 		return "", err
+	}
+
+	if s != nil && s.xmlContext != nil {
+		context := *s.xmlContext
+		if scope.uri != "" {
+			context = uriref.Context{Retrieval: scope.uri}
+		}
+
+		context.Document = scope.doc
+
+		resolved, err := context.Resolve(ref.uri, ref.digestNode.Parent)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrReference, err)
+		}
+
+		return resolved, nil
 	}
 
 	var base *url.URL
@@ -230,11 +254,16 @@ func (s *resourceSession) process(ctx context.Context, b *coreBudget, ref coreRe
 		result.manifestInput = captured.Bytes()
 	}
 
-	if previous := s.fingerprints[ref.uri]; previous != nil && !bytes.Equal(previous, source.rawDigest) {
+	fingerprint, err := source.transportFingerprint()
+	if err != nil {
+		return ReferenceResult{}, err
+	}
+
+	if previous := s.fingerprints[ref.uri]; previous != nil && !bytes.Equal(previous, fingerprint) {
 		return ReferenceResult{}, ErrDigest
 	}
 
-	s.fingerprints[ref.uri] = source.rawDigest
+	s.fingerprints[ref.uri] = fingerprint
 	if cacheable {
 		s.cache[key] = result
 	}
@@ -359,7 +388,16 @@ func processCoreTask(ctx context.Context, p *corePlan, b *coreBudget, task *core
 
 func (b *manifestGraphBuilder) resolveTarget(task *coreTask) error {
 	ref := task.ref
-	if externalURI(ref.uri) {
+	if b.plan.mapAnyURI && ref.binding == "" {
+		mapped, err := uriref.AnyURI(ref.uri)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrReference, err)
+		}
+
+		ref.uri = mapped
+	}
+
+	if ref.binding != "" || externalURI(ref.uri) {
 		task.external = true
 		session := b.plan.external
 
@@ -397,6 +435,37 @@ func (b *manifestGraphBuilder) resolveTarget(task *coreTask) error {
 
 	if selection.WholeDocument() {
 		task.target = tree.Root(task.scope.doc)
+	}
+
+	return nil
+}
+
+func (s *resourceSession) setAllowedURIs(allowed []string) error {
+	for _, uri := range allowed {
+		if err := validExternalReferenceURI(uri); err != nil {
+			return err
+		}
+
+		if s.xmlContext != nil {
+			if !uriref.Absolute(uri) {
+				return fmt.Errorf("%w: absolute URI allowlist required with MapAnyURI", ErrPolicy)
+			}
+		} else if s.baseURI != nil {
+			parsed, err := url.Parse(uri)
+			if err != nil {
+				return fmt.Errorf("%w: invalid external URI: %w", ErrPolicy, err)
+			}
+
+			if !parsed.IsAbs() {
+				return fmt.Errorf("%w: resolved absolute URI allowlist required with BaseURI", ErrPolicy)
+			}
+		}
+
+		if _, exists := s.allowed[uri]; exists {
+			return fmt.Errorf("%w: duplicate external URI allowlist entry", ErrPolicy)
+		}
+
+		s.allowed[uri] = struct{}{}
 	}
 
 	return nil

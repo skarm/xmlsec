@@ -33,6 +33,8 @@ const (
 // CanonicalOptions sets the private canonicalization algorithm, selection and output
 // budget.
 type CanonicalOptions struct {
+	// Include further restricts an explicit node set during canonical output.
+	Include func(NodeRef) bool
 	// Algorithm selects the canonicalization algorithm URI.
 	Algorithm string
 	// Comments includes selected comment nodes in canonical output.
@@ -141,7 +143,7 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 
 	writer := canonicalWriter{
 		ctx: ctx, opt: opt, inclusive: inclusive,
-		sel:     canonicalSelection{doc: d, start: start, set: set, content: content},
+		sel:     canonicalSelection{doc: d, start: start, set: set, content: content, include: opt.Include},
 		out:     streamio.Writer{Context: ctx, Target: w, Limit: int64(opt.MaxBytes), LimitError: fmt.Errorf("%w: output bytes", ErrLimit)},
 		scope:   newNamespaceContext(parent),
 		replace: replace,
@@ -256,6 +258,7 @@ func canonicalInclusivePrefixes(prefixes []string) (map[string]struct{}, error) 
 }
 
 type canonicalSelection struct {
+	include func(NodeRef) bool
 	doc     *Document
 	start   *Node
 	set     *NodeSet
@@ -280,7 +283,7 @@ func (s canonicalSelection) has(n *Node) bool {
 	}
 
 	if s.set != nil {
-		return s.set.Contains(ref(s.doc, n))
+		return s.contains(ref(s.doc, n))
 	}
 
 	if s.start == nil {
@@ -297,11 +300,11 @@ func (s canonicalSelection) has(n *Node) bool {
 }
 
 func (s canonicalSelection) attribute(n *Node, i int) bool {
-	return s.set == nil || s.set.Contains(attributeRef(s.doc, n, i))
+	return s.set == nil || s.contains(attributeRef(s.doc, n, i))
 }
 
 func (s canonicalSelection) namespace(n *Node, p string) bool {
-	return s.set == nil || s.set.Contains(namespaceRef(s.doc, n, p))
+	return s.set == nil || s.contains(namespaceRef(s.doc, n, p))
 }
 
 // canonicalFrame captures the *selected namespace axis* of the nearest output
@@ -807,4 +810,8 @@ func xmlAttribute(n *Node, name string) (string, bool) {
 	}
 
 	return "", false
+}
+
+func (s canonicalSelection) contains(n NodeRef) bool {
+	return s.set.Contains(n) && (s.include == nil || s.include(n))
 }

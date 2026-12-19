@@ -388,6 +388,10 @@ func TestSignatureParameterXMLRejects(t *testing.T) {
 		{"duplicate salt", func(s string) string {
 			return strings.Replace(s, "<pss:SaltLength>32</pss:SaltLength>", "<pss:SaltLength>32</pss:SaltLength><pss:SaltLength>32</pss:SaltLength>", 1)
 		}},
+		{"salt after trailer", func(s string) string {
+			const salt, trailer = "<pss:SaltLength>32</pss:SaltLength>", "<pss:TrailerField>1</pss:TrailerField>"
+			return strings.Replace(s, salt+trailer, trailer+salt, 1)
+		}},
 		{"zero trailer", func(s string) string {
 			return strings.Replace(s, "<pss:TrailerField>1</pss:TrailerField>", "<pss:TrailerField>0</pss:TrailerField>", 1)
 		}},

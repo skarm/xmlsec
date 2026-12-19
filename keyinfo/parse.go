@@ -248,6 +248,19 @@ func (p *parser) item(s *scope, n *tree.Node, depth int) error {
 	defer leave()
 
 	switch n.Name {
+	case document.Name{Space: Namespace, Local: namePGPData}:
+		return p.pgpData(s, n)
+	case document.Name{Space: Namespace, Local: nameSPKIData}:
+		return p.spkiData(s, n)
+	case document.Name{Space: Namespace, Local: nameMgmtData}:
+		value, err := p.stringValue(n)
+		if err != nil {
+			return err
+		}
+
+		p.result.management = append(p.result.management, value)
+
+		return nil
 	case document.Name{Space: Namespace, Local: lexicon.DSigElementKeyName}:
 		value, err := p.stringValue(n)
 		if err != nil {
@@ -299,6 +312,10 @@ func (p *parser) item(s *scope, n *tree.Node, depth int) error {
 	case document.Name{Space: Namespace, Local: lexicon.DSigElementRetrievalMethod}:
 		return p.retrieve(s, n, depth)
 	default:
+		if is(n.Parent, Namespace, lexicon.DSigElementKeyInfo) && p.extension(s, n) {
+			return nil
+		}
+
 		return fmt.Errorf("%w: {%s}%s", ErrUnsupported, n.Name.Space, n.Name.Local)
 	}
 }

@@ -43,6 +43,8 @@ func (p *transformPipeline) run(dst io.Writer, transforms []Transform) (*Report,
 		var err error
 
 		switch {
+		case tr.Algorithm == c14n.Minimal || tr.Algorithm == XPointerTransform:
+			err = p.octetTransform(tr, i)
 		case tr.Algorithm == Base64:
 			err = p.base64(tr, i)
 		case isC14N(tr.Algorithm):
@@ -441,4 +443,50 @@ func (r *producedReader) Close() error {
 	}
 
 	return nil
+}
+
+// Both historical RFC 9231 transforms consume the serialized octet stream,
+// including the mandatory implicit conversion of a node-set input.
+func (p *transformPipeline) octetTransform(tr Transform, index int) error {
+	if p.value.kind == NodeSet {
+		if !allowed(p.processor.opt, c14n.Canonical10) {
+			return ErrPolicy
+		}
+
+		if err := p.canonical(Transform{Algorithm: c14n.Canonical10}, true, index); err != nil {
+			return err
+		}
+	}
+
+	input := p.reader
+
+	opt := p.processor.opt
+	if tr.Algorithm == c14n.Minimal {
+		output := p.generated(func(dst io.Writer) error {
+			return c14n.WriteMinimal(p.ctx, dst, input, opt.XMLLimits, opt.MaxOutputBytes)
+		})
+		p.step(tr, OctetStream, func() int { return int(input.ReadBytes) }, output, false)
+		p.reader = output
+		p.processor.out.canonicalization = ""
+
+		return nil
+	}
+
+	if err := p.nodes(index, tr.Algorithm); err != nil {
+		return err
+	}
+
+	report := &p.processor.out
+
+	set, visits, err := selectXPointer(p.ctx, p.value.nodes, tr.XPointer, opt.IDRules, opt.MaxNodeVisits-report.visits)
+	if err != nil {
+		return err
+	}
+
+	report.visits += visits
+	report.steps = append(report.steps, Step{Algorithm: tr.Algorithm, InputKind: NodeSet, OutputKind: NodeSet, InputSize: p.value.Size(), OutputSize: set.Len()})
+	report.canonicalization = ""
+	p.value, err = Nodes(set)
+
+	return err
 }

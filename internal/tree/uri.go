@@ -40,7 +40,7 @@ func ResolveURIReference(base, reference *url.URL) *url.URL {
 		}
 	}
 
-	path = removeURIDotSegments(path)
+	path = RemoveURIDotSegments(path)
 	// EscapedPath supplies valid escapes, and removing segments never changes
 	// the bytes inside an escape. RawPath preserves the original escape spelling.
 	resolved.Path, _ = url.PathUnescape(path)
@@ -49,9 +49,9 @@ func ResolveURIReference(base, reference *url.URL) *url.URL {
 	return &resolved
 }
 
-// removeURIDotSegments follows RFC 3986 §5.2.4. Empty segments are real
+// RemoveURIDotSegments follows RFC 3986 §5.2.4. Empty segments are real
 // segments, even immediately after an authority or a removed parent.
-func removeURIDotSegments(input string) string {
+func RemoveURIDotSegments(input string) string {
 	if !strings.Contains(input, "/.") && !strings.HasPrefix(input, ".") {
 		return input
 	}

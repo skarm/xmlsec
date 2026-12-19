@@ -83,7 +83,7 @@ func TestXMLSecExternalManifestURIContext(t *testing.T) {
 	}
 
 	ours := write(t, filepath.Join(fixture.work, "fragment-go.xml"), xmlBytes(t, signed))
-	nativeArgs := []string{"--url-map:urn:external", nativeManifest, "--url-map:urn:attachment", payloadPath}
+	nativeArgs := []string{flagEnabledReferenceURIs, "remote", "--url-map:urn:external", nativeManifest, "--url-map:urn:attachment", payloadPath}
 	native(t, fixture, true, nameVerify, append(append([]string{flagPublicKeyPEM, key.public}, nativeArgs...), ours)...)
 	theirs := filepath.Join(fixture.work, "fragment-native.xml")
 	native(t, fixture, true, nameSign, append(append([]string{privateArg, key.private, flagNativeOutput, theirs}, nativeArgs...), template)...)

@@ -13,6 +13,7 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/signature"
+	"github.com/skarm/xmlsec/internal/transformxml"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/keyinfo"
 	"github.com/skarm/xmlsec/reference"
@@ -47,8 +48,23 @@ const (
 // references are enabled by default. External resources and recursive Manifest
 // checks require opt-in.
 type SignatureOptions struct {
+	// AllowRFC6931Aliases accepts the two incorrect index spellings only
+	// for verification of SignedInfo. The correct methods must independently
+	// pass policy. The authenticated bytes and reported wire URI are preserved.
+	AllowRFC6931Aliases bool
 	// External enables external references with a mandatory allowlist. Nil disables them.
 	External *ExternalReferences
+	// OmittedURI binds one Reference lacking a URI attribute per SignedInfo
+	// or validated Manifest to the same application-known resource. The binding
+	// is an exact External.AllowedURIs entry, independent of base resolution.
+	// It is not signed. Empty disables omission. An omitted direct URI cannot
+	// satisfy ExpectedURIs, including an explicit empty URI.
+	OmittedURI string
+	// MapAnyURI enables XML Schema anyURI whitespace collapse and UTF-8
+	// escaping before dereferencing, and XML Base resolution of external
+	// references. ExpectedURIs and verification reports retain signed spelling.
+	// External resources still require exact authorization after resolution.
+	MapAnyURI bool
 	// Manifests selects recursive Manifest validation. Zero retains core XMLDSig behavior
 	// without checking Manifest contents.
 	Manifests ManifestPolicy
@@ -419,11 +435,14 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 		return nil, fmt.Errorf("%w: SignedInfo children/reference count", ErrStructure)
 	}
 
-	plan := &corePlan{sig: sig, si: si, sv: sv, policy: p, processing: opt.Processing, allowXPointerSchemes: opt.AllowXPointerSchemes}
+	plan := &corePlan{sig: sig, si: si, sv: sv, policy: p, processing: opt.Processing, allowXPointerSchemes: opt.AllowXPointerSchemes, omittedURI: opt.OmittedURI}
 	plan.processing.Signature = selected // caller cannot override the containing Signature
+	plan.mapAnyURI = opt.MapAnyURI
 	plan.processing.IDRules = coreIDRules(opt)
 
-	plan.cm, err = parseCanonicalTransform(signed[0], lexicon.DSigElementCanonicalizationMethod)
+	cm, sm := methodNodes(signed, opt, template)
+
+	plan.cm, err = parseCanonicalTransform(cm, lexicon.DSigElementCanonicalizationMethod)
 	if err != nil {
 		return nil, err
 	}
@@ -432,12 +451,12 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 		return nil, fmt.Errorf("%w: SignedInfo canonicalization", ErrPolicy)
 	}
 
-	plan.spec, err = parseSignatureMethod(signed[1], p)
+	plan.spec, err = parseSignatureMethod(sm, p)
 	if err != nil {
 		return nil, err
 	}
 
-	plan.method = plan.spec.algorithm
+	plan.method, _ = requiredAttribute(signed[1], lexicon.SecurityAttrAlgorithm)
 	report.SignatureMethod = plan.method
 
 	if template {
@@ -463,7 +482,7 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 	plan.processing.AllowedTransforms = slices.Clone(plan.processing.AllowedTransforms)
 	plan.processing.IDRules = cloneIDRules(plan.processing.IDRules)
 
-	plan.external, err = newResourceSession(opt.External)
+	plan.external, err = newResourceSession(opt.External, opt.MapAnyURI)
 	if err != nil {
 		return nil, err
 	}
@@ -612,6 +631,7 @@ func recordReferenceFailure(references []ReferenceReport, re *ReferenceError, st
 }
 
 type coreReference struct {
+	binding    string
 	uri        string
 	typeURI    string
 	method     string
@@ -621,6 +641,8 @@ type coreReference struct {
 }
 
 type corePlan struct {
+	mapAnyURI            bool
+	omittedURI           string
 	sig                  *tree.Node
 	si                   *tree.Node
 	sv                   *tree.Node
@@ -655,14 +677,15 @@ func (plan *corePlan) prepareReferences(ctx context.Context, doc *document.Docum
 		expected[uri]++
 	}
 
+	binding := plan.omittedURI
 	for i, n := range nodes {
-		ref, err := parseCoreReference(ctx, doc, n, plan.policy, plan.processing, template)
+		ref, err := plan.parseCoreReference(ctx, doc, n, template, &binding)
 		if err != nil {
 			return &ReferenceError{i, report.References[i].URI, stageStructure, err}
 		}
 
 		if opt.ExpectedURIs != nil {
-			if expected[ref.uri] == 0 {
+			if ref.binding != "" || expected[ref.uri] == 0 {
 				return fmt.Errorf("%w: unexpected reference URI/multiplicity", ErrPolicy)
 			}
 
@@ -679,7 +702,7 @@ func (plan *corePlan) prepareReferences(ctx context.Context, doc *document.Docum
 	return nil
 }
 
-func parseCoreReference(ctx context.Context, doc *document.Document, n *tree.Node, p Policy, opt reference.Options, template bool) (coreReference, error) {
+func (plan *corePlan) parseCoreReference(ctx context.Context, doc *document.Document, n *tree.Node, template bool, binding *string) (coreReference, error) {
 	var ref coreReference
 
 	children, err := structure(n, lexicon.DSigElementReference, lexicon.SecurityAttrURI, lexicon.SecurityAttrID, lexicon.SecurityAttrType)
@@ -689,7 +712,11 @@ func parseCoreReference(ctx context.Context, doc *document.Document, n *tree.Nod
 
 	ref.uri, err = requiredAttribute(n, lexicon.SecurityAttrURI)
 	if err != nil {
-		return ref, err
+		if *binding == "" {
+			return ref, err
+		}
+
+		ref.binding, *binding = *binding, ""
 	}
 
 	ref.typeURI, _ = getAttr(n, document.Name{Local: lexicon.SecurityAttrType})
@@ -707,7 +734,7 @@ func parseCoreReference(ctx context.Context, doc *document.Document, n *tree.Nod
 		return ref, fmt.Errorf("%w: Reference children", ErrStructure)
 	}
 
-	if err := reference.ValidateTransforms(ref.transforms, opt); err != nil {
+	if err := reference.ValidateTransforms(ref.transforms, plan.processing); err != nil {
 		return ref, processingError(err)
 	}
 
@@ -721,7 +748,7 @@ func parseCoreReference(ctx context.Context, doc *document.Document, n *tree.Nod
 		return ref, err
 	}
 
-	if !permits(p.AllowedDigestMethods, ref.method) {
+	if !permits(plan.policy.AllowedDigestMethods, ref.method) {
 		return ref, fmt.Errorf("%w: digest method", ErrPolicy)
 	}
 
@@ -766,6 +793,11 @@ func parseTransform(ctx context.Context, tr *tree.Node, doc *document.Document) 
 	algorithm, err := requiredAttribute(tr, lexicon.SecurityAttrAlgorithm)
 	if err != nil {
 		return reference.Transform{}, err
+	}
+
+	if algorithm == reference.XPointerTransform {
+		method, err := transformxml.Parse(ctx, doc, tr)
+		return method, transformXMLError(err)
 	}
 
 	if reference.IsExtension(algorithm) {
@@ -891,4 +923,30 @@ func coreCoverage(doc *document.Document, sig *tree.Node, resolved reference.Res
 	}
 
 	return doc, target, exclude
+}
+
+// Only method parsing sees the corrected attribute. Canonicalization always
+// operates on the original SignedInfo, including the original URI spelling.
+func methodAlias(n *tree.Node, oldURI, uri string) *tree.Node {
+	for i, a := range n.Attrs {
+		if a.Name.Space == "" && a.Name.Local == lexicon.SecurityAttrAlgorithm && a.Value == oldURI {
+			copyNode := *n
+			copyNode.Attrs = slices.Clone(n.Attrs)
+			copyNode.Attrs[i].Value = uri
+
+			return &copyNode
+		}
+	}
+
+	return n
+}
+
+func methodNodes(signed []*tree.Node, opt SignatureOptions, template bool) (*tree.Node, *tree.Node) {
+	cm, sm := signed[0], signed[1]
+	if opt.AllowRFC6931Aliases && !template {
+		cm = methodAlias(cm, "http://www.w3.org/2006/12/xmlc12n11#", tree.AlgorithmCanonical11)
+		sm = methodAlias(sm, "http://www.w3.org/2007/05/xmldsig-more#rsa-sha224", RSASHA224)
+	}
+
+	return cm, sm
 }

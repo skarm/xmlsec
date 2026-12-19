@@ -69,7 +69,12 @@ func (p *processor) parseReader(ctx context.Context, src *streamio.Reader) (Data
 
 	limits.MaxNodeSetNodes = min(maxNodes, remaining)
 
-	doc, err := document.ParseReader(ctx, src, limits)
+	parser := document.ParseOptions{Limits: limits}
+	if p.opt.AllowXMLDTD {
+		parser.Profile = document.DTDProfile
+	}
+
+	doc, err := parser.ParseReader(ctx, src)
 	if err != nil {
 		return Data{}, fmt.Errorf("%w: XML conversion: %w", ErrInput, err)
 	}

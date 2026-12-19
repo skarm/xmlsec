@@ -26,6 +26,8 @@ type referenceSource struct {
 	limits ResourceLimits
 	// rawDigest binds replay to the originally verified raw resource bytes.
 	rawDigest []byte
+	// http captures unauthenticated transport metadata for replay consistency.
+	http *HTTPMetadata
 	// captureManifest permits retaining bounded original Manifest bytes.
 	captureManifest bool
 	// rawManifest retains those original bytes when Manifest capture is enabled.
@@ -66,6 +68,10 @@ func (s *referenceSource) writeOutputs(ctx context.Context, dst, canonical io.Wr
 
 	if nilcheck.IsNil(reader) {
 		return nil, fmt.Errorf("%w: nil resource reader", ErrReference)
+	}
+
+	if err := s.recordHTTP(reader); err != nil {
+		return nil, err
 	}
 
 	bounded := &streamio.Reader{Context: ctx, Source: reader, Limit: int64(min(s.limits.MaxResourceBytes, *resources)), LimitError: ErrPolicy}

@@ -33,14 +33,23 @@ rejected. The supported profiles below define the scope of interoperability.
   and bounded Manifest graphs. External/transformed Manifests require explicit
   policy; derived-node coverage does not establish original-node coverage.
   Complete fragment URIs are allowlisted and resolvers supply identified octets.
-  Base-URI resolution is opt-in; arbitrary LEIRI/fragment selection is unsupported.
+  Optional anyURI mapping applies XML Base and LEIRI processing before exact
+  authorization. Fragment selection is bounded. See the [XMLDSig review](xmldsig-review.md).
 - RSA/ECDSA SHA-2, RSA-PSS, Ed25519/Ed25519ph and separate HMAC profiles.
   Ed25519ctx, Ed448 and Ed448ph use explicit method allowlists. Ed25519ctx
   requires the same caller-configured context for signing and verification.
   Ed448 keys use RFC 8410 SPKI and PKCS#8, including DEREncodedKeyValue for
   KeyInfo. Ed448 certificate validation is outside the profile.
   Legacy verification/HMAC policies explicitly permit SHA-1; RSA-SHA1 generation
-  additionally requires `Policy.AllowLegacySigning`. DSA signing is unsupported.
+  additionally requires `Policy.AllowLegacySigning`. DSA-SHA1 document generation remains
+  disabled. DSA-SHA256 accepts an explicit external signer with 2048/256 or
+  3072/256 parameters. ECDSA-SHA1 in XML is verification-only with explicit permission.
+  SHA-224, SHA-3 and HMAC-RIPEMD160 require explicit algorithm selection.
+  Poly1305 requires a fresh one-time key for each signature.
+  Separate octet APIs cover archived RSA signatures, external DSA and ECDSA
+  signers, optional digests and MACs, ESIGN and fixed PSS parameters.
+  These diagnostics do not validate references or establish document trust.
+  See [provider requirements and test scope](xmldsig-review.md).
   Compatibility algorithms and the three explicit EdDSA methods are disabled
   in Go FIPS mode.
 - KeyInfo candidates, X509Data groups/selectors and explicitly authorized

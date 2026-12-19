@@ -275,6 +275,18 @@ func TestLegacySignatureFixtures(t *testing.T) {
 
 	ours = write(t, filepath.Join(fixture.work, "go-sha1-reference.xml"), output)
 	verifyJava(t, java(t, fixture, "CoreOracle", "verify-legacy", key.public, ours, "0"), true)
+
+	policy := xmldsig.LegacyVerificationPolicy()
+	policy.AllowLegacySigning = true
+	legacy, err := xmldsig.SignEnveloped(t.Context(), input, key.signer, xmldsig.SignOptions{SignatureMethod: xmldsig.RSASHA1, Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := legacy.XML(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyJava(t, java(t, fixture, "CoreOracle", "verify-legacy", key.public, write(t, filepath.Join(fixture.work, "legacy-rsa.xml"), wire), "0"), true)
 }
 
 func TestCoreSignatures(t *testing.T) {
@@ -366,7 +378,10 @@ func stage4NativeResources(t *testing.T, resources map[string][]byte) []string {
 	t.Helper()
 	dir := t.TempDir()
 
-	args := make([]string, 0, 2*len(resources))
+	// xmlsec1 1.3.13 classifies mapped urn: references as remote. These
+	// fixed fixtures supply every external resource through local URL maps.
+	args := make([]string, 0, 6+2*len(resources))
+	args = append(args, flagEnabledReferenceURIs, "same-doc,remote", "--enabled-retrieval-method-uris", "same-doc,remote", "--enabled-key-info-reference-uris", "same-doc,remote")
 	for uri, data := range resources {
 		path := write(t, filepath.Join(dir, strconv.Itoa(len(args))+".bin"), data)
 		args = append(args, "--url-map:"+uri, path)
@@ -393,7 +408,7 @@ func stage4InteropExchange(t *testing.T, fixture *interopFixture, test stage4Int
 	out, stderr := command(t, fixture, true, nil, xmlsecExecutable(), append(args, path)...)
 
 	buffers := regexp.MustCompile(`(?s)== PreDigest data - start buffer:\n(.*?)\n== PreDigest data - end buffer`).FindAllSubmatch(append(out, stderr...), -1)
-	if len(buffers) != 1 || !bytes.Equal(buffers[0][1], test.DigestInputs[0]) {
+	if len(buffers) != 1 || !sameDigestDump(buffers[0][1], test.DigestInputs[0]) {
 		t.Fatal("fixed independent digest bytes changed")
 	}
 
@@ -1347,4 +1362,14 @@ func xadesPublishedSchemaRejects(t *testing.T, fixture *interopFixture, schema s
 			xadesSchemaFragment(t, fixture, schema, xmldsig.Signatures(draft)[0], false)
 		})
 	}
+}
+
+// Older xmlsec1 prints raw XML, newer versions wrap a hexadecimal dump.
+// Both formats must reproduce every byte of the original fixture.
+func sameDigestDump(data, want []byte) bool {
+	if bytes.Equal(data, want) {
+		return true
+	}
+	decoded, err := hex.DecodeString(strings.ReplaceAll(string(data), "\n", ""))
+	return err == nil && bytes.Equal(decoded, want)
 }

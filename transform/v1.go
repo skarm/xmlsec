@@ -214,6 +214,12 @@ func (p *v1Processor) Validate(ctx context.Context, t reference.Transform) error
 
 // Apply evaluates an allowed transform with shared operation, string and node budgets.
 func (p *v1Processor) Apply(ctx context.Context, t reference.Transform, in reference.Data, ec reference.ExtensionContext) (reference.Data, error) {
+	return p.apply(ctx, t, in, ec, nil)
+}
+
+type filterOutput func(context.Context, document.NodeSet, []filterSelection) error
+
+func (p *v1Processor) apply(ctx context.Context, t reference.Transform, in reference.Data, ec reference.ExtensionContext, emit filterOutput) (reference.Data, error) {
 	program, err := p.approved(ctx, t)
 	if err != nil {
 		return reference.Data{}, err
@@ -283,7 +289,19 @@ func (p *v1Processor) Apply(ctx context.Context, t reference.Transform, in refer
 	if t.Algorithm == reference.XPath {
 		kept, err = applyXPathNodes(ctx, set.Nodes(), program[0].expression, evaluators[0], view)
 	} else {
-		kept, err = applyFilter2Nodes(ctx, t.XPath, program, evaluators, view, set)
+		filters, e := evaluateFilters(ctx, t.XPath, program, evaluators, view, set)
+		if e != nil {
+			return reference.Data{}, e
+		}
+
+		if emit != nil {
+			return reference.Data{}, emit(ctx, set, filters)
+		}
+
+		kept, err = filterNodes(ctx, set.Nodes(), filters)
+		if err != nil {
+			return reference.Data{}, executionError(err)
+		}
 	}
 
 	if err != nil {
@@ -447,7 +465,7 @@ func applyXPathNodes(ctx context.Context, nodes []document.Node, expression *xpa
 	return kept, nil
 }
 
-func applyFilter2Nodes(ctx context.Context, expressions []reference.XPathExpression, program []compiled, evaluators []xpath.Evaluator, view *xdm.Document, set document.NodeSet) ([]document.Node, error) {
+func evaluateFilters(ctx context.Context, expressions []reference.XPathExpression, program []compiled, evaluators []xpath.Evaluator, view *xdm.Document, set document.NodeSet) ([]filterSelection, error) {
 	filters := make([]filterSelection, len(program))
 
 	for i := range program {
@@ -473,12 +491,7 @@ func applyFilter2Nodes(ctx context.Context, expressions []reference.XPathExpress
 		filters[i] = filterSelection{expressions[i].Filter, roots}
 	}
 
-	kept, err := filterNodes(ctx, set.Nodes(), filters)
-	if err != nil {
-		return nil, executionError(err)
-	}
-
-	return kept, nil
+	return filters, nil
 }
 
 func hereFunction(here document.Element, doc *xdm.Document) xpath.Function {

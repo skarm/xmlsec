@@ -218,6 +218,10 @@ func (s signatureSpec) validatePolicy(p Policy) error {
 
 	if h, ok := macHash(s.algorithm); ok {
 		u, _ := digestURI(h)
+		if h == crypto.RIPEMD160 {
+			u = RIPEMD160
+		}
+
 		if !permits(p.AllowedDigestMethods, u) {
 			return fmt.Errorf("%w: HMAC hash", ErrPolicy)
 		}
@@ -259,7 +263,7 @@ func (s signatureSpec) validatePublicKey(key crypto.PublicKey, p Policy) error {
 }
 
 func (s signatureSpec) validateSigner(signer crypto.Signer) error {
-	if s.algorithm == DSASHA1 {
+	if s.algorithm == DSASHA1 || s.algorithm == ECDSASHA1 {
 		return fmt.Errorf("%w: legacy signature generation is disabled", ErrPolicy)
 	}
 
@@ -440,8 +444,12 @@ func verifyParameterizedPSS(k *rsa.PublicKey, digest, signature []byte, p PSSPar
 
 func macHash(method string) (crypto.Hash, bool) {
 	switch method {
+	case HMACRIPEMD160:
+		return crypto.RIPEMD160, true
 	case HMACSHA1:
 		return crypto.SHA1, true
+	case HMACSHA224:
+		return crypto.SHA224, true
 	case HMACSHA256:
 		return crypto.SHA256, true
 	case HMACSHA384:
@@ -457,6 +465,8 @@ func digestURI(h crypto.Hash) (string, error) {
 	switch h {
 	case crypto.SHA1:
 		return SHA1, nil
+	case crypto.SHA224:
+		return SHA224, nil
 	case crypto.SHA256:
 		return SHA256, nil
 	case crypto.SHA384:

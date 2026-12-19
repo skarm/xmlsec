@@ -273,7 +273,7 @@ func normalizeEnvelopedAlgorithms(pub crypto.PublicKey, opt SignOptions, p Polic
 		opt.DigestMethod = SHA256
 	}
 
-	if opt.SignatureMethod == DSASHA1 || opt.SignatureMethod == RSASHA1 && !p.AllowLegacySigning {
+	if opt.SignatureMethod == DSASHA1 || opt.SignatureMethod == ECDSASHA1 || opt.SignatureMethod == RSASHA1 && !p.AllowLegacySigning {
 		return opt, fmt.Errorf("%w: legacy signature generation is disabled", ErrPolicy)
 	}
 

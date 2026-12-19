@@ -221,13 +221,22 @@ func VerifyHMACReader(ctx context.Context, src io.Reader, value, secret []byte, 
 // Internal credential modes are selected only by distinct public APIs. A byte
 // slice passed as crypto.PublicKey cannot become an HMAC secret.
 type signatureCredential struct {
-	public crypto.PublicKey
-	signer crypto.Signer
-	secret []byte
-	mac    bool
+	public  crypto.PublicKey
+	signer  crypto.Signer
+	secret  []byte
+	mac     bool
+	oneTime bool
 }
 
 func (c signatureCredential) validate(s signatureSpec, p Policy) error {
+	if c.oneTime {
+		if !c.mac || s.algorithm != Poly1305 || len(c.secret) != 32 {
+			return ErrKey
+		}
+
+		return nil
+	}
+
 	if c.mac {
 		if _, ok := macHash(s.algorithm); !ok {
 			return fmt.Errorf("%w: shared-secret API requires HMAC", ErrKey)
@@ -262,6 +271,10 @@ func (c signatureCredential) validateSigner(s signatureSpec, p Policy) error {
 func (c signatureCredential) prepareInput(ctx context.Context, s signatureSpec, emit func(io.Writer) error) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	if c.oneTime {
+		return c.polyTag(ctx, emit)
 	}
 
 	if c.mac {
@@ -333,6 +346,10 @@ func (c signatureCredential) readInput(ctx context.Context, s signatureSpec, src
 func (c signatureCredential) verifyPrepared(s signatureSpec, digest, value []byte, p Policy) error {
 	if c.mac {
 		if !hmac.Equal(digest, value) {
+			if c.oneTime {
+				return fmt.Errorf("%w: Poly1305", ErrSignature)
+			}
+
 			return fmt.Errorf("%w: HMAC", ErrSignature)
 		}
 

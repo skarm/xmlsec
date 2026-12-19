@@ -134,3 +134,31 @@ func BenchmarkURIContext(b *testing.B) {
 		}
 	})
 }
+
+// TestXMLBaseJAXP replays namespace-aware JAXP DocumentBuilder element
+// getBaseURI results, with the document URI set to the retrieval location.
+// A child resource replaces the base's fragment (RFC 3986 §5.2.2).
+func TestXMLBaseJAXP(t *testing.T) {
+	const retrieval = "https://retrieved.test/root/doc.xml"
+	const inherited = "https://retrieved.test/root/dir/"
+	base, err := uriref.Base("https://fallback.test/doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &tree.Node{Attrs: []tree.Attribute{{Name: document.Name{Space: document.XMLNamespace, Local: "base"}, Value: "dir/"}}}
+	for _, tc := range []struct{ ns, attr, want string }{
+		{document.XMLNamespace, "child/", inherited + "child/"},
+		{"", "ignored/", inherited},
+		{"urn:p", "ignored/", inherited},
+		{document.XMLNamespace, "https://target.test/", "https://target.test/"},
+		{document.XMLNamespace, "../up/", "https://retrieved.test/root/up/"},
+		{document.XMLNamespace, "", inherited},
+		{document.XMLNamespace, "#s", inherited},
+	} {
+		child := &tree.Node{Parent: root, Attrs: []tree.Attribute{{Name: document.Name{Space: tc.ns, Local: "base"}, Value: tc.attr}}}
+		got, err := uriref.Resolve("g", base, retrieval, child)
+		if err != nil || got != tc.want+"g" {
+			t.Errorf("%+v: %q, %v", tc, got, err)
+		}
+	}
+}

@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"fmt"
 
+	"github.com/skarm/xmlsec/c14n"
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
+	"github.com/skarm/xmlsec/internal/transformxml"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/internal/x509cert"
 	"github.com/skarm/xmlsec/reference"
@@ -480,16 +482,8 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 		return nil, fmt.Errorf("%w: too many template reference transforms", ErrPolicy)
 	}
 
-	for _, tr := range r.Transforms {
-		if reference.IsExtension(tr.Algorithm) || reference.IsDecryptionTransform(tr.Algorithm) {
-			if err := reference.ValidateTransformParameters(tr); err != nil {
-				return nil, err
-			}
-		} else {
-			if err := reference.ValidateTransforms([]reference.Transform{tr}, reference.Options{}); err != nil {
-				return nil, err
-			}
-		}
+	if err := checkTemplateTransforms(r.Transforms); err != nil {
+		return nil, err
 	}
 
 	n := newDS(lexicon.DSigElementReference)
@@ -514,6 +508,10 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 				if err := appendProgramParameters(ctx, t, tr); err != nil {
 					return nil, err
 				}
+			} else if tr.Algorithm == reference.XPointerTransform {
+				if err := transformxml.AppendParameters(ctx, t, tr); err != nil {
+					return nil, err
+				}
 			} else if reference.IsDecryptionTransform(tr.Algorithm) {
 				appendDecryptionParameters(t, tr.ExceptURIs)
 			}
@@ -530,4 +528,20 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 	add(n, newDS(lexicon.DSigElementDigestValue))
 
 	return n, nil
+}
+
+func checkTemplateTransforms(transforms []reference.Transform) error {
+	for _, tr := range transforms {
+		if reference.IsExtension(tr.Algorithm) || reference.IsDecryptionTransform(tr.Algorithm) || tr.Algorithm == reference.XPointerTransform || tr.Algorithm == c14n.Minimal {
+			if err := reference.ValidateTransformParameters(tr); err != nil {
+				return err
+			}
+		} else {
+			if err := reference.ValidateTransforms([]reference.Transform{tr}, reference.Options{}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }

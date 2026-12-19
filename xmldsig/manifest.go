@@ -411,8 +411,9 @@ func (b *manifestGraphBuilder) registerManifest(t *coreTask) ([]*tree.Node, erro
 }
 
 func (b *manifestGraphBuilder) buildManifestReferences(m *manifestPlan, children []*tree.Node, depth int) error {
+	binding := b.plan.omittedURI
 	for i, n := range children {
-		r, err := parseCoreReference(b.ctx, m.scope.doc, n, b.plan.policy, b.plan.processing, b.template)
+		r, err := b.plan.parseCoreReference(b.ctx, m.scope.doc, n, b.template, &binding)
 		if err != nil {
 			return (&coreTask{ref: r, owner: m, index: i}).wrap(stageStructure, err)
 		}
@@ -848,7 +849,9 @@ func (v *manifestVerifier) attachExternalManifest(t *coreTask, rr ReferenceResul
 			return fmt.Errorf("%w: Manifest ID scope: %w", ErrReference, err)
 		}
 
-		scope = &manifestScope{doc: doc, resolver: resolver, uri: key.uri, transformed: derived}
+		// Cache by requested resource, but resolve relative references against
+		// the final retrieval URI after an explicitly authorized redirect.
+		scope = &manifestScope{doc: doc, resolver: resolver, uri: rr.retrievalURI(key.uri), transformed: derived}
 		g.externalScopes[key] = scope
 	}
 	// The edge belongs to its parent's scope; its attached node and descendants

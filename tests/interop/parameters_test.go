@@ -181,6 +181,29 @@ func testParametersCase(t *testing.T, cfg signatureParameterCase, priv, spki, se
 	result := probe(t, fixture, "parametersprobe", verifyTask, true)
 	assertJSON(t, result, nameValid, true)
 
+	if cfg.kind == namePss && !cfg.defaultParams && cfg.mgf == cfg.hash && cfg.salt == cfg.hash/8 {
+		// Retain just the selected DigestMethod. For SHA-256 also exercise
+		// an empty RSAPSSParams, distinct from omitting the element.
+		defaults := xmlDoc(t, reverse)
+		root := tree.Root(defaults)
+		params := one(t, root, pssURI, "RSAPSSParams")
+		digest := params.Children[0]
+		params.Children = nil
+		if cfg.hash != 256 {
+			params.Children = []*tree.Node{digest}
+		}
+		msg := externalCanonical(t, fixture, defaults, one(t, root, ds, "SignedInfo"), exc)
+		value := one(t, root, ds, "SignatureValue")
+		setText(value, base64String(exchange.sign(t, msg)))
+		verifyTask[nameInput] = xmlBytes(t, defaults)
+		assertJSON(t, probe(t, fixture, "parametersprobe", verifyTask, true), nameValid, true)
+		wrong := exchange
+		wrong.cfg.salt--
+		setText(value, base64String(wrong.sign(t, msg)))
+		verifyTask[nameInput] = xmlBytes(t, defaults)
+		probe(t, fixture, "parametersprobe", verifyTask, false)
+	}
+
 	if cfg.kind == namePss && cfg.hash != 256 && cfg.mgf == cfg.hash && cfg.salt == cfg.hash/8 {
 		empty := xmlDoc(t, reverse)
 		mgf := one(t, tree.Root(empty), pssURI, "MaskGenerationFunction")

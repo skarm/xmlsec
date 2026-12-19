@@ -368,7 +368,7 @@ func (p *dtdContentParser) cdata() error {
 	return nil
 }
 
-func (p *dtdContentParser) piBase() string {
+func (p *dtdContentParser) originBase() string {
 	if len(p.stack) == 0 {
 		return p.rootBase
 	}
@@ -433,7 +433,7 @@ func (p *dtdContentParser) processingInstruction() error {
 			return err
 		}
 
-		p.output.fixes = append(p.output.fixes, dtdTextFix{kind: PINode, value: body[at:], base: p.piBase()})
+		p.output.fixes = append(p.output.fixes, dtdTextFix{kind: PINode, value: body[at:], base: p.originBase()})
 	}
 
 	if err := p.output.write(p.text[:end]); err != nil {
@@ -478,10 +478,7 @@ func (p *dtdContentParser) startTag() error {
 		return err
 	}
 
-	nodeBase := ""
-	if len(p.stack) == 0 {
-		nodeBase = p.rootBase
-	}
+	nodeBase := p.originBase()
 
 	if err := p.output.nodeBudget(); err != nil {
 		return err
@@ -560,7 +557,9 @@ func (p *dtdContentParser) include(name string) error {
 
 	var err error
 
-	value, entityBase, override := entity.value, p.base, ""
+	// An internal replacement at the top level of a parsed external
+	// entity inherits its origin. Nested markup inherits from its parent.
+	value, entityBase, override := entity.value, p.base, p.originBase()
 	if entity.external {
 		if p.state.options.SkipExternal {
 			p.state.report("skipped-entity", name)

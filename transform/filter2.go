@@ -64,24 +64,9 @@ func filterNodes(ctx context.Context, input []document.Node, filters []filterSel
 	var out []document.Node
 
 	for _, n := range input {
-		// Filter2 starts with the whole document; only the final intersection with
-		// the original input is returned. A union cannot introduce foreign nodes.
-		keep := true
-
-		for _, f := range filters {
-			selected, err := f.expanded(ctx, n)
-			if err != nil {
-				return nil, err
-			}
-
-			switch f.operation {
-			case "intersect":
-				keep = keep && selected
-			case "subtract":
-				keep = keep && !selected
-			case "union":
-				keep = keep || selected
-			}
+		keep, err := filterMember(ctx, n, filters)
+		if err != nil {
+			return nil, err
 		}
 
 		if keep {
@@ -90,4 +75,28 @@ func filterNodes(ctx context.Context, input []document.Node, filters []filterSel
 	}
 
 	return out, nil
+}
+
+func filterMember(ctx context.Context, n document.Node, filters []filterSelection) (bool, error) {
+	// Filter2 starts with the whole document; only the final intersection with
+	// the original input is returned. A union cannot introduce foreign nodes.
+	keep := true
+
+	for _, f := range filters {
+		selected, err := f.expanded(ctx, n)
+		if err != nil {
+			return false, err
+		}
+
+		switch f.operation {
+		case "intersect":
+			keep = keep && selected
+		case "subtract":
+			keep = keep && !selected
+		case "union":
+			keep = keep || selected
+		}
+	}
+
+	return keep, nil
 }

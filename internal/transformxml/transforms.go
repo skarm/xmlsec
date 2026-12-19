@@ -212,6 +212,10 @@ func Parse(ctx context.Context, doc *document.Document, n *tree.Node) (reference
 		return reference.Transform{}, err
 	}
 
+	if algorithm == reference.XPointerTransform {
+		return parsePointer(children)
+	}
+
 	if len(children) != 0 {
 		return reference.Transform{}, reference.ErrInput
 	}
@@ -253,7 +257,15 @@ func AppendParameters(ctx context.Context, n *tree.Node, t reference.Transform) 
 		return AppendProgram(ctx, n, t)
 	}
 
-	if !canonicalAlgorithm(t.Algorithm) && t.Algorithm != reference.Base64 && t.Algorithm != reference.EnvelopedSignature {
+	if t.Algorithm == reference.XPointerTransform {
+		child := &tree.Node{Kind: tree.ElementNode, Name: document.Name{Space: reference.XPointerNamespace, Local: "XPointer"}, Prefix: "xp", NS: []tree.Namespace{{Prefix: "xp", URI: reference.XPointerNamespace}}}
+		text(child, t.XPointer)
+		add(n, child)
+
+		return nil
+	}
+
+	if !canonicalAlgorithm(t.Algorithm) && t.Algorithm != c14n.Minimal && t.Algorithm != reference.Base64 && t.Algorithm != reference.EnvelopedSignature {
 		return reference.ErrUnsupported
 	}
 
@@ -458,3 +470,28 @@ func setAttr(n *tree.Node, local, value string) {
 }
 
 func text(n *tree.Node, value string) { add(n, &tree.Node{Kind: tree.TextNode, Data: value}) }
+
+func parsePointer(children []*tree.Node) (reference.Transform, error) {
+	if len(children) != 1 || children[0].Name != (document.Name{Space: reference.XPointerNamespace, Local: "XPointer"}) || len(children[0].Attrs) != 0 {
+		return reference.Transform{}, reference.ErrInput
+	}
+
+	var b strings.Builder
+
+	for _, n := range children[0].Children {
+		switch n.Kind {
+		case tree.TextNode:
+			b.WriteString(n.Data)
+		case tree.CommentNode, tree.PINode:
+		default:
+			return reference.Transform{}, reference.ErrInput
+		}
+	}
+
+	tr := reference.Transform{Algorithm: reference.XPointerTransform, XPointer: b.String()}
+	if err := reference.ValidateTransformParameters(tr); err != nil {
+		return reference.Transform{}, err
+	}
+
+	return tr, nil
+}

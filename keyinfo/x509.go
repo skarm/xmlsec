@@ -358,3 +358,33 @@ func x509DigestSize(algorithm string) int {
 		return 0
 	}
 }
+
+// NewCertificateDigest computes a SHA-256, SHA-384 or SHA-512 selector over
+// the supplied DER certificate octets. It does not validate trust or usage.
+func NewCertificateDigest(algorithm string, der []byte) (CertificateDigest, error) {
+	if len(der) > defaultMaxBlobBytes {
+		return CertificateDigest{}, ErrLimit
+	}
+
+	if _, err := x509cert.ParseWithMaxBytes(der, defaultMaxBlobBytes); err != nil {
+		return CertificateDigest{}, fmt.Errorf("%w: X509Certificate: %w", ErrInput, err)
+	}
+
+	var value []byte
+
+	switch algorithm {
+	case lexicon.DigestSHA256:
+		d := sha256.Sum256(der)
+		value = d[:]
+	case lexicon.DigestSHA384:
+		d := sha512.Sum384(der)
+		value = d[:]
+	case lexicon.DigestSHA512:
+		d := sha512.Sum512(der)
+		value = d[:]
+	default:
+		return CertificateDigest{}, ErrUnsupported
+	}
+
+	return CertificateDigest{Algorithm: algorithm, Value: value}, nil
+}

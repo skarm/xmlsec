@@ -50,6 +50,10 @@ type Options struct {
 	// XMLLimits applies when octets are parsed as XML. An entirely zero value
 	// selects document.DefaultLimits; otherwise all required fields must be valid.
 	XMLLimits document.Limits
+	// AllowXMLDTD opts into bounded XML 1.0 internal DTD processing for
+	// implicit octet-to-node-set conversions. Attribute defaults and internal
+	// entities participate in the digest. External retrieval remains disabled.
+	AllowXMLDTD bool
 	// Signature is the exact containing Signature, required for enveloped.
 	// It is never rediscovered by ID, tag name, location, or document order.
 	Signature document.Element
@@ -122,7 +126,7 @@ func normalize(opt Options) (Options, error) {
 	}
 
 	for _, a := range opt.AllowedTransforms {
-		if !isC14N(a) && a != Base64 && a != EnvelopedSignature && !IsExtension(a) && !IsDecryptionTransform(a) {
+		if !isC14N(a) && a != XPointerTransform && a != c14n.Minimal && a != Base64 && a != EnvelopedSignature && !IsExtension(a) && !IsDecryptionTransform(a) {
 			return opt, fmt.Errorf("%w: algorithm %q", ErrUnsupported, a)
 		}
 	}
@@ -165,7 +169,7 @@ func validate(ctx context.Context, ts []Transform, opt Options) error {
 			return &StepError{i, t.Algorithm, fmt.Errorf("%w: XML decryption requires Canonical XML 1.0", ErrPolicy)}
 		}
 
-		if !isC14N(t.Algorithm) && t.Algorithm != Base64 && t.Algorithm != EnvelopedSignature && !IsExtension(t.Algorithm) && !IsDecryptionTransform(t.Algorithm) {
+		if !isC14N(t.Algorithm) && t.Algorithm != XPointerTransform && t.Algorithm != c14n.Minimal && t.Algorithm != Base64 && t.Algorithm != EnvelopedSignature && !IsExtension(t.Algorithm) && !IsDecryptionTransform(t.Algorithm) {
 			return &StepError{i, t.Algorithm, ErrUnsupported}
 		}
 

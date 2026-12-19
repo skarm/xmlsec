@@ -158,7 +158,12 @@ type Options struct {
 	AdditionalIDRules []reference.IDAttributeRule
 	// AllowedKeyData selects representations by expanded name: KeyName, RSAKeyValue,
 	// DSAKeyValue, ECKeyValue, DEREncodedKeyValue, X509Data, RetrievalMethod or
-	// KeyInfoReference. Nil permits every supported form; an empty slice denies all.
+	// KeyInfoReference. Nil permits these default forms. An empty slice denies all.
+	// PGPData, SPKIData and MgmtData require explicit selection. Only their
+	// untrusted metadata is exposed. None produces a key candidate.
+	// Explicit names in external namespaces retain matching direct KeyInfo
+	// children and PGPData/SPKIData extensions as opaque subtrees.
+	// Their content is never interpreted.
 	// KeyValue is a wrapper and cannot select a representation. Raw certificate
 	// retrieval requires both RetrievalMethod and X509Data. These parsing permissions
 	// grant no trust.
@@ -317,6 +322,10 @@ func (g X509Group) CertificateDigests() []CertificateDigest {
 // Result contains untrusted decoded key hints. A successful parse provides neither
 // a validity flag nor a trust decision. Parse returns no partial Result on error.
 type Result struct {
+	extensions  []document.Element
+	management  []string
+	pgp         []PGPData
+	expressions [][][]byte
 	// candidates contains parsed key descriptions without granting trust.
 	candidates []Candidate
 	// names retains KeyName values for application policy.
@@ -325,6 +334,16 @@ type Result struct {
 	groups []X509Group
 	// external records external resource URIs used during parsing.
 	external []string
+}
+
+// Extensions returns explicitly allowed, opaque foreign elements.
+// The immutable subtrees remain part of the original XML snapshots.
+func (r *Result) Extensions() []document.Element {
+	if r == nil {
+		return nil
+	}
+
+	return append([]document.Element(nil), r.extensions...)
 }
 
 // Candidates returns an owned slice of immutable untrusted key candidates.

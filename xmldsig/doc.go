@@ -3,6 +3,11 @@
 // coverage and key trust; certificate and protocol validation belong to higher
 // layers.
 //
+// Keep verification errors and detailed reports within the trusted application.
+// An untrusted caller should receive the same generic failure for malformed XML,
+// an invalid signature, failed references and rejected policy. A uniform response
+// does not make the processing time of different failures identical.
+//
 // # Choose a signature profile
 //
 // [SignEnveloped] and [Verify] handle a single root-enveloped signature. The
@@ -76,6 +81,13 @@
 // requires Policy.AllowLegacySigning; DSA-SHA1 generation remains unsupported.
 // [LegacyHMACPolicy] separately opts into HMAC-SHA1 with the existing key/tag
 // bounds. Both legacy policies are disabled in FIPS mode; defaults remain SHA-2.
+// SHA-224, SHA-3 and [HMACRIPEMD160] require explicit algorithm lists.
+// [DSASHA256] uses application-supplied 2048/256 or 3072/256 keys and a
+// DER-returning signer. [ECDSASHA1] permits explicitly selected verification
+// only. [Poly1305Key] consumes a fresh key for a single attempt. Its receiver
+// must independently provision the corresponding one-time key.
+// [CheckNFC] and [ParseSignatureProperties] inspect original XML without
+// changing it. Offline grammar validation is in the xmldsig/schema package.
 // Approved XPath/Filter2/XSLT transforms use
 // github.com/skarm/xmlsec/transform. There is no implicit HTTP/file lookup or
 // full XMLDSig conformance claim.

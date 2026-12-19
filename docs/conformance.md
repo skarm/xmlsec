@@ -13,6 +13,9 @@ The [XML profile review](xml-profile-review.md) records the 194 XML Security,
 XML 1.1 and XML Schema validation checks, including independent comparisons
 and unresolved publisher cases.
 
+The [XMLDSig review](xmldsig-review.md) links the 269 checks in register order,
+including the scope of the optional archive and external provider APIs.
+
 ## Register structure
 
 - `documents`: selected standard editions, sources and reviewed errata.

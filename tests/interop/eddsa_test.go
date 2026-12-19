@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/ed448key"
 	"github.com/skarm/xmlsec/internal/signature"
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/xmldsig"
 )
 
@@ -33,6 +35,8 @@ func TestEdDSAVariantsOpenSSL(t *testing.T) {
 	for _, tc := range []struct {
 		instance, method, edContext string
 	}{
+		{instance: "Ed25519", method: xmldsig.Ed25519},
+		{instance: "Ed25519ph", method: xmldsig.Ed25519ph},
 		{instance: "Ed25519ctx", method: xmldsig.Ed25519ctx, edContext: "interop:xml-ed25519ctx"},
 		{instance: "Ed448", method: xmldsig.Ed448},
 		{instance: "Ed448ph", method: xmldsig.Ed448ph},
@@ -66,7 +70,7 @@ func checkEdDSAVariantOpenSSL(t *testing.T, fixture *interopFixture, instance, m
 	policy.Ed25519Context = edContext
 
 	var parameters []string
-	if method != xmldsig.Ed448 {
+	if method != xmldsig.Ed448 && method != xmldsig.Ed25519 {
 		parameters = []string{"-pkeyopt", "instance:" + instance}
 	}
 
@@ -92,14 +96,72 @@ func checkEdDSAVariantOpenSSL(t *testing.T, fixture *interopFixture, instance, m
 		t.Fatalf("%s signatures differ: Go %x, OpenSSL %x", instance, ours, got)
 	}
 
+	wrongMethod := xmldsig.Ed25519
+	switch public := signer.Public().(type) {
+	case ed25519.PublicKey:
+		if len(public) != 32 || len(got) != 64 {
+			t.Fatalf("unexpected %s lengths: key %d, signature %d", instance, len(public), len(got))
+		}
+		if method == xmldsig.Ed25519 {
+			wrongMethod = xmldsig.Ed25519ph
+		}
+	case ed448.PublicKey:
+		if len(public) != 57 || len(got) != 114 {
+			t.Fatalf("unexpected %s lengths: key %d, signature %d", instance, len(public), len(got))
+		}
+		wrongMethod = xmldsig.Ed448
+		if method == xmldsig.Ed448 {
+			wrongMethod = xmldsig.Ed448ph
+		}
+	default:
+		t.Fatalf("unexpected %s public key %T", instance, public)
+	}
+	wrong := xmldsig.DefaultPolicy()
+	wrong.AllowedSignatureMethods = []string{wrongMethod}
+	if err := xmldsig.VerifyMessage(t.Context(), message, got, signer.Public(), wrongMethod, wrong); !errors.Is(err, xmldsig.ErrSignature) {
+		t.Fatalf("%s under %s: expected signature mismatch, got %v", instance, wrongMethod, err)
+	}
+
 	if err := xmldsig.VerifyMessage(t.Context(), message, got, signer.Public(), method, policy); err != nil {
 		t.Fatalf("Go verification of OpenSSL %s signature: %v", instance, err)
 	}
+
+	// Repeat on XML. libxml2 canonicalizes the actual SignedInfo and OpenSSL
+	// supplies the signature, including the out-of-band Ed25519ctx context.
+	source := xmlDoc(t, []byte(`<doc ID="root">A &amp; B</doc>`))
+	signed, err := xmldsig.SignEnveloped(t.Context(), source, signer, xmldsig.SignOptions{SignatureMethod: method, Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := tree.Root(signed)
+	si := one(t, root, ds, "SignedInfo")
+	if attr(one(t, si, ds, "SignatureMethod"), "Algorithm") != "http://www.w3.org/2021/04/xmldsig-more#eddsa-"+strings.ToLower(instance) {
+		t.Fatalf("unexpected URI for %s", instance)
+	}
+	canonical := externalCanonical(t, fixture, signed, si, attr(one(t, si, ds, "CanonicalizationMethod"), "Algorithm"))
+	write(t, input, canonical)
+	command(t, fixture, true, nil, "openssl", slices.Concat(sign, parameters)...)
+	value := one(t, root, ds, "SignatureValue")
+	peer := read(t, opensslSignature)
+	if text(value) != base64String(peer) {
+		t.Fatalf("OpenSSL %s XML signature differs", instance)
+	}
+	check := func(b []byte, valid bool) {
+		t.Helper()
+		setText(value, base64String(b))
+		doc := xmlDoc(t, xmlBytes(t, signed))
+		result, err := xmldsig.Verify(t.Context(), doc, signer.Public(), xmldsig.VerifyOptions{Policy: policy})
+		if valid != (err == nil) || valid != (result != nil) {
+			t.Fatalf("%s: expected valid=%v, got %v", instance, valid, err)
+		}
+	}
+	check(peer, true)
+	check(peer[:len(peer)-1], false)
 }
 
 func generateEdDSAInteropKey(t *testing.T, method string) (crypto.Signer, []byte) {
 	t.Helper()
-	if method == xmldsig.Ed25519ctx {
+	if method == xmldsig.Ed25519ctx || method == xmldsig.Ed25519 || method == xmldsig.Ed25519ph {
 		_, signer, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
