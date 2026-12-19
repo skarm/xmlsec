@@ -3137,6 +3137,12 @@ func TestCompareSaxonLanguageDTDContracts(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			oracle := test.want
 			switch test.name {
+			case "DTD ambiguous element declarations":
+				// The duplicate declarations violate XML validity. Saxon uses
+				// the first declaration. We leave the optional Infoset whitespace
+				// classification unset for this ambiguous case (XDM 3.1 §6.7.3).
+				oracle = "0"
+				t.Log("Different whitespace classification for conflicting DTD declarations")
 			case "content CR":
 				oracle = "10,9"
 			case "comment CR", "CDATA CR":

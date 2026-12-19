@@ -1,0 +1,996 @@
+[
+  {
+    "id": "N-XML-PROCESSOR",
+    "good": "<!DOCTYPE r [<!ENTITY x \"a b\"><!ATTLIST r a NMTOKENS \" &x;  c \">]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"x\">]><r>&z;</r>"
+  },
+  {
+    "id": "N-NS-DEFAULT",
+    "good": "<r xmlns=\"urn:a\" a=\"x\"><s xmlns=\"\"><t/></s></r>",
+    "bad": "<r xmlns=\"urn:a\" xmlns=\"urn:b\"/>"
+  },
+  {
+    "id": "N-XML-LEXICAL",
+    "good": "<r a=\"&#9;\">é\r\n<!--c--><?pi data?>&amp;&#13;</r>",
+    "bad": "<r>\u0000</r>"
+  },
+  {
+    "id": "N-XML-SERIALIZE",
+    "good": "<r a=\"&#9;\">é\r\n<!--c--><?pi data?>&amp;&#13;</r>",
+    "bad": "<r>\u0000</r>"
+  },
+  {
+    "id": "N-NS-SCOPES",
+    "good": "<a xmlns:p=\"urn:x\"><p:b xmlns:p=\"urn:y\"/><p:b/></a>",
+    "bad": "<a><b xmlns:p=\"urn:y\"/><p:b/></a>"
+  },
+  {
+    "id": "N-XML-SINGLE-BYTE",
+    "good": "<?xml version=\"1.0\" encoding=\"iSo-8859-1\"?><r>é</r>",
+    "bad": "<?xml version=\"1.0\" encoding=\"bogus\"?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-document",
+    "good": "<r><a/></r>",
+    "bad": "<r/><a/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Char",
+    "good": "<r>😀</r>",
+    "bad": "<r>\u0001</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-S",
+    "good": "<r\r\n a =\t\"1\"/>",
+    "bad": "<r\u000ba=\"1\"/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-NameStartChar",
+    "good": "<_é/>",
+    "bad": "<1a/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-NameChar",
+    "good": "<é1-x.y/>",
+    "bad": "<e!/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Name",
+    "good": "<_é/>",
+    "bad": "<1a/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Names",
+    "good": "<!DOCTYPE r [<!ATTLIST r a IDREFS \"a b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a IDREFS \"a <b\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Nmtoken",
+    "good": "<!DOCTYPE r [<!ATTLIST r a (2a|b) \"2a\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a (2a|) \"2a\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Nmtokens",
+    "good": "<!DOCTYPE r [<!ATTLIST r a NMTOKENS \"1 -b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a NMTOKENS \"1 <b\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EntityValue",
+    "good": "<!DOCTYPE r [<!ENTITY x \"a&amp;b\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"a&b\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-AttValue",
+    "good": "<r a=\"&lt;\"/>",
+    "bad": "<r a=\"<\"/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-SystemLiteral",
+    "good": "<!DOCTYPE r [<!ENTITY a SYSTEM \"a b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY a SYSTEM a>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PubidLiteral",
+    "good": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a b!\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a^b\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PubidChar",
+    "good": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a b!\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a^b\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-CharData",
+    "good": "<r>a]]&gt;</r>",
+    "bad": "<r>]]></r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Comment",
+    "good": "<r><!--a-b--></r>",
+    "bad": "<r><!--a--b--></r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PI",
+    "good": "<r><?pi x?></r>",
+    "bad": "<r><?pi x</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PITarget",
+    "good": "<r><?xml-ok?></r>",
+    "bad": "<r><?XmL?></r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-CDSect",
+    "good": "<r><![CDATA[<a>]]></r>",
+    "bad": "<r><![cdata[a]]></r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-CDStart",
+    "good": "<r><![CDATA[<a>]]></r>",
+    "bad": "<r><![cdata[a]]></r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-CData",
+    "good": "<r><![CDATA[<&x;]]></r>",
+    "bad": "<r><![CDATA[a]]</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-CDEnd",
+    "good": "<r><![CDATA[<&x;]]></r>",
+    "bad": "<r><![CDATA[a]]</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-prolog",
+    "good": "<?xml version=\"1.0\"?><r/>",
+    "bad": "<?xml?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-XMLDecl",
+    "good": "<?xml version=\"1.0\"?><r/>",
+    "bad": "<?xml?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-VersionInfo",
+    "good": "<?xml version=\"1.0\"?><r/>",
+    "bad": "<?xml?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Eq",
+    "good": "<r a  = 'x'/>",
+    "bad": "<r a 'x'/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-VersionNum",
+    "good": "<?xml version=\"1.7\"?><r/>",
+    "bad": "<?xml version=\"1.x\"?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Misc",
+    "good": "<!--x--><r/><?p?>",
+    "bad": "<r/>tail"
+  },
+  {
+    "id": "N-XML-GRAMMAR-doctypedecl",
+    "good": "<!DOCTYPE r [<!ELEMENT r EMPTY>]><r/>",
+    "bad": "<r/><!DOCTYPE r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-DeclSep",
+    "good": "<!DOCTYPE r [<!ENTITY % p \"<!ELEMENT r EMPTY>\">%p;]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY % p \"\">%p]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-intSubset",
+    "good": "<!DOCTYPE r [<!--c--><?p ok?><!ELEMENT r ANY>]><r/>",
+    "bad": "<!DOCTYPE r [<!FOO r>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-markupdecl",
+    "good": "<!DOCTYPE r [<!--c--><?p ok?><!ELEMENT r ANY>]><r/>",
+    "bad": "<!DOCTYPE r [<!FOO r>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-extSubset",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<!ENTITY x \"x\">",
+    "badExternal": "<!ENTITY x"
+  },
+  {
+    "id": "N-XML-GRAMMAR-extSubsetDecl",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<!ENTITY x \"x\">",
+    "badExternal": "<!ENTITY x"
+  },
+  {
+    "id": "N-XML-GRAMMAR-SDDecl",
+    "good": "<?xml version=\"1.0\" standalone=\"yes\"?><r/>",
+    "bad": "<?xml version=\"1.0\" standalone=\"true\"?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-element",
+    "good": "<r><a/></r>",
+    "bad": "<r/><a/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-STag",
+    "good": "<r a=\"1\"></r>",
+    "bad": "<r a=\"1\"b=\"2\"></r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Attribute",
+    "good": "<r a  = 'x'/>",
+    "bad": "<r a 'x'/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-ETag",
+    "good": "<r></r >",
+    "bad": "<r></s>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-content",
+    "good": "<r>x<a/>y&amp;</r>",
+    "bad": "<r>x<a>y</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EmptyElemTag",
+    "good": "<r />",
+    "bad": "<r / >"
+  },
+  {
+    "id": "N-XML-GRAMMAR-elementdecl",
+    "good": "<!DOCTYPE r [<!ELEMENT r EMPTY>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r NONE>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-contentspec",
+    "good": "<!DOCTYPE r [<!ELEMENT r EMPTY>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r NONE>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-children",
+    "good": "<!DOCTYPE r [<!ELEMENT r (a?,(b|c)+)*>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (a??,b)>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-cp",
+    "good": "<!DOCTYPE r [<!ELEMENT r (a?,(b|c)+)*>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (a??,b)>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-choice",
+    "good": "<!DOCTYPE r [<!ELEMENT r (a|b)>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (a|b,c)>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-seq",
+    "good": "<!DOCTYPE r [<!ELEMENT r (a,b)>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (a,)>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Mixed",
+    "good": "<!DOCTYPE r [<!ELEMENT r (#PCDATA|a)*>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (#PCDATA|a)>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-AttlistDecl",
+    "good": "<!DOCTYPE r [<!ATTLIST r a ID #IMPLIED>]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a ID>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-AttDef",
+    "good": "<!DOCTYPE r [<!ATTLIST r a ID #IMPLIED>]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a ID>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-AttType",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA \"a  b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a CDATAx \"a\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-StringType",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA \"a  b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a CDATAx \"a\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-TokenizedType",
+    "good": "<!DOCTYPE r [<!ATTLIST r a NMTOKENS \" a   b \">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a NMTOKENZ \"a\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EnumeratedType",
+    "good": "<!DOCTYPE r [<!ATTLIST r a (a|b) \"a\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a (a,b) \"a\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-NotationType",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ATTLIST r a NOTATION (n) #IMPLIED>]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ATTLIST r a NOTATION n #IMPLIED>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Enumeration",
+    "good": "<!DOCTYPE r [<!ATTLIST r a (2a|b) \"2a\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a (2a|) \"2a\">]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-DefaultDecl",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA #FIXED \"x\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a CDATA #FIXED>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-conditionalSect",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![INCLUDE[<!ATTLIST r a CDATA \"v\">]]>",
+    "badExternal": "<![INCLUDE[<!BROKEN>]]>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-includeSect",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![INCLUDE[<!ATTLIST r a CDATA \"v\">]]>",
+    "badExternal": "<![INCLUDE[<!BROKEN>]]>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-ignoreSect",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![IGNORE[a<![b]]>%x;]]>",
+    "badExternal": "<![IGNORE[a<![b]]>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-ignoreSectContents",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![IGNORE[a<![b]]>%x;]]>",
+    "badExternal": "<![IGNORE[a<![b]]>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Ignore",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![IGNORE[a<![b]]>%x;]]>",
+    "badExternal": "<![IGNORE[a<![b]]>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-CharRef",
+    "good": "<r>&#x10FFFF;&#10;</r>",
+    "bad": "<r>&#xD800;</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-Reference",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r>&x;</r>",
+    "bad": "<r>&x;</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EntityRef",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r>&x;</r>",
+    "bad": "<r>&x;</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PEReference",
+    "good": "<!DOCTYPE r [<!ENTITY % p \"<!ELEMENT r EMPTY>\">%p;]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY % p \"\">%p]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EntityDecl",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-GEDecl",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PEDecl",
+    "good": "<!DOCTYPE r [<!ENTITY % p \"<!ELEMENT r EMPTY>\">%p;]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY % p \"\">%p]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EntityDef",
+    "good": "<!DOCTYPE r [<!ENTITY x \"a&amp;b\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"a&b\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PEDef",
+    "good": "<!DOCTYPE r [<!ENTITY % p \"<!ELEMENT r EMPTY>\">%p;]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY % p \"\">%p]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-ExternalID",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x PUBLIC \"pubid\">]><r/>",
+    "external": "text"
+  },
+  {
+    "id": "N-XML-GRAMMAR-NDataDecl",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ENTITY b SYSTEM \"bin\" NDATA n>]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ENTITY b SYSTEM \"bin\" NDATA n>]><r>&b;</r>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-TextDecl",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>Hi",
+    "badExternal": "<?xml version=\"1.0\"?>Hi"
+  },
+  {
+    "id": "N-XML-GRAMMAR-extParsedEnt",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<a/>text",
+    "badExternal": "<a>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EncodingDecl",
+    "good": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><r/>",
+    "bad": "<?xml version=\"1.0\" encoding=\"8UTF\"?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-EncName",
+    "good": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><r/>",
+    "bad": "<?xml version=\"1.0\" encoding=\"8UTF\"?><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-NotationDecl",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n>]><r/>"
+  },
+  {
+    "id": "N-XML-GRAMMAR-PublicID",
+    "good": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a b!\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a^b\">]><r/>"
+  },
+  {
+    "id": "N-XML-WFC-wfc-PEinInternalSubset",
+    "good": "<!DOCTYPE r [<!ENTITY % x \"<!ELEMENT r ANY>\">%x;]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY % x \"ANY\"><!ELEMENT r %x;>]><r/>"
+  },
+  {
+    "id": "N-XML-WFC-ExtSubset",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<!ENTITY x \"x\">",
+    "badExternal": "<!ENTITY x"
+  },
+  {
+    "id": "N-XML-WFC-PE-between-Decls",
+    "good": "<!DOCTYPE r [<!ENTITY % x \"<!ELEMENT r ANY>\">%x;]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY % x \"<!ELEMENT r \">%x;ANY>]><r/>"
+  },
+  {
+    "id": "N-XML-WFC-GIMatch",
+    "good": "<r></r >",
+    "bad": "<r></s>"
+  },
+  {
+    "id": "N-XML-WFC-uniqattspec",
+    "good": "<r a=\"1\"/>",
+    "bad": "<r a=\"1\" a=\"2\"/>"
+  },
+  {
+    "id": "N-XML-WFC-NoExternalRefs",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r a=\"&x;\"/>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r a=\"&x;\"/>"
+  },
+  {
+    "id": "N-XML-WFC-CleanAttrVals",
+    "good": "<r a=\"&lt;\"/>",
+    "bad": "<r a=\"<\"/>"
+  },
+  {
+    "id": "N-XML-WFC-wf-Legalchar",
+    "good": "<r>&#x10FFFF;&#10;</r>",
+    "bad": "<r>&#xD800;</r>"
+  },
+  {
+    "id": "N-XML-WFC-wf-entdeclared",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r>&x;</r>",
+    "bad": "<r>&x;</r>"
+  },
+  {
+    "id": "N-XML-WFC-textent",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ENTITY b SYSTEM \"bin\" NDATA n>]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ENTITY b SYSTEM \"bin\" NDATA n>]><r>&b;</r>"
+  },
+  {
+    "id": "N-XML-WFC-norecursion",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"&x;\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-WFC-indtd",
+    "good": "<!DOCTYPE r [<!ENTITY % x \" \">%x;]><r/>",
+    "bad": "<!DOCTYPE r [%missing;]><r/>"
+  },
+  {
+    "id": "N-XML-FATAL-REPORT",
+    "good": "<r/>",
+    "bad": "<r></s>\u0000\u0001"
+  },
+  {
+    "id": "N-XML-RECOVERY",
+    "good": "<r/>",
+    "bad": "<r></s>\u0000\u0001"
+  },
+  {
+    "id": "N-XML-CHARACTERS",
+    "good": "<r>😀</r>",
+    "bad": "<r>\u0001</r>"
+  },
+  {
+    "id": "N-XML-NORMALIZATION-CHECK",
+    "good": "<é><é/></é>",
+    "bad": "<é></é>"
+  },
+  {
+    "id": "N-XML-COMMENT-VISIBILITY",
+    "good": "<r><!--a-b--></r>",
+    "bad": "<r><!--a--b--></r>"
+  },
+  {
+    "id": "N-XML-COMMENT-PE",
+    "good": "<!DOCTYPE r [<!--%missing;-->]><r/>",
+    "bad": "<!DOCTYPE r [<!--%missing;--a-->]><r/>"
+  },
+  {
+    "id": "N-XML-PI-DELIVERY",
+    "good": "<r><?pi x?></r>",
+    "bad": "<r><?pi x</r>"
+  },
+  {
+    "id": "N-XML-PI-PE",
+    "good": "<!DOCTYPE r [<?pi %missing;?>]><r/>",
+    "bad": "<!DOCTYPE r [<?xml %missing;?>]><r/>"
+  },
+  {
+    "id": "N-XML-CDATA-TEXT",
+    "good": "<r><![CDATA[<&x;]]></r>",
+    "bad": "<r><![CDATA[a]]</r>"
+  },
+  {
+    "id": "N-XML-DTD-POSITION",
+    "good": "<!DOCTYPE r [<!ELEMENT r EMPTY>]><r/>",
+    "bad": "<r/><!DOCTYPE r>"
+  },
+  {
+    "id": "N-XML-DTD-PRECEDENCE",
+    "good": "<!DOCTYPE r SYSTEM \"ext\" [<!ENTITY x \"first\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<!ENTITY x \"second\">",
+    "badExternal": "<!ENTITY x>"
+  },
+  {
+    "id": "N-XML-VERSION-NUMBER",
+    "good": "<?xml version=\"1.7\"?><r/>",
+    "bad": "<?xml version=\"1.x\"?><r/>"
+  },
+  {
+    "id": "N-XML-CHARACTER-DELIVERY",
+    "good": "<r> a\r\nb\rc&#13; </r>",
+    "bad": "<r>&#0;</r>"
+  },
+  {
+    "id": "N-XML-SPACE-INTENT",
+    "good": "<r xml:space=\"preserve\"> <a/> </r>",
+    "bad": "<r xml:space=\"x\" xml:space=\"y\"/>"
+  },
+  {
+    "id": "N-XML-LINE-ENDS",
+    "good": "<r> a\r\nb\rc&#13; </r>",
+    "bad": "<r>&#0;</r>"
+  },
+  {
+    "id": "N-XML-LANGUAGE",
+    "good": "<r xml:lang=\"fr\"><a xml:lang=\"\"/></r>",
+    "bad": "<r xml:lang=\"x\" xml:lang=\"y\"/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-MERGE",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA \"one\"><!ATTLIST r a CDATA \"two\" b CDATA \"b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a>]><r/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-WARNING",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA \"one\"><!ATTLIST r a CDATA \"two\" b CDATA \"b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a>]><r/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-DEFAULT",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA #FIXED \"x\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a CDATA #FIXED>]><r/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-LITERAL-NORMALIZATION",
+    "good": "<r a=\"&#9;\t&amp;\"/>",
+    "bad": "<r a=\"&#;\"/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-ENTITY-NORMALIZATION",
+    "good": "<!DOCTYPE r [<!ENTITY x \"a\t&quot;\">]><r a=\"&x;\"/>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"<\">]><r a=\"&x;\"/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-TOKEN-NORMALIZATION",
+    "good": "<!DOCTYPE r [<!ATTLIST r a NMTOKENS \" a   b \">]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r a NMTOKENZ \"a\">]><r/>"
+  },
+  {
+    "id": "N-XML-ATTRIBUTE-UNDECLARED-CDATA",
+    "good": "<!DOCTYPE r [<!ELEMENT r ANY>]><r a=\"  a  b \"/>",
+    "bad": "<r a=\"&bad;\"/>"
+  },
+  {
+    "id": "N-XML-CONDITIONAL-INCLUDE",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![INCLUDE[<!ATTLIST r a CDATA \"v\">]]>",
+    "badExternal": "<![INCLUDE[<!BROKEN>]]>"
+  },
+  {
+    "id": "N-XML-CONDITIONAL-IGNORE",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<![IGNORE[a<![b]]>%x;]]>",
+    "badExternal": "<![IGNORE[a<![b]]>"
+  },
+  {
+    "id": "N-XML-CONDITIONAL-KEYWORD",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<!ENTITY % k \"INCLUDE\"><![%k;[<!ATTLIST r a CDATA \"x\">]]>",
+    "badExternal": "<!ENTITY % k \"BAD\"><![%k;[]]>"
+  },
+  {
+    "id": "N-XML-ENTITY-FIRST",
+    "good": "<!DOCTYPE r [<!ENTITY x \"one\"><!ENTITY x \"two\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"&x;\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-ENTITY-WARNING",
+    "good": "<!DOCTYPE r [<!ENTITY x \"one\"><!ENTITY x \"two\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"&x;\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-SYSTEM-FRAGMENT",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"a%23b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"a#b\">]><r/>"
+  },
+  {
+    "id": "N-XML-SYSTEM-BASE",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<e/>",
+    "badExternal": "<e>"
+  },
+  {
+    "id": "N-XML-SYSTEM-ESCAPE-LATE",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"café x\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n SYSTEM x>]><r/>"
+  },
+  {
+    "id": "N-XML-SYSTEM-ESCAPE-UTF8",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"café x\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n SYSTEM x>]><r/>"
+  },
+  {
+    "id": "N-XML-SYSTEM-FALLBACK",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x PUBLIC \"pubid\">]><r/>",
+    "external": "text"
+  },
+  {
+    "id": "N-XML-PUBLIC-NORMALIZATION",
+    "good": "<!DOCTYPE r [<!NOTATION n PUBLIC \" a  b \">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n PUBLIC \"a^b\">]><r/>"
+  },
+  {
+    "id": "N-XML-TEXT-DECLARATION",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>Hi",
+    "badExternal": "<?xml version=\"1.0\"?>Hi"
+  },
+  {
+    "id": "N-XML-ENTITY-NESTING",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<a/>text",
+    "badExternal": "<a>"
+  },
+  {
+    "id": "N-XML-UTF8-UTF16",
+    "good": "<r>é</r>",
+    "bad": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><r/>"
+  },
+  {
+    "id": "N-XML-ENCODING-DECLARATION",
+    "good": "<?xml version=\"1.0\" encoding=\"iSo-8859-1\"?><r>é</r>",
+    "bad": "<?xml version=\"1.0\" encoding=\"bogus\"?><r/>"
+  },
+  {
+    "id": "N-XML-ENCODING-NAMES",
+    "good": "<?xml version=\"1.0\" encoding=\"iSo-8859-1\"?><r>é</r>",
+    "bad": "<?xml version=\"1.0\" encoding=\"bogus\"?><r/>"
+  },
+  {
+    "id": "N-XML-ENCODING-ERRORS",
+    "good": "<r>é</r>",
+    "bad": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><r/>"
+  },
+  {
+    "id": "N-XML-TRANSPORT-ENCODING",
+    "good": "<r>é</r>",
+    "bad": "<r>\u0000</r>"
+  },
+  {
+    "id": "N-XML-ENTITY-NONRECOGNITION",
+    "good": "<r>%x;</r>",
+    "bad": "<r>&x;</r>"
+  },
+  {
+    "id": "N-XML-ENTITY-INCLUSION",
+    "good": "<!DOCTYPE r [<!ENTITY x \"<a/>&amp;lt;\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"<a>\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-EXTERNAL-ENTITY-OPTION",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<e/>",
+    "badExternal": "<e>"
+  },
+  {
+    "id": "N-XML-EXTERNAL-ENTITY-NOTIFY",
+    "good": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r>&x;</r>",
+    "external": "<e/>",
+    "badExternal": "<e>"
+  },
+  {
+    "id": "N-XML-ENTITY-FORBIDDEN",
+    "good": "<!DOCTYPE r [<!ENTITY x \"ok\">]><r a=\"&x;\"/>",
+    "bad": "<!DOCTYPE r [<!ENTITY x SYSTEM \"ext\">]><r a=\"&x;\"/>"
+  },
+  {
+    "id": "N-XML-ENTITY-LITERAL",
+    "good": "<!DOCTYPE r [<!ENTITY x \"a\t&quot;\">]><r a=\"&x;\"/>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"<\">]><r a=\"&x;\"/>"
+  },
+  {
+    "id": "N-XML-ENTITY-BYPASS",
+    "good": "<!DOCTYPE r [<!ENTITY x \"&y;&#65;\"><!ENTITY y \"b\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"&#0;\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-ENTITY-PADDING",
+    "good": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "bad": "<!DOCTYPE r SYSTEM \"ext\"><r/>",
+    "external": "<!ENTITY % x \"r\"><!ELEMENT%x;EMPTY>",
+    "badExternal": "<!ENTITY % x \"r\"><!ELEMENT%x;>"
+  },
+  {
+    "id": "N-XML-ENTITY-UNPARSED-VALUE",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ENTITY b SYSTEM \"bin\" NDATA n><!ENTITY x \"b\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\"><!ENTITY b SYSTEM \"bin\" NDATA n><!ENTITY x \"&b;\">]><r/>"
+  },
+  {
+    "id": "N-XML-ENTITY-REPLACEMENT",
+    "good": "<!DOCTYPE r [<!ENTITY x \"&y;&#65;\"><!ENTITY y \"b\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY x \"&#0;\">]><r>&x;</r>"
+  },
+  {
+    "id": "N-XML-PREDEFINED",
+    "good": "<r>&amp;&apos;&lt;&gt;&quot;</r>",
+    "bad": "<r>&unknown;</r>"
+  },
+  {
+    "id": "N-XML-PREDEFINED-DECLARATIONS",
+    "good": "<!DOCTYPE r [<!ENTITY lt \"&#38;#60;\">]><r>&lt;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY lt \"&#60;\">]><r/>"
+  },
+  {
+    "id": "N-XML-NOTATION-DELIVERY",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n>]><r/>"
+  },
+  {
+    "id": "N-XML-NOTATION-RESOLUTION",
+    "good": "<!DOCTYPE r [<!NOTATION n SYSTEM \"media\">]><r/>",
+    "bad": "<!DOCTYPE r [<!NOTATION n>]><r/>"
+  },
+  {
+    "id": "N-XML-NONVALIDATING-INTERNAL",
+    "good": "<!DOCTYPE r [<!--c--><?p ok?><!ELEMENT r ANY>]><r/>",
+    "bad": "<!DOCTYPE r [<!FOO r>]><r/>"
+  },
+  {
+    "id": "N-XML-NONVALIDATING-DECLARATIONS",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA \"early\"><!ENTITY % x SYSTEM \"ext\">%x;<!ATTLIST r b CDATA \"late\">]><r/>",
+    "bad": "<!DOCTYPE r [%bad;]><r/>",
+    "external": ""
+  },
+  {
+    "id": "N-XML-NONVALIDATING-UNREAD",
+    "good": "<!DOCTYPE r [<!ATTLIST r a CDATA \"early\"><!ENTITY % x SYSTEM \"ext\">%x;<!ATTLIST r b CDATA \"late\">]><r/>",
+    "bad": "<!DOCTYPE r [%bad;]><r/>",
+    "external": ""
+  },
+  {
+    "id": "N-NS-GRAMMAR-NSAttName",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<r xmlns:=\"urn:a\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-PrefixedAttName",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<r xmlns:=\"urn:a\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-DefaultAttName",
+    "good": "<r xmlns=\"urn:a\" a=\"x\"><s xmlns=\"\"><t/></s></r>",
+    "bad": "<r xmlns=\"http://www.w3.org/2000/xmlns/\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-NCName",
+    "good": "<_é/>",
+    "bad": "<1a/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-QName",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:a:b xmlns:p=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-PrefixedName",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:a:b xmlns:p=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-UnprefixedName",
+    "good": "<_é/>",
+    "bad": "<1a/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-Prefix",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:a:b xmlns:p=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-LocalPart",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:a:b xmlns:p=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-STag",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:a:b xmlns:p=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-ETag",
+    "good": "<p:r xmlns:p=\"urn:p\"></p:r>",
+    "bad": "<p:r xmlns:p=\"urn:p\"></r>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-EmptyElemTag",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:a:b xmlns:p=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-Attribute",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<r xmlns:p=\"urn:p\" p:a:b=\"x\"/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-doctypedecl",
+    "good": "<!DOCTYPE p:r><p:r xmlns:p=\"urn:p\"/>",
+    "bad": "<!DOCTYPE p:q:r><r/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-elementdecl",
+    "good": "<!DOCTYPE r [<!ELEMENT p:r ANY>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT p:q:r ANY>]><r/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-cp",
+    "good": "<!DOCTYPE r [<!ELEMENT r (p:x)>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (p:q:x)>]><r/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-Mixed",
+    "good": "<!DOCTYPE r [<!ELEMENT r (#PCDATA|p:x)*>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (#PCDATA|p:q:x)*>]><r/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-AttlistDecl",
+    "good": "<!DOCTYPE r [<!ATTLIST p:r a CDATA #IMPLIED>]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST p:q:r a CDATA #IMPLIED>]><r/>"
+  },
+  {
+    "id": "N-NS-GRAMMAR-AttDef",
+    "good": "<!DOCTYPE r [<!ATTLIST r p:a CDATA #IMPLIED>]><r/>",
+    "bad": "<!DOCTYPE r [<!ATTLIST r p:q:a CDATA #IMPLIED>]><r/>"
+  },
+  {
+    "id": "N-NS-DECLARATIONS",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<r xmlns:=\"urn:a\"/>"
+  },
+  {
+    "id": "N-NS-URI-EMPTY",
+    "good": "<r xmlns=\"urn:a\" a=\"x\"><s xmlns=\"\"><t/></s></r>",
+    "bad": "<r xmlns=\"http://www.w3.org/2000/xmlns/\"/>"
+  },
+  {
+    "id": "N-NS-URI-COMPARISON",
+    "good": "<r xmlns:p=\"urn:a\" xmlns:q=\"urn:%61\" p:a=\"1\" q:a=\"2\"/>",
+    "bad": "<r xmlns:p=\"urn:x\" xmlns:q=\"urn:x\" p:a=\"1\" q:a=\"2\"/>"
+  },
+  {
+    "id": "N-NS-URI-RELATIVE",
+    "good": "<r xmlns=\"rel\"/>",
+    "bad": "<r xmlns:p=\"\" />"
+  },
+  {
+    "id": "N-NS-PREFIX-XML",
+    "good": "<r xml:lang=\"en\"/>",
+    "bad": "<r xmlns:xml=\"urn:bad\"/>"
+  },
+  {
+    "id": "N-NS-PREFIX-XMLNS",
+    "good": "<r xmlns:p=\"urn:p\"/>",
+    "bad": "<r xmlns:xmlns=\"urn:p\"/>"
+  },
+  {
+    "id": "N-NS-PREFIX-XML-FUTURE",
+    "good": "<xmltest:r xmlns:xmltest=\"urn:f\"/>",
+    "bad": "<xmlns:r/>"
+  },
+  {
+    "id": "N-NS-PREFIX-DECLARED",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:r/>"
+  },
+  {
+    "id": "N-NS-PREFIX-NONEMPTY",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<r xmlns:p=\"\"/>"
+  },
+  {
+    "id": "N-NS-SCOPE",
+    "good": "<a xmlns:p=\"urn:x\"><p:b xmlns:p=\"urn:y\"/><p:b/></a>",
+    "bad": "<a><b xmlns:p=\"urn:y\"/><p:b/></a>"
+  },
+  {
+    "id": "N-NS-DEFAULT-SCOPE",
+    "good": "<r xmlns=\"urn:a\" a=\"x\"><s xmlns=\"\"><t/></s></r>",
+    "bad": "<r xmlns=\"urn:a\" xmlns=\"urn:b\"/>"
+  },
+  {
+    "id": "N-NS-ATTRIBUTE-UNIQUE",
+    "good": "<r xmlns:p=\"urn:a\" xmlns:q=\"urn:b\" p:a=\"1\" q:a=\"2\"/>",
+    "bad": "<r xmlns:p=\"urn:x\" xmlns:q=\"urn:x\" p:a=\"1\" q:a=\"2\"/>"
+  },
+  {
+    "id": "N-NS-NAMES",
+    "good": "<!DOCTYPE r [<!ENTITY x \"a\">]><r>&x;</r>",
+    "bad": "<!DOCTYPE r [<!ENTITY p:x \"a\">]><r/>"
+  },
+  {
+    "id": "N-NS-PROCESSOR-ERRORS",
+    "good": "<p:r xmlns:p=\"urn:p\" p:a=\"v\"/>",
+    "bad": "<p:r/>"
+  },
+  {
+    "id": "N-XML-ELEMENT-WARNING",
+    "good": "<!DOCTYPE r [<!ELEMENT r (missing)>]><r/>",
+    "bad": "<!DOCTYPE r [<!ELEMENT r (a,)>]><r/>"
+  },
+  {
+    "id": "N-XML-ORDINARY-ERROR",
+    "good": "<!DOCTYPE r [<!ENTITY % pe \"<!ELEMENT r ANY>\">%pe;]><r>&missing;</r>",
+    "bad": "<r>&missing;</r>"
+  }
+]

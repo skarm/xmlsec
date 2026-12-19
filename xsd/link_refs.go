@@ -643,6 +643,11 @@ func (c *compiler) mergeExtensionAttrs10(ctx context.Context, td *typeDefinition
 	}
 }
 
+func emptySequenceBase(td *typeDefinition) bool {
+	base := td.BaseType.ContentModel
+	return base != nil && base.Compositor == compositorSequence && len(base.Particles) == 0 && td.BaseType.ContentType != contentTypeMixed
+}
+
 func (c *compiler) mergeExtensionContentModel(ctx context.Context, td *typeDefinition) bool {
 	baseMG := td.BaseType.ContentModel
 	derivedMG := td.ContentModel
@@ -663,6 +668,12 @@ func (c *compiler) mergeExtensionContentModel(ctx context.Context, td *typeDefin
 			c.schemaError(ctx, schemaComponentError(c.diagSourceOrRecorded(src.source), src.line, "complexType", component,
 				"The 'all' model group needs to be the only child of the model group."))
 		}
+	}
+
+	// XSD 1.1 section 3.4.2.2: an empty, non-mixed sequence
+	// contributes no particle to an extension by an all group.
+	if c.version == Version11 && emptySequenceBase(td) && derivedMG != nil && derivedMG.Compositor == compositorAll {
+		return true
 	}
 
 	switch {
@@ -1140,9 +1151,9 @@ func (c *compiler) resolveListAndUnionMembers(ctx context.Context) {
 		}
 
 		if !ok {
-			// As with element declarations, only an absent-namespace user item
-			// type is deferred. Qualified misses remain compile-time errors.
-			if !c.deferMissingTypeRef(qn) {
+			// A local list is part of its enclosing type. It cannot be
+			// supplied later as a separate named component.
+			if c.typeDefSources[td].isLocal || !c.deferMissingTypeRef(qn) {
 				c.reportUnresolvedTypeRef(ctx, td, qn)
 			}
 
@@ -3623,12 +3634,14 @@ func (c *compiler) finalizeEffectiveAttrs(ctx context.Context, td *typeDefinitio
 			c.markDefaultAttrUse(td, c.defaultAttrUse(base, bau.Name))
 		}
 	}
-	// anyAttribute: a restriction inherits the base wildcard when it declares none;
-	// an extension additionally unions its own wildcard with the base's.
+	// Only extension inherits or unions the base wildcard. A restriction
+	// with no wildcard removes it, even when attribute uses are inherited.
 	switch {
+	case td.Derivation != derivationExtension:
+		return
 	case td.AnyAttribute == nil:
 		td.AnyAttribute = base.AnyAttribute
-	case td.Derivation == derivationExtension && base.AnyAttribute != nil:
+	case base.AnyAttribute != nil:
 		td.AnyAttribute = c.extensionWildcardUnion(ctx, td, base.AnyAttribute, td.AnyAttribute)
 	}
 }

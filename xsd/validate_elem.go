@@ -1959,6 +1959,11 @@ func particleConsumesViaElement(p *particle, child childElem, schema *Schema) bo
 // optional element after a required one would steal a child the required element
 // (or the wildcard) must keep — an over-rejection.
 func sequenceElementReservedLimit(particles []*particle, i int, children []childElem, cur int, schema *Schema) int {
+	// A later declaration cannot compete until the current particle has
+	// consumed its minimum, including wildcards in nested groups.
+	required, _ := particleElementRange(particles[i])
+	cur += min(required, len(children)-cur)
+
 	for k := cur; k < len(children); k++ {
 		child := children[k]
 		reservedForLater := false

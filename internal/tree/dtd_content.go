@@ -75,6 +75,10 @@ func (d *dtdState) attributeReference(text string) (string, string, error) {
 
 	entity, ok := d.entities[name]
 	if !ok {
+		if d.missing(name) {
+			return "", rest, nil
+		}
+
 		return "", "", fmt.Errorf("%w: undeclared entity %q", ErrMalformed, name)
 	}
 
@@ -527,47 +531,61 @@ func (p *dtdContentParser) reference() error {
 		if err := p.output.writeEscaped(value, false); err != nil {
 			return err
 		}
-	} else {
-		entity, ok := p.state.entities[name]
-		if !ok {
-			return fmt.Errorf("%w: undeclared entity %q", ErrMalformed, name)
-		}
-
-		if p.state.standalone && entity.declaredOutside {
-			return fmt.Errorf("%w: standalone entity declared outside document entity", ErrMalformed)
-		}
-
-		if entity.notation != "" {
-			return fmt.Errorf("%w: reference to unparsed entity", ErrMalformed)
-		}
-
-		value, entityBase, override := entity.value, p.base, ""
-		if entity.external {
-			value, entityBase, err = p.state.load(entity)
-			if err != nil {
-				return err
-			}
-
-			override = entityBase
-		}
-
-		release, err := p.state.enter("&"+name, len(value))
-		if err != nil {
-			return err
-		}
-
-		err = p.state.entityContent(value, entityBase, p.output, false, override)
-
-		release()
-
-		if err != nil {
-			return err
-		}
+	} else if err := p.include(name); err != nil {
+		return err
 	}
 
 	p.text = rest
 
 	return nil
+}
+
+func (p *dtdContentParser) include(name string) error {
+	entity, ok := p.state.entities[name]
+	if !ok {
+		if p.state.missing(name) {
+			return nil
+		}
+
+		return fmt.Errorf("%w: undeclared entity %q", ErrMalformed, name)
+	}
+
+	if p.state.standalone && entity.declaredOutside {
+		return fmt.Errorf("%w: standalone entity declared outside document entity", ErrMalformed)
+	}
+
+	if entity.notation != "" {
+		return fmt.Errorf("%w: reference to unparsed entity", ErrMalformed)
+	}
+
+	var err error
+
+	value, entityBase, override := entity.value, p.base, ""
+	if entity.external {
+		if p.state.options.SkipExternal {
+			p.state.report("skipped-entity", name)
+
+			return nil
+		}
+
+		value, entityBase, err = p.state.load(entity)
+		if err != nil {
+			return err
+		}
+
+		override = entityBase
+	}
+
+	release, err := p.state.enter("&"+name, len(value))
+	if err != nil {
+		return err
+	}
+
+	err = p.state.entityContent(value, entityBase, p.output, false, override)
+
+	release()
+
+	return err
 }
 
 func (p *dtdContentParser) characters() error {

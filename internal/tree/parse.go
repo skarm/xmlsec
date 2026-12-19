@@ -39,6 +39,7 @@ type documentParser struct {
 	singleByteEncodings bool
 	allowXML11          bool
 	compatibleVersions  bool
+	transportPinned     bool
 	stopAtRoot          bool
 	relativeNamespaces  bool
 }
@@ -290,7 +291,11 @@ func (p *documentParser) declaration(s []byte) error {
 		return nil
 	}
 
-	if p.characterInput || p.encoding.accepts(label) {
+	if p.transportPinned && !p.matchesTransport(label) {
+		return fmt.Errorf("%w: conflicting transport encoding", ErrMalformed)
+	}
+
+	if p.transportPinned || p.characterInput || p.encoding.accepts(label) {
 		return nil
 	}
 

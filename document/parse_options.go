@@ -50,6 +50,19 @@ type ParseOptions struct {
 	// EntityResolver supplies external subsets and entities for the DTD profiles.
 	// External declarations needing retrieval fail when no resolver is configured.
 	EntityResolver EntityResolver
+	// Report receives nonfatal DTD diagnostics, including duplicate-attribute,
+	// duplicate-entity, undeclared-element, non-nfc and skipped declarations.
+	// It never authorizes recovery or I/O on its own.
+	Report func(Diagnostic)
+	// SkipExternal omits external subsets and parsed entities. Requires Report
+	// and no resolver. The resulting tree can be incomplete.
+	SkipExternal bool
+	// AllowUndeclared permits omission of undeclared general references only
+	// where their declaration is a validity constraint. Requires Report.
+	AllowUndeclared bool
+	// TransportEncoding pins the document entity encoding for byte input.
+	// Conflicts with BOM or declaration are rejected. DTD profiles only.
+	TransportEncoding string
 }
 
 // Parse constructs an immutable document using the selected XML processor.
@@ -79,7 +92,14 @@ func (o ParseOptions) ParseText(ctx context.Context, text string) (*Document, er
 		return nil, err
 	}
 
+	if o.TransportEncoding != "" {
+		return nil, ErrUnsupported
+	}
+
 	d, err := p.ParseText(ctx, text)
+	if err != nil && o.Report != nil && ctx != nil && ctx.Err() == nil && len(text) <= p.Limits.MaxBytes {
+		reportCharacters(ctx, text, o.Report)
+	}
 
 	return o.withBase(d, err)
 }
@@ -106,6 +126,12 @@ func (o ParseOptions) options() (tree.ParseOptions, error) {
 	default:
 		return tree.ParseOptions{}, fmt.Errorf("%w: XML parse profile %d", ErrUnsupported, o.Profile)
 	}
+
+	if !p.AllowDTD && (o.Report != nil || o.TransportEncoding != "") || (o.SkipExternal || o.AllowUndeclared) && o.Report == nil || o.SkipExternal && o.EntityResolver != nil {
+		return tree.ParseOptions{}, ErrUnsupported
+	}
+
+	p.DTDReport, p.SkipExternal, p.AllowUndeclared, p.TransportEncoding = o.Report, o.SkipExternal, o.AllowUndeclared, o.TransportEncoding
 
 	if err := p.Limits.Validate(); err != nil {
 		return tree.ParseOptions{}, err

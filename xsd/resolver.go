@@ -65,7 +65,11 @@ func (l *schemaLoader) parse(ctx context.Context, uri string) (*xdm.Document, er
 		Context: ctx, Source: r, Limit: int64(min(l.remaining, l.limits.MaxBytes)), LimitError: ErrLimit,
 	}
 
-	parsed, err := document.ParseReader(ctx, bounded, l.limits)
+	// A namespace name is a literal identifier, not a retrieval target.
+	// Match the root schema's language profile without enabling DTD processing.
+	parser := tree.ParseOptions{Limits: l.limits, AllowRelativeNamespaces: true, AllowXML11: l.version == Version11}
+
+	parsed, err := parser.ParseReader(ctx, bounded)
 	if err != nil {
 		return nil, errors.Join(ErrSchema, err)
 	}

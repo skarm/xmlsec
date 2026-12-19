@@ -48,22 +48,25 @@ type dtdLoaded struct {
 }
 
 type dtdState struct {
-	ctx          context.Context
-	options      ParseOptions
-	entities     map[string]dtdEntity
-	parameters   map[string]dtdEntity
-	attributes   map[string]map[string]dtdAttribute
-	elementOnly  map[string]bool
-	defaults     map[string][]dtdAttribute
-	active       map[string]struct{}
-	work         int
-	declarations int
-	inputBytes   int
-	loaded       map[string]dtdLoaded
-	info         DocumentType
-	standalone   bool
-	inDTD        bool
-	xml11        bool
+	ctx                 context.Context
+	options             ParseOptions
+	entities            map[string]dtdEntity
+	parameters          map[string]dtdEntity
+	attributes          map[string]map[string]dtdAttribute
+	elementOnly         map[string]bool
+	defaults            map[string][]dtdAttribute
+	active              map[string]struct{}
+	work                int
+	declarations        int
+	inputBytes          int
+	loaded              map[string]dtdLoaded
+	info                DocumentType
+	standalone          bool
+	inDTD               bool
+	hasPE, unreadPE     bool
+	declared, mentioned map[string]bool
+	references          map[string]bool
+	xml11               bool
 }
 
 func newDTDState(ctx context.Context, options ParseOptions) *dtdState {
@@ -168,7 +171,14 @@ func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions,
 
 	p := readerParser(input, options.Limits)
 	p.singleByteEncodings = options.AllowSingleByteEncodings
+
 	p.allowXML11 = options.AllowXML11
+	if !external {
+		if err := p.transport(options.TransportEncoding); err != nil {
+			return "", 0, err
+		}
+	}
+
 	input.xml11 = documentXML11
 
 	var result strings.Builder
@@ -314,7 +324,12 @@ func (o ParseOptions) parseDTDText(ctx context.Context, text string, rawBytes in
 	}
 
 	state := newDTDState(ctx, o)
+
 	state.inputBytes = inputBytes
+	if err := state.checkNormalization(text); err != nil {
+		return nil, err
+	}
+
 	state.xml11 = xml11
 
 	output := dtdOutput{maximum: o.Limits.MaxBytes, maximumNodes: o.Limits.MaxNodes, xml11: xml11}
@@ -358,7 +373,7 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 		return nil, err
 	}
 
-	if !present && !o.CanonicalOctets {
+	if !present && !o.CanonicalOctets && o.DTDReport == nil {
 		parser, err := o.newDocumentReader(ctx, replay, false)
 		if err != nil {
 			return nil, err
@@ -689,7 +704,19 @@ func (r *dtdProbeReader) Read(dst []byte) (int, error) {
 }
 
 func processDTDDeclaration(p *documentParser, prefix string, external, documentXML11 bool) error {
-	declaration, err := normalizeDTDVersion([]byte(prefix[5:len(prefix)-2]), p.allowXML11)
+	raw := []byte(prefix[5 : len(prefix)-2])
+	if external && !documentXML11 {
+		attrs, e := declarationAttributes(raw)
+		if e != nil {
+			return e
+		}
+
+		if attrs[0].Name.Local == lexicon.DeclVersion && attrs[0].Value == lexicon.XMLVersion11 {
+			return fmt.Errorf("%w: XML 1.1 external entity", ErrMalformed)
+		}
+	}
+
+	declaration, err := normalizeDTDVersion(raw, p.allowXML11)
 	if err != nil {
 		return err
 	}
@@ -702,8 +729,6 @@ func processDTDDeclaration(p *documentParser, prefix string, external, documentX
 
 		if attrs[0].Name != (xml.Name{Local: lexicon.DeclVersion}) {
 			declaration = append([]byte(` version="1.0" `), declaration...)
-		} else if attrs[0].Value == lexicon.XMLVersion11 && !documentXML11 {
-			return fmt.Errorf("%w: XML 1.1 entity in an XML 1.0 document", ErrMalformed)
 		}
 
 		if _, _, err := parseTextDeclaration("<?xml"+string(declaration)+"?>", p.allowXML11); err != nil {

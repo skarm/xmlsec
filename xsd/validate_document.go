@@ -1354,6 +1354,12 @@ func (vc *validationContext) validateContentByType(ctx context.Context, elem *xd
 }
 
 func (vc *validationContext) validateElementOrMixedContent(ctx context.Context, elem *xdm.Element, td *typeDefinition) error {
+	// A required choice without branches has no possible match, even
+	// when the instance is empty. Do not fold it into an empty sequence.
+	if mg := td.ContentModel; vc.version == Version11 && !modelGroupHasContent(mg) && !contentModelEmptiable(mg) {
+		vc.reportValidityError(ctx, vc.filename, elem.Line(), elemDisplayName(elem), "Required choice has no branches.")
+		return errors.New("unsatisfiable choice")
+	}
 	// XSD 1.1: a genuinely-EMPTY element-only content type — an empty
 	// <xs:sequence/>, an empty model group, or no model group at all — with no
 	// effective open content has an "empty" content type per §3.4.2, so it must
@@ -2142,14 +2148,10 @@ type attrUseIndex struct {
 	nslots int
 }
 
-// attrUseEntry is the resolved attribute use for one declared QName. use is the
-// last non-prohibited use of the QName, or nil when every use of it is
-// prohibited; prohibited is true only in that second case, since a
-// non-prohibited use of the same QName always wins over a prohibition.
+// attrUseEntry retains a slot even if a prohibition removed the inherited use.
 type attrUseEntry struct {
-	use        *attributeUse
-	prohibited bool
-	slot       int
+	use  *attributeUse
+	slot int
 }
 
 // attrUseIndexFor returns td's attrUseIndex, building it on first use in the
@@ -2176,12 +2178,8 @@ func (vc *validationContext) attrUseIndexFor(td *typeDefinition) attrUseIndex {
 		}
 
 		idx.slots[i] = ent.slot
-		switch {
-		case !au.Prohibited:
+		if !au.Prohibited {
 			ent.use = au
-			ent.prohibited = false
-		case ent.use == nil:
-			ent.prohibited = true
 		}
 
 		idx.byName[au.Name] = ent
@@ -2424,11 +2422,8 @@ func (vc *validationContext) validateAttributes(ctx context.Context, elem *xdm.E
 		return nil
 	}
 
-	// Resolve the declared attribute uses. A prohibited attribute use does not
-	// contribute an allowed attribute; instead its QName is recorded so an
-	// instance attribute carrying it is rejected before wildcard matching. A
-	// non-prohibited use of the same QName always wins (it removes any
-	// prohibition recorded for that QName).
+	// A prohibited use removes an inherited declaration, leaving
+	// wildcard assessment unchanged (XSD 1.1 section 3.4.2).
 	idx := vc.attrUseIndexFor(td)
 
 	// present flags each declared QName carried by a (non-special) instance
@@ -2496,19 +2491,8 @@ func (vc *validationContext) validatePresentAttribute(ctx context.Context, elem 
 	declaredXsiValueChecked := false
 
 	if vc.isSpecialAttr(a) {
-		// XSD 1.1: the xsi: processor attributes (xsi:type, xsi:nil,
-		// xsi:schemaLocation, xsi:noNamespaceSchemaLocation) may be
-		// referenced explicitly as attribute uses (e.g. to make xsi:type
-		// mandatory, or to PROHIBIT it). When a type's declaration explicitly
-		// declares such an xsi: attribute — with ANY use (optional/required/
-		// prohibited) — the instance attribute participates in ordinary
-		// attribute-use validation (so a required xsi: use is satisfied and a
-		// prohibited one rejects a present xsi: attribute); otherwise xsi:
-		// (and xmlns) attributes remain unconditionally special. A prohibited
-		// use is excluded from `allowed`, so the declaration is detected via
-		// both maps. 1.0 keeps the historical skip (byte-identical).
-		allowedXSI := decl.use != nil
-		declaredUse := allowedXSI || decl.prohibited
+		// Only an actual attribute use participates in validation.
+		declaredUse := decl.use != nil
 		// XSD 1.1: only the four real xsi: processor attributes participate; a
 		// declared ref to any other xsi: local name (e.g. xsi:foo) is not
 		// special and was dropped from the lookup above, so a required use of it
@@ -2529,11 +2513,10 @@ func (vc *validationContext) validatePresentAttribute(ctx context.Context, elem 
 		// attribute's built-in type (ref="xsi:*" carries no resolvable type). An
 		// invalid value (e.g. xsi:type="") is a validity error and does NOT
 		// satisfy the use — it is not recorded as present, so a required use also
-		// reports missing. A prohibited use needs no value check: its mere
-		// presence is rejected below. A declared XML-namespace use (declaredXML)
+		// reports missing. A declared XML-namespace use (declaredXML)
 		// skips this xsi-specific check and is validated by the normal
 		// allowed-use path below against its real global-attribute type.
-		if declaredXSI && allowedXSI {
+		if declaredXSI {
 			if err := vc.validateDeclaredXsiAttrValue(a, elem); err != nil {
 				ad := attrDisplayName(a)
 				msg := fmt.Sprintf("The value '%s' is not valid for the type of attribute '%s'.", a.Value(), ad)
@@ -2554,22 +2537,6 @@ func (vc *validationContext) validatePresentAttribute(ctx context.Context, elem 
 
 	if au := decl.use; au != nil {
 		return vc.validateDeclaredAttribute(ctx, elem, a, au, nsc, declaredXsiValueChecked)
-	}
-	// XSD 1.1: an explicitly prohibited attribute use is rejected outright and
-	// must NOT be admitted by an attribute wildcard — a prohibited use is
-	// retained in {attribute uses} precisely to forbid the name (§3.4.4.2). XSD
-	// 1.0 has no such retention: a prohibited use is simply absent from
-	// {attribute uses}, so the attribute matches no use and falls through to the
-	// {attribute wildcard} (or the not-allowed report below when there is none),
-	// per cvc-complex-type.3 (W3C addB034/addB136/attZ002).
-	if decl.prohibited && vc.version == Version11 {
-		ad := attrDisplayName(a)
-		msg := fmt.Sprintf("The attribute '%s' is not allowed.", ad)
-		vc.reportValidityErrorAttr(ctx, vc.filename, elem.Line(), vc.displayName(elem), ad, msg)
-
-		invalid = true
-
-		return invalid
 	}
 	// Not in explicit declarations — check anyAttribute wildcard.
 	if wc != nil && wildcardAllowsExpandedName(wc, a.LocalName(), a.URI(), vc.schema, true) {
@@ -2646,6 +2613,12 @@ func (vc *validationContext) validateDeclaredAttribute(ctx context.Context, elem
 func (vc *validationContext) insertAttributeDefaults(ctx context.Context, elem *xdm.Element, attrs []*attributeUse, slots []int, present []bool) {
 	// Insert default/fixed attribute values for absent optional attributes.
 	for i, au := range attrs {
+		// XSD 1.1 section 3.4.5.1 excludes schema-instance attributes.
+		// In particular, never inject a new governing xsi:type on revalidation.
+		if vc.version == Version11 && au.Name.NS == InstanceNamespace {
+			continue
+		}
+
 		if au.Required {
 			continue
 		}

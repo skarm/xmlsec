@@ -119,6 +119,8 @@ func (s *dtdScanner) text() string {
 		base, external := s.base(), s.external()
 		s.advance(len(text) - len(rest))
 
+		s.state.hasPE = true
+
 		entity, ok := s.state.parameters[name]
 		if !ok {
 			s.fail("undeclared parameter entity")
@@ -128,6 +130,13 @@ func (s *dtdScanner) text() string {
 		value := entity.value
 
 		if entity.external {
+			if s.state.options.SkipExternal && !s.inDeclaration {
+				s.state.report("skipped-parameter", name)
+				s.state.unreadPE = !s.state.standalone
+
+				continue
+			}
+
 			value, base, err = s.state.load(entity)
 			external = true
 
@@ -269,12 +278,21 @@ func (s *dtdScanner) close() {
 	s.frames = nil
 }
 
+func (s *dtdScanner) systemLiteral() string {
+	id := s.quoted()
+	if strings.Contains(id, "#") {
+		s.fail("fragment in system identifier")
+	}
+
+	return id
+}
+
 func (s *dtdScanner) externalID(publicOnly bool) (string, string) {
 	public := ""
 
 	if s.take(dtdSystem) {
 		s.space(true)
-		return s.quoted(), public
+		return s.systemLiteral(), public
 	}
 
 	s.require(dtdPublic)
@@ -299,7 +317,7 @@ func (s *dtdScanner) externalID(publicOnly bool) (string, string) {
 		s.fail("missing system identifier separator")
 	}
 
-	return s.quoted(), public
+	return s.systemLiteral(), public
 }
 
 func (s *dtdScanner) declarations(stop string) error {
@@ -531,6 +549,10 @@ func (s *dtdScanner) entity() {
 
 	s.require(">")
 
+	s.bindEntity(name, entity, parameter)
+}
+
+func (s *dtdScanner) bindEntity(name string, entity dtdEntity, parameter bool) {
 	if wanted, predefined := dtdPredefined(name); predefined && !parameter {
 		valid := !entity.external && entity.notation == ""
 
@@ -552,7 +574,13 @@ func (s *dtdScanner) entity() {
 		entities = s.state.parameters
 	}
 
-	if _, exists := entities[name]; !exists && s.err == nil {
+	if s.err != nil || s.state.unreadPE {
+		return
+	}
+
+	if _, exists := entities[name]; exists {
+		s.state.report("duplicate-entity", name)
+	} else {
 		entities[name] = entity
 	}
 }
@@ -561,6 +589,7 @@ func (s *dtdScanner) attlist() {
 	s.space(true)
 
 	element := s.qualifiedName()
+	s.state.mention(element)
 
 	for s.err == nil {
 		before := s.text()
@@ -580,13 +609,19 @@ func (s *dtdScanner) attlist() {
 			return
 		}
 
+		if s.state.unreadPE {
+			continue
+		}
+
 		existing := s.state.attributes[element]
 		if existing == nil {
 			existing = make(map[string]dtdAttribute)
 			s.state.attributes[element] = existing
 		}
 
-		if _, duplicate := existing[attribute.name]; !duplicate {
+		if _, duplicate := existing[attribute.name]; duplicate {
+			s.state.report("duplicate-attribute", attribute.name)
+		} else {
 			existing[attribute.name] = attribute
 			if attribute.hasDefault {
 				s.state.defaults[element] = append(s.state.defaults[element], attribute)
@@ -709,7 +744,16 @@ func (s *dtdScanner) notation() {
 
 func (s *dtdScanner) element() {
 	s.space(true)
+
 	name := s.qualifiedName()
+	if s.state.options.DTDReport != nil {
+		if s.state.declared == nil {
+			s.state.declared = map[string]bool{}
+		}
+
+		s.state.declared[name] = true
+	}
+
 	s.space(true)
 
 	elementOnly := false
@@ -725,7 +769,7 @@ func (s *dtdScanner) element() {
 
 			for s.take("|") {
 				s.space(false)
-				s.qualifiedName()
+				s.state.mention(s.qualifiedName())
 
 				count++
 
@@ -812,7 +856,7 @@ func (s *dtdScanner) cp(depth int) {
 		s.space(false)
 		s.group(depth + 1)
 	} else {
-		s.qualifiedName()
+		s.state.mention(s.qualifiedName())
 	}
 
 	s.quantifier()
@@ -869,7 +913,9 @@ func (d *dtdState) doctype(text, base string) error {
 		return s.err
 	}
 
-	if entity.external {
+	if entity.external && d.options.SkipExternal {
+		d.report("skipped-subset", entity.systemID)
+	} else if entity.external {
 		text, base, err := d.load(entity)
 		if err != nil {
 			return err
@@ -878,10 +924,12 @@ func (d *dtdState) doctype(text, base string) error {
 		external := d.scanner(text, base, true)
 		defer external.close()
 
-		return external.declarations("")
+		if err := external.declarations(""); err != nil {
+			return err
+		}
 	}
 
-	return nil
+	return d.finishDeclarations()
 }
 
 func (d *dtdState) entityValue(text string, external bool) (string, error) {
@@ -936,6 +984,12 @@ func (d *dtdState) entityValueReference(text string, external bool) (string, str
 	}
 
 	if marker == '&' {
+		if d.references == nil {
+			d.references = map[string]bool{}
+		}
+
+		d.references[strings.Clone(name)] = true
+
 		return text[:len(text)-len(rest)], rest, nil
 	}
 

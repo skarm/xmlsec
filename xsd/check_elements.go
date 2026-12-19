@@ -477,7 +477,7 @@ func (c *compiler) validateAllOccurs(ctx context.Context, elem *xdm.Element) {
 		expected := "1"
 
 		if c.version == Version11 {
-			valid = ok && (n == 0 || n == 1)
+			valid = ok && (n == 1 || n == 0 && effectiveMinOccurs(getAttr(elem, attrMinOccurs)) == 0)
 			expected = "(0 | 1)"
 		}
 

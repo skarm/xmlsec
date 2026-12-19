@@ -14,10 +14,14 @@ type ParseOptions struct {
 	AllowSingleByteEncodings bool
 	AllowDTD                 bool
 	// CanonicalOctets normalizes each decoded non-Unicode entity before tokenization.
-	CanonicalOctets bool
-	AllowXML11      bool
-	BaseURI         string
-	DTDResolver     DTDEntityResolver
+	CanonicalOctets   bool
+	AllowXML11        bool
+	BaseURI           string
+	DTDResolver       DTDEntityResolver
+	DTDReport         func(DTDDiagnostic)
+	SkipExternal      bool
+	AllowUndeclared   bool
+	TransportEncoding string
 	// Namespaces 1.0 permits deprecated relative namespace names. Keep their
 	// literal values; they are never resolved against an XML base URI.
 	AllowRelativeNamespaces bool
@@ -35,7 +39,7 @@ func (o ParseOptions) ParseReader(ctx context.Context, src io.Reader) (*Document
 }
 
 func (o ParseOptions) ParseText(ctx context.Context, text string) (*Document, error) {
-	if o.AllowDTD && strings.Contains(text, "<!DOCTYPE") {
+	if o.AllowDTD && (o.DTDReport != nil || strings.Contains(text, "<!DOCTYPE")) {
 		return o.parseDTDText(ctx, text, len(text))
 	}
 
@@ -64,7 +68,11 @@ func (o ParseOptions) parseReader(ctx context.Context, src io.Reader, characterI
 
 func (o ParseOptions) newDocumentReader(ctx context.Context, src io.Reader, characterInput bool) (documentParser, error) {
 	parser, err := newDocumentReader(ctx, src, o.Limits, characterInput, o.AllowSingleByteEncodings, o.AllowRelativeNamespaces)
+
 	parser.allowXML11 = o.AllowXML11
+	if err == nil && !characterInput {
+		err = parser.transport(o.TransportEncoding)
+	}
 
 	return parser, err
 }

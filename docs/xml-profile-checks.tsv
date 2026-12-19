@@ -1,0 +1,195 @@
+order	requirement	local_tests	peer_tests	JAXP_difference	scope_status
+1	N-XML-PROCESSOR	8	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+2	N-NS-DEFAULT	5	document:TestXMLContractsJAXP		covered
+3	N-XML-LEXICAL	5	document:TestXMLContractsJAXP		covered
+4	N-XML-SERIALIZE	3	document:TestXMLContractsJAXP		covered
+5	N-NS-SCOPES	3	document:TestXMLContractsJAXP		covered
+6	N-XML-SINGLE-BYTE	8	transform:TestCompareSaxonEncodedXMLInputs, document:TestXMLContractsJAXP		covered
+7	N-XML-GRAMMAR-document	3	document:TestXMLContractsJAXP		covered
+8	N-XML-GRAMMAR-Char	4	document:TestXMLContractsJAXP		covered
+9	N-XML-GRAMMAR-S	3	document:TestXMLContractsJAXP		covered
+10	N-XML-GRAMMAR-NameStartChar	2	document:TestXMLContractsJAXP		covered
+11	N-XML-GRAMMAR-NameChar	2	document:TestXMLContractsJAXP		covered
+12	N-XML-GRAMMAR-Name	2	document:TestXMLContractsJAXP		covered
+13	N-XML-GRAMMAR-Names	2	document:TestXMLContractsJAXP, document:TestXMLListTypesLibxml		covered
+14	N-XML-GRAMMAR-Nmtoken	3	document:TestXMLContractsJAXP		covered
+15	N-XML-GRAMMAR-Nmtokens	2	document:TestXMLContractsJAXP, document:TestXMLListTypesLibxml		covered
+16	N-XML-GRAMMAR-EntityValue	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+17	N-XML-GRAMMAR-AttValue	3	document:TestXMLContractsJAXP		covered
+18	N-XML-GRAMMAR-SystemLiteral	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+19	N-XML-GRAMMAR-PubidLiteral	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+20	N-XML-GRAMMAR-PubidChar	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+21	N-XML-GRAMMAR-CharData	3	document:TestXMLContractsJAXP		covered
+22	N-XML-GRAMMAR-Comment	3	document:TestXMLContractsJAXP		covered
+23	N-XML-GRAMMAR-PI	3	document:TestXMLContractsJAXP		covered
+24	N-XML-GRAMMAR-PITarget	3	document:TestXMLContractsJAXP		covered
+25	N-XML-GRAMMAR-CDSect	3	document:TestXMLContractsJAXP		covered
+26	N-XML-GRAMMAR-CDStart	3	document:TestXMLContractsJAXP		covered
+27	N-XML-GRAMMAR-CData	3	document:TestXMLContractsJAXP		covered
+28	N-XML-GRAMMAR-CDEnd	3	document:TestXMLContractsJAXP		covered
+29	N-XML-GRAMMAR-prolog	3	document:TestXMLContractsJAXP		covered
+30	N-XML-GRAMMAR-XMLDecl	3	document:TestXMLContractsJAXP		covered
+31	N-XML-GRAMMAR-VersionInfo	3	document:TestXMLContractsJAXP		covered
+32	N-XML-GRAMMAR-Eq	3	document:TestXMLContractsJAXP		covered
+33	N-XML-GRAMMAR-VersionNum	3	document:TestXMLContractsJAXP	reject/reject	covered
+34	N-XML-GRAMMAR-Misc	3	document:TestXMLContractsJAXP		covered
+35	N-XML-GRAMMAR-doctypedecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+36	N-XML-GRAMMAR-DeclSep	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+37	N-XML-GRAMMAR-intSubset	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+38	N-XML-GRAMMAR-markupdecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+39	N-XML-GRAMMAR-extSubset	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+40	N-XML-GRAMMAR-extSubsetDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+41	N-XML-GRAMMAR-SDDecl	3	document:TestXMLContractsJAXP		covered
+42	N-XML-GRAMMAR-element	3	document:TestXMLContractsJAXP		covered
+43	N-XML-GRAMMAR-STag	3	document:TestXMLContractsJAXP		covered
+44	N-XML-GRAMMAR-Attribute	3	document:TestXMLContractsJAXP		covered
+45	N-XML-GRAMMAR-ETag	3	document:TestXMLContractsJAXP		covered
+46	N-XML-GRAMMAR-content	3	document:TestXMLContractsJAXP		covered
+47	N-XML-GRAMMAR-EmptyElemTag	3	document:TestXMLContractsJAXP		covered
+48	N-XML-GRAMMAR-elementdecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+49	N-XML-GRAMMAR-contentspec	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+50	N-XML-GRAMMAR-children	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+51	N-XML-GRAMMAR-cp	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+52	N-XML-GRAMMAR-choice	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+53	N-XML-GRAMMAR-seq	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+54	N-XML-GRAMMAR-Mixed	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+55	N-XML-GRAMMAR-AttlistDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+56	N-XML-GRAMMAR-AttDef	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+57	N-XML-GRAMMAR-AttType	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+58	N-XML-GRAMMAR-StringType	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+59	N-XML-GRAMMAR-TokenizedType	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+60	N-XML-GRAMMAR-EnumeratedType	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+61	N-XML-GRAMMAR-NotationType	5	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+62	N-XML-GRAMMAR-Enumeration	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+63	N-XML-GRAMMAR-DefaultDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+64	N-XML-GRAMMAR-conditionalSect	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+65	N-XML-GRAMMAR-includeSect	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+66	N-XML-GRAMMAR-ignoreSect	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+67	N-XML-GRAMMAR-ignoreSectContents	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+68	N-XML-GRAMMAR-Ignore	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+69	N-XML-GRAMMAR-CharRef	4	document:TestXMLContractsJAXP		covered
+70	N-XML-GRAMMAR-Reference	3	document:TestXMLContractsJAXP		covered
+71	N-XML-GRAMMAR-EntityRef	3	document:TestXMLContractsJAXP		covered
+72	N-XML-GRAMMAR-PEReference	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+73	N-XML-GRAMMAR-EntityDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+74	N-XML-GRAMMAR-GEDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+75	N-XML-GRAMMAR-PEDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+76	N-XML-GRAMMAR-EntityDef	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+77	N-XML-GRAMMAR-PEDef	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+78	N-XML-GRAMMAR-ExternalID	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+79	N-XML-GRAMMAR-NDataDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+80	N-XML-GRAMMAR-TextDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+81	N-XML-GRAMMAR-extParsedEnt	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+82	N-XML-GRAMMAR-EncodingDecl	3	document:TestXMLContractsJAXP		covered
+83	N-XML-GRAMMAR-EncName	3	document:TestXMLContractsJAXP		covered
+84	N-XML-GRAMMAR-NotationDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+85	N-XML-GRAMMAR-PublicID	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+86	N-XML-WFC-wfc-PEinInternalSubset	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+87	N-XML-WFC-ExtSubset	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+88	N-XML-WFC-PE-between-Decls	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+89	N-XML-WFC-GIMatch	3	document:TestXMLContractsJAXP		covered
+90	N-XML-WFC-uniqattspec	3	document:TestXMLContractsJAXP		covered
+91	N-XML-WFC-NoExternalRefs	3	document:TestXMLContractsJAXP		covered
+92	N-XML-WFC-CleanAttrVals	3	document:TestXMLContractsJAXP		covered
+93	N-XML-WFC-wf-Legalchar	3	document:TestXMLContractsJAXP		covered
+94	N-XML-WFC-wf-entdeclared	3	document:TestXMLContractsJAXP		covered
+95	N-XML-WFC-textent	3	document:TestXMLContractsJAXP		covered
+96	N-XML-WFC-norecursion	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+97	N-XML-WFC-indtd	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+98	N-XML-FATAL-REPORT	3	document:TestXMLContractsJAXP		covered
+99	N-XML-RECOVERY	2	document:TestXMLContractsJAXP		covered
+100	N-XML-CHARACTERS	3	document:TestXMLContractsJAXP		covered
+101	N-XML-NORMALIZATION-CHECK	2	document:TestXMLContractsJAXP		covered
+102	N-XML-COMMENT-VISIBILITY	3	document:TestXMLContractsJAXP		covered
+103	N-XML-COMMENT-PE	3	document:TestXMLContractsJAXP		covered
+104	N-XML-PI-DELIVERY	3	document:TestXMLContractsJAXP		covered
+105	N-XML-PI-PE	3	document:TestXMLContractsJAXP		covered
+106	N-XML-CDATA-TEXT	3	document:TestXMLContractsJAXP		covered
+107	N-XML-DTD-POSITION	8	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+108	N-XML-DTD-PRECEDENCE	8	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+109	N-XML-VERSION-NUMBER	3	document:TestXMLContractsJAXP	reject/reject	covered
+110	N-XML-CHARACTER-DELIVERY	3	document:TestXMLContractsJAXP		covered
+111	N-XML-SPACE-INTENT	3	document:TestXMLContractsJAXP		covered
+112	N-XML-LINE-ENDS	4	document:TestXMLContractsJAXP		covered
+113	N-XML-LANGUAGE	3	document:TestXMLContractsJAXP		covered
+114	N-XML-ATTRIBUTE-MERGE	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+115	N-XML-ATTRIBUTE-WARNING	2	document:TestXMLContractsJAXP		covered
+116	N-XML-ATTRIBUTE-DEFAULT	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+117	N-XML-ATTRIBUTE-LITERAL-NORMALIZATION	5	document:TestXMLContractsJAXP		covered
+118	N-XML-ATTRIBUTE-ENTITY-NORMALIZATION	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+119	N-XML-ATTRIBUTE-TOKEN-NORMALIZATION	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+120	N-XML-ATTRIBUTE-UNDECLARED-CDATA	3	document:TestXMLContractsJAXP		covered
+121	N-XML-CONDITIONAL-INCLUDE	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+122	N-XML-CONDITIONAL-IGNORE	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+123	N-XML-CONDITIONAL-KEYWORD	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+124	N-XML-ENTITY-FIRST	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+125	N-XML-ENTITY-WARNING	2	document:TestXMLContractsJAXP		covered
+126	N-XML-SYSTEM-FRAGMENT	2	document:TestXMLContractsJAXP	same/accept	covered
+127	N-XML-SYSTEM-BASE	5	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+128	N-XML-SYSTEM-ESCAPE-LATE	2	document:TestXMLContractsJAXP		covered
+129	N-XML-SYSTEM-ESCAPE-UTF8	2	document:TestXMLContractsJAXP		covered
+130	N-XML-SYSTEM-FALLBACK	4	document:TestXMLContractsJAXP		covered
+131	N-XML-PUBLIC-NORMALIZATION	5	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+132	N-XML-TEXT-DECLARATION	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+133	N-XML-ENTITY-NESTING	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+134	N-XML-UTF8-UTF16	4	document:TestXMLContractsJAXP		covered
+135	N-XML-ENCODING-DECLARATION	3	document:TestXMLContractsJAXP		covered
+136	N-XML-ENCODING-NAMES	3	document:TestXMLContractsJAXP		covered
+137	N-XML-ENCODING-ERRORS	3	document:TestXMLContractsJAXP		covered
+138	N-XML-TRANSPORT-ENCODING	2	document:TestXMLContractsJAXP		covered
+139	N-XML-ENTITY-NONRECOGNITION	3	document:TestXMLContractsJAXP		covered
+140	N-XML-ENTITY-INCLUSION	3	document:TestXMLContractsJAXP		covered
+141	N-XML-EXTERNAL-ENTITY-OPTION	4	document:TestXMLContractsJAXP		covered
+142	N-XML-EXTERNAL-ENTITY-NOTIFY	2	document:TestXMLContractsJAXP		covered
+143	N-XML-ENTITY-FORBIDDEN	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+144	N-XML-ENTITY-LITERAL	3	document:TestXMLContractsJAXP		covered
+145	N-XML-ENTITY-BYPASS	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+146	N-XML-ENTITY-PADDING	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+147	N-XML-ENTITY-UNPARSED-VALUE	1	document:TestXMLContractsJAXP	same/accept	covered
+148	N-XML-ENTITY-REPLACEMENT	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+149	N-XML-PREDEFINED	3	document:TestXMLContractsJAXP		covered
+150	N-XML-PREDEFINED-DECLARATIONS	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+151	N-XML-NOTATION-DELIVERY	5	document:TestXMLContractsJAXP		covered
+152	N-XML-NOTATION-RESOLUTION	2	document:TestXMLContractsJAXP		covered
+153	N-XML-NONVALIDATING-INTERNAL	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP		covered
+154	N-XML-NONVALIDATING-DECLARATIONS	5	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+155	N-XML-NONVALIDATING-UNREAD	2	document:TestXMLContractsJAXP	same/accept	covered
+156	N-NS-GRAMMAR-NSAttName	5	document:TestXMLContractsJAXP		covered
+157	N-NS-GRAMMAR-PrefixedAttName	5	document:TestXMLContractsJAXP		covered
+158	N-NS-GRAMMAR-DefaultAttName	5	document:TestXMLContractsJAXP		covered
+159	N-NS-GRAMMAR-NCName	5	document:TestXMLContractsJAXP		covered
+160	N-NS-GRAMMAR-QName	5	document:TestXMLContractsJAXP		covered
+161	N-NS-GRAMMAR-PrefixedName	5	document:TestXMLContractsJAXP		covered
+162	N-NS-GRAMMAR-UnprefixedName	5	document:TestXMLContractsJAXP		covered
+163	N-NS-GRAMMAR-Prefix	5	document:TestXMLContractsJAXP		covered
+164	N-NS-GRAMMAR-LocalPart	5	document:TestXMLContractsJAXP		covered
+165	N-NS-GRAMMAR-STag	5	document:TestXMLContractsJAXP		covered
+166	N-NS-GRAMMAR-ETag	5	document:TestXMLContractsJAXP		covered
+167	N-NS-GRAMMAR-EmptyElemTag	5	document:TestXMLContractsJAXP		covered
+168	N-NS-GRAMMAR-Attribute	5	document:TestXMLContractsJAXP		covered
+169	N-NS-GRAMMAR-doctypedecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+170	N-NS-GRAMMAR-elementdecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+171	N-NS-GRAMMAR-cp	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+172	N-NS-GRAMMAR-Mixed	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+173	N-NS-GRAMMAR-AttlistDecl	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+174	N-NS-GRAMMAR-AttDef	4	transform:TestCompareSaxonLanguageDTDContracts, transform:TestCompareSaxonLanguageDTDExternalEntities, document:TestXMLContractsJAXP	same/accept	covered
+175	N-NS-DECLARATIONS	5	document:TestXMLContractsJAXP		covered
+176	N-NS-URI-EMPTY	5	document:TestXMLContractsJAXP		covered
+177	N-NS-URI-COMPARISON	2	document:TestXMLContractsJAXP		covered
+178	N-NS-URI-RELATIVE	7	transform:TestCompareSaxonRelativeNamespaceInput, document:TestXMLContractsJAXP		covered
+179	N-NS-PREFIX-XML	5	document:TestXMLContractsJAXP		covered
+180	N-NS-PREFIX-XMLNS	5	document:TestXMLContractsJAXP		covered
+181	N-NS-PREFIX-XML-FUTURE	5	document:TestXMLContractsJAXP		covered
+182	N-NS-PREFIX-DECLARED	5	document:TestXMLContractsJAXP		covered
+183	N-NS-PREFIX-NONEMPTY	5	document:TestXMLContractsJAXP		covered
+184	N-NS-SCOPE	5	document:TestXMLContractsJAXP		covered
+185	N-NS-DEFAULT-SCOPE	5	document:TestXMLContractsJAXP		covered
+186	N-NS-ATTRIBUTE-UNIQUE	5	document:TestXMLContractsJAXP		covered
+187	N-NS-NAMES	5	document:TestXMLContractsJAXP	same/accept	covered
+188	N-NS-PROCESSOR-ERRORS	5	document:TestXMLContractsJAXP		covered
+189	N-XML-ELEMENT-WARNING	2	document:TestXMLContractsJAXP		covered
+190	N-XML-ORDINARY-ERROR	3	document:TestXMLContractsJAXP	reject/reject	covered
+191	N-XML11-INPUT-XML11	7	tests/interop:TestXML11JAXP		covered
+192	N-XML11-INPUT-NSXML11	7	tests/interop:TestXML11JAXP		covered
+193	N-XML-SCHEMA-VALIDATION-XSD10-STRUCTURES	13	xsd:TestIdentityConstraintsAgainstLibxml		open
+194	N-XML-SCHEMA-VALIDATION-XSD11-STRUCTURES	16	xsd:TestIdentityConstraintsAgainstLibxml		open

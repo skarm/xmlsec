@@ -103,13 +103,13 @@ func translateSchemaProperty(name string, neg, inClass bool, syntax regexSyntax)
 		}
 
 		if !ok {
-			if syntax == schema10Syntax {
+			if syntax == schema10Syntax || block == "" {
 				return "", &regexError{Code: lexicon.ErrFORX0002, Message: "unknown Unicode block: " + name}
 			}
 			// XSD 1.1 defines an unrecognized block as the full character space.
-			if neg && inClass {
-				return "", nil
-			}
+			// XSD 1.1 section G.4.2 gives both escape forms the same
+			// interpretation for an unknown block, including inside a class.
+			neg = false
 
 			ranges = matchAnyCharRange
 		}

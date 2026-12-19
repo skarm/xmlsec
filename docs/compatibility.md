@@ -60,6 +60,13 @@ rejected. The supported profiles below define the scope of interoperability.
   input, including DTD-free `Engine.Parse` and stylesheet records, preserves
   relative namespace names, as does `document.DTDProfile`. The default document parser
   and C14N reject them. See [input profiles](transforms.md#xml-input-profiles).
+- In the explicit DTD profiles, `Report` receives untrusted diagnostics.
+  `SkipExternal` requires a reporter and no resolver. `AllowUndeclared`
+  requires a reporter and only applies where declaration is a validity
+  constraint. These options can yield incomplete documents. Keep them off
+  when completeness is required. `TransportEncoding` checks the encoding
+  of the document entity against the BOM and declaration. See the
+  [XML profile review](xml-profile-review.md).
 - Language text decoding and output serialization distinguish ISO-8859-11,
   TIS-620 and Windows-874. ISO-8859-11 preserves C1 controls and no-break space;
   TIS-620 does not assign those octets. Use an explicit Windows-874 label for

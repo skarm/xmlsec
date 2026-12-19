@@ -9,6 +9,10 @@ The [review of 211 profile requirements](profile-review-211.md) records the
 checks and remaining assurance gaps for canonicalization, XML Encryption,
 lightweight OCSP, timestamping and key containers.
 
+The [XML profile review](xml-profile-review.md) records the 194 XML Security,
+XML 1.1 and XML Schema validation checks, including independent comparisons
+and unresolved publisher cases.
+
 ## Register structure
 
 - `documents`: selected standard editions, sources and reviewed errata.

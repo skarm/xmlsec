@@ -858,6 +858,7 @@ func languageDTDCases() []languageDTDCase {
 		{"DTD element-content whitespace", `let $d := parse-xml('<!DOCTYPE r [<!ELEMENT r (n,m)><!ELEMENT n (a*)><!ELEMENT m (#PCDATA|a)*><!ELEMENT a ANY>]><r xml:space="preserve"> <n> <a> </a> </n> <m> </m> </r>') return string-join((count($d/r/text()), count($d/r/n/text()), count($d/r/n/a/text()), count($d/r/m/text())) ! string(.), ',')`, "0,0,1,1"},
 		{"DTD retained nonwhitespace", `string(parse-xml('<!DOCTYPE r [<!ELEMENT r (a*)><!ELEMENT a EMPTY>]><r>text<a/> text </r>')/r)`, "text text "},
 		{"DTD ambiguous element declarations", `let $d := parse-xml('<!DOCTYPE r [<!ELEMENT r (a*)><!ELEMENT r ANY><!ELEMENT a EMPTY>]><r> <a/> </r>') return count($d/r/text())`, "2"},
+		{"DTD reversed ambiguous declarations", `let $d := parse-xml('<!DOCTYPE r [<!ELEMENT r ANY><!ELEMENT r (a*)><!ELEMENT a EMPTY>]><r> <a/> </r>') return count($d/r/text())`, "2"},
 		{"IDREF flags", `let $d:=parse-xml('<!DOCTYPE r [<!ATTLIST n refs IDREFS #IMPLIED>]><r><n refs="a b"/></r>') return count(idref('b',$d))`, "1"},
 		{"untyped attributes", `let $d:=parse-xml('<!DOCTYPE r [<!ATTLIST r a NMTOKEN "v">]><r/>') return data($d/r/@a) instance of xs:untypedAtomic`, "true"},
 		{"parameter declaration", `string(parse-xml('<!DOCTYPE r [<!ENTITY % d ''<!ENTITY e "ok">''>%d;]><r>&e;</r>'))`, "ok"},

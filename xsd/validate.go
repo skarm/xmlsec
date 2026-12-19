@@ -486,7 +486,7 @@ func (c *annotationCollector) recordAttributes(elem *xdm.Element, original docum
 
 func localAttributeUse(td *typeDefinition, name document.Name) *attributeUse {
 	for _, use := range td.Attributes {
-		if use.Name == (schemaQName{Local: name.Local, NS: name.Space}) {
+		if !use.Prohibited && use.Name == (schemaQName{Local: name.Local, NS: name.Space}) {
 			return use
 		}
 	}

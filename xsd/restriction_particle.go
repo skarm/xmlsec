@@ -54,6 +54,15 @@ func (c *compiler) checkRestrictionParticles(ctx context.Context, td *typeDefini
 
 	derivedMG := td.ContentModel
 	baseMG := base.ContentModel
+	// A 0..0 group contributes no particle. Ignore its descendants
+	// when comparing the effective models.
+	if derivedMG != nil && derivedMG.MaxOccurs == 0 {
+		derivedMG = nil
+	}
+
+	if baseMG != nil && baseMG.MaxOccurs == 0 {
+		baseMG = nil
+	}
 
 	// A derived restriction with NO content model restricts the base to empty
 	// content. That is only a valid restriction when the base content model is
