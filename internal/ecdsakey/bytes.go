@@ -11,14 +11,19 @@ import (
 // ErrInvalid reports an incomplete ECDSA key that cannot be encoded.
 var ErrInvalid = errors.New("invalid ECDSA key")
 
+// Check before calling Bytes. A nil dereference can be fatal on Windows
+// before a deferred recover has a chance to run.
+func incomplete(key *ecdsa.PublicKey) bool {
+	return key == nil || key.Curve == nil || key.X == nil || key.Y == nil //nolint:staticcheck // Bytes requires both legacy coordinates.
+}
+
 // PublicBytes returns the uncompressed encoding of key, or an error for an
 // invalid key, including a nil key or missing coordinates.
 func PublicBytes(key *ecdsa.PublicKey) (raw []byte, err error) {
-	if key == nil {
+	if incomplete(key) {
 		return nil, ErrInvalid
 	}
 
-	// Go 1.27's Bytes method dereferences nil coordinates in malformed keys.
 	// Confine recovery to this standard-library encoding call.
 	defer func() {
 		if recover() != nil {
@@ -33,11 +38,10 @@ func PublicBytes(key *ecdsa.PublicKey) (raw []byte, err error) {
 // invalid key, including a nil key or missing coordinates or scalar. The caller
 // may clear the encoding without changing the key or another caller's encoding.
 func PrivateBytes(key *ecdsa.PrivateKey) (raw []byte, err error) {
-	if key == nil {
+	if key == nil || incomplete(&key.PublicKey) || key.D == nil { //nolint:staticcheck // Bytes requires the legacy scalar.
 		return nil, ErrInvalid
 	}
 
-	// Go 1.27's Bytes method dereferences nil fields in malformed keys.
 	// Confine recovery to this standard-library encoding call.
 	defer func() {
 		if recover() != nil {

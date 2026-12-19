@@ -54,8 +54,12 @@ func TestBytesRejectMalformedKeys(t *testing.T) {
 	wrongCurve := key.PublicKey
 	wrongCurve.Curve = elliptic.P384()
 
+	missingX, missingY := key.PublicKey, key.PublicKey
+	missingX.X = nil //nolint:staticcheck // Exercise incomplete legacy coordinates.
+	missingY.Y = nil //nolint:staticcheck // Exercise incomplete legacy coordinates.
+
 	for _, key := range []*ecdsa.PublicKey{
-		nil, {}, {Curve: elliptic.P256()}, &wrongCurve,
+		nil, {}, {Curve: elliptic.P256()}, &missingX, &missingY, &wrongCurve,
 	} {
 		if raw, err := ecdsakey.PublicBytes(key); raw != nil || err == nil {
 			t.Fatalf("malformed public key accepted: %x, %v", raw, err)
