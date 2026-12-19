@@ -1432,3 +1432,155 @@ func encryptionSchema(t *testing.T, fixture *interopFixture) string {
 	entry := `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:import namespace="` + enc + `" schemaLocation="` + uri("xenc-schema.xsd") + `"/><xs:import namespace="` + enc11 + `" schemaLocation="` + uri("xenc-schema-11.xsd") + `"/></xs:schema>`
 	return write(t, filepath.Join(fixture.work, "xmlenc-proof-schema.xsd"), []byte(entry))
 }
+
+func TestEncryptionBoundaries(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	key := bytes.Repeat([]byte{9}, 32)
+	jce := func(mode, data string) []byte {
+		out, _ := command(t, fixture, true, nil, "java", filepath.Join(fixture.root, "tests", "interop", "testdata", "EncryptedOctets.java"), base64String(key), mode, data)
+		return out
+	}
+	ctx := t.Context()
+	for _, content := range []string{"", "é", "e\u0301"} {
+		d, err := document.Parse(ctx, []byte("<r>"+content+"</r>"), document.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := xmlenc.KeyWrapOptions{}
+		doc, node, err := xmlenc.EncryptContentWithKeyWrap(ctx, d, d.Root(), key, opts)
+		if string(jce("check", base64String([]byte(content)))) == "false" {
+			if err == nil || doc != nil {
+				t.Fatal("non-NFC serialization accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrapped := node.Children()[1].Children()[0].Children()[1].Children()[0].Text()
+		if got := jce(wrapped, node.Children()[2].Children()[0].Text()); string(got) != content {
+			t.Fatal("JCE content differs")
+		}
+		restored, _, err := xmlenc.DecryptContentWithKeyWrap(ctx, doc, node, key, opts, xmlenc.DecryptOptions{})
+		if err != nil || restored.Root().Text() != content || len(restored.Root().Children()) != 0 {
+			t.Fatal("content replacement", err)
+		}
+	}
+	exi, err := hex.DecodeString("804318da5c1a195c8b5d195cdd31045584920726f756e6420747269700")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := xmlenc.EncryptBytesWithKey(ctx, exi, key, xmlenc.SymmetricOptions{Data: xmlenc.CipherOptions{OctetStreamType: xmlenc.EXIType}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jce("direct", encrypted.Root().Children()[1].Children()[0].Text()); !bytes.Equal(got, exi) {
+		t.Fatal("JCE EXI octets differ")
+	}
+}
+
+func TestEncryptionMetadataSchema(t *testing.T) {
+	selected(t, "xmlsec")
+	fixture := newInteropFixture(t)
+	schema := encryptionSchema(t, fixture)
+	ctx := t.Context()
+	key, err := xmlenc.GenerateDHKey(ctx, xmlenc.DH2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := xmlenc.DHOptions{Direct: true}
+	encrypted, err := xmlenc.EncryptBytesWithDH(ctx, []byte("metadata"), key.PublicKey(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := encrypted.XML(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const seed = "<xenc:seed>AQ==</xenc:seed>"
+	const count = "<xenc:pgenCounter>Ag==</xenc:pgenCounter>"
+	for _, value := range []string{"", seed + count, seed, count + seed} {
+		wire := strings.Replace(string(raw), "</xenc:Public>", "</xenc:Public>"+value, 1)
+		i := strings.Index(wire, "<xenc:DHKeyValue>")
+		j := strings.Index(wire, "</xenc:DHKeyValue>")
+		if i < 0 || j < i {
+			t.Fatal("no DH key")
+		}
+		keyXML := strings.Replace(wire[i:j+len("</xenc:DHKeyValue>")], "<xenc:DHKeyValue>", `<xenc:DHKeyValue xmlns:xenc="`+xmlenc.Namespace+`">`, 1)
+		valid := value == "" || value == seed+count
+		command(t, fixture, valid, []byte(keyXML), "xmllint", "--nonet", "--noout", "--schema", schema, "-")
+		doc, e := document.Parse(ctx, []byte(wire), document.DefaultLimits())
+		if e != nil {
+			t.Fatal(e)
+		}
+		got, e := xmlenc.DecryptBytesWithDH(ctx, doc, key, options, xmlenc.DecryptOptions{})
+		if (e == nil) != valid || valid && string(got) != "metadata" {
+			t.Fatal(value, e)
+		}
+	}
+	for _, bits := range []int{128, 256} {
+		wire := `<EncryptionMethod xmlns="` + xmlenc.Namespace + `" Algorithm="urn:example:stream"><KeySize>` + strconv.Itoa(bits) + "</KeySize></EncryptionMethod>"
+		d, e := document.Parse(ctx, []byte(wire), document.DefaultLimits())
+		if e != nil {
+			t.Fatal(e)
+		}
+		external, _ := command(t, fixture, true, []byte(wire), "xmllint", "--nonet", "--xpath", "number(/*/*)", "-")
+		if e = xmlenc.CheckStreamKeySize(ctx, d.Root(), "urn:example:stream", 256); (e == nil) != (strings.TrimSpace(string(external)) == "256") {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestEncryptionEntityContext(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	ctx := t.Context()
+	key := make([]byte, 32)
+	opt := xmlenc.KeyWrapOptions{}
+	doc, e := xmlenc.EncryptBytesWithKeyWrap(ctx, []byte("<p:x>&city;</p:x>"), key, opt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	wire := bytes.Replace(xmlBytes(t, doc), []byte("<xenc:EncryptedData "), []byte(`<xenc:EncryptedData Type="`+xmlenc.ContentType+`" `), 1)
+	prefix := `<r xmlns:p="urn:p">`
+	d, e := document.Parse(ctx, []byte(prefix+string(wire)+"</r>"), document.DefaultLimits())
+	if e != nil {
+		t.Fatal(e)
+	}
+	entities, e := xmlenc.NewFragmentEntities(map[string]string{"city": "Казань"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	restored, _, e := xmlenc.DecryptContentWithKeyWrap(ctx, d, d.Root().Children()[0], key, opt, xmlenc.DecryptOptions{Entities: entities})
+	if e != nil {
+		t.Fatal(e)
+	}
+	want, _ := command(t, fixture, true, []byte(`<!DOCTYPE r [<!ENTITY city "Казань">]>`+prefix+"<p:x>&city;</p:x></r>"), "xmllint", "--nonet", "--noent", "--c14n", "-")
+	got, _ := command(t, fixture, true, xmlBytes(t, restored), "xmllint", "--nonet", "--c14n", "-")
+	if !bytes.Equal(got, want) {
+		t.Fatal(string(got))
+	}
+}
+
+func TestReservedKeyWrapXML(t *testing.T) {
+	selected(t, "xmlsec")
+	fixture := newInteropFixture(t)
+	for _, bits := range []int{128, 192, 256} {
+		dir := t.TempDir()
+		key := bytes.Repeat([]byte{9}, bits/8)
+		kfile := write(t, filepath.Join(dir, "kek"), key)
+		method := enc + "kw-aes" + strconv.Itoa(bits)
+		d, e := xmlenc.EncryptBytesWithKeyWrap(t.Context(), []byte("key wrap"), key, xmlenc.KeyWrapOptions{KeyAlgorithm: method})
+		if e != nil {
+			t.Fatal(e)
+		}
+		original := xmlBytes(t, d)
+		path := write(t, filepath.Join(dir, "control.xml"), original)
+		native(t, fixture, true, "decrypt", "--aeskey", kfile, path)
+		reserved := enc11 + "kw-aes-" + strconv.Itoa(bits) + "-pad"
+		changed := bytes.Replace(original, []byte(method), []byte(reserved), 1)
+		path = write(t, filepath.Join(dir, "reserved.xml"), changed)
+		native(t, fixture, false, "decrypt", "--aeskey", kfile, path)
+	}
+}

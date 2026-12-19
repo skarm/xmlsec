@@ -271,13 +271,22 @@ func decodeDHKeyValue(ctx context.Context, value document.Element, group DHGroup
 	p := group.parameters()
 	names := []document.Name{elementName(Namespace, nameDHPublic)}
 
-	// The group may be omitted when already fixed by the application's public
-	// key. Seed/counter are for arbitrary domain-parameter generation.
-	if len(dh[0].Children()) == groupFieldCount+1 {
+	// Generation hints never select a domain. A complete bounded pair is
+	// accepted only as metadata alongside the application-pinned group.
+	count := len(dh[0].Children())
+	explicit := count == groupFieldCount+1 || count == groupFieldCount+3
+	hints := count == 3 || count == groupFieldCount+3
+
+	if explicit {
 		names = []document.Name{
 			elementName(Namespace, nameDHPrime), elementName(Namespace, nameDHOrder),
 			elementName(Namespace, nameDHGenerator), elementName(Namespace, nameDHPublic),
 		}
+	}
+
+	publicIndex := len(names) - 1
+	if hints {
+		names = append(names, elementName(Namespace, "seed"), elementName(Namespace, "pgenCounter"))
 	}
 
 	fields, err := childElements(dh[0], names...)
@@ -285,7 +294,20 @@ func decodeDHKeyValue(ctx context.Context, value document.Element, group DHGroup
 		return nil, err
 	}
 
-	if len(fields) == groupFieldCount+1 {
+	if hints {
+		for _, hint := range fields[publicIndex+1:] {
+			value, e := decodeDHBinary(ctx, hint, p.modulus.Size())
+			if e != nil {
+				return nil, e
+			}
+
+			if len(value) == 0 || len(value) > 1 && value[0] == 0 {
+				return nil, ErrFormat
+			}
+		}
+	}
+
+	if explicit {
 		for i, expected := range [][]byte{p.prime, p.order, p.generator} {
 			value, err := decodeDHBinary(ctx, fields[i], len(expected))
 			if err != nil {
@@ -298,7 +320,7 @@ func decodeDHKeyValue(ctx context.Context, value document.Element, group DHGroup
 		}
 	}
 
-	raw, err := decodeDHBinary(ctx, fields[len(fields)-1], p.modulus.Size())
+	raw, err := decodeDHBinary(ctx, fields[publicIndex], p.modulus.Size())
 	if err != nil {
 		return nil, err
 	}

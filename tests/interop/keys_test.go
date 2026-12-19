@@ -22,8 +22,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skarm/xmlsec/cms"
 	"github.com/skarm/xmlsec/internal/der"
+	"github.com/skarm/xmlsec/internal/testutil/testcert"
 	"github.com/skarm/xmlsec/keys"
+	"github.com/skarm/xmlsec/pki"
 )
 
 const (
@@ -994,4 +997,225 @@ func checkPKCS12ClassicDefault(t *testing.T, fixture *interopFixture, outer []as
 	}
 	path := write(t, filepath.Join(dir, "classic-default.p12"), raw)
 	command(t, fixture, true, nil, "openssl", "pkcs12", "-in", path, "-passin", passwordFilePrefix+passwordFile, "-noout")
+}
+
+func TestKeyTransferOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	key := generateKey(t, t.TempDir(), nameECDSASHA256)
+	l := keys.Limits{}
+	ec, err := keys.MarshalECPrivateKey(key.signer.(*ecdsa.PrivateKey), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := command(t, fixture, true, nil, "openssl", "ec", "-in", key.private, "-outform", "DER")
+	if !bytes.Equal(peer, ec) {
+		t.Fatal("EC encoding mismatch")
+	}
+	var seq asn1.RawValue
+	if rest, e := asn1.Unmarshal(peer, &seq); e != nil || len(rest) != 0 {
+		t.Fatal(e)
+	}
+	indef := append([]byte{0x30, 0x80}, seq.Bytes...)
+	indef = append(indef, 0, 0)
+	got, err := keys.ParseECPrivateKeyBER(t.Context(), indef, l)
+	if err != nil || !got.Equal(key.signer) {
+		t.Fatal(err)
+	}
+	command(t, fixture, true, indef, "openssl", "ec", "-inform", "DER", "-check", "-noout")
+	c := testcert.New(t)
+	crl, err := x509.ParseRevocationList(testcert.CRL(t, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := keys.MarshalCertificatePEM(c.Leaf, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := keys.MarshalCRLPEM(crl, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		name      string
+		wire, raw []byte
+	}{{"x509", cert, c.Leaf.Raw}, {"crl", list, crl.Raw}} {
+		recovered, _ := command(t, fixture, true, item.wire, "openssl", item.name, "-outform", "DER")
+		if !bytes.Equal(recovered, item.raw) {
+			t.Fatal(item.name)
+		}
+	}
+	plain, err := keys.MarshalPrivatePEM(key.signer, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := keys.MarshalEncryptedPrivatePEM(t.Context(), key.signer, []byte("interop"), keys.EncryptionOptions{}, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := x509.MarshalPKIXPublicKey(key.signer.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{plain, encrypted} {
+		for _, nl := range []string{"\n", "\r\n", "\r"} {
+			wire := bytes.ReplaceAll(data, []byte("\n"), []byte(nl))
+			if bytes.Equal(data, plain) {
+				if _, err = keys.ParsePrivate(wire, l); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err = keys.ParseEncryptedPrivate(t.Context(), wire, []byte("interop"), l); err != nil {
+				t.Fatal(err)
+			}
+			if nl == "\r" {
+				continue
+			}
+			spki, _ := command(t, fixture, true, wire, "openssl", "pkey", "-passin", "pass:interop", "-pubout", "-outform", "DER")
+			if !bytes.Equal(expected, spki) {
+				t.Fatal("public key differs")
+			}
+		}
+	}
+}
+
+func TestPFXArchiveOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	dir := t.TempDir()
+	k := generateKey(t, dir, nameRSASHA256)
+	c := testcert.New(t)
+	crl := testcert.CRL(t, c)
+	id := der.OID(asn1.ObjectIdentifier{1, 2, 3, 4, 5})
+	attr := der.Set(der.Seq(id, der.Set(der.Int(1))))
+	secret := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 5}), der.Ctx(0, der.Seq(id, der.Ctx(0, der.Int(7)))), attr)
+	bag := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 12, 10, 1, 4}), der.Ctx(0, der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 23, 1}), der.Ctx(0, der.Octets(crl)))))
+	env, _ := command(t, fixture, true, der.Seq(secret, bag), "openssl", "cms", "-encrypt", "-binary", "-outform", "DER", "-aes-256-cbc", "-recip", k.certificate, "-keyopt", "rsa_padding_mode:oaep", "-keyopt", "rsa_oaep_md:sha256", "-keyopt", "rsa_mgf1_md:sha256")
+	keyDER, e := x509.MarshalPKCS8PrivateKey(c.LeafKey)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer clear(keyDER)
+	keyFile := write(t, filepath.Join(dir, "signer.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	cert := write(t, filepath.Join(dir, "signer.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Leaf.Raw}))
+	signed, _ := command(t, fixture, true, der.Seq(env), "openssl", "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-outform", "DER", "-signer", cert, "-inkey", keyFile)
+	raw := der.Seq(der.Int(3), signed)
+	v, e := pki.NewVerifier(pki.Config{Roots: [][]byte{c.Root.Raw}, Revocation: pki.NoRevocation})
+	if e != nil {
+		t.Fatal(e)
+	}
+	o := keys.ArchiveOptions{SignerDER: c.Leaf.Raw, Trust: &cms.TrustOptions{Verifier: v, VerificationTime: testcert.Now()}, Recipient: &cms.KeyTransportKey{CertificateDER: k.cert.Raw, PrivateKey: k.signer.(*rsa.PrivateKey)}}
+	archive, e := keys.ParsePKCS12Archive(t.Context(), raw, nil, o, keys.Limits{})
+	if e != nil || len(archive.Bags) != 2 || !bytes.Equal(archive.Bags[0].SecretDER, der.Int(7)) || !bytes.Equal(archive.Bags[0].AttributesDER, attr) || !bytes.Equal(archive.Bags[1].CRL.Raw, crl) {
+		t.Fatal("public PFX", e)
+	}
+	o.Recipient = nil
+	if _, e = keys.ParsePKCS12Archive(t.Context(), raw, nil, o, keys.Limits{}); e == nil {
+		t.Fatal("missing recipient")
+	}
+	unsigned, _ := command(t, fixture, true, nil, "openssl", "pkcs12", "-export", "-nomac", "-inkey", k.private, "-in", k.certificate, "-passout", "pass:interop")
+	if got, e := keys.InspectUnauthenticatedPKCS12(unsigned, keys.Limits{}); e != nil || len(got) == 0 {
+		t.Fatal("no MAC", e)
+	}
+}
+
+func TestPFXLegacyOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	key := generateKey(t, t.TempDir(), nameECDSASHA256)
+	l := keys.Limits{}
+	pass := []byte("interop")
+	for _, name := range []string{"PBE-SHA1-DES", "PBE-SHA1-3DES"} {
+		t.Run(name, func(t *testing.T) {
+			raw, _ := command(t, fixture, true, nil, "openssl", "pkcs8", "-provider", "default", "-provider", "legacy", "-topk8", "-in", key.private, "-outform", "DER", "-passout", "pass:interop", "-v1", name, "-iter", "2000")
+			if _, e := keys.ParseEncryptedPrivate(t.Context(), raw, pass, l); e == nil {
+				t.Fatal("default import")
+			}
+			opt := keys.EncryptedPrivateParseOptions{AllowLegacyPBE: true}
+			got, e := keys.ParseEncryptedPrivateWithOptions(t.Context(), raw, pass, opt, l)
+			if e != nil || !key.signer.(*ecdsa.PrivateKey).Equal(got) {
+				t.Fatal(name, e)
+			}
+			if _, e = keys.ParseEncryptedPrivateWithOptions(t.Context(), raw, pass, opt, keys.Limits{MaxIterations: 1000}); e == nil {
+				t.Fatal("iteration bound")
+			}
+		})
+	}
+	raw, _ := command(t, fixture, true, nil, "openssl", "pkcs8", "-topk8", "-in", key.private, "-outform", "DER", "-passout", "pass:interop", "-v2", "aes-256-cbc", "-iter", "2000")
+	fields := pkcs12InteropFields(t, raw)
+	method := pkcs12InteropFields(t, fields[0].FullBytes)
+	params := pkcs12InteropFields(t, method[1].FullBytes)
+	kdf := pkcs12InteropFields(t, params[0].FullBytes)
+	values := pkcs12InteropFields(t, kdf[1].FullBytes)
+	source := &keys.SaltSource{IdentifierDER: der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 3, 4, 99})), Salt: values[0].Bytes}
+	parts := make([][]byte, 1, len(values))
+	parts[0] = source.IdentifierDER
+	for _, f := range values[1:] {
+		parts = append(parts, f.FullBytes)
+	}
+	alt := der.Seq(kdf[0].FullBytes, der.Seq(parts...))
+	wire := der.Seq(der.Seq(method[0].FullBytes, der.Seq(alt, params[1].FullBytes)), fields[1].FullBytes)
+	got, e := keys.ParseEncryptedPrivateWithOptions(t.Context(), wire, pass, keys.EncryptedPrivateParseOptions{SaltSource: source}, l)
+	if e != nil || !key.signer.(*ecdsa.PrivateKey).Equal(got) {
+		t.Fatal("otherSource", e)
+	}
+	if _, e = keys.ParseEncryptedPrivate(t.Context(), wire, pass, l); e == nil {
+		t.Fatal("unapproved salt source")
+	}
+}
+
+func TestTraditionalKeyFraming(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	ec := generateKey(t, t.TempDir(), nameECDSASHA256)
+	raw, _ := command(t, fixture, true, nil, "openssl", "ec", "-in", ec.private, "-aes256", "-passout", "pass:interop")
+	block, e := keys.InspectEncryptedECPEM(raw, keys.Limits{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	round, e := keys.EncodeEncryptedECPEM(block, keys.Limits{})
+	if e != nil || !bytes.Equal(round, raw) {
+		t.Fatal("OpenSSL legacy framing", e)
+	}
+	command(t, fixture, true, round, "openssl", "ec", "-passin", "pass:interop", "-check", "-noout")
+	file := filepath.Join(fixture.root, "keys", "testdata", "rsa-three-prime.pem")
+	command(t, fixture, true, nil, "openssl", "rsa", "-in", file, "-check", "-noout")
+	derKey, _ := command(t, fixture, true, nil, "openssl", "rsa", "-in", file, "-traditional", "-outform", "DER")
+	key, e := keys.ParsePrivate(derKey, keys.Limits{})
+	if e != nil || len(key.(*rsa.PrivateKey).Primes) != 3 {
+		t.Fatal(e)
+	}
+	pub, _ := command(t, fixture, true, nil, "openssl", "rsa", "-in", file, "-RSAPublicKey_out", "-outform", "DER")
+	got, e := keys.ParsePublic(pub, keys.Limits{})
+	if e != nil || !key.Public().(*rsa.PublicKey).Equal(got) {
+		t.Fatal(e)
+	}
+}
+
+func TestPFXPrivateBEROpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	for _, name := range []string{nameECDSASHA256, nameRSASHA256} {
+		key := generateKey(t, t.TempDir(), name)
+		raw, _ := command(t, fixture, true, nil, "openssl", "pkcs8", "-topk8", "-nocrypt", "-in", key.private, "-outform", "DER")
+		f := pkcs12InteropFields(t, raw)
+		var inner asn1.RawValue
+		if rest, e := asn1.Unmarshal(f[2].Bytes, &inner); e != nil || len(rest) != 0 {
+			t.Fatal(e)
+		}
+		indefinite := func(data []byte) []byte { return bytes.Join([][]byte{{0x30, 0x80}, data, {0, 0}}, nil) }
+		wire := der.Seq(f[0].FullBytes, indefinite(f[1].Bytes), der.Octets(indefinite(inner.Bytes)))
+		command(t, fixture, true, wire, "openssl", "asn1parse", "-inform", "DER", "-noout")
+		got, e := keys.ParsePrivateWithOptions(t.Context(), wire, keys.PrivateParseOptions{AllowBERFields: true}, keys.Limits{})
+		if e != nil {
+			t.Fatal(e)
+		}
+		actual, e := x509.MarshalPKIXPublicKey(got.Public())
+		if e != nil {
+			t.Fatal(e)
+		}
+		expected, _ := command(t, fixture, true, nil, "openssl", "pkey", "-in", key.private, "-pubout", "-outform", "DER")
+		if !bytes.Equal(actual, expected) {
+			t.Fatal(name)
+		}
+	}
 }

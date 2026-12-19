@@ -70,6 +70,9 @@ type PKCS12Identity struct {
 // The zero value requires the strict flat DER profile. Container authentication
 // precedes bag processing for every identity.
 type PKCS12ParseOptions struct {
+	// AllowLegacyPBE permits authenticated import of old SHA-1/DES and
+	// SHA-1/3DES protected contents outside FIPS mode. Export is unchanged.
+	AllowLegacyPBE bool
 	// AllowLegacy permits import-only HMAC-SHA-1 PBKDF2 and traditional SHA-1
 	// container MACs. RFC 9879 PBMAC1 rejects SHA-1. FIPS rejects SHA-1 and scrypt.
 	AllowLegacy bool
@@ -220,6 +223,7 @@ func parsePKCS12Identities(ctx context.Context, data, password []byte, options P
 	}
 	defer state.close()
 
+	state.legacyPBE = options.AllowLegacyPBE
 	state.allowLegacy = options.AllowLegacy
 	state.allowNonDefaultMACKeyLength = options.AllowNonDefaultMACKeyLength
 
@@ -266,7 +270,11 @@ func parsePKCS12Identities(ctx context.Context, data, password []byte, options P
 		return nil, err
 	}
 
-	authenticated := authSafe.Bytes
+	return parseAuthenticatedSafe(state, authSafe.Bytes, options, nil)
+}
+
+func parseAuthenticatedSafe(state *passwordState, authenticated []byte, options PKCS12ParseOptions, archive *archiveState) ([]*PKCS12Identity, error) {
+	var err error
 	if options.AllowBER {
 		authenticated, err = normalizePKCS12BER(state, authenticated, authenticatedForm)
 		if err != nil {
@@ -275,7 +283,7 @@ func parsePKCS12Identities(ctx context.Context, data, password []byte, options P
 		defer clear(authenticated)
 	}
 
-	v, err = readDER(authenticated, state.limits.MaxContainerBytes, state.limits)
+	v, err := readDER(authenticated, state.limits.MaxContainerBytes, state.limits)
 	if err != nil {
 		return nil, err
 	}
@@ -285,10 +293,18 @@ func parsePKCS12Identities(ctx context.Context, data, password []byte, options P
 		return nil, derError(err)
 	}
 
-	parser := identityParser{state: state, options: options}
+	parser := identityParser{state: state, options: options, archive: archive}
 
 	if err := parser.contentInfos(infos); err != nil {
 		return nil, err
+	}
+
+	if archive != nil && len(parser.keys) == 0 && len(parser.certs) == 0 {
+		for _, bag := range archive.result.Bags {
+			if bag.CRL != nil || len(bag.SecretDER) > 0 {
+				return nil, state.ctx.Err()
+			}
+		}
 	}
 
 	if len(parser.keys) == 0 || len(parser.certs) == 0 {
@@ -350,6 +366,7 @@ func decryptSafeContents(state *passwordState, v asn1.RawValue) ([]byte, error) 
 }
 
 type identityParser struct {
+	archive *archiveState
 	state   *passwordState
 	options PKCS12ParseOptions
 	keys    []privateBag
@@ -373,6 +390,14 @@ func (p *identityParser) contentInfos(infos []asn1.RawValue) error {
 			}
 
 			if err := p.safeContents(content.Bytes); err != nil {
+				return err
+			}
+		case oid.Equal(oidEnvelope()):
+			if p.archive == nil || p.archive.options.Recipient == nil {
+				return ErrPolicy
+			}
+
+			if err := p.enveloped(info.FullBytes); err != nil {
 				return err
 			}
 		case oid.Equal(oidEncryptedData()):
@@ -473,7 +498,15 @@ func (p *identityParser) parseSafeBag(bag asn1.RawValue) error {
 	}
 
 	var id []byte
-	if len(f) == safeBagMaximumFields {
+
+	if p.archive != nil {
+		var handled bool
+
+		id, handled, err = p.archive.readBag(f, value, p.state.limits)
+		if err != nil || handled {
+			return err
+		}
+	} else if len(f) == safeBagMaximumFields {
 		id, err = bagID(f[2])
 		if err != nil {
 			return err
@@ -507,6 +540,10 @@ func (p *identityParser) parseSafeBag(bag asn1.RawValue) error {
 		c, err := ParseCertificate(data.Bytes, p.state.limits)
 		if err != nil {
 			return err
+		}
+
+		if !bytes.Equal(c.Raw, data.Bytes) {
+			return ErrFormat
 		}
 
 		for _, prior := range p.certs {

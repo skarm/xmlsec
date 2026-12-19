@@ -52,12 +52,21 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 	rootTemplate.NotBefore, rootTemplate.NotAfter = now.Add(-time.Hour), now.Add(48*time.Hour)
 	chain.Root = testcert.Issue(t, &rootTemplate, &rootTemplate, chain.Root.PublicKey, chain.RootKey)
 	leafTemplate := *chain.Leaf
+	const endpoint = "https://issuer.example/ocsp"
+	leafTemplate.OCSPServer = []string{endpoint}
 	leafTemplate.NotBefore, leafTemplate.NotAfter = now.Add(-time.Hour), now.Add(24*time.Hour)
 	chain.Leaf = testcert.Issue(t, &leafTemplate, chain.Root, chain.Leaf.PublicKey, chain.RootKey)
 	target := pki.OCSPTarget{CertificateDER: chain.Leaf.Raw, IssuerDER: chain.Root.Raw}
 
 	root := write(t, filepath.Join(fixture.work, "issuer.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain.Root.Raw}))
 	leaf := write(t, filepath.Join(fixture.work, "leaf.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain.Leaf.Raw}))
+	advertised := strings.TrimSpace(string(openSSL(t, "x509", "-in", leaf, "-noout", "-ocsp_uri")))
+	if got, e := ocsphttp.SelectAIAEndpoint(target.CertificateDER, []string{endpoint}); e != nil || got != advertised || got != endpoint {
+		t.Fatal(got, advertised, e)
+	}
+	if _, e := ocsphttp.SelectAIAEndpoint(target.CertificateDER, []string{endpoint + "/other"}); e == nil {
+		t.Fatal("unapproved endpoint")
+	}
 	rawKey, err := x509.MarshalPKCS8PrivateKey(chain.RootKey)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +78,10 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 	requestFile := filepath.Join(fixture.work, "openssl-request.der")
 	openSSL(t, "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-reqout", requestFile)
 	requestDER := read(t, requestFile)
+	ours, e := pki.CreateOCSPRequestMessage(t.Context(), []pki.OCSPTarget{target}, pki.OCSPRequestOptions{})
+	if e != nil || !bytes.Equal(ours, requestDER) {
+		t.Fatalf("request differs from OpenSSL %x %x %v", ours, requestDER, e)
+	}
 	message, err := pki.ParseOCSPRequestMessage(requestDER)
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +124,9 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 			t.Fatalf("GET wire response = %d, %v, %v, %v", resp.StatusCode, resp.Header, err, closeErr)
 		}
 
+		if resp.Header.Get("ETag") == "" || resp.Header.Get("Expires") != now.Add(time.Hour).Format(http.TimeFormat) || resp.Header.Get("Last-Modified") != now.Format(http.TimeFormat) || !strings.Contains(resp.Header.Get("Cache-Control"), "max-age=3599,") {
+			t.Fatal(resp.Header)
+		}
 		reply := write(t, filepath.Join(fixture.work, "go-get-response.der"), raw)
 		verify := []string{"-CAfile", root, "-verify_other", root, "-attime", strconv.FormatInt(now.Unix(), 10)}
 		out := openSSL(t, append([]string{"ocsp", "-reqin", requestFile, "-respin", reply}, verify...)...)
@@ -129,6 +145,12 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 		openSSL(t, "ocsp", "-reqin", requestFile, "-index", index, "-rsigner", root, "-rkey", key, "-CA", root,
 			"-ndays", "1", "-resp_key_id", "-respout", reply)
 		raw := read(t, reply)
+		verifyLightweightNonce(t, target, raw, func(req []byte) []byte {
+			input := write(t, filepath.Join(fixture.work, "nonce.der"), req)
+			output := filepath.Join(fixture.work, "nonce-reply.der")
+			openSSL(t, "ocsp", "-reqin", input, "-index", index, "-rsigner", root, "-rkey", key, "-CA", root, "-ndays", "1", "-resp_key_id", "-respout", output)
+			return read(t, output)
+		})
 		longRoute := "/" + strings.Repeat("x", 255)
 		encoded := url.QueryEscape(base64.StdEncoding.EncodeToString(requestDER))
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +167,7 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 				return
 			}
 
+			w.Header().Set("Cache-Control", "public, max-age=172800")
 			w.Header().Set("Content-Type", ocspResponseMediaType)
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
@@ -164,6 +187,45 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 			if err != nil || result == nil || result.Results[0].Report().Status != pki.OCSPGood {
 				t.Fatalf("Go verification of OpenSSL response = %+v, %v", result, err)
 			}
+			if path == statusRoute {
+				cached, e := client.Fetch(t.Context(), message, []pki.OCSPTarget{target}, time.Now(), pki.OCSPBatchVerifyOptions{})
+				if e != nil || !cached.Cached {
+					t.Fatal("cache miss", e)
+				}
+				expired := result.Results[0].Report().NextUpdate.Add(time.Second)
+				if stale, e := client.Fetch(t.Context(), message, []pki.OCSPTarget{target}, expired, pki.OCSPBatchVerifyOptions{}); e == nil || stale != nil {
+					t.Fatal("HTTP lifetime overrode signed expiry")
+				}
+			}
 		}
 	})
+}
+
+func verifyLightweightNonce(t *testing.T, target pki.OCSPTarget, plain []byte, sign func([]byte) []byte) {
+	t.Helper()
+	targets := []pki.OCSPTarget{target}
+	req, err := pki.CreateOCSPRequestMessage(t.Context(), targets, pki.OCSPRequestOptions{NonceSize: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := pki.ParseOCSPRequestMessage(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := sign(req)
+	verify := func(der []byte, required, want bool) {
+		t.Helper()
+		got, e := pki.VerifyOCSPBatch(t.Context(), msg, der, targets, time.Now(), pki.OCSPBatchVerifyOptions{Profile: pki.OCSPRFC9919, RequireNonce: required})
+		if (e == nil) != want || want && len(got) != 1 {
+			t.Fatal("nonce verification", required, want, e)
+		}
+	}
+	verify(reply, true, true)
+	verify(plain, false, true)
+	verify(plain, true, false)
+	other, err := pki.CreateOCSPRequestMessage(t.Context(), targets, pki.OCSPRequestOptions{NonceSize: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify(sign(other), false, false)
 }

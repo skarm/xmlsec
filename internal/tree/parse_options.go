@@ -13,9 +13,11 @@ type ParseOptions struct {
 	Limits                   Limits
 	AllowSingleByteEncodings bool
 	AllowDTD                 bool
-	AllowXML11               bool
-	BaseURI                  string
-	DTDResolver              DTDEntityResolver
+	// CanonicalOctets normalizes each decoded non-Unicode entity before tokenization.
+	CanonicalOctets bool
+	AllowXML11      bool
+	BaseURI         string
+	DTDResolver     DTDEntityResolver
 	// Namespaces 1.0 permits deprecated relative namespace names. Keep their
 	// literal values; they are never resolved against an XML base URI.
 	AllowRelativeNamespaces bool

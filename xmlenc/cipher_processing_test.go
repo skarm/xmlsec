@@ -3,7 +3,9 @@ package xmlenc_test
 import (
 	"bytes"
 	"context"
+	"crypto/fips140"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"strings"
@@ -157,6 +159,52 @@ func TestCipherReferenceApprovedPrograms(t *testing.T) {
 			payload = strings.Replace(payload, value, base64.StdEncoding.EncodeToString(raw), 1)
 			if got, err := xmlenc.DecryptBytesWithKey(t.Context(), document, secret, symmetric, options); got != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
 				t.Fatalf("damaged resolved ciphertext = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestCanonicalCipherReference(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("CBC interop fixture")
+	}
+	secret := bytes.Repeat([]byte{0x0e}, 16)
+	source := "<b z='z' xml:id='c' a='a'>AAAAAAAAAAAAAAAAAA</b>"
+	want, err := hex.DecodeString("cea85e37d6cbce0572990f541088335ab8d6e8d01f385d6d19ad35c8d0fa0a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, alg := range []string{c14n.Canonical10, c14n.Canonical10WithComments, c14n.Canonical11, c14n.Canonical11WithComments, c14n.Exclusive, c14n.ExclusiveWithComments} {
+		t.Run(alg, func(t *testing.T) {
+			wire := `<xenc:EncryptedData xmlns:xenc="` + xmlenc.Namespace + `"><xenc:EncryptionMethod Algorithm="` + xmlenc.AES128CBC + `"/><xenc:CipherData><xenc:CipherReference URI="urn:cipher"><xenc:Transforms><ds:Transform xmlns:ds="` + xmlenc.SignatureNamespace + `" Algorithm="` + alg + `"/></xenc:Transforms></xenc:CipherReference></xenc:CipherData></xenc:EncryptedData>`
+			d := parse(t, []byte(wire))
+			payload := source
+			opt := xmlenc.DecryptOptions{External: &xmlenc.ExternalCipherReference{URI: "urn:cipher", Resolver: xmlenc.CipherResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(payload)), nil
+			})}}
+			sym := xmlenc.SymmetricOptions{Data: xmlenc.CipherOptions{DataAlgorithm: xmlenc.AES128CBC, AllowLegacy: true, MaxPlaintextBytes: 64}}
+			decrypt := func() ([]byte, error) { return xmlenc.DecryptBytesWithKey(t.Context(), d, secret, sym, opt) }
+			if got, e := decrypt(); got != nil || e == nil {
+				t.Fatal("unapproved transform")
+			}
+			opt.CipherProcessing = &xmlenc.CipherReferenceProcessing{AllowedTransforms: []string{alg}}
+			if got, e := decrypt(); e != nil || !bytes.Equal(got, want) {
+				t.Fatal(alg, e, got)
+			}
+			// Retaining the extra comment makes the frame non-block-aligned.
+			payload = strings.Replace(source, "</b>", "<!--a--></b>", 1)
+			got, e := decrypt()
+			if strings.HasSuffix(alg, "WithComments") {
+				if e == nil || got != nil {
+					t.Fatal("comment was discarded")
+				}
+			} else if e != nil || !bytes.Equal(got, want) {
+				t.Fatal("comment was retained", e)
+			}
+			payload = source
+			opt.External.MaxBytes = len(source) - 1
+			if got, e := decrypt(); got != nil || e == nil {
+				t.Fatal("source limit")
 			}
 		})
 	}

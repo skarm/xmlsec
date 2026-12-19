@@ -15,6 +15,11 @@
 // media types. The application supplies time assurance, key custody,
 // uniqueness across service deployments and the HTTP server configuration.
 //
+// [ReadFileMessage] checks one DER query or reply. [EncodeMailMessage] and
+// [DecodeMailMessage] handle individual MIME parts. [ReadSocketFrame] and
+// [SocketFrame.NextPoll] handle framed exchanges on caller-owned connections.
+// The application schedules polling and enforces deadlines.
+//
 // [ParseRequest], [ParseResponse] and [InspectToken] expose unverified
 // structure. Parsing or reading a token's claimed GenTime does not establish
 // trusted time.
@@ -30,8 +35,9 @@
 // opaque [VerifiedAssertion] binding the token digest, imprint and asserted time;
 // [Result.Evidence] exposes the authenticated PKI records used by its trust check.
 // Neither accessor upgrades unchecked revocation or proves historical validity.
-// Optional ESS multi-certificate path restrictions are rejected rather than
-// silently ignored by a trusted timestamp operation.
+// Trusted verification enforces additional ESS certificate identifiers on the
+// selected path. Config.RequireESSPolicies also checks signed ESS policy lists.
+// Signature-only authentication rejects unevaluated path restrictions.
 //
 // Timestamp-kind observations in pki.Evidence.Sources must match exact token
 // bytes, or exact original response bytes for response verification.

@@ -25,6 +25,7 @@ import (
 	"github.com/skarm/xmlsec/internal/pkipast"
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/pki"
+	"github.com/skarm/xmlsec/timestamp"
 )
 
 const (
@@ -140,6 +141,11 @@ func TestEvidenceExchange(t *testing.T) {
 		issue := func(label string, serial int64, eku x509.ExtKeyUsage) (*x509.Certificate, string, string) {
 			tpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: label}, NotBefore: at.Add(-time.Hour), NotAfter: at.Add(time.Hour), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{eku}}
 			if eku == x509.ExtKeyUsageTimeStamping {
+				policy, e := x509.ParseOID("1.2.3.4.17")
+				if e != nil {
+					t.Fatal(e)
+				}
+				tpl.Policies = []x509.OID{policy}
 				tpl.ExtraExtensions = []pkix.Extension{{Id: []int{2, 5, 29, 37}, Critical: true, Value: []byte{0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x08}}}
 			}
 
@@ -189,6 +195,9 @@ func TestEvidenceExchange(t *testing.T) {
 			configTSA(hash)
 			command(t, fixture, true, nil, "openssl", "ts", "-reply", "-config", config, "-queryfile", query, flagOut, reply)
 			goProbe("ts-verify", flagIn, reply, "-request", query, flagCert, tsaDER, "-root", rootDER, "-crl", crl)
+			if hash == 256 {
+				checkTimestampChain(t, fixture, config, query, reply, key.private, read(t, rootDER), read(t, tsaDER))
+			}
 			goProbe("ts-issue", "-request", query, flagCert, tsaDER, "-root", rootDER, flagKey, key.private, "-hash", strconv.Itoa(hash), flagOut, ours)
 			command(t, fixture, true, nil, "openssl", "ts", flagVerify, flagIn, ours, "-queryfile", query, "-CAfile", rootPEM, "-attime", epoch)
 		}
@@ -779,4 +788,121 @@ func testEvidenceExchangeCase(t *testing.T, fixture *interopFixture, goProbe fun
 	if !bytes.Equal(read(t, goOutput), read(t, data)) {
 		t.Fatal("CMS content changed")
 	}
+}
+
+func checkTimestampChain(t *testing.T, fixture *interopFixture, config, query, reply, private string, root, tsa []byte) {
+	t.Helper()
+	q, err := timestamp.ParseRequest(read(t, query))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := read(t, config)
+	for _, hash := range []string{"sha1", "sha256", "sha384"} {
+		cfg := bytes.Replace(original, []byte("ess_cert_id_chain=no"), []byte("ess_cert_id_chain=yes"), 1)
+		cfg = bytes.Replace(cfg, []byte("ess_cert_id_alg=sha256"), []byte("ess_cert_id_alg="+hash), 1)
+		file := write(t, filepath.Join(t.TempDir(), "chain.cnf"), cfg)
+		command(t, fixture, true, nil, "openssl", "ts", "-reply", "-config", file, "-queryfile", query, flagOut, reply)
+		raw := read(t, reply)
+		parsed, err := timestamp.ParseResponse(t.Context(), raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := crypto.SHA256
+		switch hash {
+		case "sha1":
+			h = crypto.SHA1
+		case "sha384":
+			h = crypto.SHA384
+		}
+		for _, cert := range [][]byte{root, tsa} {
+			digest := h.New()
+			digest.Write(cert)
+			if !bytes.Contains(parsed.TokenDER(), digest.Sum(nil)) {
+				t.Fatal("missing full certificate identifier", hash)
+			}
+		}
+		cfgV := timestamp.Config{PKI: pki.Config{Roots: [][]byte{root}, Revocation: pki.NoRevocation}, AllowedPolicies: []asn1.ObjectIdentifier{{1, 2, 3, 4, 1}}, Certificates: [][]byte{tsa}, AllowUncheckedRevocation: true, RequireESSPolicies: true}
+		verify := func(want bool) {
+			v, e := timestamp.NewVerifier(cfgV)
+			if e != nil {
+				t.Fatal(e)
+			}
+			result, e := v.VerifyResponse(t.Context(), raw, q, time.Now(), pki.Evidence{})
+			if (e == nil) != want || (result != nil) != want {
+				t.Fatal(hash, want, e)
+			}
+		}
+		if hash == "sha1" {
+			verify(false)
+			cfgV.AllowLegacyESSCertID = true
+		}
+		verify(true)
+		if hash == "sha256" {
+			originalReply := raw
+			cfgV.AllowLegacyESSCertID = true
+			for _, tc := range []struct {
+				policy  int
+				invalid bool
+			}{{17, false}, {18, false}, {17, true}} {
+				raw = timestampESSFixture(t, fixture, originalReply, tsa, private, tc.policy, tc.invalid)
+				cfgV.RequireESSPolicies = true
+				verify(tc.policy == 17 && !tc.invalid)
+				cfgV.RequireESSPolicies = false
+				verify(!tc.invalid)
+			}
+			raw = originalReply
+		}
+		cfgV.AllowedPolicies = []asn1.ObjectIdentifier{{1, 2, 3, 4, 99}}
+		verify(false)
+	}
+}
+
+func timestampESSFixture(t *testing.T, fixture *interopFixture, response, cert []byte, private string, policy int, invalid bool) []byte {
+	t.Helper()
+	fields := func(v asn1.RawValue) [][]byte {
+		children, e := der.Children(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		out := make([][]byte, len(children))
+		for i, x := range children {
+			out[i] = x.FullBytes
+		}
+		return out
+	}
+	outer := pkcs12InteropFields(t, response)
+	info := pkcs12InteropFields(t, outer[1].FullBytes)
+	data, e := der.Explicit(info[1], 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sd := fields(data)
+	last := len(sd) - 1
+	signers, e := der.Read(sd[last], len(response))
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer := pkcs12InteropFields(t, fields(signers)[0])
+	attrs := fields(signer[3])
+	v2 := der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47})
+	for i, attr := range attrs {
+		f := pkcs12InteropFields(t, attr)
+		if !bytes.Equal(f[0].FullBytes, v2) {
+			continue
+		}
+		binding := pkcs12InteropFields(t, fields(f[1])[0])
+		policies := der.Seq(der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 3, 4, policy})))
+		attrs[i] = der.Seq(v2, der.Set(der.Seq(binding[0].FullBytes, policies)))
+	}
+	digest, _ := command(t, fixture, true, cert, "openssl", "dgst", "-sha1", "-binary")
+	if invalid {
+		digest[0] ^= 1
+	}
+	v1 := der.OID(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12})
+	attrs = append(attrs, der.Seq(v1, der.Set(der.Seq(der.Seq(der.Seq(der.Octets(digest)))))))
+	set := der.Set(attrs...)
+	signature, _ := command(t, fixture, true, set, "openssl", "dgst", "-sha256", "-sign", private)
+	set[0] = 0xa0
+	sd[last] = der.Set(der.Seq(signer[0].FullBytes, signer[1].FullBytes, signer[2].FullBytes, set, signer[4].FullBytes, der.Octets(signature)))
+	return der.Seq(outer[0].FullBytes, der.Seq(info[0].FullBytes, der.Ctx(0, der.Seq(sd...))))
 }

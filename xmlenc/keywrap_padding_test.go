@@ -233,3 +233,41 @@ func hexInWrapTest(t *testing.T, value string) []byte {
 
 	return got
 }
+
+func TestAESKeyWrapRegisters(t *testing.T) {
+	kek := make([]byte, 16)
+	iv := []byte("register")
+	for _, n := range []int{16, 40, keyWrapPaddingMaxBytes} {
+		key := bytes.Repeat([]byte{7}, n)
+		wire, err := WrapAESKey(kek, key, iv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, e := UnwrapAESKey(kek, wire, iv); e != nil || !bytes.Equal(got, key) {
+			t.Fatal(n, e)
+		}
+		if got, e := UnwrapAESKey(kek, wire, nil); got != nil || !errors.Is(e, ErrDecrypt) {
+			t.Fatal(n, e)
+		}
+		wire[len(wire)-1] ^= 1
+		if got, e := UnwrapAESKey(kek, wire, iv); got != nil || !errors.Is(e, ErrDecrypt) {
+			t.Fatal(n, e)
+		}
+	}
+	for _, n := range []int{0, 8, 17, keyWrapPaddingMaxBytes + 8} {
+		if _, e := WrapAESKey(kek, make([]byte, n), nil); !errors.Is(e, ErrPolicy) {
+			t.Fatal(n, e)
+		}
+		if _, e := UnwrapAESKey(kek, make([]byte, n+8), nil); !errors.Is(e, ErrDecrypt) {
+			t.Fatal(n, e)
+		}
+	}
+	for _, bad := range [][]byte{{}, iv[:7], {0xa6, 0x59, 0x59, 0xa6, 0, 0, 0, 16}} {
+		if _, e := WrapAESKey(kek, kek, bad); !errors.Is(e, ErrPolicy) {
+			t.Fatal(e)
+		}
+		if _, e := UnwrapAESKey(kek, kek, bad); !errors.Is(e, ErrPolicy) {
+			t.Fatal(e)
+		}
+	}
+}

@@ -126,8 +126,15 @@ func (r uriReference) String() string {
 func parseURIReference(s string) (uriReference, error) {
 	// Validate URI syntax without serializing it back through net/url, which
 	// can rewrite escaping. Fragment is deliberately not retained (§2.4).
-	if _, err := parseXMLBase(s); err != nil {
-		return uriReference{}, err
+	// XML Base allows spaces and escaped XML whitespace in a LEIRI. Validate
+	// an escaped view only. The join must preserve the original characters.
+	checked := s
+	if strings.ContainsAny(s, " \t\r\n") {
+		checked = strings.NewReplacer(" ", "%20", "\t", "%09", "\r", "%0D", "\n", "%0A").Replace(s)
+	}
+
+	if _, err := url.Parse(checked); err != nil {
+		return uriReference{}, fmt.Errorf("%w: xml:base: %w", ErrMalformed, err)
 	}
 
 	r := uriReference{}

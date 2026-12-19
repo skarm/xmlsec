@@ -19,6 +19,12 @@
 // RFC 8017. Import also accepts an RSA PKCS#8 AlgorithmIdentifier with omitted
 // parameters for compatibility.
 //
+// [ParseECPrivateKeyBER] accepts bounded standalone SEC1 BER.
+// [MarshalECPrivateKey] and [MarshalPrivatePEM] return unencrypted key
+// material. Callers must protect and clear it. [InspectEncryptedECPEM] and
+// [EncodeEncryptedECPEM] handle only framing for existing encrypted EC blocks.
+// [MarshalCertificatePEM] and [MarshalCRLPEM] preserve the original signed DER.
+//
 // # Password-protected material
 //
 // [ParseEncryptedPrivate] and [MarshalEncryptedPrivate] handle PBES2 encrypted
@@ -28,7 +34,14 @@
 // PBKDF2, including the RFC 8018 default PRF, and selected BER wrappers. SHA-1
 // requires AllowLegacy and is rejected with the FIPS backend enabled. Export
 // stays SHA-2/AES. [ParsePrivateWithOptions] enables the same unencrypted PKCS#8
-// wrappers; embedded keys, algorithms and attributes retain strict DER rules.
+// wrappers. AllowBERFields separately permits supported BER key structures.
+// [SaltSource] pins one application-resolved salt. AllowLegacyPBE is restricted
+// to trusted offline SHA-1/DES and SHA-1/3DES imports outside FIPS mode.
+//
+// [ParsePKCS12Archive] accepts a DER archive with explicit trusted CMS
+// signature or password integrity, optional EnvelopedData, CRLs, secret bags
+// and attributes. [InspectUnauthenticatedPKCS12] reports untrusted content
+// types only. It never imports keys.
 //
 // [ParsePKCS12] and [MarshalPKCS12] handle one private key and its matching
 // certificate, plus optional untrusted extra certificates. PKCS#12 requires a
@@ -66,7 +79,8 @@
 // Cancellation is checked during PBKDF2 work, CBC chunks and container MAC
 // input, and before and after bounded synchronous scrypt. Export requires a nonempty
 // password and an exportable software key. Container output remains one identity
-// in DER. Containers without a MAC and unsupported bag types are rejected.
+// in DER. The identity APIs require a MAC. The archive API can instead
+// require an explicit trust policy for signed containers.
 //
 // # Input and storage
 //

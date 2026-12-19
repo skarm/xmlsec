@@ -6,17 +6,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/asn1"
+	"encoding/base64"
+	wirebinary "encoding/binary"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/skarm/xmlsec/internal/der"
 	"github.com/skarm/xmlsec/internal/testutil/testcert"
 	"github.com/skarm/xmlsec/timestamp"
 )
@@ -33,7 +38,7 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 		Signer: tsa.TSAKey, CertificateDER: tsa.TSA.Raw, DedicatedSigningKey: true, DefaultPolicy: policy,
 		Clock: func(context.Context) (time.Time, error) { return at, nil },
 		NextSerial: func(context.Context) (*big.Int, error) {
-			return big.NewInt(serial.Add(1)), nil
+			return new(big.Int).SetBit(big.NewInt(serial.Add(1)), 159, 1), nil
 		},
 	})
 	if err != nil {
@@ -57,7 +62,18 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 			}
 
 			command(t, fixture, true, nil, "openssl", query...)
-			reply := submitTimestampHTTP(t, server, read(t, queryFile))
+			request := read(t, queryFile)
+			checkTimeTransport(t, timestamp.Query, request)
+			reply := submitTimestampHTTP(t, server, request)
+			checkTimeTransport(t, timestamp.Reply, reply)
+			parsed, err := timestamp.ParseResponse(t.Context(), reply)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := timestamp.InspectToken(t.Context(), parsed.TokenDER())
+			if err != nil || info.SerialNumber().BitLen() != 160 {
+				t.Fatal("serial width", err)
+			}
 			write(t, replyFile, reply)
 			out, stderr := command(t, fixture, true, nil, "openssl", verify...)
 			if !bytes.Contains(out, []byte("Verification: OK")) {
@@ -66,6 +82,22 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 		})
 	}
 
+	t.Run("unaccepted extension", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "query.tsq")
+		command(t, fixture, true, nil, "openssl", "ts", "-query", "-data", payload, "-sha256", "-out", file)
+		q := read(t, file)
+		v, e := der.Read(q, len(q))
+		if e != nil {
+			t.Fatal(e)
+		}
+		ext := der.Seq(der.OID(asn1.ObjectIdentifier{1, 2, 3, 4, 91}), der.Octets([]byte{5, 0}))
+		reply := submitTimestampHTTP(t, server, der.Seq(v.Bytes, der.Ctx(0, ext)))
+		path := write(t, filepath.Join(t.TempDir(), "rejected.tsr"), reply)
+		out, _ := command(t, fixture, true, nil, "openssl", "ts", "-reply", "-in", path, "-text")
+		if !bytes.Contains(out, []byte("Rejected")) || !bytes.Contains(bytes.ToLower(out), []byte("extension")) {
+			t.Fatal(string(out))
+		}
+	})
 	t.Run("badAlg reply", func(t *testing.T) {
 		queryFile, replyFile := filepath.Join(t.TempDir(), "query.tsq"), filepath.Join(t.TempDir(), "response.tsr")
 		command(t, fixture, true, nil, "openssl", "ts", "-query", "-data", payload, "-sha1", "-out", queryFile)
@@ -124,4 +156,68 @@ func submitTimestampHTTP(t *testing.T, server *httptest.Server, query []byte) []
 	}
 
 	return body
+}
+
+func checkTimeTransport(t *testing.T, k timestamp.MessageKind, raw []byte) {
+	t.Helper()
+	mime, err := timestamp.EncodeMailMessage(t.Context(), k, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := mail.ReadMessage(bytes.NewReader(mime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, part.Body))
+	if err != nil || !bytes.Equal(body, raw) {
+		t.Fatal(err)
+	}
+	typ, flag := "application/timestamp-query", byte(0)
+	if k == timestamp.Reply {
+		typ, flag = "application/timestamp-reply", 5
+	}
+	input := []byte("Content-Type: " + typ + "\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(raw))
+	der, err := timestamp.DecodeMailMessage(t.Context(), k, input)
+	if err != nil || !bytes.Equal(der, raw) {
+		t.Fatal(err)
+	}
+	frame := wirebinary.BigEndian.AppendUint32(nil, uint32(len(raw)+1))
+	frame = append(frame, flag)
+	frame = append(frame, raw...)
+	parsed, err := timestamp.ReadSocketFrame(t.Context(), bytes.NewReader(frame))
+	if err != nil || !bytes.Equal(parsed.Data, raw) {
+		t.Fatal(err)
+	}
+	next, err := parsed.NextPoll(t.Context(), timestamp.SocketFrame{Flag: timestamp.SocketPollReply, Reference: 0x01020304, RetryAfter: 1})
+	if k == timestamp.Reply {
+		if err == nil {
+			t.Fatal("reply starts new transaction")
+		}
+		return
+	}
+	if err != nil || next == nil {
+		t.Fatal(err)
+	}
+	encoded, err := next.Encode(t.Context())
+	if err != nil || !bytes.Equal(encoded, []byte{0, 0, 0, 5, 2, 1, 2, 3, 4}) {
+		t.Fatal(err)
+	}
+}
+
+func TestTimestampFailureOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	// Rejection with systemFailure bit 25. ASN.1 BIT STRING has six unused bits.
+	raw := []byte{0x30, 12, 0x30, 10, 2, 1, 2, 3, 5, 6, 0, 0, 0, 0x40}
+	file := write(t, filepath.Join(t.TempDir(), "system.tsr"), raw)
+	out, _ := command(t, fixture, true, nil, "openssl", "ts", "-reply", "-in", file, "-text")
+	if !bytes.Contains(out, []byte("Rejected")) || !bytes.Contains(bytes.ToLower(out), []byte("system failure")) {
+		t.Fatal(string(out))
+	}
+	r, err := timestamp.ParseResponse(t.Context(), raw)
+	detail := &timestamp.ResponseError{}
+	ok := errors.As(err, &detail)
+	if !ok || r.Status() != 2 || len(detail.FailureBits) != 1 || detail.FailureBits[0] != 25 {
+		t.Fatal(err)
+	}
 }

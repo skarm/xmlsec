@@ -83,3 +83,22 @@ func checkMethodKeySize(ctx context.Context, element document.Element, bits int)
 
 	return nil
 }
+
+// CheckStreamKeySize checks a parameter-free EncryptionMethod supplied to an
+// application-owned stream cipher. The caller must pin the algorithm and
+// actual key size independently. This check does not enable any cipher.
+func CheckStreamKeySize(ctx context.Context, method document.Element, algorithm string, bits int) error {
+	if ctx == nil || bits <= 0 || strings.TrimSpace(algorithm) == "" {
+		return ErrPolicy
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if method.Name() != elementName(Namespace, "EncryptionMethod") {
+		return ErrFormat
+	}
+
+	return checkEncryptionMethod(ctx, method, algorithm, bits, false)
+}

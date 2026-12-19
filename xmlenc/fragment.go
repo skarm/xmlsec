@@ -53,7 +53,9 @@ func namespaceContext(ctx context.Context, node *tree.Node) ([]tree.Namespace, e
 	return namespaces, ctx.Err()
 }
 
-func parseSelectedPlaintext(ctx context.Context, raw []byte, parent *tree.Node, limits document.Limits, contextBytes int) (*tree.Node, error) {
+func parseSelectedPlaintext(ctx context.Context, raw []byte, parent *tree.Node, opt DecryptOptions, contextBytes int) (*tree.Node, error) {
+	limits := opt.XMLLimits
+
 	if err := elementEncoding(ctx, raw); err != nil {
 		return nil, err
 	}
@@ -67,7 +69,7 @@ func parseSelectedPlaintext(ctx context.Context, raw []byte, parent *tree.Node, 
 		return tree.Root(parsed), nil
 	}
 
-	nodes, err := parseContentPlaintext(ctx, raw, parent, limits, contextBytes)
+	nodes, err := parseContentPlaintext(ctx, raw, parent, opt, contextBytes)
 	if err != nil || len(nodes) != 1 || nodes[0].Kind != tree.ElementNode {
 		return nil, ErrDecrypt
 	}
@@ -75,7 +77,9 @@ func parseSelectedPlaintext(ctx context.Context, raw []byte, parent *tree.Node, 
 	return nodes[0], nil
 }
 
-func parseContentPlaintext(ctx context.Context, raw []byte, parent *tree.Node, limits document.Limits, contextBytes int) ([]*tree.Node, error) {
+func parseContentPlaintext(ctx context.Context, raw []byte, parent *tree.Node, opt DecryptOptions, contextBytes int) ([]*tree.Node, error) {
+	limits := opt.XMLLimits
+
 	if err := contentEncoding(ctx, raw); err != nil {
 		return nil, err
 	}
@@ -84,7 +88,7 @@ func parseContentPlaintext(ctx context.Context, raw []byte, parent *tree.Node, l
 		return nil, ErrDecrypt
 	}
 	// XMLENC 1.1 section 4.5.4: wrap in parent context, parse, remove wrapper.
-	// DTD/entities remain disabled. The wrapper has no additional namespace.
+	// External entities remain disabled. The wrapper has no additional namespace.
 	var wrapped bytes.Buffer
 	defer func() { clear(wrapped.Bytes()) }()
 
@@ -106,7 +110,12 @@ func parseContentPlaintext(ctx context.Context, raw []byte, parent *tree.Node, l
 
 	parseLimits := limits
 
-	parseLimits.MaxBytes += wrapped.Len() + len(closing)
+	overhead := wrapped.Len() + len(closing)
+	if overhead < 0 || parseLimits.MaxBytes > math.MaxInt-overhead {
+		return nil, ErrDecrypt
+	}
+
+	parseLimits.MaxBytes += overhead
 	if parseLimits.MaxDepth < maximumXMLDepth {
 		parseLimits.MaxDepth++
 	}
@@ -132,7 +141,19 @@ func parseContentPlaintext(ctx context.Context, raw []byte, parent *tree.Node, l
 		parseLimits.MaxInScopeNamespaces = wrapperNamespaces
 	}
 
-	parsed, err := document.ParseReader(ctx, io.MultiReader(bytes.NewReader(wrapped.Bytes()), bytes.NewReader(raw), strings.NewReader(closing)), parseLimits)
+	parser := document.ParseOptions{Limits: parseLimits}
+
+	var subset string
+	if opt.Entities != nil {
+		subset = opt.Entities.declarations
+		if len(subset) == 0 || len(subset) > limits.MaxBytes-len(raw) {
+			return nil, ErrDecrypt
+		}
+
+		parser.Profile = document.DTDProfile
+	}
+
+	parsed, err := parser.ParseReader(ctx, io.MultiReader(strings.NewReader(subset), bytes.NewReader(wrapped.Bytes()), bytes.NewReader(raw), strings.NewReader(closing)))
 	if err != nil {
 		return nil, ErrDecrypt
 	}
@@ -200,4 +221,54 @@ func validatePlaintextNodes(ctx context.Context, nodes []*tree.Node, limits docu
 	}
 
 	return ctx.Err()
+}
+
+// FragmentEntities is an immutable application-supplied internal subset.
+type FragmentEntities struct{ declarations string }
+
+// NewFragmentEntities constructs a bounded declaration set from trusted XML
+// replacement text. Values can include markup and references. Parameter
+// entities and external identifiers cannot be supplied. The caller must
+// establish the integrity of this context independently of the ciphertext.
+func NewFragmentEntities(values map[string]string) (*FragmentEntities, error) {
+	const (
+		maxBytes = 64 << 10
+		maxCount = 256
+	)
+	if len(values) == 0 || len(values) > maxCount {
+		return nil, ErrPolicy
+	}
+
+	names := make([]string, 0, len(values))
+	for name, value := range values {
+		if len(name) > maxBytes || len(value) > maxBytes || !tree.NCName(name) || strings.Contains(value, "%") {
+			return nil, ErrPolicy
+		}
+
+		switch name {
+		case "lt", "gt", "amp", "apos", "quot":
+			return nil, ErrPolicy
+		}
+
+		names = append(names, name)
+	}
+
+	sort.Strings(names)
+
+	var out strings.Builder
+	out.WriteString("<!DOCTYPE " + fragmentContextName + " [")
+
+	for _, name := range names {
+		out.WriteString("<!ENTITY " + name + " \"")
+		out.WriteString(strings.ReplaceAll(values[name], "\"", "&#34;"))
+		out.WriteString("\">")
+
+		if out.Len() > maxBytes-2 {
+			return nil, ErrPolicy
+		}
+	}
+
+	out.WriteString("]>")
+
+	return &FragmentEntities{declarations: out.String()}, nil
 }

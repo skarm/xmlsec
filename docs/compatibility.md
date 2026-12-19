@@ -27,6 +27,8 @@ rejected. The supported profiles below define the scope of interoperability.
   canonicalization of XML 1.1 input remain outside these profiles.
 - Exclusive C14N and Canonical XML 1.0/1.1, with/without comments, over documents,
   subtrees and node sets. Sparse selections can produce fragments.
+  `c14n.WriteOctets` adds bounded nonvalidating DTD processing and selected
+  single-byte encodings. External resources need an explicit resolver.
 - XMLDSig enveloped/enveloping/detached signatures, Objects, multiple signatures
   and bounded Manifest graphs. External/transformed Manifests require explicit
   policy; derived-node coverage does not establish original-node coverage.
@@ -94,6 +96,9 @@ rejected. The supported profiles below define the scope of interoperability.
   signing key custody and HTTP server policy. TSA certificates must permit
   digitalSignature and carry a critical, timeStamping-only EKU. The service
   rejects request extensions and supports SHA-2 message imprints.
+  MIME parts, DER files and TCP polling frames are available to caller-owned
+  transports. Trusted verification enforces ESS path identifiers and can
+  require the signed ESS policy lists.
 - Closed XAdES current-time basic/T/LT/LTA and separate with-time B-T profiles;
   the latter uses direct complete signer CRLs without historical recovery.
   Baseline-format APIs cover additional topologies/properties without granting
@@ -128,19 +133,24 @@ rejected. The supported profiles below define the scope of interoperability.
   digits. The separate XAdES baseline API retains extended dateTime lexical
   values; use `CompareSigningTime` when `time.Time` cannot represent them.
 - PEM/DER PKCS#8, PKCS#1, SEC1, SPKI, certificates and CRLs. Protected PKCS#8
-  uses PBES2/PBKDF2/SHA-2/AES-CBC. PKCS#12 requires a MAC and matching key/certificate;
-  selected BER/nested/multiple-identity imports require explicit options.
+  uses PBES2/PBKDF2/SHA-2/AES-CBC. Ordinary PKCS#12 import requires a MAC and matching key/certificate.
+  Selected BER, nested and multiple-identity imports require explicit options.
+  The separate DER archive API verifies a password MAC or an explicitly
+  trusted CMS signer before processing envelopes, CRLs, secrets and attributes.
+  Unauthenticated inspection exposes content types only.
   All identities are validated before selection; output is one DER identity.
   RFC 9879 PBMAC1 supports optional SHA-3 HMAC and bounded scrypt key derivation.
   SHA-3 identifiers accept absent parameters or the NULL seen in OpenSSL output.
   Scrypt applies to the integrity MAC and is disabled in Go FIPS mode.
-  Legacy password RC2/3DES are unsupported. SHA-1 import needs explicit
+  Offline SHA-1/DES and SHA-1/3DES import requires AllowLegacyPBE. RC2 remains unsupported. SHA-1 import needs explicit
   permission and is disabled in FIPS mode. PBMAC1 accepts the RFC 9879 vectors'
   explicit outer iteration DEFAULT1 as a narrow placeholder tolerance.
 - XML Encryption AES-GCM with direct AES, RSA-OAEP, AES Key Wrap or explicit
   P-256/P-384/P-521 ECDH-ES/ConcatKDF paths. Bytes, documents, Element and Content
   replacement are supported. OAEP hashes/label/key hints must match caller policy;
-  SHA-1/RSAOAEP10 require separate permission.
+  SHA-1, RIPEMD-160 and RSAOAEP10 require separate permission.
+  Internal general entities for fragment restoration must be explicitly
+  provided by the caller. External resolution is disabled.
 - Finite-field XML Encryption DH uses pinned 2048- and 3072-bit safe primes from
   RFC 7919 with a 160-bit XML Encryption generator. It supports the legacy KDF
   and explicit ConcatKDF or PBKDF2 for direct GCM keys and AES Key Wrap.

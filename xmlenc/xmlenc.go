@@ -53,6 +53,8 @@ const (
 	MGF1SHA384 = Namespace11 + "mgf1sha384"
 	// MGF1SHA512 is the MGF1-SHA512 mask-generation URI.
 	MGF1SHA512 = Namespace11 + "mgf1sha512"
+	// RIPEMD160 is the legacy OAEP digest URI, requiring AllowLegacy.
+	RIPEMD160 = Namespace + "ripemd160"
 	// SHA1 is the legacy SHA-1 digest URI, requiring AllowLegacy.
 	SHA1 = lexicon.DigestSHA1
 	// SHA224 is the SHA-224 digest algorithm URI.
@@ -135,6 +137,9 @@ func (o RSAOptions) cipherOptions() CipherOptions {
 // DecryptOptions sets the decrypted XML budget and external ciphertext policy.
 // The zero value uses default XML limits and accepts inline ciphertext only.
 type DecryptOptions struct {
+	// Entities supplies trusted internal general entity declarations for
+	// contextual Element and Content wrapping. Nil keeps DTDs disabled.
+	Entities *FragmentEntities
 	// External permits one exact application-selected CipherReference URI on
 	// decryption. Nil denies external ciphertext; no implicit I/O is performed.
 	External *ExternalCipherReference
@@ -150,17 +155,18 @@ type DecryptOptions struct {
 // and accept. Parameters are explicit except for RSAOAEP10's fixed MGF.
 // Omitted XML digest or MGF parameters mean SHA-1 and require the caller to select
 // the corresponding SHA-1 hash. Received parameters never broaden policy.
-// SHA-1 and RSAOAEP10 require AllowLegacy and are rejected when crypto/fips140
+// SHA-1, RIPEMD-160 and RSAOAEP10 require AllowLegacy and are rejected when crypto/fips140
 // is enabled.
 type OAEPParameters struct {
 	// Algorithm selects RSAOAEP (default) or the legacy RSAOAEP10 URI.
 	Algorithm string
-	// Hash selects the digest; zero uses SHA-256. SHA-1 and SHA-2 are supported.
+	// Hash selects the digest; zero uses SHA-256. RIPEMD-160 needs an explicit
+	// SHA-based MGFHash for RSAOAEP.
 	Hash crypto.Hash
 	// MGFHash selects the MGF1 hash; zero uses Hash for RSAOAEP and SHA-1 for
 	// RSAOAEP10. RSAOAEP10 rejects an explicit hash other than SHA-1.
 	MGFHash crypto.Hash
-	// AllowLegacy explicitly permits SHA-1 and the RSAOAEP10 URI. It does not
+	// AllowLegacy explicitly permits SHA-1, RIPEMD-160 and the RSAOAEP10 URI. It does not
 	// change the selected parameters or permit alternative values on decryption.
 	AllowLegacy bool
 	// Label is the PSource byte string encoded in OAEPparams, bounded to 1024 bytes.

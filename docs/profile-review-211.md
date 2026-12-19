@@ -1,0 +1,259 @@
+# Review of 211 profile requirements
+
+Reviewed on 2026-12-19 against the [normative register](conformance.json).
+The 211 entries are the previously open subset of these five profiles.
+205 entries have evidence for their selected scope. Six require deployment
+assurance. All 195 distinct mapped test functions passed, including 40
+interop tests. Test functions shared across requirements ran once per
+profile. The FIPS-only DH test ran separately with GODEBUG=fips140=on.
+
+Each entry gives its local test count and the names of the interoperability
+checks or fixed vector tests. See the register for file paths, local test
+names, policy and the scope of each comparison. A peer can supply an input
+or a positive control while rejection of unsupported inputs is checked
+locally. Fixed DH vectors were replayed. A fresh independent finite-field
+DH exchange and a deployment side-channel audit were outside this run.
+
+## Independent checks and differences
+
+- Java and libxml2 checked XML preprocessing and canonical bytes. The legacy
+  Windows-1258 regression includes a 64-mark combining sequence.
+- OpenSSL, Java JCE and xmlsec1 1.3.10 checked encryption profiles. The four
+  published XML schemas and RFC 9879 input matched the repository hashes.
+- Four suites failed with xmlsec1 1.3.13 (TestXMLSecEncryption,
+  TestXMLSecSelectedEncryption, TestXMLSecLegacyEncryption and
+  TestXMLSecEncryptedSAML). Verbose output for the first RSA-OAEP case
+  reported key lookup failure in the peer. The passing baseline uses 1.3.10.
+  These results do not establish interoperability with 1.3.13.
+- Known peer differences remain for RSA KeySize, empty XML replacement and
+  zero-length CBC padding. The register identifies the alternative controls.
+- OpenSSL OCSP, timestamp and CMS messages exercised policy, freshness,
+  signed attributes, path validation and container boundaries. Mail and
+  socket tests used encoded messages and framing controls. No production
+  service, clock, hardware key, or persistent serial allocator was assessed.
+
+## Canonicalization
+
+1. Covered — `N-C14N-INHERIT` — 7 local, `TestCanonicalVectorsAgainstJDK`, `TestCanonicalVectorsAgainstLibXML`, `TestCanonicalLegacyInputs`.
+2. Covered — `N-C14N10-DOCUMENT` — 4 local, `TestCanonicalVectorsAgainstJDK`, `TestCanonicalVectorsAgainstLibXML`, `TestCanonicalOctetsLibXML`.
+3. Covered — `N-C14N10-OCTET-INPUT` — 4 local, `TestCanonicalOctetsLibXML`.
+4. Covered — `N-C14N10-INPUT-ATTRIBUTE-DECLARATIONS` — 3 local, `TestCanonicalOctetsLibXML`.
+5. Covered — `N-C14N10-INPUT-DEFAULTS` — 3 local, `TestCanonicalOctetsLibXML`.
+6. Covered — `N-C14N10-INPUT-ENTITIES` — 3 local, `TestCanonicalOctetsLibXML`.
+7. Covered — `N-C14N10-INPUT-ENCODING` — 4 local, `TestCanonicalOctetsLibXML`.
+8. Covered — `N-C14N10-INPUT-LATIN1` — 4 local, `TestCanonicalOctetsLibXML`.
+9. Covered — `N-C14N10-INPUT-NON-UCS-NFC` — 1 local, `TestCanonicalLegacyInputs`.
+10. Covered — `N-C14N10-INPUT-RELATIVE-NS` — 5 local, `TestCanonicalOctetsLibXML`.
+11. Covered — `N-C14N10-IDEMPOTENCE` — 4 local, `TestCanonicalOctetsLibXML`.
+12. Covered — `N-C14N11-OCTET-INPUT` — 4 local, `TestCanonicalOctetsLibXML`.
+13. Covered — `N-C14N11-INPUT-ATTRIBUTE-DECLARATIONS` — 3 local, `TestCanonicalOctetsLibXML`.
+14. Covered — `N-C14N11-INPUT-DEFAULTS` — 3 local, `TestCanonicalOctetsLibXML`.
+15. Covered — `N-C14N11-INPUT-ENTITIES` — 3 local, `TestCanonicalOctetsLibXML`.
+16. Covered — `N-C14N11-INPUT-ENCODING` — 4 local, `TestCanonicalOctetsLibXML`.
+17. Covered — `N-C14N11-INPUT-LATIN1` — 4 local, `TestCanonicalOctetsLibXML`.
+18. Covered — `N-C14N11-INPUT-NON-UCS-NFC` — 1 local, `TestCanonicalLegacyInputs`.
+19. Covered — `N-C14N11-INPUT-RELATIVE-NS` — 5 local, `TestCanonicalOctetsLibXML`.
+20. Covered — `N-C14N11-IDEMPOTENCE` — 4 local, `TestCanonicalOctetsLibXML`.
+21. Covered — `N-C14N11-BASE-EXTENDED-URI` — 4 local, `TestCanonicalLegacyInputs`.
+22. Covered — `N-EXC-INPUT-BASELINE` — 4 local, `TestCanonicalOctetsLibXML`.
+
+## XML Encryption
+
+23. Covered — `N-ENC-RSA15` — 1 local, `TestXMLSecEncryptedSAML`.
+24. Covered — `N-ENC-SCHEMA-Encryptionmethodtype` — 4 local, `TestXMLSecEncryptionMethodKeySize`, `TestXMLSecEncryption`, `TestXMLSecEncryptionGrammar`.
+25. Covered — `N-ENC-SCHEMA-TransformsType` — 5 local, `TestXMLSecEncryption`, `TestXMLSecImplicitCipherCanonicalization`, `TestCipherReferenceProgramsNative`, `TestCanonicalCipherReferenceNative`.
+26. Covered — `N-ENC-SCHEMA-KeySizeType` — 2 local, `TestXMLSecEncryptionMethodKeySize`, `TestXMLSecEncryptionGrammar`.
+27. Covered — `N-ENC-SCHEMA-PBKDF2ParameterType` — 10 local, `TestXMLENCPBKDF2OpenSSL`, `TestECDHPBKDF2OpenSSL`.
+28. Covered — `N-ENC-SCHEMA-AlgorithmIdentifierType` — 3 local, `TestXMLENCPBKDF2OpenSSL`.
+29. Covered — `N-ENC-SCHEMA-PRFAlgorithmIdentifierType` — 3 local, `TestXMLENCPBKDF2OpenSSL`.
+30. Covered — `N-ENC-SCHEMA-DHKeyValueType` — 8 local, `TestEncryptionMetadataSchema`.
+31. Covered — `N-ENC-METHOD-KEYSIZE` — 2 local, `TestXMLSecEncryptionMethodKeySize`, `TestXMLSecEncryptionGrammar`.
+32. Covered — `N-ENC-REFERENCE-TRANSFORMS` — 5 local, `TestXMLSecEncryption`, `TestXMLSecImplicitCipherCanonicalization`, `TestCipherReferenceProgramsNative`, `TestCanonicalCipherReferenceNative`.
+33. Covered — `N-ENC-CONTENT-REPLACEMENT` — 4 local, `TestXMLSecSelectedEncryption`, `TestEncryptionBoundaries`.
+34. Covered — `N-ENC-UTF8` — 4 local, `TestXMLSecSelectedEncryption`, `TestEncryptionBoundaries`.
+35. Covered — `N-ENC-CONTENT-TYPE` — 4 local, `TestXMLSecSelectedEncryption`, `TestEncryptionBoundaries`.
+36. Covered — `N-ENC-EXI` — 3 local, `TestEncryptionBoundaries`.
+37. Covered — `N-ENC-XML-NFC` — 4 local, `TestXMLSecSelectedEncryption`, `TestEncryptionBoundaries`.
+38. Covered — `N-ENC-TEXT-WRAPPING` — 3 local, `TestXMLSecSelectedEncryption`, `TestEncryptionEntityContext`.
+39. Covered — `N-ENC-CBC-PADDING` — 3 local, `TestXMLSecLegacyEncryption`.
+40. Covered — `N-ENC-STREAM-KEYSIZE` — 1 local, `TestEncryptionMetadataSchema`.
+41. Covered — `N-ENC-PBKDF2` — 10 local, `TestXMLENCPBKDF2OpenSSL`, `TestECDHPBKDF2OpenSSL`.
+42. Covered — `N-ENC-DH-KEYVALUE` — 8 local, `TestEncryptionMetadataSchema`.
+43. Covered — `N-ENC-DH-SECRET` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
+44. Covered — `N-ENC-DH-EXPLICIT-KDF` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
+45. Covered — `N-ENC-DH-LEGACY-KDF` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
+46. **Open** — `N-ENC-TIMING` — 3 local, `TestXMLSecLegacyEncryption`. Dummy-key processing and generic ErrDecrypt do not prove indistinguishable timing. No statistical side-channel audit covers Go/provider implementations, CBC padding and application response paths.
+47. Covered — `N-ENC-AES-PADDED-WRAP` — 2 local, `TestReservedKeyWrapXML`.
+48. Covered — `N-ENC-RFC5649-WRAP` — 4 local, `TestAESKeyWrapWithPaddingOpenSSL`.
+49. Covered — `N-ENC-RFC5649-UNWRAP` — 4 local, `TestAESKeyWrapWithPaddingOpenSSL`.
+50. Covered — `N-ENC-ALGORITHM-DH-LEGACY` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
+51. Covered — `N-ENC-ALGORITHM-DH-EXPLICIT` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
+52. Covered — `N-ENC-ALGORITHM-RIPEMD160` — 1 local, `TestLegacyDigestOpenSSL`.
+53. Covered — `N-ENC-RFC3394-GENERIC` — 3 local, `TestRFC3394Vectors`, `TestAESKeyWrapOpenSSL`.
+54. Covered — `N-ENC-RFC3394-ALTERNATIVE-IV` — 1 local, `TestAESKeyWrapOpenSSL`.
+55. Covered — `N-ENC-RFC8017-PKCS1-V1_5` — 1 local, `TestXMLSecEncryptedSAML`.
+56. Covered — `N-ENC-RFC8017-RSA-OTHER-HASHES` — 3 local, `TestXMLSecEncryption`, `TestLegacyDigestOpenSSL`.
+57. Covered — `N-ENC-CIPHER-C14N-C14N10` — 2 local, `TestXMLSecImplicitCipherCanonicalization`, `TestCanonicalCipherReferenceNative`.
+58. Covered — `N-ENC-CIPHER-C14N-C14N10-COMMENTS` — 1 local, `TestCanonicalCipherReferenceNative`.
+59. Covered — `N-ENC-CIPHER-C14N-C14N11` — 1 local, `TestCanonicalCipherReferenceNative`.
+60. Covered — `N-ENC-CIPHER-C14N-C14N11-COMMENTS` — 1 local, `TestCanonicalCipherReferenceNative`.
+61. Covered — `N-ENC-CIPHER-C14N-EXCLUSIVE` — 1 local, `TestCanonicalCipherReferenceNative`.
+62. Covered — `N-ENC-CIPHER-C14N-EXCLUSIVE-COMMENTS` — 1 local, `TestCanonicalCipherReferenceNative`.
+63. Covered — `N-ENC-CCA-POLICY` — 6 local, `TestXMLSecLegacyEncryption`, `TestXMLSecEncryptedSAML`.
+64. **Open** — `N-ENC-RFC8017-OAEP-SAME-FAILURE` — 3 local, `TestXMLSecEncryption`. Dummy-key processing and generic ErrDecrypt do not prove indistinguishable timing. No statistical side-channel audit covers Go/provider implementations, CBC padding and application response paths.
+
+## Lightweight OCSP
+
+65. Covered — `N-OCSP-9919-REQUEST` — 2 local, `TestOCSPPublishedLightweightResponse`, `TestOCSPHTTPOpenSSL`.
+66. Covered — `N-OCSP-9919-RESPONSE` — 4 local, `TestOCSPPublishedLightweightResponse`, `TestOCSPHTTPOpenSSL`.
+67. Covered — `N-OCSP-9919-AIA-PREFLIGHT` — 3 local, `TestOCSPHTTPOpenSSL`.
+68. Covered — `N-OCSP-9919-TIMES` — 3 local, `TestOCSPPublishedLightweightResponse`, `TestOCSPHTTPOpenSSL`.
+69. Covered — `N-OCSP-9919-NONCE` — 2 local, `TestOCSPHTTPOpenSSL`.
+70. Covered — `N-OCSP-9919-HTTP` — 3 local, `TestOCSPHTTPOpenSSL`.
+71. Covered — `N-OCSP-9919-CLIENT-CACHE` — 5 local, `TestOCSPHTTPOpenSSL`.
+72. Covered — `N-OCSP-9919-RESPONDER-CACHE` — 4 local, `TestOCSPHTTPOpenSSL`.
+
+## Timestamp
+
+73. Covered — `N-TSA-RESPONSE` — 4 local, `TestEvidenceFixtures`, `TestEvidenceExchange`.
+74. Covered — `N-TSA-ISSUE` — 5 local, `TestTimestampHTTPOpenSSL`.
+75. Covered — `N-TSA-CERTIFICATE-V2` — 2 local, `TestEvidenceExchange`.
+76. Covered — `N-TSA-ESS` — 4 local, `TestEvidenceFixtures`, `TestEvidenceExchange`.
+77. Covered — `N-TSA-5035-V2-OID` — 4 local, `TestEvidenceExchange`.
+78. Covered — `N-TSA-5035-SIGNED-ONLY` — 4 local, `TestEvidenceExchange`.
+79. Covered — `N-TSA-5035-ONE-ATTRIBUTE` — 4 local, `TestEvidenceExchange`.
+80. Covered — `N-TSA-5035-ONE-VALUE` — 4 local, `TestEvidenceExchange`.
+81. Covered — `N-TSA-5035-FIRST-SIGNER` — 4 local, `TestEvidenceExchange`.
+82. Covered — `N-TSA-5035-CERTIFICATE-HASH` — 4 local, `TestEvidenceExchange`.
+83. Covered — `N-TSA-5035-DEFAULT-SHA256` — 4 local, `TestEvidenceExchange`.
+84. Covered — `N-TSA-5035-ISSUER-SERIAL` — 5 local, `TestEvidenceFixtures`, `TestEvidenceExchange`.
+85. Covered — `N-TSA-5035-BOTH-VERSIONS` — 4 local, `TestEvidenceExchange`.
+86. Covered — `N-TSA-5035-V1-LEGACY` — 3 local, `TestEvidenceExchange`.
+87. Covered — `N-TSA-5035-CHAIN-CERTIFICATES` — 2 local, `TestEvidenceExchange`.
+88. Covered — `N-TSA-5035-POLICIES` — 1 local, `TestEvidenceExchange`.
+89. Covered — `N-TSA-3161-TRANSACTION-STATUS` — 4 local, `TestTimestampFailureOpenSSL`, `TestTimestampHTTPOpenSSL`.
+90. Covered — `N-TSA-3161-IMPRINT-BINDING` — 3 local, `TestEvidenceExchange`.
+91. Covered — `N-TSA-3161-NONCE-BINDING` — 3 local, `TestEvidenceExchange`.
+92. Covered — `N-TSA-3161-TIMELINESS` — 3 local, `TestEvidenceExchange`.
+93. Covered — `N-TSA-3161-REVOCATION` — 4 local, `TestEvidenceFixtures`, `TestEvidenceExchange`.
+94. Covered — `N-TSA-3161-TSA-EKU` — 3 local, `TestEvidenceExchange`.
+95. Covered — `N-TSA-3161-REQUEST-VERSION` — 3 local, `TestTimestampHTTPOpenSSL`.
+96. Covered — `N-TSA-3161-IMPRINT-LENGTH` — 3 local, `TestTimestampHTTPOpenSSL`.
+97. Covered — `N-TSA-3161-REQUEST-POLICY` — 3 local, `TestEvidenceExchange`.
+98. Covered — `N-TSA-3161-REQUEST-NONCE` — 3 local, `TestTimestampHTTPOpenSSL`.
+99. Covered — `N-TSA-3161-CERT-REQUESTED` — 3 local, `TestTimestampHTTPOpenSSL`.
+100. Covered — `N-TSA-3161-CERT-OMITTED` — 3 local, `TestTimestampHTTPOpenSSL`.
+101. Covered — `N-TSA-3161-RESPONSE-TOKEN` — 4 local, `TestTimestampFailureOpenSSL`, `TestTimestampHTTPOpenSSL`.
+102. Covered — `N-TSA-3161-FAILURE-BITS` — 4 local, `TestTimestampFailureOpenSSL`, `TestTimestampHTTPOpenSSL`.
+103. Covered — `N-TSA-3161-CMS-TSTINFO` — 3 local, `TestEvidenceExchange`.
+104. Covered — `N-TSA-3161-ONE-TSA-SIGNER` — 3 local, `TestEvidenceExchange`.
+105. Covered — `N-TSA-3161-TOKEN-VERSION` — 3 local, `TestEvidenceExchange`.
+106. Covered — `N-TSA-3161-TOKEN-POLICY` — 3 local, `TestEvidenceExchange`.
+107. Covered — `N-TSA-3161-SERIAL-WIDTH` — 3 local, `TestTimestampHTTPOpenSSL`.
+108. Covered — `N-TSA-3161-GENERALIZED-TIME` — 3 local, `TestEvidenceExchange`.
+109. Covered — `N-TSA-3161-ACCURACY` — 3 local, `TestEvidenceExchange`.
+110. Covered — `N-TSA-3161-ORDERING` — 3 local, `TestEvidenceExchange`.
+111. Covered — `N-TSA-3161-TSA-NAME` — 2 local, `TestEvidenceExchange`.
+112. Covered — `N-TSA-3161-OPTIONAL-FIELDS` — 3 local, `TestEvidenceExchange`.
+113. Covered — `N-TSA-3161-TRUST-SEPARATION` — 4 local, `TestEvidenceFixtures`, `TestEvidenceExchange`.
+114. **Open** — `N-TSA-3161-TRUSTED-CLOCK` — 5 local, `TestTimestampHTTPOpenSSL`. The configured provider supplies trusted UTC time. Invalid or unavailable time produces timeNotAvailable. Clock operations and accuracy guarantees are external.
+115. **Open** — `N-TSA-3161-SERIAL-UNIQUENESS` — 4 local, `TestTimestampHTTPOpenSSL`. The service requires an external durable unique positive serial allocator. The application owns atomicity across replicas, restarts and key rotation.
+116. **Open** — `N-TSA-3161-EXCLUSIVE-KEY` — 5 local, `TestTimestampHTTPOpenSSL`. The application attests to key exclusivity and maintains key custody. The service validates key and certificate matching, the signing algorithm and critical exclusive timestamp EKU.
+117. Covered — `N-TSA-3161-FAILURE-ISSUANCE` — 6 local, `TestTimestampHTTPOpenSSL`, `TestTimestampFailureOpenSSL`.
+118. Covered — `N-TSA-3161-EXTENSION-ISSUANCE` — 3 local, `TestTimestampHTTPOpenSSL`.
+119. Covered — `N-TSA-3161-ISSUE-IMPRINT` — 4 local, `TestTimestampHTTPOpenSSL`.
+120. Covered — `N-TSA-3161-ISSUE-POLICY` — 4 local, `TestTimestampHTTPOpenSSL`.
+121. Covered — `N-TSA-3161-ISSUE-NONCE` — 4 local, `TestTimestampHTTPOpenSSL`.
+122. Covered — `N-TSA-3161-ISSUE-CERTIFICATE` — 4 local, `TestTimestampHTTPOpenSSL`.
+123. Covered — `N-TSA-3161-TRANSPORT-EMAIL` — 1 local, `TestTimestampHTTPOpenSSL`.
+124. Covered — `N-TSA-3161-TRANSPORT-FILE` — 1 local, `TestTimestampHTTPOpenSSL`.
+125. Covered — `N-TSA-3161-TRANSPORT-SOCKET` — 1 local, `TestTimestampHTTPOpenSSL`.
+126. Covered — `N-TSA-3161-TRANSPORT-HTTP` — 3 local, `TestTimestampHTTPOpenSSL`.
+127. Covered — `N-TSA-5816-CERT-REQUEST` — 3 local, `TestTimestampHTTPOpenSSL`.
+128. Covered — `N-TSA-5816-CERT-BINDING` — 3 local, `TestTimestampHTTPOpenSSL`, `TestEvidenceExchange`.
+129. Covered — `N-TSA-5816-V2-NON-SHA1` — 3 local, `TestTimestampHTTPOpenSSL`, `TestEvidenceExchange`.
+130. Covered — `N-TSA-5816-VERIFY-BINDING` — 3 local, `TestTimestampHTTPOpenSSL`, `TestEvidenceExchange`.
+131. Covered — `N-TIMESTAMP-RFC3161-EID1879` — 3 local, `TestTimestampHTTPOpenSSL`.
+132. Covered — `N-TIMESTAMP-RFC3161-EID2931` — 1 local, `TestTimestampFailureOpenSSL`, `TestTimestampHTTPOpenSSL`.
+133. Covered — `N-TIMESTAMP-RFC3161-EID2932` — 1 local, `TestTimestampFailureOpenSSL`, `TestTimestampHTTPOpenSSL`.
+134. Covered — `N-TIMESTAMP-RFC5035-EID2364` — 1 local, `TestEvidenceExchange`.
+
+## Keys
+
+135. Covered — `N-KEY-CONTAINERS` — 2 local, `TestOpenSSLProtectedKeys`.
+136. Covered — `N-KEYS-RFC5208` — 6 local, `TestXMLSecPKCS8Compatibility`, `TestXMLSecPKCS12PublishedVectors`, `TestOpenSSLProtectedKeys`.
+137. Covered — `N-KEYS-RFC5915` — 3 local, `TestKeyTransferOpenSSL`.
+138. Covered — `N-KEYS-RFC7468` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+139. Covered — `N-KEYS-RFC8017` — 3 local, `TestTraditionalKeyFraming`.
+140. Covered — `N-KEYS-RFC8018` — 6 local, `TestXMLSecPKCS8Compatibility`, `TestXMLSecPKCS12PublishedVectors`, `TestOpenSSLProtectedKeys`.
+141. Covered — `N-KEYS-RFC9879` — 6 local, `TestXMLSecPKCS8Compatibility`, `TestXMLSecPKCS12PublishedVectors`, `TestOpenSSLProtectedKeys`.
+142. Covered — `N-KEYS-EXPORT` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+143. Covered — `N-KEYS-5208-STRUCTURE` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
+144. Covered — `N-KEYS-5208-VERSION` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
+145. Covered — `N-KEYS-5208-ALGORITHM` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
+146. Covered — `N-KEYS-5208-PRIVATE-OCTETS` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
+147. Covered — `N-KEYS-5208-ATTRIBUTES` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
+148. **Open** — `N-KEYS-5208-KEY-PROTECTION` — 5 local, `TestOpenSSLProtectedKeys`, `TestXMLSecPKCS8Compatibility`. Application storage policy, at-rest secrecy and trust cannot be established by a codec.
+149. Covered — `N-KEYS-5208-BER` — 2 local, `TestXMLSecPKCS8Compatibility`, `TestPFXPrivateBEROpenSSL`.
+150. Covered — `N-KEYS-5915-VERSION` — 2 local, `TestKeyTransferOpenSSL`.
+151. Covered — `N-KEYS-5915-SCALAR` — 2 local, `TestKeyTransferOpenSSL`.
+152. Covered — `N-KEYS-5915-PARAMETERS` — 2 local, `TestKeyTransferOpenSSL`.
+153. Covered — `N-KEYS-5915-PUBLIC` — 2 local, `TestKeyTransferOpenSSL`.
+154. Covered — `N-KEYS-5915-DER` — 2 local, `TestKeyTransferOpenSSL`.
+155. Covered — `N-KEYS-5915-BER` — 1 local, `TestKeyTransferOpenSSL`.
+156. Covered — `N-KEYS-5915-EXPORT` — 1 local, `TestKeyTransferOpenSSL`.
+157. Covered — `N-KEYS-7468-BOUNDARIES` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+158. Covered — `N-KEYS-7468-PREAMBLE` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+159. Covered — `N-KEYS-7468-NEWLINES` — 3 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+160. Covered — `N-KEYS-7468-BASE64` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+161. Covered — `N-KEYS-7468-MULTIPLE` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+162. Covered — `N-KEYS-7468-CERTIFICATE` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+163. Covered — `N-KEYS-7468-CRL` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+164. Covered — `N-KEYS-7468-PRIVATE` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+165. Covered — `N-KEYS-7468-ENCRYPTED` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+166. Covered — `N-KEYS-7468-PUBLIC` — 4 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+167. Covered — `N-KEYS-7468-GENERATE` — 3 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+168. Covered — `N-KEYS-7468-CERTIFICATE-LABEL` — 2 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+169. Covered — `N-KEYS-7468-CRL-LABEL` — 2 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+170. Covered — `N-KEYS-7468-PRIVATE-LABEL` — 3 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+171. Covered — `N-KEYS-8018-PBKDF1` — 1 local, `TestPFXLegacyOpenSSL`.
+172. Covered — `N-KEYS-8018-PBES1` — 1 local, `TestPFXLegacyOpenSSL`.
+173. Covered — `N-KEYS-8018-OTHER-SALT` — 1 local, `TestPFXLegacyOpenSSL`.
+174. Covered — `N-KEYS-8018-OTHER-CIPHERS` — 1 local, `TestPFXLegacyOpenSSL`.
+175. Covered — `N-KEYS-8018-OTHER-MACS` — 1 local, `TestPBMAC1SHA3OpenSSL`.
+176. Covered — `N-KEYS-7292-PFX` — 6 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+177. Covered — `N-KEYS-7292-AUTHENTICATED-SAFE` — 6 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+178. Covered — `N-KEYS-7292-SAFE-BAG` — 6 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+179. Covered — `N-KEYS-7292-KEY-BAG` — 4 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+180. Covered — `N-KEYS-7292-SHROUDED-KEY` — 4 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+181. Covered — `N-KEYS-7292-CERT-BAG` — 6 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+182. Covered — `N-KEYS-7292-ATTRIBUTES` — 4 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+183. Covered — `N-KEYS-7292-CLASSIC-KDF` — 4 local, `TestXMLSecPKCS8Compatibility`, `TestOpenSSLProtectedKeys`, `TestPFXLegacyOpenSSL`.
+184. Covered — `N-KEYS-7292-EXPORT-STRUCTURE` — 3 local, `TestOpenSSLProtectedKeys`.
+185. Covered — `N-KEYS-7292-CRL-BAG` — 1 local, `TestPFXArchiveOpenSSL`.
+186. Covered — `N-KEYS-7292-SECRET-BAG` — 1 local, `TestPFXArchiveOpenSSL`.
+187. Covered — `N-KEYS-7292-OTHER-ATTRIBUTES` — 1 local, `TestPFXArchiveOpenSSL`.
+188. Covered — `N-KEYS-7292-PUBLIC-INTEGRITY` — 1 local, `TestPFXArchiveOpenSSL`.
+189. Covered — `N-KEYS-7292-PUBLIC-PRIVACY` — 1 local, `TestPFXArchiveOpenSSL`.
+190. Covered — `N-KEYS-7292-MULTIPLE-IDENTITIES` — 4 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+191. Covered — `N-KEYS-7292-BER` — 6 local, `TestXMLSecPKCS12Forms`, `TestXMLSecProtectedKeys`.
+192. Covered — `N-KEYS-7292-NO-MAC` — 1 local, `TestPFXArchiveOpenSSL`.
+193. Covered — `N-KEYS-9879-NO-SHA1` — 5 local, `TestXMLSecPKCS12PublishedVectors`, `TestXMLSecPKCS8Compatibility`, `TestOpenSSLProtectedKeys`.
+194. Covered — `N-KEYS-9879-NO-SHORT-DIGEST` — 3 local, `TestXMLSecPKCS12PublishedVectors`, `TestXMLSecPKCS8Compatibility`, `TestOpenSSLProtectedKeys`.
+195. Covered — `N-KEYS-9879-SHA3` — 3 local, `TestPBMAC1SHA3OpenSSL`.
+196. Covered — `N-KEYS-9879-SCRYPT` — 4 local, `TestPBMAC1ScryptOpenSSLPrimitives`.
+197. Covered — `N-KEYS-8017-PUBLIC` — 3 local, `TestTraditionalKeyFraming`.
+198. Covered — `N-KEYS-8017-PRIVATE` — 3 local, `TestTraditionalKeyFraming`.
+199. Covered — `N-KEYS-8017-MULTI-PRIME` — 3 local, `TestTraditionalKeyFraming`.
+200. Covered — `N-KEYS-8017-MATHEMATICAL-VALUES` — 3 local, `TestTraditionalKeyFraming`.
+201. Covered — `N-KEYS-RFC5208-EID1890` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
+202. Covered — `N-KEYS-RFC5915-EID2698` — 1 local, `TestTraditionalKeyFraming`.
+203. Covered — `N-KEYS-RFC5915-EID3962` — 1 local, `TestKeyTransferOpenSSL`.
+204. Covered — `N-KEYS-RFC7292-EID4356` — 4 local, `TestXMLSecPKCS8Compatibility`, `TestOpenSSLProtectedKeys`, `TestPFXLegacyOpenSSL`.
+205. Covered — `N-KEYS-RFC7292-EID5795` — 1 local, `TestPFXLegacyOpenSSL`.
+206. Covered — `N-KEYS-RFC7292-EID7257` — 1 local, `TestPFXArchiveOpenSSL`.
+207. Covered — `N-KEYS-RFC7468-EID4508` — 2 local, `TestKeyTransferOpenSSL`, `TestXMLSecKeyFormats`.
+208. Covered — `N-KEYS-RFC8018-EID5808` — 3 local, `TestXMLSecPKCS8Compatibility`.
+209. Covered — `N-KEYS-RFC8018-EID5809` — 3 local, `TestXMLSecPKCS8Compatibility`.
+210. Covered — `N-KEYS-RFC8018-EID6156` — 3 local, `TestXMLSecPKCS8Compatibility`.
+211. Covered — `N-KEYS-RFC8018-EID8318` — 3 local, `TestXMLSecPKCS8Compatibility`, `TestXMLSecPKCS12PublishedVectors`.

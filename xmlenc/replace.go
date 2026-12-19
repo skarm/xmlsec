@@ -128,7 +128,7 @@ func decryptSelected(ctx context.Context, doc *document.Document, node *tree.Nod
 	}
 	defer clear(raw)
 
-	plain, err := parseSelectedPlaintext(ctx, raw, node.Parent, p.decryption.XMLLimits, tree.Policy(doc).MaxBytes)
+	plain, err := parseSelectedPlaintext(ctx, raw, node.Parent, p.decryption, tree.Policy(doc).MaxBytes)
 	if err == nil {
 		var (
 			result  *document.Document

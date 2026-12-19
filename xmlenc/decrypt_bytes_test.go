@@ -644,3 +644,20 @@ func methodKeySizeFixture(t *testing.T, raw []byte, algorithm, content string, l
 	out := append(bytes.Clone(raw[:position]), []byte(content)...)
 	return append(out, raw[position:]...)
 }
+
+func TestApplicationStreamKeySize(t *testing.T) {
+	const uri = "urn:example:stream"
+	for _, tc := range []struct {
+		value string
+		ok    bool
+	}{{"", true}, {"+0256", true}, {"128", false}, {"0", false}, {"256x", false}} {
+		inner := ""
+		if tc.value != "" {
+			inner = "<KeySize>" + tc.value + "</KeySize>"
+		}
+		d := parse(t, []byte(`<EncryptionMethod xmlns="`+xmlenc.Namespace+`" Algorithm="`+uri+`">`+inner+"</EncryptionMethod>"))
+		if e := xmlenc.CheckStreamKeySize(t.Context(), d.Root(), uri, 256); (e == nil) != tc.ok {
+			t.Fatal(tc.value, e)
+		}
+	}
+}

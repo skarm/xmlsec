@@ -7,6 +7,9 @@ import (
 	"crypto/fips140"
 	"encoding/base64"
 
+	//nolint:staticcheck // Legacy XML Encryption digest, never selected by default.
+	_ "golang.org/x/crypto/ripemd160" // #nosec G507 -- Explicit AllowLegacy OAEP only, excluded in FIPS mode.
+
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -43,11 +46,11 @@ func normalizeOAEP(parameters *OAEPParameters) (OAEPParameters, error) {
 	}
 
 	if !rsaOAEPAlgorithm(p.Algorithm) || p.Algorithm == RSAOAEP10 && p.MGFHash != crypto.SHA1 ||
-		!oaepHash(p.Hash) || !oaepHash(p.MGFHash) || len(p.Label) > maximumOAEPLabelBytes {
+		(!oaepHash(p.Hash) && p.Hash != crypto.RIPEMD160) || !oaepHash(p.MGFHash) || len(p.Label) > maximumOAEPLabelBytes {
 		return OAEPParameters{}, ErrPolicy
 	}
 
-	if p.Algorithm == RSAOAEP10 || p.Hash == crypto.SHA1 || p.MGFHash == crypto.SHA1 {
+	if p.Algorithm == RSAOAEP10 || p.Hash == crypto.RIPEMD160 || p.Hash == crypto.SHA1 || p.MGFHash == crypto.SHA1 {
 		if !p.AllowLegacy || fips140.Enabled() {
 			return OAEPParameters{}, ErrPolicy
 		}
@@ -66,6 +69,8 @@ func oaepHash(hash crypto.Hash) bool {
 
 func oaepURIs(hash crypto.Hash) (string, string) {
 	switch hash {
+	case crypto.RIPEMD160:
+		return RIPEMD160, ""
 	case crypto.SHA1:
 		return SHA1, MGF1SHA1
 	case crypto.SHA224:

@@ -14,6 +14,7 @@ import (
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/normalization"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 )
 
@@ -202,7 +203,27 @@ func decodeDTDInput(ctx context.Context, source io.Reader, options ParseOptions,
 		return "", 0, fmt.Errorf("%w: missing encoding declaration", ErrMalformed)
 	}
 
-	return normalizeDTDLineEndings(result.String(), input.xml11), int(input.source.ReadBytes), nil
+	text := result.String()
+
+	if options.CanonicalOctets && input.charmap != nil {
+		var normalized strings.Builder
+
+		if err := normalization.NFC.Each(ctx, text, func(segment string) error {
+			if len(segment) > maximum-normalized.Len() {
+				return ErrLimit
+			}
+
+			normalized.WriteString(segment)
+
+			return nil
+		}); err != nil {
+			return "", 0, err
+		}
+
+		text = normalized.String()
+	}
+
+	return normalizeDTDLineEndings(text, input.xml11), int(input.source.ReadBytes), nil
 }
 
 func checkDTDInputPrefix(p *documentParser, result *strings.Builder, external, documentXML11 bool) (bool, error) {
@@ -337,7 +358,7 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 		return nil, err
 	}
 
-	if !present {
+	if !present && !o.CanonicalOctets {
 		parser, err := o.newDocumentReader(ctx, replay, false)
 		if err != nil {
 			return nil, err
@@ -351,6 +372,10 @@ func (o ParseOptions) parseDTDReader(ctx context.Context, source io.Reader) (*Do
 	text, rawBytes, err := decodeDTDInput(ctx, replay, o, o.Limits.MaxBytes, false, false)
 	if err != nil {
 		return nil, err
+	}
+
+	if strings.HasPrefix(text, "\uFEFF") {
+		return nil, ErrMalformed
 	}
 
 	return o.parseDTDText(ctx, text, rawBytes)

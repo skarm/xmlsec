@@ -5,6 +5,10 @@ requirements to implementation and evidence. It is read by `make docs`, language
 proof capture and the [language validation gate](language-suites.md#executable-clause-and-failure-evidence).
 It is not runtime configuration and application users do not need to read it.
 
+The [review of 211 profile requirements](profile-review-211.md) records the
+checks and remaining assurance gaps for canonicalization, XML Encryption,
+lightweight OCSP, timestamping and key containers.
+
 ## Register structure
 
 - `documents`: selected standard editions, sources and reviewed errata.

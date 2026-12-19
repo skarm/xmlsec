@@ -135,13 +135,17 @@ func unwrapKey(block cipher.Block, wrapped []byte, keyBytes int) ([]byte, error)
 		return nil, ErrDecrypt
 	}
 
-	out := make([]byte, keyBytes)
+	return unwrapRegisters(block, wrapped, keyWrapIV)
+}
+
+func unwrapRegisters(block cipher.Block, wrapped []byte, iv uint64) ([]byte, error) {
+	out := make([]byte, len(wrapped)-keyWrapBlockBytes)
 	a := unwrapKeyRounds(block, out, wrapped)
 
 	var registers [aes.BlockSize]byte
 
 	binary.BigEndian.PutUint64(registers[:keyWrapBlockBytes], a)
-	binary.BigEndian.PutUint64(registers[keyWrapBlockBytes:], keyWrapIV)
+	binary.BigEndian.PutUint64(registers[keyWrapBlockBytes:], iv)
 
 	if subtle.ConstantTimeCompare(registers[:keyWrapBlockBytes], registers[keyWrapBlockBytes:]) != 1 {
 		clear(out)
@@ -153,4 +157,56 @@ func unwrapKey(block cipher.Block, wrapped []byte, keyBytes int) ([]byte, error)
 
 func unwrapKeyRounds(block cipher.Block, out, wrapped []byte) uint64 {
 	return aeskw.UnwrapRounds(block, out, wrapped)
+}
+
+// WrapAESKey applies RFC 3394 to 16 through 65536 bytes in multiples of eight.
+// A nil iv selects the standard integrity register. An alternative must be
+// agreed independently by both parties and must not overlap RFC 5649.
+func WrapAESKey(kek, key, iv []byte) ([]byte, error) {
+	a, ok := integrityRegister(iv)
+	if !ok || len(key) < aes.BlockSize || len(key) > keyWrapPaddingMaxBytes || len(key)%keyWrapBlockBytes != 0 {
+		return nil, ErrPolicy
+	}
+
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return nil, ErrPolicy
+	}
+
+	out := make([]byte, len(key)+keyWrapBlockBytes)
+	copy(out[keyWrapBlockBytes:], key)
+	wrapKeyRounds(block, out, a)
+
+	return out, nil
+}
+
+// UnwrapAESKey authenticates the RFC 3394 integrity register before returning
+// key material. The expected iv must come from trusted configuration.
+func UnwrapAESKey(kek, wrapped, iv []byte) ([]byte, error) {
+	a, ok := integrityRegister(iv)
+
+	block, err := aes.NewCipher(kek)
+	if !ok || err != nil {
+		return nil, ErrPolicy
+	}
+
+	if len(wrapped) < aes.BlockSize+keyWrapBlockBytes || len(wrapped) > keyWrapPaddingMaxBytes+keyWrapBlockBytes || len(wrapped)%keyWrapBlockBytes != 0 {
+		return nil, ErrDecrypt
+	}
+
+	return unwrapRegisters(block, wrapped, a)
+}
+
+func integrityRegister(iv []byte) (uint64, bool) {
+	if iv == nil {
+		return keyWrapIV, true
+	}
+
+	if len(iv) != keyWrapBlockBytes {
+		return 0, false
+	}
+
+	a := binary.BigEndian.Uint64(iv)
+
+	return a, a&^keyWrapPaddingMLIMask != keyWrapPaddingAIV
 }

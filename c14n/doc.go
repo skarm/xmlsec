@@ -4,6 +4,9 @@
 //
 // # Choose an input
 //
+// [WriteOctets] accepts XML 1.0 octets with bounded DTD preprocessing.
+// External resources require a caller-supplied resolver. Only legacy
+// single-byte encodings are normalized to NFC during conversion.
 // [WriteDocument] includes the document-level processing instructions and selected
 // comments. [WriteElement] canonicalizes a complete subtree with attributes and
 // in-scope namespaces, using the original ancestor context. [WriteNodeSet]

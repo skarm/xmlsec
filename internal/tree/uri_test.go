@@ -118,6 +118,7 @@ func TestJoinURIReferences(t *testing.T) {
 		{"http://a", "g", resolvedRootURI},
 		{"http://a/..", "g", resolvedRootURI},
 		{"foo", "bar", "bar"},
+		{"a b/", "c d", "a b/c d"},
 		{nestedRelativeDirectoryPath, "%2e%2e/c", "a/b/%2e%2e/c"},
 		{"a/b/?x", "?", "a/b/?"},
 		{nestedRelativeDirectoryPath, "urn:test:thing", "urn:test:thing"},
@@ -134,7 +135,7 @@ func TestJoinURIReferences(t *testing.T) {
 		})
 	}
 
-	for _, bad := range []string{"%xx", "a b", ":bad", "http://[invalid"} {
+	for _, bad := range []string{"%xx", ":bad", "http://[invalid"} {
 		if _, err := treepkg.JoinURIReferencesForTest(bad, "a"); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}

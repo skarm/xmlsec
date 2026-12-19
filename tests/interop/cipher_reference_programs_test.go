@@ -5,11 +5,16 @@ package interop_test
 import (
 	"bytes"
 	"context"
+	"crypto/fips140"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/skarm/xmlsec/c14n"
+	"github.com/skarm/xmlsec/document"
 
 	"github.com/skarm/xmlsec/internal/transformxml"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -92,6 +97,51 @@ func TestCipherReferenceProgramsNative(t *testing.T) {
 			})
 			if err != nil || !bytes.Equal(got, plaintext) {
 				t.Fatalf("Go decrypt = %x, %v; want %x", got, err, plaintext)
+			}
+		})
+	}
+}
+
+func TestCanonicalCipherReferenceNative(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	if fips140.Enabled() {
+		t.Skip("CBC interop fixture")
+	}
+	secret := bytes.Repeat([]byte{0x0e}, 16)
+	source := "<b z='z' xml:id='c' a='a'>AAAAAAAAAAAAAAAAAA</b>"
+	for _, alg := range []string{c14n.Canonical10, c14n.Canonical10WithComments, c14n.Canonical11, c14n.Canonical11WithComments, c14n.Exclusive, c14n.ExclusiveWithComments} {
+		t.Run(alg, func(t *testing.T) {
+			wire := `<xenc:EncryptedData xmlns:xenc="` + xmlenc.Namespace + `"><xenc:EncryptionMethod Algorithm="` + xmlenc.AES128CBC + `"/><xenc:CipherData><xenc:CipherReference URI="urn:cipher"><xenc:Transforms><ds:Transform xmlns:ds="` + xmlenc.SignatureNamespace + `" Algorithm="` + alg + `"/></xenc:Transforms></xenc:CipherReference></xenc:CipherData></xenc:EncryptedData>`
+			mode := "--c14n"
+			if strings.HasPrefix(alg, c14n.Canonical11) {
+				mode = "--c14n11"
+			}
+			if strings.HasPrefix(alg, c14n.Exclusive) {
+				mode = "--exc-c14n"
+			}
+			frame, _ := command(t, fixture, true, []byte(source), "xmllint", "--nonet", mode, "-")
+			if len(frame) != 48 {
+				t.Fatal(len(frame))
+			}
+			raw, _ := command(t, fixture, true, frame[16:], "openssl", "enc", "-d", "-aes-128-cbc", "-nopad", "-K", hex.EncodeToString(secret), "-iv", hex.EncodeToString(frame[:16]))
+			if len(raw) != 32 || raw[31] != 1 {
+				t.Fatal("unexpected padding")
+			}
+			want := raw[:31]
+			d, err := document.Parse(t.Context(), []byte(wire), document.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			opt := xmlenc.DecryptOptions{External: &xmlenc.ExternalCipherReference{URI: "urn:cipher", Resolver: xmlenc.CipherResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(source)), nil
+			})}}
+			sym := xmlenc.SymmetricOptions{Data: xmlenc.CipherOptions{DataAlgorithm: xmlenc.AES128CBC, AllowLegacy: true, MaxPlaintextBytes: 64}}
+			decrypt := func() ([]byte, error) { return xmlenc.DecryptBytesWithKey(t.Context(), d, secret, sym, opt) }
+
+			opt.CipherProcessing = &xmlenc.CipherReferenceProcessing{AllowedTransforms: []string{alg}}
+			if got, e := decrypt(); e != nil || !bytes.Equal(got, want) {
+				t.Fatal(alg, e, got)
 			}
 		})
 	}

@@ -62,7 +62,10 @@ type passwordState struct {
 	limits                      Limits
 	remaining                   int
 	allowLegacy                 bool
+	legacyPBE                   bool
+	saltSource                  *SaltSource
 	allowBER                    bool
+	berFields                   bool
 	allowNonDefaultMACKeyLength bool
 }
 

@@ -428,3 +428,30 @@ func TestDHFIPSPolicy(t *testing.T) {
 		t.Fatalf("finite-field data encryption = %v, %v, want policy rejection", encrypted, err)
 	}
 }
+
+func TestDHGenerationMetadata(t *testing.T) {
+	dhSkipFIPS(t)
+	k := dhFixtureKey(t)
+	opt := DHOptions{Direct: true}
+	d, e := EncryptBytesWithDH(t.Context(), []byte("metadata"), k.PublicKey(), opt)
+	if e != nil {
+		t.Fatal(e)
+	}
+	wire, e := d.XML(t.Context())
+	if e != nil {
+		t.Fatal(e)
+	}
+	const seed = "<xenc:seed>AQ==</xenc:seed>"
+	const counter = "<xenc:pgenCounter>Ag==</xenc:pgenCounter>"
+	for _, hint := range []string{seed + counter, seed, counter, counter + seed, seed + counter + counter, strings.Replace(seed, "AQ==", "!", 1) + counter} {
+		parsed := dhParse(t, strings.Replace(string(wire), "</xenc:Public>", "</xenc:Public>"+hint, 1))
+		plain, e := DecryptBytesWithDH(t.Context(), parsed, k, opt, DecryptOptions{})
+		if hint == seed+counter {
+			if e != nil || string(plain) != "metadata" {
+				t.Fatal(e)
+			}
+		} else if e == nil || plain != nil {
+			t.Fatal(hint)
+		}
+	}
+}

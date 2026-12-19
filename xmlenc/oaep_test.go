@@ -180,7 +180,7 @@ func checkOAEPXMLDefaults(t *testing.T, k *rsa.PrivateKey, p xmlenc.OAEPParamete
 }
 
 func hashURI(h crypto.Hash) string {
-	return map[crypto.Hash]string{crypto.SHA1: xmlenc.SHA1, crypto.SHA224: xmlenc.SHA224, crypto.SHA256: xmlenc.SHA256, crypto.SHA384: xmlenc.SHA384, crypto.SHA512: xmlenc.SHA512}[h]
+	return map[crypto.Hash]string{crypto.RIPEMD160: xmlenc.RIPEMD160, crypto.SHA1: xmlenc.SHA1, crypto.SHA224: xmlenc.SHA224, crypto.SHA256: xmlenc.SHA256, crypto.SHA384: xmlenc.SHA384, crypto.SHA512: xmlenc.SHA512}[h]
 }
 
 func mgfURI(h crypto.Hash) string {
@@ -523,4 +523,22 @@ func TestKeyGraphRSA(t *testing.T) {
 			t.Fatal("provider cancellation", err, private.calls)
 		}
 	})
+}
+
+func TestLegacyDigestOAEP(t *testing.T) {
+	k := key(t)
+	p := xmlenc.OAEPParameters{Algorithm: xmlenc.RSAOAEP, Hash: crypto.RIPEMD160, MGFHash: crypto.SHA256}
+	for _, bad := range []xmlenc.OAEPParameters{p, {Hash: crypto.SHA256, MGFHash: crypto.RIPEMD160, AllowLegacy: true}, {Hash: crypto.RIPEMD160, AllowLegacy: true}} {
+		if _, err := xmlenc.EncryptBytes(t.Context(), nil, &k.PublicKey, xmlenc.RSAOptions{OAEP: &bad}); !errors.Is(err, xmlenc.ErrPolicy) {
+			t.Fatal(err)
+		}
+	}
+	p.AllowLegacy = true
+	if fips140.Enabled() {
+		if _, err := xmlenc.EncryptBytes(t.Context(), nil, &k.PublicKey, xmlenc.RSAOptions{OAEP: &p}); !errors.Is(err, xmlenc.ErrPolicy) {
+			t.Fatal(err)
+		}
+		return
+	}
+	checkOAEPMask(t, k, p)
 }

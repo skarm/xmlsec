@@ -57,7 +57,7 @@ func DecryptElementWithKeyGraph(ctx context.Context, doc *document.Document, sel
 	}
 	defer clear(raw)
 
-	plain, err := parseSelectedPlaintext(ctx, raw, node.Parent, p.decryption.XMLLimits, tree.Policy(doc).MaxBytes)
+	plain, err := parseSelectedPlaintext(ctx, raw, node.Parent, p.decryption, tree.Policy(doc).MaxBytes)
 	if err != nil {
 		return nil, document.Element{}, graphPlainError(ctx)
 	}
@@ -84,7 +84,7 @@ func DecryptContentWithKeyGraph(ctx context.Context, doc *document.Document, sel
 	}
 	defer clear(raw)
 
-	plain, err := parseContentPlaintext(ctx, raw, node.Parent, p.decryption.XMLLimits, tree.Policy(doc).MaxBytes)
+	plain, err := parseContentPlaintext(ctx, raw, node.Parent, p.decryption, tree.Policy(doc).MaxBytes)
 	if err != nil {
 		return nil, document.Element{}, graphPlainError(ctx)
 	}

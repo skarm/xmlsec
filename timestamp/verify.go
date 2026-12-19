@@ -56,6 +56,9 @@ type Config struct {
 	AllowUncheckedRevocation bool
 	// AllowLegacyESSCertID permits the SHA-1 ESSCertID certificate identifier.
 	AllowLegacyESSCertID bool
+	// RequireESSPolicies applies each signed ESS policy list to path validation.
+	// This is independent of the timestamp policy in TSTInfo.
+	RequireESSPolicies bool
 	// ClockSkew permits time tolerance; zero permits none, and the maximum is ten minutes.
 	ClockSkew time.Duration
 	// MaxAge bounds token age; zero imposes no age limit.
@@ -90,7 +93,8 @@ type Verifier struct {
 	// revocation check.
 	allowUnchecked bool
 	// legacy permits the legacy SHA-1 ESSCertID certificate-binding attribute.
-	legacy bool
+	legacy             bool
+	requireESSPolicies bool
 	// requireAccuracy rejects tokens that omit authenticated accuracy.
 	requireAccuracy bool
 }
@@ -123,7 +127,7 @@ func NewVerifier(c Config) (*Verifier, error) {
 		return nil, e
 	}
 
-	v := &Verifier{trust: trust, policies: map[string]struct{}{}, allowUnchecked: c.AllowUncheckedRevocation, legacy: c.AllowLegacyESSCertID, skew: c.ClockSkew, maxAge: c.MaxAge, maxAccuracy: c.MaxAccuracy, requireAccuracy: c.RequireAccuracy, maxBytes: c.MaxBytes}
+	v := &Verifier{trust: trust, policies: map[string]struct{}{}, allowUnchecked: c.AllowUncheckedRevocation, legacy: c.AllowLegacyESSCertID, requireESSPolicies: c.RequireESSPolicies, skew: c.ClockSkew, maxAge: c.MaxAge, maxAccuracy: c.MaxAccuracy, requireAccuracy: c.RequireAccuracy, maxBytes: c.MaxBytes}
 	for _, o := range c.AllowedPolicies {
 		if len(der.OID(o)) == 0 {
 			return nil, ErrPolicy
@@ -317,7 +321,7 @@ func (v *Verifier) verify(ctx context.Context, token *Token, want Expectation, a
 		return nil, nil, e
 	}
 
-	verified, e := s.VerifyWithTrust(ctx, [][]byte{chosen}, cms.VerifyOptions{ExpectedContentType: tstOID(), RequireCertificateBinding: true, AllowLegacyESSCertID: v.legacy, DiscardContent: true}, cms.TrustOptions{Verifier: v.trust, VerificationTime: at, Evidence: evidence})
+	verified, e := s.VerifyWithTrust(ctx, [][]byte{chosen}, cms.VerifyOptions{ExpectedContentType: tstOID(), RequireCertificateBinding: true, AllowLegacyESSCertID: v.legacy, DiscardContent: true}, cms.TrustOptions{Verifier: v.trust, RequireESSPolicies: v.requireESSPolicies, VerificationTime: at, Evidence: evidence})
 	if e != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrTrust, e)
 	}

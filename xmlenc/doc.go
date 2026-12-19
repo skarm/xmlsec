@@ -9,12 +9,14 @@
 // [CipherOptions] and [RSAOptions] default to AES-256-GCM. The RSA APIs default
 // to RSA-OAEP with SHA-256 for both OAEP and MGF1. Use [RSAOptions.OAEP] to
 // select supported hashes and a bounded OAEP label. [OAEPParameters.AllowLegacy]
-// separately permits SHA-1 and the XMLENC 1.0 URI with fixed MGF1-SHA1. It never
+// permits SHA-1, RIPEMD-160 with SHA-based MGF and the XMLENC 1.0 URI. It never
 // changes the selected parameters or permits wire-driven algorithm negotiation.
 // Legacy OAEP is rejected with crypto/fips140 enabled; this is not a claim that
 // the entire XMLENC profile can execute in FIPS-only mode.
 // KeyWrap APIs use an application-supplied RFC 3394 AES key-encryption key
 // or explicitly permitted RFC 3217 TripleDES wrapping of a TripleDES data key.
+// [WrapAESKey] and [UnwrapAESKey] also support explicitly agreed integrity
+// registers in raw operations. These options never change XML defaults.
 // [WrapAESKeyWithPadding] and [UnwrapAESKeyWithPadding] implement raw RFC 5649
 // key wrapping for up to 64 KiB of key material. XML operations reject the
 // reserved padded identifiers in XML Encryption 1.1 Appendix A.1.
@@ -40,6 +42,8 @@
 // combining sequences without inserting joiners or changing the encrypted
 // plaintext.
 //
+// [NewFragmentEntities] pins internal entity declarations for a contextual
+// fragment. External entity resolution remains disabled.
 // GCM decryption authenticates before parsing restored XML. Legacy CBC checks
 // its padding but has no message authentication; a successful CBC decrypt does
 // not establish integrity. No plaintext is returned on a reported failure.

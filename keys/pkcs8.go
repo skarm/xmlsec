@@ -34,11 +34,19 @@ type PrivateParseOptions struct {
 	// AllowBER permits PKCS#8 SEQUENCE and privateKey OCTET STRING BER wrappers.
 	// Algorithms, attributes and the encoded private-key payload remain strict DER.
 	AllowBER bool
+	// AllowBERFields also permits BER lengths and constructed values inside
+	// PKCS#8 fields and supported private-key payloads. Strict key checks follow.
+	AllowBERFields bool
 }
 
 // EncryptedPrivateParseOptions explicitly enables compatibility during import.
 // Export policy and the default strict DER/SHA-2 profile are unchanged.
 type EncryptedPrivateParseOptions struct {
+	// AllowLegacyPBE permits import of SHA-1/DES PBES1 and SHA-1/3DES PKCS#12
+	// keys from trusted offline sources only. Disabled in FIPS mode.
+	AllowLegacyPBE bool
+	// SaltSource pins a PBKDF2 otherSource identifier and its resolved bytes.
+	SaltSource *SaltSource
 	// AllowLegacy permits PBKDF2-HMAC-SHA-1, including an omitted default PRF.
 	// It is unavailable when the FIPS backend is enabled.
 	AllowLegacy bool
@@ -46,6 +54,9 @@ type EncryptedPrivateParseOptions struct {
 	// BER wrappers and constructed OCTET STRINGs. Algorithms, attributes and
 	// the encoded private-key payload remain strict DER.
 	AllowBER bool
+	// AllowBERFields also permits BER lengths and constructed values inside
+	// PKCS#8 fields and supported private-key payloads. Strict key checks follow.
+	AllowBERFields bool
 }
 
 // ParsePrivateWithOptions parses one unencrypted private key with explicit
@@ -65,16 +76,16 @@ func ParsePrivateWithOptions(ctx context.Context, data []byte, options PrivatePa
 		return nil, err
 	}
 
-	decoded, err := privateMaterial(ctx, data, limits.MaxKeyBytes, limits, options.AllowBER)
+	decoded, err := privateMaterial(ctx, data, limits.MaxKeyBytes, limits, options.AllowBER || options.AllowBERFields)
 	if err != nil {
 		return nil, err
 	}
 	defer decoded.clear()
 
-	if options.AllowBER && (decoded.label == "" || decoded.label == lexicon.PEMPrivateKey) {
+	if (options.AllowBER || options.AllowBERFields) && (decoded.label == "" || decoded.label == lexicon.PEMPrivateKey) {
 		// An unlabelled traditional key is already a strict DER format. Detect
 		// only PrivateKeyInfo's AlgorithmIdentifier in the second field.
-		normalized, err := normalizePrivateBER(ctx, decoded.der, limits.MaxKeyBytes, limits, false)
+		normalized, err := normalizePrivateBER(ctx, decoded.der, limits.MaxKeyBytes, limits, false, options.AllowBERFields)
 		if err != nil {
 			return nil, err
 		}
@@ -116,9 +127,11 @@ func ParseEncryptedPrivateWithOptions(ctx context.Context, data, password []byte
 	}
 	defer state.close()
 
-	state.allowLegacy, state.allowBER = options.AllowLegacy, options.AllowBER
+	state.legacyPBE, state.saltSource = options.AllowLegacyPBE, options.SaltSource
+	state.berFields = options.AllowBERFields
+	state.allowLegacy, state.allowBER = options.AllowLegacy, options.AllowBER || options.AllowBERFields
 
-	decoded, err := privateMaterial(state.ctx, data, state.limits.MaxContainerBytes, state.limits, options.AllowBER)
+	decoded, err := privateMaterial(state.ctx, data, state.limits.MaxContainerBytes, state.limits, state.allowBER)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +204,7 @@ func decryptPrivateInfo(state *passwordState, raw []byte) (crypto.Signer, error)
 	const encryptedPrivateKeyInfoFields = 2 // encryptionAlgorithm and encryptedData
 
 	if state.allowBER {
-		normalized, err := normalizePrivateBER(state.ctx, raw, state.limits.MaxContainerBytes, state.limits, true)
+		normalized, err := normalizePrivateBER(state.ctx, raw, state.limits.MaxContainerBytes, state.limits, true, state.berFields)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +234,7 @@ func decryptPrivateInfo(state *passwordState, raw []byte) (crypto.Signer, error)
 
 func parseDecryptedPrivate(state *passwordState, plain []byte) (crypto.Signer, error) {
 	if state.allowBER {
-		normalized, err := normalizePrivateBER(state.ctx, plain, state.limits.MaxKeyBytes, state.limits, false)
+		normalized, err := normalizePrivateBER(state.ctx, plain, state.limits.MaxKeyBytes, state.limits, false, state.berFields)
 		if err != nil {
 			if errors.Is(err, ErrLimit) || state.ctx.Err() != nil {
 				return nil, err

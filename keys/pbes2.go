@@ -191,7 +191,16 @@ func parsePBKDF2(params asn1.RawValue, expectedSize int, pbmac1 bool) (pbes2Para
 	return p, nil
 }
 
-func parsePBES2(v asn1.RawValue) (pbes2Parameters, error) {
+func parsePBES2(v asn1.RawValue) (pbes2Parameters, error) { return parsePBES2Source(v, nil) }
+
+// SaltSource binds one complete DER AlgorithmIdentifier (including its
+// parameters) to an application-provided salt. No wire-selected I/O occurs.
+type SaltSource struct {
+	IdentifierDER []byte
+	Salt          []byte
+}
+
+func parsePBES2Source(v asn1.RawValue, source *SaltSource) (pbes2Parameters, error) {
 	const pbes2ParameterFields = 2 // key derivation and encryption scheme
 
 	oid, params, err := algorithm(v)
@@ -230,6 +239,34 @@ func parsePBES2(v asn1.RawValue) (pbes2Parameters, error) {
 		return pbes2Parameters{}, ErrFormat
 	}
 
+	if source != nil {
+		id, params, e := algorithm(f[0])
+		if e != nil || !id.Equal(oidPBKDF2()) {
+			return pbes2Parameters{}, ErrPolicy
+		}
+
+		fields, e := der.Sequence(params, 2, 4)
+		if e != nil {
+			return pbes2Parameters{}, ErrFormat
+		}
+
+		if _, _, e = algorithm(fields[0]); e != nil || !bytes.Equal(fields[0].FullBytes, source.IdentifierDER) || len(source.Salt) < minimumSaltBytes || len(source.Salt) > maximumSaltBytes {
+			return pbes2Parameters{}, ErrPolicy
+		}
+
+		parts := [][]byte{der.Octets(source.Salt)}
+		for _, part := range fields[1:] {
+			parts = append(parts, part.FullBytes)
+		}
+
+		normalized := der.Seq(der.OID(id), der.Seq(parts...))
+
+		f[0], err = der.Read(normalized, len(normalized))
+		if err != nil {
+			return pbes2Parameters{}, ErrFormat
+		}
+	}
+
 	p, err := parseKDF(f[0], size, false)
 	if err != nil {
 		return pbes2Parameters{}, err
@@ -240,8 +277,19 @@ func parsePBES2(v asn1.RawValue) (pbes2Parameters, error) {
 	return p, nil
 }
 
-func decryptPBES2(state *passwordState, algorithm asn1.RawValue, encrypted []byte, maximum int) ([]byte, error) {
-	p, err := parsePBES2(algorithm)
+func decryptPBES2(state *passwordState, method asn1.RawValue, encrypted []byte, maximum int) ([]byte, error) {
+	if state.legacyPBE && state.saltSource == nil {
+		oid, params, e := algorithm(method)
+		if e != nil {
+			return nil, e
+		}
+
+		if !oid.Equal(oidPBES2()) {
+			return decryptLegacyPBE(state, oid, params, encrypted, maximum)
+		}
+	}
+
+	p, err := parsePBES2Source(method, state.saltSource)
 	if err != nil {
 		return nil, err
 	}
@@ -265,8 +313,12 @@ func decryptPBES2(state *passwordState, algorithm asn1.RawValue, encrypted []byt
 		return nil, ErrPolicy
 	}
 
+	return decryptPadded(state, block, p.iv, encrypted, maximum)
+}
+
+func decryptPadded(state *passwordState, block cipher.Block, iv, encrypted []byte, maximum int) ([]byte, error) {
 	plain := make([]byte, len(encrypted))
-	if err := cryptCBC(state.ctx, cipher.NewCBCDecrypter(block, p.iv), plain, encrypted); err != nil {
+	if err := cryptCBC(state.ctx, cipher.NewCBCDecrypter(block, iv), plain, encrypted); err != nil {
 		clear(plain)
 		return nil, err
 	}
@@ -274,8 +326,8 @@ func decryptPBES2(state *passwordState, algorithm asn1.RawValue, encrypted []byt
 	padding := plain[len(plain)-1]
 	paddingLen := int(padding)
 
-	good := subtle.ConstantTimeLessOrEq(1, paddingLen) & subtle.ConstantTimeLessOrEq(paddingLen, aes.BlockSize)
-	for i := range aes.BlockSize {
+	good := subtle.ConstantTimeLessOrEq(1, paddingLen) & subtle.ConstantTimeLessOrEq(paddingLen, block.BlockSize())
+	for i := range block.BlockSize() {
 		inPadding := subtle.ConstantTimeLessOrEq(i+1, paddingLen)
 		good &= 1 - inPadding | subtle.ConstantTimeByteEq(plain[len(plain)-1-i], padding)
 	}

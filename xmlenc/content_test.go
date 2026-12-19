@@ -367,3 +367,35 @@ func authenticatedContent(t testing.TB, raw []byte, prefix, suffix string) *docu
 
 	return doc
 }
+
+func TestFragmentEntities(t *testing.T) {
+	entities, err := xmlenc.NewFragmentEntities(map[string]string{"city": "Казань", "label": `<p:v a="1">&city;</p:v>`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := authenticatedContent(t, []byte("&label;"), `<r xmlns:p="urn:p">`, "</r>")
+	decrypt := func(e *xmlenc.FragmentEntities) (*document.Document, error) {
+		doc, _, err := xmlenc.DecryptContentWithKeyWrap(t.Context(), d, d.Root().Children()[0], make([]byte, 32), xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{Entities: e})
+		return doc, err
+	}
+	if doc, e := decrypt(nil); e == nil || doc != nil {
+		t.Fatal("unconfigured entity")
+	}
+	doc, e := decrypt(entities)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sameXML(t, parse(t, []byte(`<r xmlns:p="urn:p"><p:v a="1">Казань</p:v></r>`)), doc)
+	cyclic, e := xmlenc.NewFragmentEntities(map[string]string{"label": "&label;"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if doc, e = decrypt(cyclic); e == nil || doc != nil {
+		t.Fatal("recursive entity")
+	}
+	for _, bad := range []map[string]string{{"amp": "a"}, {"x y": "z"}, {"label": "%x;"}} {
+		if _, e := xmlenc.NewFragmentEntities(bad); e == nil {
+			t.Fatal("invalid declaration")
+		}
+	}
+}

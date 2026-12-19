@@ -68,3 +68,36 @@ func options(opt Options) tree.CanonicalOptions {
 		MaxBytes:          opt.MaxOutputBytes,
 	}
 }
+
+// OctetOptions controls XML 1.0 preprocessing for WriteOctets. A nil
+// EntityResolver denies external access. Internal DTDs are processed within
+// the supplied document limits. Zero limits select document.DefaultLimits.
+type OctetOptions struct {
+	Options
+	Limits         document.Limits
+	BaseURI        string
+	EntityResolver document.EntityResolver
+}
+
+// WriteOctets parses bounded XML input, expands declared parsed entities,
+// applies DTD defaults and type normalization, then writes canonical bytes.
+// The caller owns src. No external file or network resolution is implicit.
+func WriteOctets(ctx context.Context, w io.Writer, src io.Reader, opt OctetOptions) error {
+	limits := opt.Limits
+	if limits == (document.Limits{}) {
+		limits = document.DefaultLimits()
+	}
+
+	if err := limits.Validate(); err != nil {
+		return err
+	}
+
+	parser := tree.ParseOptions{Limits: limits, AllowDTD: true, CanonicalOctets: true, AllowSingleByteEncodings: true, BaseURI: opt.BaseURI, DTDResolver: opt.EntityResolver}
+
+	doc, err := parser.ParseReader(ctx, src)
+	if err != nil {
+		return err
+	}
+
+	return WriteDocument(ctx, w, doc, opt.Options)
+}

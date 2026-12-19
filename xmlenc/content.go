@@ -148,7 +148,7 @@ func decryptContent(ctx context.Context, doc *document.Document, node *tree.Node
 	}
 	defer clear(raw)
 
-	plain, err := parseContentPlaintext(ctx, raw, node.Parent, p.decryption.XMLLimits, tree.Policy(doc).MaxBytes)
+	plain, err := parseContentPlaintext(ctx, raw, node.Parent, p.decryption, tree.Policy(doc).MaxBytes)
 	if err == nil {
 		children := make([]*tree.Node, 0, len(node.Parent.Children)+len(plain))
 		for _, child := range node.Parent.Children {
