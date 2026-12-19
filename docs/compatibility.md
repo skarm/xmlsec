@@ -49,7 +49,11 @@ rejected. The supported profiles below define the scope of interoperability.
   selectors never grant trust or automatic certificate lookup.
 - Selected XPath 1.0/2.0/3.0/3.1 and XSLT 1.0/2.0/3.0 features. The `xsd`
   package validates against explicit XML Schemas and returns type annotations and
-  defaulted snapshots. A configured schema enables typed XPath processing and
+  defaulted snapshots. A resolver may explicitly return a nil stream and the
+  exact `xsd.ErrLocationAbsent` sentinel for a location omitted from its catalog.
+  This permits an absent include, import or annotation-only redefine. Required
+  references, policy denials and other retrieval errors still apply. The library
+  never fetches instance hints. A configured schema enables typed XPath processing and
   selected schema-aware XSLT operations. `CompileStreamableXSLT` supports a
   forward child selection with one grounded subtree at a time. Full streaming
   and Basic XSLT status are recorded in [validation profiles](language-baseline.md).

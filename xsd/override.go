@@ -388,7 +388,7 @@ func (c *compiler) registerOverrideChild(ctx context.Context, key overrideKey, e
 // document's target namespace), matching parseSchemaChildren's notation handling.
 func (c *compiler) collectNotation(elem *xdm.Element) {
 	if name := collapsedAttr(elem, attrName); name != "" {
-		c.notations[schemaQName{Local: name, NS: c.schema.targetNamespace}] = struct{}{}
+		c.notations[schemaQName{Local: name, NS: c.schema.targetNamespace}] = c.diagSource()
 	}
 }
 

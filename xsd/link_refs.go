@@ -2347,20 +2347,16 @@ func (c *compiler) qnameNamesNonAttribute(qn schemaQName) bool {
 //
 // It is deliberately CONSERVATIVE to avoid over-rejecting valid multi-file
 // schemas, and only fires for a reference that:
-//   - originates in the ENTRY document (its recorded source is c.filename) — a
-//     reference inside an imported/included sub-document is left alone (that
-//     document has its own import context we do not re-check here);
 //   - resolves to a REAL loaded component (in realElems/realTypes), not a
 //     placeholder installed for a dangling ref (those keep the existing
 //     "does not resolve" handling and its import-declared leniency);
-//   - targets a namespace that genuinely requires an import — not the absent
-//     namespace, not the XML/XSI built-in namespaces, and not the entry
+//   - targets a namespace that genuinely requires an import — not the XML/XSI built-in namespaces, and not the declaring
 //     document's own targetNamespace;
-//   - targets a namespace that WAS import-declared somewhere in the assembly
-//     (importDeclaredNS) yet was NOT directly imported by the entry document
-//     (docImportedNS[c.filename]).
+//   - targets the absent namespace or one imported somewhere in the assembly
+//     (importDeclaredNS) yet was NOT directly imported by the declaring document
+//     (docImportedNS[source]).
 //
-// From the entry document's perspective the QName does not resolve, so it
+// From the declaring document's perspective the QName does not resolve, so it
 // reuses the same "does not resolve to a(n) …" diagnostic as a truly-dangling
 // ref. Diagnostics are sorted by (source, line, local) for deterministic output.
 func (c *compiler) checkNonImportedNamespaceRefs(ctx context.Context, realElems, realTypes map[schemaQName]struct{}) {
@@ -2384,25 +2380,22 @@ func (c *compiler) checkNonImportedNamespaceRefs(ctx context.Context, realElems,
 			continue
 		}
 
-		if c.diagSourceOrRecorded(src.source) != c.filename {
+		source := c.diagSourceOrRecorded(src.source)
+
+		if qn.NS == lexicon.NamespaceXML || qn.NS == lexicon.NamespaceXSI {
 			continue
 		}
 
-		if qn.NS == "" || qn.NS == lexicon.NamespaceXML || qn.NS == lexicon.NamespaceXSI {
+		if qn.NS == src.targetNS || qn.NS == lexicon.NamespaceXSD {
+			continue
+		}
+		// A no-namespace schema can also be the entry point itself. A
+		// namespaced document still needs a direct namespace-less import.
+		if _, declared := c.importDeclaredNS[qn.NS]; !declared && qn.NS != "" {
 			continue
 		}
 
-		if qn.NS == c.schema.targetNamespace {
-			continue
-		}
-		// Only a namespace that was import-declared somewhere but not directly by
-		// this document is a violation; anything else is left to the existing
-		// resolution handling.
-		if _, declared := c.importDeclaredNS[qn.NS]; !declared {
-			continue
-		}
-
-		if directImports, ok := c.docImportedNS[c.filename]; ok {
+		if directImports, ok := c.docImportedNS[source]; ok {
 			if _, imported := directImports[qn.NS]; imported {
 				continue
 			}

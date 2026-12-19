@@ -946,6 +946,16 @@ const (
 func (vc *validationContext) classifyFieldNode(n xdm.Node) fieldNodeClass {
 	switch v := n.(type) {
 	case *xdm.Attribute:
+		// XSD 1.1 §3.2.4 gives the four xsi attributes built-in
+		// declarations even without a corresponding attribute use.
+		// A skipped subtree has no assessed owner.
+		if vc.version == Version11 && v.URI() == InstanceNamespace && isKnownXsiProcessorAttr(v.LocalName()) {
+			owner, _ := v.Parent().(*xdm.Element)
+			if vc.assessedElemType[owner] != nil {
+				return fieldGoverned
+			}
+		}
+
 		if _, ok := vc.assessedAttrs[v]; ok {
 			// Every assessed attribute has a SIMPLE type (an untyped use is
 			// xs:anySimpleType); an attribute can never be complex-typed.
@@ -1001,6 +1011,18 @@ func (vc *validationContext) resolveFieldType(n xdm.Node, host *xdm.Element, hos
 // to a matching global attribute declaration.
 func (vc *validationContext) resolveAttrType(attr *xdm.Attribute, host *xdm.Element, hostDecl *elementDeclaration, schema *Schema) *typeDefinition {
 	aqn := schemaQName{Local: attr.LocalName(), NS: attr.URI()}
+
+	if vc.version == Version11 && aqn.NS == InstanceNamespace {
+		if name, ok := xsiProcessorAttrBuiltinType(aqn.Local); ok {
+			td, _ := schema.typeDeclaration(name.Local, name.NS)
+			return td
+		}
+
+		if aqn.Local == attrSchemaLocation {
+			item, _ := schema.typeDeclaration(lexicon.TypeAnyURI, lexicon.NamespaceXSD)
+			return &typeDefinition{Variety: typeVarietyList, ItemType: item}
+		}
+	}
 
 	if owner, ok := attr.Parent().(*xdm.Element); ok {
 		if td := vc.resolveElemType(owner, host, hostDecl, schema); td != nil {

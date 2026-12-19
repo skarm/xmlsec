@@ -2,7 +2,7 @@
 
 The [ordered checklist](xml-profile-checks.tsv) follows the 190 XML Security,
 two XML 1.1 input and two XML Schema validation entries selected from the
-[normative register](conformance.json) on 2026-12-19. All 64 distinct mapped test functions passed,
+[normative register](conformance.json) on 2026-12-19. All 84 distinct mapped test functions passed,
 including eight referenced as independent checks. The first 192 have
 evidence for the stated profiles. Both XSD structures entries remain open.
 The counts are for selected contracts, not certification of an entire standard.
@@ -41,44 +41,145 @@ The driver corrects the catalog base for the eduni/misc files.
 
 ## XML Schema
 
-The 81,336 observations comprise 80,494 matches, 99 differences, six XML
-input errors and 737 skips. XSD 1.0 produced 39,198 matches, 42 differences,
-three input errors and 365 skips. XSD 1.1 produced 41,296 matches,
-57 differences, three input errors and 372 skips.
+The offline run produced 81,226 edition-specific observations. The
+[ordered replay](xsd-review-312.tsv) follows the previous 89 differences,
+10 input failures and 213 skips in catalog order within each group. Its
+one-based row numbers refer to the unfiltered diagnostic output. No
+publisher files or expectations were edited.
 
-- 39 inputs were accepted against an invalid expectation.
-- 30 resource loads failed, 13 other compilations failed and 17 instances
-  failed validation against valid expectations.
-- Of the 99 differences, 33 are marked queried and two disputed-test by
-  the publisher. These flags overlap the preceding categories.
-- The six input errors are three malformed XML files in both editions.
-- 320 instance runs lacked a compiled schema, 168 schema cases did not
-  specify exactly one primary document and 249 rows lacked an applicable
-  binary expectation.
+- XSD 1.0 produced 39,431 matches, 11 differences, 10 input failures,
+  80 unscored rows, 11 unassessed instances and 10 blocked instances.
+- XSD 1.1 produced 41,552 matches, 35 differences, 10 input failures,
+  59 unscored rows, 11 unassessed instances and six blocked instances.
+- The total is 80,983 matches, 46 differences, 20 input failures and
+  177 rows outside the binary comparison. The [open cases](xsd-open-cases.tsv)
+  and [remaining exclusions](xsd-skipped.tsv) retain the edition, test set,
+  file and reason. A binary match only compares acceptance or rejection.
 
-The [open cases](xsd-open-cases.tsv) list differing and unreadable inputs.
-Rows are edition-specific. Unversioned groups run in both editions.
-The driver uses explicit schema resources, ignores instance hints and does
-not fetch from the network. A matching rejection may have a different
-cause, including an unavailable dependency. The reported counts are binary
-outcomes only. Some unversioned schemas use 1.1-only attributes such as
-notQName. Keep those observations visible when interpreting 1.0 results.
-Neither differing outcomes nor tests under publisher review automatically
-establish an engine defect.
+### Changes since the 80,914-match run
 
-### Independent XSD 1.0 replay
+The first replay resolved 45 of 89 differences. The offline resolver accounts for
+29 intentional omissions and four case-sensitive path comparisons.
+Seven XSD 1.0 instances have late hints. Two cases need reciprocal
+redefinition and two involve abstract substitution members. In idL100.v
+the XSD 1.1 key field @* selects both row and xsi:nil. The latter has a
+[built-in governing declaration](https://www.w3.org/TR/xmlschema11-1/#cAttribute_Declarations)
+on an assessed element. The library also compares scalar and list values
+of built-in instance attributes in their type's value space.
 
-For the 42 XSD 1.0 differences, libxml2 2.9.13 gave the same binary result
-as the engine in 33 cases and the catalog result in 9. The last column
-records this comparison with the xmllint exit code. For instance cases,
-use `xmllint --nonet --noout --schema primary.xsd instance.xml`.
-For schema cases, supply `<probe/>` on stdin as the instance. Exit 5
-means schema compilation failed. Exit 3 on the probe means compilation
-succeeded and only the probe failed validation. For real instances exit
-3 means rejection. Disable external catalog mappings with
-`XML_CATALOG_FILES=""`. Import handling varies and an identical result
-does not establish an identical cause. No XSD 1.1 inference is made from
-this comparison.
+The original ten input errors remain reproducible in both editions.
+Three Sun instances are malformed XML. In addB120.i the hinted schema
+places an attribute inside a sequence. In addB191.v a reference to b
+crosses into the absent namespace without an import. Neither compilation
+failure establishes the validity of the instance.
+
+Of 213 former skips, 23 now agree, three differ and ten have input errors.
+The other 177 have the following dispositions.
+
+- 139 have no applicable binary result. The catalog specifies another
+  edition in 91 cases, a Unicode version in two, indeterminate validity in
+  30 and no applicable expectation in 16. Of these probes, 68 yielded
+  a binary outcome, 66 were blocked and five had input errors.
+- 22 attMd instances have no governing declaration or explicit xsi:type.
+  An empty-schema rejection cannot establish the intended check of the
+  misspelled attributes.
+- 16 instances could not run after principal schema failure. They include
+  five IBM wildcard cases using 1.1 syntax in a 1.0 run, six circular
+  schema cases, two ste110 instances, particlesZ001.i, particlesZ007.i
+  and over027.n01.xml.
+
+The ten newly diagnosed input errors consist of addB063.i and addB124.i
+(malformed hinted XML), addB138.i and addB139.i (prefix undeclarations in
+XML 1.0), and addB181.i (undefined xs:foo in an embedded schema), in both
+editions. xmllint reported the namespace errors even with exit code zero.
+
+### Normative review of 48 differences
+
+The [48-row review](xsd-review-48.tsv) follows the catalog in diagnostic
+order. It gives the applicable clause, observed values before and after
+the change, and the independent Xerces stage and outcome. All 81,226
+row identities and expectations are unchanged. Only two outcomes changed.
+
+- For anyURI_b006_1356 the XSD 1.0 validator rejects a network path with
+  neither authority nor path. This follows the [test group's decision on
+  issue 4048](https://www.w3.org/Bugs/Public/show_bug.cgi?id=4048) on the
+  ambiguous double slash. Absolute paths and XSD 1.1 remain supported.
+- For complex018.xsd the [normative schema](https://www.w3.org/TR/xmlschema11-1/#normative-schemaSchema)
+  requires a particle after openContent in complexRestrictionType.
+  The extension grammar permits omitting it.
+
+The remaining 46 rows keep their original FAIL status, including 35 marked
+queried. The review distinguishes five edition conflicts, seven profile
+choices (five location hints and two offline URI instances), one disputed
+NOTATION union and 33 retained outcomes. The last group includes 22 Unicode
+tests. None of these classifications changes the expected value.
+
+For the Unicode cases the review extracted each pattern and character
+reference from the original schema and instance. It checked the categories
+against [UnicodeData 17.0](https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt)
+(SHA-256 `2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c`).
+The four PrivateUse patterns use the three historical ranges listed in
+[XSD 1.1 §G.4.2.3](https://www.w3.org/TR/xmlschema11-2/#cces-blockesc).
+All 22 match. Separate regression tests enforce the property grammar.
+They reject script names and malformed block escapes while preserving
+the wildcard behavior of syntactically valid unknown blocks in 1.1.
+
+The catalog gives e1bis.xml and e1.xml opposite results for the same
+document and upa2.xsd. The local e1 declaration expects an integer.
+XSD 1.0 [§4.3.2](https://www.w3.org/TR/xmlschema-1/#schema-loc) provides
+no exception for a repeated identical hint after namespace use in
+addB163.v. The corresponding 1.1 rules allow ignoring later hints.
+The particlesZ007 union uses bare NOTATION. Its expected result conflicts
+with the interpretation in simple093. The implementation retains the
+stricter check. Both structures requirements remain open.
+
+### Review controls
+
+The import checks cover two distinct documents declaring the same
+notation and a diamond import reaching one declaration twice. The
+[XSD 1.0 restriction tests](../xsd/profile_test.go) cover identical
+nested choices and the occurrence gap in particlesHa147. Repeating a
+pair once or twice cannot produce three elements.
+
+The driver checks that each listed schema is reachable from a principal
+document. A disconnected cycle is an input error even if another schema
+in the group can compile. Cancellation, resource limits, access errors
+and unsupported features do not satisfy an expected rejection.
+
+### Independent checks
+
+The [295 observations](xsd-peer-results.tsv) and the [312-row replay](xsd-review-312.tsv)
+preserve earlier runs. A fresh Xerces replay covered all 48 original
+differences. Xerces accepted both schemas now rejected by the engine.
+Of the 46 remaining differences, it agreed with the engine on 26 and
+with the publisher on 18. It rejected the schemas for attP031.i and
+e1bis.xml before instance validation. A separate xmllint run agreed
+with the Go results for those instances and the five IBM schemas.
+
+Xerces also reproduced six malformed instances and 14 schema compilation
+failures across the 20 input rows. In 88 controls for the 22 attMd rows,
+both the originals and copies without the disputed attributes failed
+for a missing root declaration. Supplying xsi:type="xs:anyType" in
+memory made both variants pass. The original cases remain unassessed.
+
+The replay used XMLSchemaFactory and XMLSchema11Factory from
+org.opengis.cite.xerces:xercesImpl-xsd11:2.12-beta-r1667115, Eclipse XPath
+processor 1.1.5-738bb7b85d and java-cup-runtime 11b-20160615. Enable secure
+processing and honour-all-schemaLocations. Supply the listed principal
+files to newSchema and validate only after compilation. For embedded
+schemas, compile the schema subtree and select the corresponding instance
+element when present. The strict resolver stops on unavailable resources.
+The offline resolver requires exact filename case and reports missing
+resources via a stream raising FileNotFoundException. Neither retrieves
+remote resources. The libxml2 column retains prior XSD 1.0 observations.
+
+The Go driver combines independent roots with in-memory imports and
+includes. It excludes dependencies already included, overridden or
+redefined. Root location hints may select sibling files with a matching
+target namespace. Internal DTDs use bounded parsing without external
+entity resolution. Only the diagnostic catalog opts into treating absent
+locations as contributing no components. The library does not dereference
+instance hints.
 
 ## Reproduction
 
@@ -104,5 +205,6 @@ go test -count=1 ./xsd
 ```
 
 Check the first field of each row. A successful command means traversal
-completed. The individual outcomes are ok, FAIL, input or skip. The
-register and checklist identify additional tests including Saxon comparisons.
+completed. The individual outcomes are ok, FAIL, input, skip, unassessed
+or unscored. The register and checklist identify additional tests including
+Saxon comparisons.

@@ -2015,7 +2015,7 @@ func (vc *validationContext) collectChildElements(elem *xdm.Element) []childElem
 // subject to ordinary attribute-use and wildcard matching, so a wildcard's
 // @notQName can legitimately exclude e.g. xml:space. Only xmlns and the four xsi:
 // processor attributes remain unconditionally special. In 1.0 the historical
-// lenient behavior (XML namespace always allowed) is preserved.
+// exception is limited to the four recognized XML attributes.
 //
 // Only xsi:type, xsi:nil, xsi:schemaLocation and xsi:noNamespaceSchemaLocation
 // are exempt (cvc-complex-type clause 3 in 1.0 §3.4.4, clause 2 in 1.1
@@ -2033,7 +2033,7 @@ func (vc *validationContext) isSpecialAttr(a *xdm.Attribute) bool {
 	}
 
 	if vc.version != Version11 && a.URI() == lexicon.NamespaceXML {
-		return true
+		return isKnownXMLNamespaceAttr(a.LocalName())
 	}
 
 	return false

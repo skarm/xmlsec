@@ -653,7 +653,11 @@ func translateRegex(pattern string, dotAll, ignoreCase bool, syntax regexSyntax)
 			continue
 		}
 
-		if r == '.' {
+		// Schema facets have grouping but no captures or backreferences.
+		// Keep the nesting limit without allocating capture slots for them.
+		if syntax != xpathSyntax && r == '(' {
+			b.WriteString("(?:")
+		} else if r == '.' {
 			// XPath's dot excludes both CR and LF unless dotAll is set.
 			if dotAll {
 				b.WriteString(anyCharacterClass)

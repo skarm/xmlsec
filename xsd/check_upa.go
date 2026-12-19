@@ -332,8 +332,8 @@ func (a *positionAutomaton) walkTerm(term particleTerm) posInfo {
 	switch t := term.(type) {
 	case *elementDeclaration:
 		// An element leaf and each of its substitution-group members is its own
-		// position; any of them can match where the element is expected. ABSTRACT
-		// members are NOT skipped here: XSD 1.1 (§3.8.6.4 / cos-nonambig) bases the
+		// position; any of them can match where the element is expected. Abstract
+		// members participate only in 1.1: XSD 1.1 (§3.8.6.4 / cos-nonambig) bases the
 		// actual substitution group on DECLARATION membership, so an abstract member
 		// still COMPETES for unique particle attribution even though it can never
 		// appear in an instance — e.g. element `e` + a local `e1` plus an abstract
@@ -349,6 +349,12 @@ func (a *positionAutomaton) walkTerm(term particleTerm) posInfo {
 		// direct substGroups lookup misses a multi-level chain h<-m1<-m2 and would
 		// miss a transitive UPA conflict.
 		for _, member := range members {
+			// XSD 1.0 §3.3.6 excludes abstract declarations from the
+			// actual group. Keep their concrete descendants in the closure.
+			if member.Abstract && a.schema.version == Version10 {
+				continue
+			}
+
 			ids = append(ids, a.newPos(firstSetEntry{qname: member.Name}))
 		}
 

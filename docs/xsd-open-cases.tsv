@@ -1,106 +1,67 @@
-status	edition	set	test	expected	path	current	outcome	libxml2_1.0
-FAIL	1.0	sunMeta/ElemDecl.testSet	targetNS00101m1_p	valid	../sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m1_p.xml	accepted	validation	invalid (3)
-FAIL	1.1	sunMeta/ElemDecl.testSet	targetNS00101m1_p	valid	../sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m1_p.xml	accepted	validation	-
-FAIL	1.0	sunMeta/SType.testSet	ST_targetNS00101m2_p	valid	../sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101m2_p.xml	accepted	validation	invalid (3)
-FAIL	1.1	sunMeta/SType.testSet	ST_targetNS00101m2_p	valid	../sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101m2_p.xml	accepted	validation	-
-input	1.0	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00201m/psContents00201m1_n.xml	accepted	XML input	-
-input	1.1	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00201m/psContents00201m1_n.xml	accepted	XML input	-
-input	1.0	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00301m/psContents00301m2_n.xml	accepted	XML input	-
-input	1.1	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00301m/psContents00301m2_n.xml	accepted	XML input	-
-input	1.0	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00302m/psContents00302m2_n.xml	accepted	XML input	-
-input	1.1	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00302m/psContents00302m2_n.xml	accepted	XML input	-
-FAIL	1.0	msMeta/Additional_w3c.xml	addB188.i	invalid	../msData/additional/test264908_1i.xml	queried	accepted	invalid (3)
-FAIL	1.0	msMeta/Annotations_w3c.xml	annotA013	valid	../msData/annotations/annotA013.xsd	accepted	resource	valid (3)
-FAIL	1.1	msMeta/Annotations_w3c.xml	annotA013	valid	../msData/annotations/annotA013.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Annotations_w3c.xml	annotA014	valid	../msData/annotations/annotA014.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/Annotations_w3c.xml	annotA014	valid	../msData/annotations/annotA014.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Annotations_w3c.xml	annotB025	valid	../msData/annotations/annotB025.xsd	stable	resource	invalid (5)
-FAIL	1.1	msMeta/Annotations_w3c.xml	annotB025	valid	../msData/annotations/annotB025.xsd	stable	resource	-
-FAIL	1.0	msMeta/AttributeGroup_w3c.xml	attgD034.v	valid	../msData/attributeGroup/attgD034.xml	accepted	validation	invalid (3)
-FAIL	1.1	msMeta/AttributeGroup_w3c.xml	attgD034.v	valid	../msData/attributeGroup/attgD034.xml	accepted	validation	-
-FAIL	1.0	msMeta/Attribute_w3c.xml	attP031.i	valid	../msData/attribute/attP031.xml	accepted	validation	invalid (3)
-FAIL	1.0	msMeta/ComplexType_w3c.xml	ctL021.v	valid	../msData/complexType/ctL021.xml	accepted	validation	invalid (3)
-FAIL	1.1	msMeta/ComplexType_w3c.xml	ctL021.v	valid	../msData/complexType/ctL021.xml	accepted	validation	-
-FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a001_1336	valid	../msData/datatypes/Facets/anyURI/anyURI_a001.xsd	accepted	resource	-
-FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_a002_1337	valid	../msData/datatypes/Facets/anyURI/anyURI_a002.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a002_1337	valid	../msData/datatypes/Facets/anyURI/anyURI_a002.xsd	accepted	resource	-
-FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_a004_1339	valid	../msData/datatypes/Facets/anyURI/anyURI_a004.xsd	stable	resource	invalid (5)
-FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a004_1339	valid	../msData/datatypes/Facets/anyURI/anyURI_a004.xsd	stable	resource	-
-FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_a006_1341	valid	../msData/datatypes/Facets/anyURI/anyURI_a006.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a006_1341	valid	../msData/datatypes/Facets/anyURI/anyURI_a006.xsd	accepted	resource	-
-FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_a008_1343	valid	../msData/datatypes/Facets/anyURI/anyURI_a008.xsd	accepted	resource	valid (3)
-FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a008_1343	valid	../msData/datatypes/Facets/anyURI/anyURI_a008.xsd	accepted	resource	-
-FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_a009_1344	valid	../msData/datatypes/Facets/anyURI/anyURI_a009.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a009_1344	valid	../msData/datatypes/Facets/anyURI/anyURI_a009.xsd	accepted	resource	-
-FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_b006_1356	invalid	../msData/datatypes/Facets/anyURI/anyURI_b006.xsd	stable	accepted	valid (3)
-FAIL	1.1	msMeta/DataTypes_w3c.xml	gMonth002_2061.v	valid	../msData/datatypes/gMonth002.xml	queried	validation	-
-FAIL	1.1	msMeta/DataTypes_w3c.xml	gMonth004_2063.v	valid	../msData/datatypes/gMonth004.xml	queried	validation	-
-FAIL	1.1	msMeta/Element_w3c.xml	elemZ026	invalid	../msData/element/elemZ026.xsd	queried	accepted	-
-FAIL	1.0	msMeta/Group_w3c.xml	groupH021v	invalid	../msData/group/groupH021.xsd	accepted	accepted	valid (3)
-FAIL	1.1	msMeta/IdentityConstraint_w3c.xml	idL100.v	invalid	../msData/identityConstraint/idL100.xml	stable	accepted	-
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesB013.v	valid	../msData/particles/particlesB013.xml	accepted	validation	invalid (3)
-FAIL	1.1	msMeta/Particles_w3c.xml	particlesB013.v	valid	../msData/particles/particlesB013.xml	accepted	validation	-
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesS002	invalid	../msData/particles/particlesS002.xsd	accepted	accepted	valid (3)
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesT002	invalid	../msData/particles/particlesT002.xsd	accepted	accepted	valid (3)
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesT009	invalid	../msData/particles/particlesT009.xsd	accepted	accepted	valid (3)
-FAIL	1.1	msMeta/Particles_w3c.xml	particlesV020	invalid	../msData/particles/particlesV020.xsd	queried	accepted	-
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesZ001	valid	../msData/particles/particlesZ001.xsd	accepted	compile	valid (3)
-FAIL	1.1	msMeta/Particles_w3c.xml	particlesZ007	valid	../msData/particles/particlesZ007.xsd	accepted	compile	-
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesZ023	invalid	../msData/particles/particlesZ023.xsd	accepted	accepted	valid (3)
-FAIL	1.0	msMeta/Particles_w3c.xml	particlesZ024	invalid	../msData/particles/particlesZ024.xsd	accepted	accepted	valid (3)
-FAIL	1.1	msMeta/Particles_w3c.xml	particlesZ033_g	invalid	../msData/particles/particlesZ033_g.xsd	accepted	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ11.i	invalid	../msData/regex/reJ11.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ13.i	invalid	../msData/regex/reJ13.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ19.i	invalid	../msData/regex/reJ19.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ21.i	invalid	../msData/regex/reJ21.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ23.i	invalid	../msData/regex/reJ23.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ25.i	invalid	../msData/regex/reJ25.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ29.i	invalid	../msData/regex/reJ29.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ31.i	invalid	../msData/regex/reJ31.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ33.i	invalid	../msData/regex/reJ33.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ35.i	invalid	../msData/regex/reJ35.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ61.i	invalid	../msData/regex/reJ61.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ69.i	invalid	../msData/regex/reJ69.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ75.i	invalid	../msData/regex/reJ75.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reJ77.i	invalid	../msData/regex/reJ77.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reL98.i	invalid	../msData/regex/reL98.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reL99.i	invalid	../msData/regex/reL99.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reM98.i	invalid	../msData/regex/reM98.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reN99.i	invalid	../msData/regex/reN99.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reS21.i	invalid	../msData/regex/reS21.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reS42.i	invalid	../msData/regex/reS42.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reT63.i	invalid	../msData/regex/reT63.xml	queried	accepted	-
-FAIL	1.1	msMeta/Regex_w3c.xml	reT84.i	invalid	../msData/regex/reT84.xml	queried	accepted	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schA1.v	valid	../msData/schema/schA1.xml	accepted	validation	invalid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schA1.v	valid	../msData/schema/schA1.xml	accepted	validation	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schB8	valid	../msData/schema/schB8.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/Schema_w3c.xml	schB8	valid	../msData/schema/schB8.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schD7	valid	../msData/schema/schD7_a.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/Schema_w3c.xml	schD7	valid	../msData/schema/schD7_a.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schD8	valid	../msData/schema/schD8.xsd	stable	resource	invalid (5)
-FAIL	1.1	msMeta/Schema_w3c.xml	schD8	valid	../msData/schema/schD8.xsd	stable	resource	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schE9	valid	../msData/schema/schE9.xsd	accepted	resource	valid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schE9	valid	../msData/schema/schE9.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schG6	invalid	../msData/schema/schG6_a.xsd	queried	accepted	valid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schG6	invalid	../msData/schema/schG6_a.xsd	queried	accepted	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schG8	valid	../msData/schema/schG8_a.xsd	accepted	resource	valid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schG8	valid	../msData/schema/schG8_a.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schG11	invalid	../msData/schema/schG11_a.xsd	queried	accepted	valid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schG11	invalid	../msData/schema/schG11_a.xsd	queried	accepted	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schG12.v	valid	../msData/schema/schG12.xml	accepted	validation	invalid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schG12.v	valid	../msData/schema/schG12.xml	accepted	validation	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schH9	valid	../msData/schema/schH9.xsd	accepted	resource	invalid (5)
-FAIL	1.1	msMeta/Schema_w3c.xml	schH9	valid	../msData/schema/schH9.xsd	accepted	resource	-
-FAIL	1.0	msMeta/Schema_w3c.xml	schU1	valid	../msData/schema/schU1_a.xsd	disputed-test	compile	valid (3)
-FAIL	1.1	msMeta/Schema_w3c.xml	schU1	valid	../msData/schema/schU1_a.xsd	disputed-test	compile	-
-FAIL	1.0	msMeta/SimpleType_w3c.xml	ste110	valid	../msData/simpleType/stE110.xsd	queried	compile	invalid (5)
-FAIL	1.1	msMeta/SimpleType_w3c.xml	ste110	valid	../msData/simpleType/stE110.xsd	queried	compile	-
-FAIL	1.1	saxonMeta/Complex.testSet	complex018.xsd	invalid	../saxonData/Complex/complex018.bad.xsd	accepted	accepted	-
-FAIL	1.0	wgMeta/substitution-groups.testSet	schemaTest	valid	../wgData/sg/upa.xsd		compile	valid (3)
-FAIL	1.0	wgMeta/substitution-groups.testSet	schemaTest	valid	../wgData/sg/upa2.xsd		compile	valid (3)
-FAIL	1.1	wgMeta/IRI.testSet	iri-001	valid	../wgData/iri/ElementDeclarations.xsd		resource	-
-FAIL	1.0	ibmMeta/anyAttribute.testSet	s3_10_6v01s	valid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii01.xsd	accepted	compile	invalid (5)
-FAIL	1.0	ibmMeta/anyAttribute.testSet	s3_10_6v02s	valid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii02.xsd	accepted	compile	invalid (5)
-FAIL	1.0	ibmMeta/anyAttribute.testSet	s3_10_6v04s	valid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii04.xsd	accepted	compile	invalid (5)
-FAIL	1.0	ibmMeta/wildcard.testSet	s3_10_1ii08s	valid	../ibmData/instance_invalid/S3_10_1/s3_10_1ii08.xsd	accepted	compile	invalid (5)
-FAIL	1.0	ibmMeta/wildcard.testSet	s3_10_1ii09s	valid	../ibmData/instance_invalid/S3_10_1/s3_10_1ii09.xsd	accepted	compile	invalid (5)
+status	edition	set	test	expected	path	current	outcome	libxml2_1.0	xerces	previous_status	stage	reason
+input	1.0	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00201m/psContents00201m1_n.xml	accepted	input	-	invalid	input	validation	malformed XML instance
+input	1.1	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00201m/psContents00201m1_n.xml	accepted	input	-	invalid	input	validation	malformed XML instance
+input	1.0	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00301m/psContents00301m2_n.xml	accepted	input	-	invalid	input	validation	malformed XML instance
+input	1.1	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00301m/psContents00301m2_n.xml	accepted	input	-	invalid	input	validation	malformed XML instance
+input	1.0	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00302m/psContents00302m2_n.xml	accepted	input	-	invalid	input	validation	malformed XML instance
+input	1.1	sunMeta/Wildcard.testSet	Negative	invalid	../sunData/Wildcard/psContents/psContents00302m/psContents00302m2_n.xml	accepted	input	-	invalid	input	validation	malformed XML instance
+input	1.0	msMeta/Additional_w3c.xml	addB063.i	invalid	../msData/additional/test72702.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.1	msMeta/Additional_w3c.xml	addB063.i	invalid	../msData/additional/test72702.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.0	msMeta/Additional_w3c.xml	addB120.i	invalid	../msData/additional/test73456.xml	accepted	input	-	invalid	input	compile	xs:attribute inside xs:sequence
+input	1.1	msMeta/Additional_w3c.xml	addB120.i	invalid	../msData/additional/test73456.xml	accepted	input	-	invalid	input	compile	xs:attribute inside xs:sequence
+input	1.0	msMeta/Additional_w3c.xml	addB124.i	invalid	../msData/additional/test79253.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.1	msMeta/Additional_w3c.xml	addB124.i	invalid	../msData/additional/test79253.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.0	msMeta/Additional_w3c.xml	addB138.i	invalid	../msData/additional/test84002_a.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.1	msMeta/Additional_w3c.xml	addB138.i	invalid	../msData/additional/test84002_a.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.0	msMeta/Additional_w3c.xml	addB139.i	invalid	../msData/additional/test84002_b.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+input	1.1	msMeta/Additional_w3c.xml	addB139.i	invalid	../msData/additional/test84002_b.xml	accepted	input	-	invalid	skip	compile	malformed hint target
+FAIL	1.1	msMeta/Additional_w3c.xml	addB159.i	invalid	../msData/additional/test93490_5.xml	queried	valid	-	valid	FAIL	validation	1.1 location hint order
+FAIL	1.1	msMeta/Additional_w3c.xml	addB161.i	invalid	../msData/additional/test93490_7.xml	queried	valid	-	valid	FAIL	validation	1.1 location hint order
+FAIL	1.1	msMeta/Additional_w3c.xml	addB162.i	invalid	../msData/additional/test93490_8.xml	queried	valid	-	valid	FAIL	validation	1.1 location hint order
+FAIL	1.0	msMeta/Additional_w3c.xml	addB163.v	valid	../msData/additional/test93490_9.xml	accepted	invalid	-	valid	ok	validation	repeated hint after namespace use
+FAIL	1.1	msMeta/Additional_w3c.xml	addB164.i	invalid	../msData/additional/test93490_10.xml	queried	valid	-	valid	FAIL	validation	1.1 location hint order
+FAIL	1.1	msMeta/Additional_w3c.xml	addB166.i	invalid	../msData/additional/test93490_12.xml	queried	valid	-	valid	FAIL	validation	1.1 location hint order
+input	1.0	msMeta/Additional_w3c.xml	addB181.i	invalid	../msData/additional/test109017.xml	accepted	input	-	invalid	skip	compile	inline schema references xs:foo
+input	1.1	msMeta/Additional_w3c.xml	addB181.i	invalid	../msData/additional/test109017.xml	accepted	input	-	invalid	skip	compile	inline schema references xs:foo
+input	1.0	msMeta/Additional_w3c.xml	addB191.v	invalid	../msData/additional/addB191.xml	stable	input	-	invalid	input	compile	unimported no-namespace reference b
+input	1.1	msMeta/Additional_w3c.xml	addB191.v	invalid	../msData/additional/addB191.xml	stable	input	-	invalid	input	compile	unimported no-namespace reference b
+FAIL	1.0	msMeta/Attribute_w3c.xml	attP031.i	valid	../msData/attribute/attP031.xml	accepted	invalid	invalid (3)	invalid	FAIL	compile	qualified attribute prohibited by type
+FAIL	1.0	msMeta/DataTypes_w3c.xml	anyURI_a004_1339.i	invalid	../msData/datatypes/Facets/anyURI/anyURI_a004.xml	queried	valid	-	valid	skip	validation	instance uses enumerated values
+FAIL	1.1	msMeta/DataTypes_w3c.xml	anyURI_a004_1339.i	invalid	../msData/datatypes/Facets/anyURI/anyURI_a004.xml	queried	valid	-	valid	skip	validation	instance uses enumerated values
+FAIL	1.1	msMeta/DataTypes_w3c.xml	gMonth002_2061.v	valid	../msData/datatypes/gMonth002.xml	queried	invalid	-	valid	FAIL	validation	legacy gMonth lexical form
+FAIL	1.1	msMeta/DataTypes_w3c.xml	gMonth004_2063.v	valid	../msData/datatypes/gMonth004.xml	queried	invalid	-	valid	FAIL	validation	legacy gMonth lexical form
+FAIL	1.1	msMeta/Element_w3c.xml	elemZ026	invalid	../msData/element/elemZ026.xsd	queried	valid	-	valid	FAIL	compile	restriction using a substitution member
+FAIL	1.1	msMeta/Particles_w3c.xml	particlesV020	invalid	../msData/particles/particlesV020.xsd	queried	valid	-	valid	FAIL	compile	substitution by extension in restriction
+FAIL	1.0	msMeta/Particles_w3c.xml	particlesZ001	valid	../msData/particles/particlesZ001.xsd	accepted	invalid	valid (3)	invalid	FAIL	compile	particle restriction mapping
+FAIL	1.1	msMeta/Particles_w3c.xml	particlesZ007	valid	../msData/particles/particlesZ007.xsd	accepted	invalid	-	valid	FAIL	compile	bare NOTATION in union
+FAIL	1.1	msMeta/Particles_w3c.xml	particlesZ033_g	invalid	../msData/particles/particlesZ033_g.xsd	accepted	valid	-	valid	FAIL	compile	nested choices and substitution competition
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ11.i	invalid	../msData/regex/reJ11.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ13.i	invalid	../msData/regex/reJ13.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ19.i	invalid	../msData/regex/reJ19.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ21.i	invalid	../msData/regex/reJ21.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ23.i	invalid	../msData/regex/reJ23.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ25.i	invalid	../msData/regex/reJ25.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ29.i	invalid	../msData/regex/reJ29.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ31.i	invalid	../msData/regex/reJ31.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ33.i	invalid	../msData/regex/reJ33.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ35.i	invalid	../msData/regex/reJ35.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ61.i	invalid	../msData/regex/reJ61.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ69.i	invalid	../msData/regex/reJ69.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ75.i	invalid	../msData/regex/reJ75.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reJ77.i	invalid	../msData/regex/reJ77.xml	queried	valid	-	invalid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reL98.i	invalid	../msData/regex/reL98.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reL99.i	invalid	../msData/regex/reL99.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reM98.i	invalid	../msData/regex/reM98.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reN99.i	invalid	../msData/regex/reN99.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reS21.i	invalid	../msData/regex/reS21.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reS42.i	invalid	../msData/regex/reS42.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reT63.i	invalid	../msData/regex/reT63.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.1	msMeta/Regex_w3c.xml	reT84.i	invalid	../msData/regex/reT84.xml	queried	valid	-	valid	FAIL	validation	supplementary Unicode
+FAIL	1.0	msMeta/SimpleType_w3c.xml	ste110	valid	../msData/simpleType/stE110.xsd	queried	invalid	invalid (5)	invalid	FAIL	compile	self-referential union
+FAIL	1.1	msMeta/SimpleType_w3c.xml	ste110	valid	../msData/simpleType/stE110.xsd	queried	invalid	-	invalid	FAIL	compile	self-referential union
+FAIL	1.0	wgMeta/substitution-groups.testSet	e1bis.xml	valid	../wgData/sg/e1.xml	-	invalid	-	invalid	skip	compile	same schema and instance as e1.xml with opposite expected result
+FAIL	1.0	ibmMeta/anyAttribute.testSet	s3_10_6v01s	valid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii01.xsd	accepted	invalid	invalid (5)	invalid	FAIL	compile	1.1 wildcard syntax under 1.0
+FAIL	1.0	ibmMeta/anyAttribute.testSet	s3_10_6v02s	valid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii02.xsd	accepted	invalid	invalid (5)	invalid	FAIL	compile	1.1 wildcard syntax under 1.0
+FAIL	1.0	ibmMeta/anyAttribute.testSet	s3_10_6v04s	valid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii04.xsd	accepted	invalid	invalid (5)	invalid	FAIL	compile	1.1 wildcard syntax under 1.0
+FAIL	1.0	ibmMeta/wildcard.testSet	s3_10_1ii08s	valid	../ibmData/instance_invalid/S3_10_1/s3_10_1ii08.xsd	accepted	invalid	invalid (5)	invalid	FAIL	compile	1.1 wildcard syntax under 1.0
+FAIL	1.0	ibmMeta/wildcard.testSet	s3_10_1ii09s	valid	../ibmData/instance_invalid/S3_10_1/s3_10_1ii09.xsd	accepted	invalid	invalid (5)	invalid	FAIL	compile	1.1 wildcard syntax under 1.0

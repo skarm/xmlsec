@@ -166,3 +166,158 @@ func TestSchema11DerivedAttributesAndAll(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaImportAssembly(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"`
+	const tail = `</xs:schema>`
+	const main = head + `><xs:import namespace="urn:a" schemaLocation="a.xsd"/><xs:import namespace="urn:a" schemaLocation="./a.xsd"/><xs:import namespace="urn:a" schemaLocation="b.xsd"/>` + tail
+	const start = head + ` targetNamespace="urn:a">`
+	const a = start + `<xs:element name="a" type="xs:string"/>` + tail
+	const b = start + `<xs:element name="b" type="xs:int"/>` + tail
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		files := map[string]string{"a.xsd": a, "b.xsd": b}
+		opt := xsd.CompileOptions{Version: v, BaseURI: "https://schemas.test/root.xsd", Resolver: resource.ResolverFunc(func(_ context.Context, id string) (io.ReadCloser, error) {
+			data, ok := files[strings.TrimPrefix(id, "https://schemas.test/")]
+			if !ok {
+				return nil, resource.ErrPolicy
+			}
+			return io.NopCloser(strings.NewReader(data)), nil
+		})}
+		compiled := schema(t, main, opt)
+		for _, instance := range []string{`<a xmlns="urn:a"/>`, `<b xmlns="urn:a">15</b>`} {
+			if _, err := compiled.Validate(t.Context(), xml(t, instance)); err != nil {
+				t.Fatal(v, err)
+			}
+		}
+		if _, err := compiled.Validate(t.Context(), xml(t, `<b xmlns="urn:a">text</b>`)); !errors.Is(err, xsd.ErrValidation) {
+			t.Fatal(v, err)
+		}
+		files["b.xsd"] = a
+		if _, err := xsd.Compile(t.Context(), xml(t, main), opt); !errors.Is(err, xsd.ErrSchema) {
+			t.Fatal("duplicate", v, err)
+		}
+		const use = `<xs:element xmlns:p="urn:b" name="a" type="p:Count"/>`
+		const imp = `<xs:import namespace="urn:b" schemaLocation="b.xsd"/>`
+		files["a.xsd"] = start + use + tail
+		files["b.xsd"] = head + ` targetNamespace="urn:b"><xs:simpleType name="Count"><xs:restriction base="xs:integer"/></xs:simpleType>` + tail
+		root := head + `><xs:import namespace="urn:a" schemaLocation="a.xsd"/>` + imp + tail
+		if _, err := xsd.Compile(t.Context(), xml(t, root), opt); !errors.Is(err, xsd.ErrSchema) {
+			t.Fatal("undeclared namespace", v, err)
+		}
+		files["a.xsd"] = start + imp + use + tail
+		schema(t, root, opt)
+	}
+}
+
+func TestSchemaRestrictionOrder(t *testing.T) {
+	const a = `<xs:element name="a"/>`
+	const b = `<xs:element name="b"/>`
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">`
+	for _, kind := range []string{"choice", "all"} {
+		start, end := "<xs:"+kind+">", "</xs:"+kind+">"
+		prefix := head + `<xs:complexType name="b">` + start + a + b + end + `</xs:complexType><xs:complexType name="d"><xs:complexContent><xs:restriction base="b">` + start
+		tail := end + `</xs:restriction></xs:complexContent></xs:complexType></xs:schema>`
+		schema(t, prefix+a+b+tail, xsd.CompileOptions{})
+		if _, err := xsd.Compile(t.Context(), xml(t, prefix+b+a+tail), xsd.CompileOptions{}); !errors.Is(err, xsd.ErrSchema) {
+			t.Fatal(kind, err)
+		}
+		schema(t, prefix+b+a+tail, xsd.CompileOptions{Version: xsd.Version11})
+		if kind == "choice" {
+			schema(t, prefix+b+tail, xsd.CompileOptions{})
+		}
+	}
+}
+
+func TestSchemaUnknownXMLAttribute(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="r"><xs:complexType>`
+	const tail = `</xs:complexType></xs:element></xs:schema>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		opt := xsd.CompileOptions{Version: v}
+		d := xml(t, `<r xml:other="value"/>`)
+		if _, err := schema(t, head+tail, opt).Validate(t.Context(), d); !errors.Is(err, xsd.ErrValidation) {
+			t.Fatal(v, err)
+		}
+		if _, err := schema(t, head+`<xs:anyAttribute processContents="skip"/>`+tail, opt).Validate(t.Context(), d); err != nil {
+			t.Fatal(v, err)
+		}
+	}
+}
+
+func TestSchemaChoiceSequenceMapping(t *testing.T) {
+	const seq = `<xs:sequence><xs:element name="x"/><xs:element name="y"/></xs:sequence>`
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:complexType name="b"><xs:choice>`
+	const middle = `<xs:element name="z"/></xs:choice></xs:complexType><xs:complexType name="d"><xs:complexContent><xs:restriction base="b"><xs:choice>`
+	const tail = `</xs:choice></xs:restriction></xs:complexContent></xs:complexType></xs:schema>`
+	one := strings.TrimPrefix(middle, `<xs:element name="z"/>`)
+	schema(t, head+seq+one+seq+tail, xsd.CompileOptions{})
+	schema(t, head+seq+one+"<xs:choice>"+seq+"</xs:choice>"+tail, xsd.CompileOptions{})
+
+	input := xml(t, head+seq+middle+seq+tail)
+	if _, err := xsd.Compile(t.Context(), input, xsd.CompileOptions{}); !errors.Is(err, xsd.ErrSchema) {
+		t.Fatal(err)
+	}
+	if _, err := xsd.Compile(t.Context(), input, xsd.CompileOptions{Version: xsd.Version11}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaImportNoNamespace(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"`
+	const tail = `</xs:schema>`
+	const root = head + `><xs:import namespace="urn:a" schemaLocation="a.xsd"/><xs:element name="b"/>` + tail
+	const start = head + ` targetNamespace="urn:a">`
+	const use = `<xs:complexType name="c"><xs:sequence><xs:element ref="b"/></xs:sequence></xs:complexType>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		imported := start + use + tail
+		opt := xsd.CompileOptions{Version: v, BaseURI: "https://schemas.test/root.xsd", Resolver: resource.ResolverFunc(func(_ context.Context, id string) (io.ReadCloser, error) {
+			if id != "https://schemas.test/a.xsd" {
+				return nil, resource.ErrPolicy
+			}
+			return io.NopCloser(strings.NewReader(imported)), nil
+		})}
+		if _, err := xsd.Compile(t.Context(), xml(t, root), opt); !errors.Is(err, xsd.ErrSchema) {
+			t.Fatal("missing import", v, err)
+		}
+		imported = start + `<xs:import/>` + use + tail
+		schema(t, root, opt)
+	}
+}
+
+func TestSchemaChoiceMappingCount(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:complexType name="b"><xs:choice maxOccurs="`
+	const tail = `"><xs:element name="x" minOccurs="0"/><xs:element name="y" minOccurs="0"/></xs:choice></xs:complexType><xs:complexType name="d"><xs:complexContent><xs:restriction base="b"><xs:sequence><xs:element name="x" minOccurs="0"/><xs:element name="y" minOccurs="0"/></xs:sequence></xs:restriction></xs:complexContent></xs:complexType></xs:schema>`
+	schema(t, head+"2"+tail, xsd.CompileOptions{})
+	if _, err := xsd.Compile(t.Context(), xml(t, head+"1"+tail), xsd.CompileOptions{}); !errors.Is(err, xsd.ErrSchema) {
+		t.Fatal(err)
+	}
+}
+
+func TestChoiceRestrictionOccurrenceGap(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+	<xs:complexType name="b"><xs:choice><xs:sequence maxOccurs="2">
+	<xs:element name="x" minOccurs="2" maxOccurs="2"/>
+	</xs:sequence></xs:choice></xs:complexType>
+	<xs:complexType name="d"><xs:complexContent><xs:restriction base="b"><xs:choice>`
+	const tail = `</xs:choice></xs:restriction></xs:complexContent></xs:complexType></xs:schema>`
+	for _, n := range []string{"2", "3"} {
+		src := head + `<xs:element name="x" minOccurs="` + n + `" maxOccurs="` + n + `"/>` + tail
+		_, err := xsd.Compile(t.Context(), xml(t, src), xsd.CompileOptions{})
+		if n == "2" && err != nil || n == "3" && !errors.Is(err, xsd.ErrSchema) {
+			t.Fatal(n, err)
+		}
+	}
+}
+
+func TestChoiceSubstitutionRestriction(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+	<xs:element name="head"/><xs:element name="member" substitutionGroup="head"/>
+	<xs:element name="other"/>
+	<xs:complexType name="b"><xs:sequence><xs:element ref="head"/></xs:sequence></xs:complexType>
+	<xs:complexType name="d"><xs:complexContent><xs:restriction base="b">
+	<xs:sequence><xs:choice><xs:element ref="`
+	const tail = `"/></xs:choice></xs:sequence></xs:restriction></xs:complexContent></xs:complexType></xs:schema>`
+	schema(t, head+"member"+tail, xsd.CompileOptions{})
+	if _, err := xsd.Compile(t.Context(), xml(t, head+"other"+tail), xsd.CompileOptions{}); !errors.Is(err, xsd.ErrSchema) {
+		t.Fatal(err)
+	}
+}

@@ -500,7 +500,10 @@ func (c *compiler) foldSubstitutionMembers(head *elementDeclaration, byName map[
 			}
 
 			visited[member.Name] = struct{}{}
-			byName[member.Name] = append(byName[member.Name], member)
+			if c.version != Version10 || !member.Abstract {
+				byName[member.Name] = append(byName[member.Name], member)
+			}
+
 			queue = append(queue, member)
 		}
 	}

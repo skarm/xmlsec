@@ -1,0 +1,178 @@
+edition	set	test	expected	path	reason	status	probe
+1.0	msMeta/Additional_w3c.xml	addC002	indeterminate	../msData/additional/adhocAddC002.xsd	indeterminate	unscored	valid
+1.1	msMeta/Additional_w3c.xml	addC002	indeterminate	../msData/additional/adhocAddC002.xsd	indeterminate	unscored	valid
+1.0	msMeta/Additional_w3c.xml	addB064	indeterminate	../msData/additional/test73722.xsd	indeterminate	unscored	invalid
+1.1	msMeta/Additional_w3c.xml	addB064	indeterminate	../msData/additional/test73722.xsd	indeterminate	unscored	invalid
+1.0	msMeta/Additional_w3c.xml	addB071	indeterminate	../msData/additional/test65026.xsd	indeterminate	unscored	valid
+1.1	msMeta/Additional_w3c.xml	addB071	indeterminate	../msData/additional/test65026.xsd	indeterminate	unscored	valid
+1.0	msMeta/Additional_w3c.xml	addD003	indeterminate	../msData/additional/xsd.xsd	indeterminate	unscored	invalid
+1.1	msMeta/Additional_w3c.xml	addD003	indeterminate	../msData/additional/xsd.xsd	indeterminate	unscored	invalid
+1.0	msMeta/AttributeGroup_w3c.xml	attgC010a	-	../msData/attributeGroup/attgC010a.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/AttributeGroup_w3c.xml	attgC010b	-	../msData/attributeGroup/attgC010b.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Attribute_w3c.xml	attMd001.i	invalid	../msData/attribute/test108565_1.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd001.i	invalid	../msData/attribute/test108565_1.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd002.i	invalid	../msData/attribute/test108565_2.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd002.i	invalid	../msData/attribute/test108565_2.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd003.i	invalid	../msData/attribute/test108565_3.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd003.i	invalid	../msData/attribute/test108565_3.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd004.i	invalid	../msData/attribute/test108565_4.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd004.i	invalid	../msData/attribute/test108565_4.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd005.i	invalid	../msData/attribute/test108565_5.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd005.i	invalid	../msData/attribute/test108565_5.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd006.i	invalid	../msData/attribute/test108565_6.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd006.i	invalid	../msData/attribute/test108565_6.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd007.i	invalid	../msData/attribute/test108565_7.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd007.i	invalid	../msData/attribute/test108565_7.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd008.i	invalid	../msData/attribute/test108565_8.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd008.i	invalid	../msData/attribute/test108565_8.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd009.i	invalid	../msData/attribute/test108565_9.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd009.i	invalid	../msData/attribute/test108565_9.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd010.i	invalid	../msData/attribute/test108565_10.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd010.i	invalid	../msData/attribute/test108565_10.xml	no governing declaration	unassessed	no declaration
+1.0	msMeta/Attribute_w3c.xml	attMd011.i	invalid	../msData/attribute/test108565_11.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attMd011.i	invalid	../msData/attribute/test108565_11.xml	no governing declaration	unassessed	no declaration
+1.1	msMeta/Attribute_w3c.xml	attP029.v	-	../msData/attribute/attP029.xml	no expectation for edition / skip	unscored	blocked
+1.1	msMeta/Attribute_w3c.xml	attP031.i	-	../msData/attribute/attP031.xml	no expectation for edition / skip	unscored	blocked
+1.0	msMeta/DataTypes_w3c.xml	anyURI_a001_1336.v	valid	../msData/datatypes/Facets/anyURI/anyURI_a001.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/DataTypes_w3c.xml	anyURI_b004_1354.v	valid	../msData/datatypes/Facets/anyURI/anyURI_b004.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/DataTypes_w3c.xml	anyURI_b006_1356.i	invalid	../msData/datatypes/Facets/anyURI/anyURI_b006.xml	requires 1.1	unscored	invalid
+1.0	msMeta/DataTypes_w3c.xml	dtZ107447_a_2245.i	valid	../msData/datatypes/test107447.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Element_w3c.xml	elemZ031	indeterminate	../msData/element/elemZ031.xsd	indeterminate	unscored	invalid
+1.1	msMeta/Element_w3c.xml	elemZ031	indeterminate	../msData/element/elemZ031.xsd	indeterminate	unscored	invalid
+1.1	msMeta/IdentityConstraint_w3c.xml	idH031	valid	../msData/identityConstraint/idH031.xsd	requires 1.0	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idH031.v	valid	../msData/identityConstraint/idH031.xml	requires 1.0	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idH031	valid	../msData/identityConstraint/idH031.xsd	requires 1.1	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idH031.v	valid	../msData/identityConstraint/idH031.xml	requires 1.1	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idK011	valid	../msData/identityConstraint/idK011.xsd	requires 1.0	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idK011.v	valid	../msData/identityConstraint/idK011.xml	requires 1.0	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idK011	valid	../msData/identityConstraint/idK011.xsd	requires 1.1	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idK011.v	valid	../msData/identityConstraint/idK011.xml	requires 1.1	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idL076	valid	../msData/identityConstraint/idL076.xsd	requires 1.0	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idL076.v	valid	../msData/identityConstraint/idL076.xml	requires 1.0	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idL076	valid	../msData/identityConstraint/idL076.xsd	requires 1.1	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idL076.v	valid	../msData/identityConstraint/idL076.xml	requires 1.1	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idL077	valid	../msData/identityConstraint/idL077.xsd	requires 1.0	unscored	valid
+1.1	msMeta/IdentityConstraint_w3c.xml	idL077.v	valid	../msData/identityConstraint/idL077.xml	requires 1.0	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idL077	valid	../msData/identityConstraint/idL077.xsd	requires 1.1	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idL077.v	valid	../msData/identityConstraint/idL077.xml	requires 1.1	unscored	valid
+1.0	msMeta/IdentityConstraint_w3c.xml	idZ011.i	invalid	../msData/identityConstraint/idZ011.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Particles_w3c.xml	particlesZ001.i	invalid	../msData/particles/particlesZ001.xml	no schema	skip	blocked
+1.1	msMeta/Particles_w3c.xml	particlesZ007.i	invalid	../msData/particles/particlesZ007.xml	no schema	skip	blocked
+1.0	msMeta/Particles_w3c.xml	particlesZ026	indeterminate	../msData/particles/particlesZ026a.xsd	indeterminate	unscored	invalid
+1.0	msMeta/Particles_w3c.xml	particlesZ026.v	indeterminate	../msData/particles/particlesZ026.xml	indeterminate / skip	unscored	blocked
+1.1	msMeta/Particles_w3c.xml	particlesZ026	indeterminate	../msData/particles/particlesZ026a.xsd	requires 1.0	unscored	invalid
+1.1	msMeta/Particles_w3c.xml	particlesZ026.v	indeterminate	../msData/particles/particlesZ026.xml	requires 1.0 / skip	unscored	blocked
+1.0	msMeta/Particles_w3c.xml	particlesZ026	invalid	../msData/particles/particlesZ026a.xsd	requires 1.1	unscored	invalid
+1.0	msMeta/Regex_w3c.xml	reF20.i	invalid	../msData/regex/reF20.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reF21.i	invalid	../msData/regex/reF21.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reF22.i	invalid	../msData/regex/reF22.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reF23.i	invalid	../msData/regex/reF23.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG26.v	valid	../msData/regex/reG26.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG27.v	valid	../msData/regex/reG27.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG28.v	valid	../msData/regex/reG28.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG29.v	valid	../msData/regex/reG29.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG30.v	valid	../msData/regex/reG30.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG31.v	valid	../msData/regex/reG31.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG32.v	valid	../msData/regex/reG32.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reG33.v	valid	../msData/regex/reG33.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reH19.v	valid	../msData/regex/reH19.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reH20.i	invalid	../msData/regex/reH20.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reH21.i	invalid	../msData/regex/reH21.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reK88.v	valid	../msData/regex/reK88.xml	requires 1.1 / skip	unscored	blocked
+1.0	msMeta/Regex_w3c.xml	reS17.v	-	../msData/regex/reS17.xml	requires Unicode_4.0.0	unscored	valid
+1.1	msMeta/Regex_w3c.xml	reS17.v	-	../msData/regex/reS17.xml	requires Unicode_4.0.0	unscored	invalid
+1.0	msMeta/Regex_w3c.xml	reS38.v	-	../msData/regex/reS38.xml	no expectation for edition	unscored	valid
+1.1	msMeta/Regex_w3c.xml	reS38.v	-	../msData/regex/reS38.xml	no expectation for edition	unscored	invalid
+1.0	msMeta/Regex_w3c.xml	reS51.i	-	../msData/regex/reS51.xml	no expectation for edition	unscored	invalid
+1.1	msMeta/Regex_w3c.xml	reS51.i	-	../msData/regex/reS51.xml	no expectation for edition	unscored	valid
+1.0	msMeta/Regex_w3c.xml	reT17.i	-	../msData/regex/reT17.xml	no expectation for edition	unscored	invalid
+1.1	msMeta/Regex_w3c.xml	reT17.i	-	../msData/regex/reT17.xml	no expectation for edition	unscored	valid
+1.0	msMeta/Regex_w3c.xml	reT38.i	-	../msData/regex/reT38.xml	no expectation for edition	unscored	invalid
+1.1	msMeta/Regex_w3c.xml	reT38.i	-	../msData/regex/reT38.xml	no expectation for edition	unscored	valid
+1.0	msMeta/Regex_w3c.xml	reT51.v	-	../msData/regex/reT51.xml	no expectation for edition	unscored	valid
+1.1	msMeta/Regex_w3c.xml	reT51.v	-	../msData/regex/reT51.xml	no expectation for edition	unscored	invalid
+1.0	msMeta/Regex_w3c.xml	reU6.i	-	../msData/regex/reU6.xml	no expectation for edition	unscored	invalid
+1.1	msMeta/Regex_w3c.xml	reU6.i	-	../msData/regex/reU6.xml	no expectation for edition	unscored	valid
+1.0	msMeta/Regex_w3c.xml	reZ004v.v	-	../msData/regex/valid.d.xml	no expectation for edition	unscored	valid
+1.1	msMeta/Regex_w3c.xml	reZ004v.v	-	../msData/regex/valid.d.xml	no expectation for edition	unscored	invalid
+1.0	msMeta/Schema_w3c.xml	schA2.i	indeterminate	../msData/schema/schA2.xml	indeterminate	unscored	valid
+1.1	msMeta/Schema_w3c.xml	schA2.i	indeterminate	../msData/schema/schA2.xml	indeterminate	unscored	valid
+1.0	msMeta/Schema_w3c.xml	schA5.i	indeterminate	../msData/schema/schA5.xml	indeterminate	unscored	valid
+1.1	msMeta/Schema_w3c.xml	schA5.i	indeterminate	../msData/schema/schA5.xml	indeterminate	unscored	valid
+1.0	msMeta/Schema_w3c.xml	schA7.i	indeterminate	../msData/schema/schA7.xml	indeterminate	unscored	valid
+1.1	msMeta/Schema_w3c.xml	schA7.i	indeterminate	../msData/schema/schA7.xml	indeterminate	unscored	valid
+1.0	msMeta/Schema_w3c.xml	schG14	indeterminate	../msData/schema/schG14a.xsd	indeterminate	unscored	valid
+1.1	msMeta/Schema_w3c.xml	schG14	indeterminate	../msData/schema/schG14a.xsd	indeterminate	unscored	valid
+1.0	msMeta/Schema_w3c.xml	schU3	indeterminate	../msData/schema/schU3_a.xsd	indeterminate	unscored	invalid
+1.0	msMeta/Schema_w3c.xml	schU3.i	invalid	../msData/schema/schU3.xml	no schema	skip	blocked
+1.1	msMeta/Schema_w3c.xml	schU3	indeterminate	../msData/schema/schU3_a.xsd	indeterminate	unscored	invalid
+1.1	msMeta/Schema_w3c.xml	schU3.i	invalid	../msData/schema/schU3.xml	no schema	skip	blocked
+1.0	msMeta/Schema_w3c.xml	schU4	indeterminate	../msData/schema/schU4_a.xsd	indeterminate	unscored	invalid
+1.0	msMeta/Schema_w3c.xml	schU4.i	invalid	../msData/schema/schU4.xml	no schema	skip	blocked
+1.1	msMeta/Schema_w3c.xml	schU4	indeterminate	../msData/schema/schU4_a.xsd	indeterminate	unscored	invalid
+1.1	msMeta/Schema_w3c.xml	schU4.i	invalid	../msData/schema/schU4.xml	no schema	skip	blocked
+1.0	msMeta/Schema_w3c.xml	schU5	indeterminate	../msData/schema/schU5_a.xsd	indeterminate	unscored	invalid
+1.0	msMeta/Schema_w3c.xml	schU5.i	invalid	../msData/schema/schU5.xml	no schema	skip	blocked
+1.1	msMeta/Schema_w3c.xml	schU5	indeterminate	../msData/schema/schU5_a.xsd	indeterminate	unscored	invalid
+1.1	msMeta/Schema_w3c.xml	schU5.i	invalid	../msData/schema/schU5.xml	no schema	skip	blocked
+1.0	msMeta/Schema_w3c.xml	schZ012_a	indeterminate	../msData/schema/schZ012_a.xsd	indeterminate	unscored	valid
+1.1	msMeta/Schema_w3c.xml	schZ012_a	indeterminate	../msData/schema/schZ012_a.xsd	indeterminate	unscored	valid
+1.0	msMeta/Schema_w3c.xml	schZ015	indeterminate	../msData/schema/schZ015.xsd	indeterminate	unscored	valid
+1.1	msMeta/Schema_w3c.xml	schZ015	indeterminate	../msData/schema/schZ015.xsd	indeterminate	unscored	valid
+1.1	msMeta/SimpleType_w3c.xml	stE053.i	invalid	../msData/simpleType/stE053.xml	requires 1.0 / skip	unscored	blocked
+1.0	msMeta/SimpleType_w3c.xml	ste110.i	invalid	../msData/simpleType/ste100.xml	no schema	skip	blocked
+1.1	msMeta/SimpleType_w3c.xml	ste110.i	invalid	../msData/simpleType/ste100.xml	no schema	skip	blocked
+1.1	msMeta/SimpleType_w3c.xml	stZ007.v	valid	../msData/simpleType/stZ007.xml	requires 1.0 / skip	unscored	blocked
+1.1	msMeta/SimpleType_w3c.xml	stZ047.v	valid	../msData/simpleType/test107331_4.xml	requires 1.0 / skip	unscored	blocked
+1.1	msMeta/SimpleType_w3c.xml	stZ055.v	valid	../msData/simpleType/test107331_9.xml	requires 1.0 / skip	unscored	blocked
+1.1	msMeta/SimpleType_w3c.xml	stZ073b	valid	../msData/simpleType/stZ073b.xsd	requires 1.0	unscored	valid
+1.1	msMeta/SimpleType_w3c.xml	stZ073b.i	invalid	../msData/simpleType/stZ073.xml	requires 1.0	unscored	invalid
+1.0	msMeta/SimpleType_w3c.xml	stZ073b	valid	../msData/simpleType/stZ073b.xsd	requires 1.1	unscored	valid
+1.0	msMeta/SimpleType_w3c.xml	stZ073b.i	invalid	../msData/simpleType/stZ073.xml	requires 1.1	unscored	invalid
+1.1	saxonMeta/Override.testSet	over027.n01.xml	invalid	../saxonData/Override/over015.v01.xml	no schema	skip	blocked
+1.0	wgMeta/substitution-groups.testSet	sn	valid	../wgData/sg/sn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	s1n	valid	../wgData/sg/s1n.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sn1	invalid	../wgData/sg/sn1.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sne	valid	../wgData/sg/sne.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snn	invalid	../wgData/sg/snn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sns	invalid	../wgData/sg/sns.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snn1	valid	../wgData/sg/snn1.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sns1	invalid	../wgData/sg/sns1.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	esn	valid	../wgData/sg/esn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	nsn	invalid	../wgData/sg/nsn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	ssn	invalid	../wgData/sg/ssn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	n1sn	valid	../wgData/sg/n1sn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	s1sn	invalid	../wgData/sg/s1sn.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sns1a	invalid	../wgData/sg/sns1a.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sns1b	valid	../wgData/sg/sns1b.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sns1c	invalid	../wgData/sg/sns1c.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snn1a	invalid	../wgData/sg/snn1a.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snn1b	invalid	../wgData/sg/snn1b.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snn1c	valid	../wgData/sg/snn1c.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snea	valid	../wgData/sg/snea.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	sneb	invalid	../wgData/sg/sneb.xml	requires 1.1 / skip	unscored	blocked
+1.0	wgMeta/substitution-groups.testSet	snec	invalid	../wgData/sg/snec.xml	requires 1.1 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1.xml	valid	../wgData/sg/e1.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1token.xml	valid	../wgData/sg/e1token.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1short.xml	invalid	../wgData/sg/e1short.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1.xml	invalid	../wgData/sg/e1.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1bis.xml	valid	../wgData/sg/e1.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1token.xml	invalid	../wgData/sg/e1token.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1short.xml	valid	../wgData/sg/e1short.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	ee1s.xml	invalid	../wgData/sg/ee1s.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	ee1t.xml	invalid	../wgData/sg/ee1t.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	ee1i.xml	valid	../wgData/sg/ee1i.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1se1s.xml	invalid	../wgData/sg/e1se1s.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1se1t.xml	invalid	../wgData/sg/e1se1t.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1se1i.xml	invalid	../wgData/sg/e1se1.xml	requires 1.0 / input	unscored	input
+1.1	wgMeta/substitution-groups.testSet	e1ite1s.xml	invalid	../wgData/sg/e1ite1s.xml	requires 1.0 / input	unscored	input
+1.1	wgMeta/substitution-groups.testSet	e1ite1t.xml	invalid	../wgData/sg/e1ite1t.xml	requires 1.0 / input	unscored	input
+1.1	wgMeta/substitution-groups.testSet	e1ite1i.xml	invalid	../wgData/sg/e1ite1.xml	requires 1.0 / input	unscored	input
+1.1	wgMeta/substitution-groups.testSet	e1ie1s.xml	invalid	../wgData/sg/e1ie1s.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1ie1t.xml	invalid	../wgData/sg/e1ie1t.xml	requires 1.0 / skip	unscored	blocked
+1.1	wgMeta/substitution-groups.testSet	e1ie1i.xml	invalid	../wgData/sg/e1ie1.xml	requires 1.0 / input	unscored	input
+1.0	ibmMeta/anyAttribute.testSet	s3_10_6v01i	invalid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii01.xml	no schema	skip	blocked
+1.0	ibmMeta/anyAttribute.testSet	s3_10_6v02i	invalid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii02.xml	no schema	skip	blocked
+1.0	ibmMeta/anyAttribute.testSet	s3_10_6v04i	invalid	../ibmData/instance_invalid/S3_10_6/s3_10_6ii04.xml	no schema	skip	blocked
+1.0	ibmMeta/wildcard.testSet	s3_10_1ii08i	invalid	../ibmData/instance_invalid/S3_10_1/s3_10_1ii08.xml	no schema	skip	blocked
+1.0	ibmMeta/wildcard.testSet	s3_10_1ii09i	invalid	../ibmData/instance_invalid/S3_10_1/s3_10_1ii09.xml	no schema	skip	blocked

@@ -96,6 +96,19 @@ func (c *compiler) processIncludes(ctx context.Context, root *xdm.Element) error
 			continue
 		}
 
+		// A descendant may redefine a declaration in this entry
+		// document. Snapshot only the root's own components, before the
+		// first composition directive contributes any additional names.
+		if c.includeDepth == 0 && c.rootKey != "" && c.loadedRedefinable[c.rootKey] == nil &&
+			(isXSDElement(elem, elemInclude) || isXSDElement(elem, elemRedefine) || isXSDElement(elem, elemImport)) {
+			c.loadedRedefinable[c.rootKey] = &redefinableSet{
+				keys:      c.computeRedefinableKeys(nil, nil, nil),
+				consumed:  make(map[redefineKind]map[schemaQName]struct{}),
+				groups:    c.computeRedefinableGroups(nil),
+				chameleon: c.schema.targetNamespace == "",
+			}
+		}
+
 		if err := c.processComposition(ctx, elem, overrideSeen); err != nil {
 			return err
 		}
@@ -243,23 +256,22 @@ func (c *compiler) processImport(ctx context.Context, elem *xdm.Element) error {
 		return nil
 	}
 
-	// Check if this namespace was already imported.
-	if prevLoc, ok := c.importedNS[ns]; ok && c.filename != "" {
-		displayLoc := schemaDisplayLoc(c.filename, loc)
-		displayPrevLoc := schemaDisplayLoc(c.filename, prevLoc)
-		c.errorHandler.Handle(ctx, newLeveledError(schemaParserWarning(c.filename, elem.Line(),
-			elem.LocalName(), elemImport,
-			"Skipping import of schema located at '"+displayLoc+"' for the namespace '"+ns+"', since this namespace was already imported with the schema located at '"+displayPrevLoc+"'."), warningLevel))
+	// One namespace can be assembled from several schema documents.
+	// Deduplicate by resolved location, including the declaring document's base.
+	uri, err := resolveSchemaLocation(loc, c.baseDir)
+	if err != nil {
+		return fmt.Errorf("xsd: failed to load import %q: %w", loc, err)
+	}
 
+	if prior, ok := c.processedImports[uri]; ok && prior == ns {
 		return nil
 	}
 
-	if err := c.loadImport(ctx, loc, ns, elem); err != nil {
+	if err := c.loadImport(ctx, loc, uri, ns, elem); err != nil {
 		return err
 	}
 
-	// Track the imported namespace.
-	c.importedNS[ns] = loc
+	c.processedImports[uri] = ns
 
 	return nil
 }
@@ -322,6 +334,10 @@ func (c *compiler) loadInclude(ctx context.Context, location string, includeElem
 
 	doc, err := c.nestedSchema(ctx, path)
 	if err != nil {
+		if errors.Is(err, errAbsentDocument) {
+			return nil
+		}
+
 		return fmt.Errorf("xsd: failed to load include %q: %w", location, err)
 	}
 
@@ -619,6 +635,11 @@ func (c *compiler) loadRedefine(ctx context.Context, location string, redefineEl
 	doc, err := c.nestedSchema(ctx, path)
 	if err != nil {
 		c.checkRedefineOverrideRepresentation(ctx, redefineElem)
+
+		if errors.Is(err, errAbsentDocument) && !hasReplacement(redefineElem) {
+			return nil
+		}
+
 		return fmt.Errorf("xsd: failed to load redefine %q: %w", location, err)
 	}
 
@@ -1551,18 +1572,13 @@ func (c *compiler) adoptOriginalAttributeGroup(qn schemaQName, group *redefinedA
 // when ns is absent the imported schema must have no targetNamespace. A
 // mismatch is a fatal schema error, not an I/O warning, so importElem carries
 // the source line for the diagnostic.
-func (c *compiler) loadImport(ctx context.Context, location, ns string, importElem *xdm.Element) error {
+func (c *compiler) loadImport(ctx context.Context, location, path, ns string, importElem *xdm.Element) error {
 	// Bound the import recursion. Each sub-compiler inherits this limit
 	// and tracks its own depth so namespace-cycling chains (A → B → C → A …)
 	// cannot exhaust memory / stack even when every link uses a distinct
 	// namespace URI.
 	if c.importDepth+1 > c.maxImportDepth {
 		return fmt.Errorf("%w (limit=%d, location=%q)", errImportDepthExceeded, c.maxImportDepth, location)
-	}
-
-	path, err := resolveSchemaLocation(location, c.baseDir)
-	if err != nil {
-		return fmt.Errorf("xsd: failed to load import %q: %w", location, err)
 	}
 
 	// Circular-import guard: if this document is already on the active import
@@ -1595,12 +1611,16 @@ func (c *compiler) loadImport(ctx context.Context, location, ns string, importEl
 	c.importActive[path] = ns
 	defer delete(c.importActive, path)
 
-	return c.compileImport(ctx, path, location, ns, importElem)
+	return c.compileImport(ctx, location, path, ns, importElem)
 }
 
-func (c *compiler) compileImport(ctx context.Context, path, location, ns string, importElem *xdm.Element) error {
+func (c *compiler) compileImport(ctx context.Context, location, path, ns string, importElem *xdm.Element) error {
 	doc, err := c.nestedSchema(ctx, path)
 	if err != nil {
+		if errors.Is(err, errAbsentDocument) {
+			return nil
+		}
+
 		return fmt.Errorf("xsd: failed to load import %q: %w", location, err)
 	}
 
@@ -1654,7 +1674,7 @@ func (c *compiler) compileImport(ctx context.Context, path, location, ns string,
 		attrUseSources:            make(map[*attributeUse]attrConstraintSource),
 		elemDeclConstraintSources: make(map[*elementDeclaration]attrConstraintSource),
 		filename:                  impFilename,
-		importedNS:                make(map[string]string),
+		processedImports:          make(map[string]string),
 		importDeclaredNS:          make(map[string]struct{}),
 		docImportedNS:             make(map[string]map[string]struct{}),
 		importDepth:               c.importDepth + 1,
@@ -1666,7 +1686,7 @@ func (c *compiler) compileImport(ctx context.Context, path, location, ns string,
 		includeVisited:    make(map[string]struct{}),
 		maxIncludeDepth:   c.maxIncludeDepth,
 		loadedRedefinable: make(map[string]*redefinableSet),
-		notations:         make(map[schemaQName]struct{}),
+		notations:         make(map[schemaQName]string),
 	}
 
 	// Seed the imported sub-compiler's circular-include guard with the imported
@@ -1814,6 +1834,7 @@ func (c *compiler) compileImport(ctx context.Context, path, location, ns string,
 		return nil
 	}
 
+	c.checkImportedDuplicates(ctx, impC, importElem)
 	c.mergeImportedDeclarations(impC.schema)
 
 	c.mergeImportedReferences(impC)
@@ -1828,10 +1849,9 @@ func (c *compiler) mergeImportedReferences(impC *compiler) {
 	maps.Copy(c.elemRefs, impC.elemRefs)
 	maps.Copy(c.elemRefSources, impC.elemRefSources)
 	maps.Copy(c.typeRefs, impC.typeRefs)
-	// A namespace imported anywhere in the assembly is referenceable everywhere the
-	// merged refs are resolved (the ref check runs on the parent), so union the
-	// import-declared namespaces up.
+	// Keep direct imports per document distinct from the assembled namespace set.
 	maps.Copy(c.importDeclaredNS, impC.importDeclaredNS)
+	maps.Copy(c.docImportedNS, impC.docImportedNS)
 	// Offset each imported type's parse-order ordinal past the parent's counter
 	// so ordinals remain globally unique across the merged compilers; otherwise
 	// a parent type and an imported type sharing a source line and an empty name
@@ -2037,4 +2057,76 @@ func (c *compiler) mergeImportedDeclarations(imported *Schema) {
 			c.schema.globalAttrs[qn] = au
 		}
 	}
+}
+
+// A diamond import can expose a declaration twice from the same source.
+// Independent documents may contribute distinct names, but cannot silently
+// shadow a declaration of the same kind and name.
+func (c *compiler) checkImportedDuplicates(ctx context.Context, other *compiler, elem *xdm.Element) {
+	var first schemaQName
+
+	var category string
+
+	check := func(q schemaQName, kind, left, right string) {
+		if left == "" {
+			left = c.filename
+		}
+
+		if right == "" {
+			right = other.filename
+		}
+
+		if left != right && (category == "" || q.NS < first.NS || q.NS == first.NS && q.Local < first.Local) {
+			first, category = q, kind
+		}
+	}
+	for q, d := range other.schema.elements {
+		if old := c.schema.elements[q]; old != nil {
+			check(q, "element", c.globalElemSources[old].source, other.globalElemSources[d].source)
+		}
+	}
+
+	for q, d := range other.schema.types {
+		if old := c.schema.types[q]; old != nil && q.NS != lexicon.NamespaceXSD {
+			check(q, "type", c.typeDefSources[old].source, other.typeDefSources[d].source)
+		}
+	}
+
+	for q, d := range other.schema.globalAttrs {
+		if old := c.schema.globalAttrs[q]; old != nil {
+			check(q, "attribute", c.attrUseSources[old].source, other.attrUseSources[d].source)
+		}
+	}
+
+	for q := range other.schema.groups {
+		if _, ok := c.schema.groups[q]; ok {
+			check(q, "group", c.groupSources[q].source, other.groupSources[q].source)
+		}
+	}
+
+	for q := range other.schema.attrGroups {
+		if _, ok := c.schema.attrGroups[q]; ok {
+			check(q, "attribute group", c.attrGroupSources[q].source, other.attrGroupSources[q].source)
+		}
+	}
+
+	for q, source := range other.notations {
+		if prior, ok := c.notations[q]; ok {
+			check(q, "notation", prior, source)
+		}
+	}
+
+	if category != "" {
+		c.reportDuplicateComponent(ctx, elem, elemImport, "A global "+category+" declaration", first)
+	}
+}
+
+func hasReplacement(redefine *xdm.Element) bool {
+	for child := range xdm.Children(redefine) {
+		if e, ok := xdm.AsNode[*xdm.Element](child); ok && !isXSDElement(e, elemAnnotation) {
+			return true
+		}
+	}
+
+	return false
 }

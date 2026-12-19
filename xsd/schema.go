@@ -30,6 +30,13 @@ const (
 )
 
 var (
+	// ErrLocationAbsent may be returned alone, with a nil stream, by an
+	// explicit schema resolver to indicate that a location contributes no
+	// document. Use only for an intentional omission in a controlled schema
+	// catalog. Policy denials, read errors and budget errors must be returned
+	// as such. Redefinitions that need a target still fail.
+	ErrLocationAbsent = errors.New("xsd: schema location intentionally absent")
+
 	// ErrSchema indicates invalid schema syntax or inconsistent declarations.
 	ErrSchema = errors.New("invalid XML Schema")
 	// ErrUnsupported indicates a feature outside the selected host profile.

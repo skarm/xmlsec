@@ -143,24 +143,14 @@ type compiler struct {
 	// fixed on the declaration itself; a ref="" element inheriting the global's
 	// value is checked via the global declaration's own entry. XSD 1.1 only.
 	elemDeclConstraintSources map[*elementDeclaration]attrConstraintSource
-	// importedNS tracks which namespaces have been imported and their schema locations.
-	importedNS map[string]string // namespace → schema location
-	// importDeclaredNS records every namespace named by an <xs:import>, regardless of
-	// whether a schema document was actually loaded for it (a location-less import, or
-	// one whose schemaLocation could not be loaded, still counts). Unlike importedNS
-	// (successful loads only), this is the set of namespaces a reference is ALLOWED to
-	// target even when their declarations are unknown, so a dangling ref into an
-	// imported-but-unloadable namespace is not over-rejected.
+	// processedImports records the namespace requested at each resolved URI,
+	// including locations explicitly omitted by the resolver.
+	processedImports map[string]string
+	// importDeclaredNS includes location-less imports and is merged across
+	// the assembly to distinguish missing components from unknown namespaces.
 	importDeclaredNS map[string]struct{}
-	// docImportedNS records, per DECLARING document filename, the set of namespaces
-	// that document imported DIRECTLY via its own <xs:import> elements (keyed by
-	// c.filename at the time the import was processed; xs:include shares the
-	// compiler but carries the included document's filename, so an include's import
-	// is attributed to the included document, not the including one). Unlike
-	// importDeclaredNS this is NOT unioned up from sub-compilers, so it distinguishes
-	// a namespace a document imported directly from one only reachable transitively.
-	// Used by the src-resolve check that rejects a reference into a namespace the
-	// referencing document did not directly import.
+	// docImportedNS retains each document's direct imports, including those
+	// recorded by sub-compilers, for the per-document src-resolve check.
 	docImportedNS map[string]map[string]struct{}
 	// importActive maps the resolved fs path of each schema document currently on
 	// the active xs:import ancestry (the load stack) to the namespace expected for
@@ -230,7 +220,7 @@ type compiler struct {
 	// notations records the QNames of every <xs:notation> declared in the schema
 	// (and its included/imported documents). Used to verify that an xs:NOTATION
 	// restriction's enumeration values name declared notations.
-	notations map[schemaQName]struct{}
+	notations map[schemaQName]string // declaration name → source document
 	// schemaXPathDefaultNS is the root xs:schema @xpathDefaultNamespace (XSD 1.1)
 	// ALREADY RESOLVED to a default element-namespace URI against the schema
 	// root's context (so ##defaultNamespace uses the ROOT's default namespace,
@@ -295,7 +285,7 @@ type compiler struct {
 	// importDepth = parent.importDepth + 1. A sub-compiler whose depth would
 	// exceed the limit is rejected. This blocks namespace-cycling import
 	// chains (A → B → C → A …) where each schema declares a distinct namespace
-	// so the per-compiler importedNS map does not detect the cycle.
+	// so the per-compiler processedImports map does not detect the cycle.
 	importDepth    int
 	maxImportDepth int
 	// includeDepth and maxIncludeDepth bound xs:include/xs:redefine nesting as a
@@ -455,6 +445,7 @@ const defaultMaxIncludeDepth = 40
 
 // elemRefSource tracks source location for error reporting.
 type elemRefSource struct {
+	targetNS string // Effective namespace of the declaring schema.
 	elemName string
 	line     int
 	// source is the declaring file captured at collection time (c.diagSource()):
@@ -675,7 +666,7 @@ func compileSchema(ctx context.Context, doc *xdm.Document, options schemaCompile
 		attrUseConstraintSources:  make(map[*attributeUse]attrConstraintSource),
 		attrUseSources:            make(map[*attributeUse]attrConstraintSource),
 		elemDeclConstraintSources: make(map[*elementDeclaration]attrConstraintSource),
-		importedNS:                make(map[string]string),
+		processedImports:          make(map[string]string),
 		importDeclaredNS:          make(map[string]struct{}),
 		docImportedNS:             make(map[string]map[string]struct{}),
 		maxImportDepth:            defaultMaxImportDepth,
@@ -683,7 +674,7 @@ func compileSchema(ctx context.Context, doc *xdm.Document, options schemaCompile
 		includeVisited:            make(map[string]struct{}),
 		maxIncludeDepth:           defaultMaxIncludeDepth,
 		loadedRedefinable:         make(map[string]*redefinableSet),
-		notations:                 make(map[schemaQName]struct{}),
+		notations:                 make(map[schemaQName]string),
 	}
 	c.loadSchema = options.LoadSchema
 
@@ -1489,9 +1480,7 @@ func (c *compiler) parseSchemaDeclaration(ctx context.Context, elem *xdm.Element
 	case isXSDElement(elem, elemAttribute):
 		c.parseGlobalAttribute(ctx, elem)
 	case isXSDElement(elem, elemNotation):
-		if name := collapsedAttr(elem, attrName); name != "" {
-			c.notations[schemaQName{Local: name, NS: c.schema.targetNamespace}] = struct{}{}
-		}
+		c.collectNotation(elem)
 	default:
 		// The xs:schema content model is a closed vocabulary of top-level
 		// components plus the composition/annotation elements handled before

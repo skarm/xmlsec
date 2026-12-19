@@ -217,6 +217,11 @@ func (s *Schema) validateInstance(ctx context.Context, instance *document.Docume
 	var diag firstDiagnostic
 
 	root := owned.DocumentElement()
+	if s.version == Version10 {
+		if err := checkLocationOrder(ctx, root, map[string]bool{}); err != nil {
+			return nil, errors.Join(ErrValidation, err)
+		}
+	}
 
 	if selected == nil {
 		options := instanceValidationOptions{
@@ -674,4 +679,38 @@ func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns m
 	}
 
 	return []AtomicValue{item}, normalized, nil
+}
+
+// XSD 1.0 §4.3.2 checks instance hints in document order, even when
+// the application supplies the schema. No location is dereferenced.
+func checkLocationOrder(ctx context.Context, e *xdm.Element, seen map[string]bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if seen[""] && e.GetAttributeNodeNS(attrNoNSSchemaLocation, InstanceNamespace) != nil {
+		return errors.New("late xsi:noNamespaceSchemaLocation")
+	}
+
+	if value, ok := e.GetAttributeNS(attrSchemaLocation, InstanceNamespace); ok {
+		tokens := xsiSchemaLocationTokens(value)
+		for i := 0; i+1 < len(tokens); i += 2 {
+			if seen[tokens[i]] {
+				return errors.New("late xsi:schemaLocation")
+			}
+		}
+	}
+
+	seen[e.URI()] = true
+	e.ForEachAttributeValue(func(_, ns, _ string) bool { seen[ns] = true; return true })
+
+	for child := range xdm.Children(e) {
+		if n, ok := xdm.AsNode[*xdm.Element](child); ok {
+			if err := checkLocationOrder(ctx, n, seen); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }

@@ -785,7 +785,7 @@ func (c *compiler) readElementType(ctx context.Context, elem *xdm.Element, decl 
 		qn := c.resolveQName(ctx, elem, attrType, typeRef)
 		c.elemRefs[decl] = qn
 		c.markChameleonEligible(decl, elem, typeRef)
-		c.elemRefSources[decl] = elemRefSource{elemName: sourceName, line: elem.Line(), source: c.diagSource()}
+		c.elemRefSources[decl] = elemRefSource{targetNS: c.schema.targetNamespace, elemName: sourceName, line: elem.Line(), source: c.diagSource()}
 
 		return nil
 	}
@@ -988,7 +988,7 @@ func (c *compiler) parseGlobalElement(ctx context.Context, elem *xdm.Element) er
 		return err
 	}
 
-	c.globalElemSources[decl] = elemRefSource{elemName: name, line: elem.Line(), source: c.diagSource()}
+	c.globalElemSources[decl] = elemRefSource{targetNS: c.schema.targetNamespace, elemName: name, line: elem.Line(), source: c.diagSource()}
 	c.schema.elements[decl.Name] = decl
 
 	return nil
@@ -1036,7 +1036,7 @@ func (c *compiler) parseLocalElement(ctx context.Context, elem *xdm.Element) (*p
 		}
 		c.elemRefs[edecl] = qn
 		c.markChameleonEligible(edecl, elem, ref)
-		c.elemRefSources[edecl] = elemRefSource{elemName: elem.LocalName(), line: elem.Line(), source: c.diagSource()}
+		c.elemRefSources[edecl] = elemRefSource{targetNS: c.schema.targetNamespace, elemName: elem.LocalName(), line: elem.Line(), source: c.diagSource()}
 
 		return &particle{
 			MinOccurs: minOcc,

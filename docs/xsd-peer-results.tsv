@@ -1,0 +1,296 @@
+edition	set	test	path	expected	engine	xerces	stage	principal_files
+1.0	sunMeta/ElemDecl.testSet	targetNS00101m1_p	../sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m1_p.xml	valid	valid	valid	validation	sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m.xsd sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m1a.xsd
+1.1	sunMeta/ElemDecl.testSet	targetNS00101m1_p	../sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m1_p.xml	valid	valid	valid	validation	sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m.xsd sunData/ElemDecl/targetNS/targetNS00101m/targetNS00101m1a.xsd
+1.0	sunMeta/SType.testSet	ST_targetNS00101m2_p	../sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101m2_p.xml	valid	valid	valid	validation	sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101m.xsd sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101ma.xsd
+1.1	sunMeta/SType.testSet	ST_targetNS00101m2_p	../sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101m2_p.xml	valid	valid	valid	validation	sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101m.xsd sunData/SType/ST_targetNS/ST_targetNS00101m/ST_targetNS00101ma.xsd
+1.0	msMeta/Additional_w3c.xml	addB156.i	../msData/additional/test93490_2.xml	invalid	valid	valid	validation	msData/additional/test93490_1.xsd
+1.0	msMeta/Additional_w3c.xml	addB158.i	../msData/additional/test93490_4.xml	invalid	valid	valid	validation	msData/additional/test93490_1.xsd
+1.0	msMeta/Additional_w3c.xml	addB159.i	../msData/additional/test93490_5.xml	invalid	valid	valid	validation	msData/additional/test93490_1.xsd
+1.1	msMeta/Additional_w3c.xml	addB159.i	../msData/additional/test93490_5.xml	invalid	valid	valid	validation	msData/additional/test93490_1.xsd
+1.0	msMeta/Additional_w3c.xml	addB161.i	../msData/additional/test93490_7.xml	invalid	valid	valid	validation	msData/additional/test93490_5.xsd
+1.1	msMeta/Additional_w3c.xml	addB161.i	../msData/additional/test93490_7.xml	invalid	valid	valid	validation	msData/additional/test93490_5.xsd
+1.0	msMeta/Additional_w3c.xml	addB162.i	../msData/additional/test93490_8.xml	invalid	valid	valid	validation	msData/additional/test93490_5.xsd
+1.1	msMeta/Additional_w3c.xml	addB162.i	../msData/additional/test93490_8.xml	invalid	valid	valid	validation	msData/additional/test93490_5.xsd
+1.0	msMeta/Additional_w3c.xml	addB164.i	../msData/additional/test93490_10.xml	invalid	valid	valid	validation	msData/additional/test93490_5.xsd
+1.1	msMeta/Additional_w3c.xml	addB164.i	../msData/additional/test93490_10.xml	invalid	valid	valid	validation	msData/additional/test93490_5.xsd
+1.0	msMeta/Additional_w3c.xml	addB166.i	../msData/additional/test93490_12.xml	invalid	valid	valid	validation	msData/additional/test93490_1.xsd
+1.1	msMeta/Additional_w3c.xml	addB166.i	../msData/additional/test93490_12.xml	invalid	valid	valid	validation	msData/additional/test93490_1.xsd
+1.0	msMeta/Additional_w3c.xml	addB188.i	../msData/additional/test264908_1i.xml	invalid	invalid	invalid	validation	msData/additional/test264908_1.xsd
+1.0	msMeta/Annotations_w3c.xml	annotA013	../msData/annotations/annotA013.xsd	valid	invalid	unavailable	compile	msData/annotations/annotA013.xsd
+1.1	msMeta/Annotations_w3c.xml	annotA013	../msData/annotations/annotA013.xsd	valid	invalid	unavailable	compile	msData/annotations/annotA013.xsd
+1.0	msMeta/Annotations_w3c.xml	annotA014	../msData/annotations/annotA014.xsd	valid	invalid	unavailable	compile	msData/annotations/annotA014.xsd
+1.1	msMeta/Annotations_w3c.xml	annotA014	../msData/annotations/annotA014.xsd	valid	invalid	unavailable	compile	msData/annotations/annotA014.xsd
+1.0	msMeta/Annotations_w3c.xml	annotB025	../msData/annotations/annotB025.xsd	valid	invalid	unavailable	compile	msData/annotations/annotB025.xsd
+1.1	msMeta/Annotations_w3c.xml	annotB025	../msData/annotations/annotB025.xsd	valid	invalid	unavailable	compile	msData/annotations/annotB025.xsd
+1.0	msMeta/AttributeGroup_w3c.xml	attgD034.v	../msData/attributeGroup/attgD034.xml	valid	valid	valid	validation	msData/attributeGroup/attgD034.xsd msData/attributeGroup/attgD034.inc
+1.1	msMeta/AttributeGroup_w3c.xml	attgD034.v	../msData/attributeGroup/attgD034.xml	valid	valid	valid	validation	msData/attributeGroup/attgD034.xsd msData/attributeGroup/attgD034.inc
+1.0	msMeta/Attribute_w3c.xml	attP031.i	../msData/attribute/attP031.xml	valid	invalid	invalid	compile	msData/attribute/attP031.xsd
+1.0	msMeta/ComplexType_w3c.xml	ctL021.v	../msData/complexType/ctL021.xml	valid	valid	valid	validation	msData/complexType/ctL021.xsd msData/complexType/ctL021b.xsd
+1.1	msMeta/ComplexType_w3c.xml	ctL021.v	../msData/complexType/ctL021.xml	valid	valid	valid	validation	msData/complexType/ctL021.xsd msData/complexType/ctL021b.xsd
+1.1	msMeta/DataTypes_w3c.xml	anyURI_a001_1336	../msData/datatypes/Facets/anyURI/anyURI_a001.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a001.xsd
+1.0	msMeta/DataTypes_w3c.xml	anyURI_a002_1337	../msData/datatypes/Facets/anyURI/anyURI_a002.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a002.xsd
+1.1	msMeta/DataTypes_w3c.xml	anyURI_a002_1337	../msData/datatypes/Facets/anyURI/anyURI_a002.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a002.xsd
+1.0	msMeta/DataTypes_w3c.xml	anyURI_a004_1339	../msData/datatypes/Facets/anyURI/anyURI_a004.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a004.xsd
+1.1	msMeta/DataTypes_w3c.xml	anyURI_a004_1339	../msData/datatypes/Facets/anyURI/anyURI_a004.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a004.xsd
+1.0	msMeta/DataTypes_w3c.xml	anyURI_a006_1341	../msData/datatypes/Facets/anyURI/anyURI_a006.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a006.xsd
+1.1	msMeta/DataTypes_w3c.xml	anyURI_a006_1341	../msData/datatypes/Facets/anyURI/anyURI_a006.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a006.xsd
+1.0	msMeta/DataTypes_w3c.xml	anyURI_a008_1343	../msData/datatypes/Facets/anyURI/anyURI_a008.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a008.xsd
+1.1	msMeta/DataTypes_w3c.xml	anyURI_a008_1343	../msData/datatypes/Facets/anyURI/anyURI_a008.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a008.xsd
+1.0	msMeta/DataTypes_w3c.xml	anyURI_a009_1344	../msData/datatypes/Facets/anyURI/anyURI_a009.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a009.xsd
+1.1	msMeta/DataTypes_w3c.xml	anyURI_a009_1344	../msData/datatypes/Facets/anyURI/anyURI_a009.xsd	valid	invalid	unavailable	compile	msData/datatypes/Facets/anyURI/anyURI_a009.xsd
+1.0	msMeta/DataTypes_w3c.xml	anyURI_b006_1356	../msData/datatypes/Facets/anyURI/anyURI_b006.xsd	invalid	valid	valid	compile	msData/datatypes/Facets/anyURI/anyURI_b006.xsd
+1.1	msMeta/DataTypes_w3c.xml	gMonth002_2061.v	../msData/datatypes/gMonth002.xml	valid	invalid	valid	validation	msData/datatypes/gMonth.xsd
+1.1	msMeta/DataTypes_w3c.xml	gMonth004_2063.v	../msData/datatypes/gMonth004.xml	valid	invalid	valid	validation	msData/datatypes/gMonth.xsd
+1.1	msMeta/Element_w3c.xml	elemZ026	../msData/element/elemZ026.xsd	invalid	valid	valid	compile	msData/element/elemZ026.xsd
+1.0	msMeta/Group_w3c.xml	groupH021v	../msData/group/groupH021.xsd	invalid	invalid	invalid	compile	msData/group/groupH021.xsd
+1.1	msMeta/IdentityConstraint_w3c.xml	idL100.v	../msData/identityConstraint/idL100.xml	invalid	valid	valid	validation	msData/identityConstraint/idL100.xsd
+1.0	msMeta/Particles_w3c.xml	particlesB013.v	../msData/particles/particlesB013.xml	valid	valid	valid	validation	msData/particles/particlesB013.xsd msData/particles/particlesB013_1.xsd
+1.1	msMeta/Particles_w3c.xml	particlesB013.v	../msData/particles/particlesB013.xml	valid	valid	valid	validation	msData/particles/particlesB013.xsd msData/particles/particlesB013_1.xsd
+1.0	msMeta/Particles_w3c.xml	particlesS002	../msData/particles/particlesS002.xsd	invalid	invalid	invalid	compile	msData/particles/particlesS002.xsd
+1.0	msMeta/Particles_w3c.xml	particlesT002	../msData/particles/particlesT002.xsd	invalid	invalid	invalid	compile	msData/particles/particlesT002.xsd
+1.0	msMeta/Particles_w3c.xml	particlesT009	../msData/particles/particlesT009.xsd	invalid	invalid	invalid	compile	msData/particles/particlesT009.xsd
+1.1	msMeta/Particles_w3c.xml	particlesV020	../msData/particles/particlesV020.xsd	invalid	valid	valid	compile	msData/particles/particlesV020.xsd
+1.0	msMeta/Particles_w3c.xml	particlesZ001	../msData/particles/particlesZ001.xsd	valid	invalid	invalid	compile	msData/particles/particlesZ001.xsd
+1.1	msMeta/Particles_w3c.xml	particlesZ007	../msData/particles/particlesZ007.xsd	valid	invalid	valid	compile	msData/particles/particlesZ007.xsd
+1.0	msMeta/Particles_w3c.xml	particlesZ023	../msData/particles/particlesZ023.xsd	invalid	invalid	invalid	compile	msData/particles/particlesZ023.xsd
+1.0	msMeta/Particles_w3c.xml	particlesZ024	../msData/particles/particlesZ024.xsd	invalid	invalid	invalid	compile	msData/particles/particlesZ024.xsd
+1.1	msMeta/Particles_w3c.xml	particlesZ033_g	../msData/particles/particlesZ033_g.xsd	invalid	valid	valid	compile	msData/particles/particlesZ033_g.xsd
+1.1	msMeta/Regex_w3c.xml	reJ11.i	../msData/regex/reJ11.xml	invalid	valid	invalid	validation	msData/regex/reJ11.xsd
+1.1	msMeta/Regex_w3c.xml	reJ13.i	../msData/regex/reJ13.xml	invalid	valid	invalid	validation	msData/regex/reJ13.xsd
+1.1	msMeta/Regex_w3c.xml	reJ19.i	../msData/regex/reJ19.xml	invalid	valid	invalid	validation	msData/regex/reJ19.xsd
+1.1	msMeta/Regex_w3c.xml	reJ21.i	../msData/regex/reJ21.xml	invalid	valid	invalid	validation	msData/regex/reJ21.xsd
+1.1	msMeta/Regex_w3c.xml	reJ23.i	../msData/regex/reJ23.xml	invalid	valid	invalid	validation	msData/regex/reJ23.xsd
+1.1	msMeta/Regex_w3c.xml	reJ25.i	../msData/regex/reJ25.xml	invalid	valid	invalid	validation	msData/regex/reJ25.xsd
+1.1	msMeta/Regex_w3c.xml	reJ29.i	../msData/regex/reJ29.xml	invalid	valid	invalid	validation	msData/regex/reJ29.xsd
+1.1	msMeta/Regex_w3c.xml	reJ31.i	../msData/regex/reJ31.xml	invalid	valid	invalid	validation	msData/regex/reJ31.xsd
+1.1	msMeta/Regex_w3c.xml	reJ33.i	../msData/regex/reJ33.xml	invalid	valid	invalid	validation	msData/regex/reJ33.xsd
+1.1	msMeta/Regex_w3c.xml	reJ35.i	../msData/regex/reJ35.xml	invalid	valid	invalid	validation	msData/regex/reJ35.xsd
+1.1	msMeta/Regex_w3c.xml	reJ61.i	../msData/regex/reJ61.xml	invalid	valid	invalid	validation	msData/regex/reJ61.xsd
+1.1	msMeta/Regex_w3c.xml	reJ69.i	../msData/regex/reJ69.xml	invalid	valid	invalid	validation	msData/regex/reJ69.xsd
+1.1	msMeta/Regex_w3c.xml	reJ75.i	../msData/regex/reJ75.xml	invalid	valid	invalid	validation	msData/regex/reJ75.xsd
+1.1	msMeta/Regex_w3c.xml	reJ77.i	../msData/regex/reJ77.xml	invalid	valid	invalid	validation	msData/regex/reJ77.xsd
+1.1	msMeta/Regex_w3c.xml	reL98.i	../msData/regex/reL98.xml	invalid	valid	valid	validation	msData/regex/reL98.xsd
+1.1	msMeta/Regex_w3c.xml	reL99.i	../msData/regex/reL99.xml	invalid	valid	valid	validation	msData/regex/reL99.xsd
+1.1	msMeta/Regex_w3c.xml	reM98.i	../msData/regex/reM98.xml	invalid	valid	valid	validation	msData/regex/reM98.xsd
+1.1	msMeta/Regex_w3c.xml	reN99.i	../msData/regex/reN99.xml	invalid	valid	valid	validation	msData/regex/reN99.xsd
+1.1	msMeta/Regex_w3c.xml	reS21.i	../msData/regex/reS21.xml	invalid	valid	valid	validation	msData/regex/reS21.xsd
+1.1	msMeta/Regex_w3c.xml	reS42.i	../msData/regex/reS42.xml	invalid	valid	valid	validation	msData/regex/reS42.xsd
+1.1	msMeta/Regex_w3c.xml	reT63.i	../msData/regex/reT63.xml	invalid	valid	valid	validation	msData/regex/reT63.xsd
+1.1	msMeta/Regex_w3c.xml	reT84.i	../msData/regex/reT84.xml	invalid	valid	valid	validation	msData/regex/reT84.xsd
+1.0	msMeta/Schema_w3c.xml	schA1.v	../msData/schema/schA1.xml	valid	valid	valid	validation	msData/schema/schA1_a.xsd msData/schema/schA1_b.xsd msData/schema/schA1_c.xsd
+1.1	msMeta/Schema_w3c.xml	schA1.v	../msData/schema/schA1.xml	valid	valid	valid	validation	msData/schema/schA1_a.xsd msData/schema/schA1_b.xsd msData/schema/schA1_c.xsd
+1.0	msMeta/Schema_w3c.xml	schB8	../msData/schema/schB8.xsd	valid	invalid	unavailable	compile	msData/schema/schB8.xsd
+1.1	msMeta/Schema_w3c.xml	schB8	../msData/schema/schB8.xsd	valid	invalid	unavailable	compile	msData/schema/schB8.xsd
+1.0	msMeta/Schema_w3c.xml	schD7	../msData/schema/schD7_a.xsd	valid	invalid	unavailable	compile	msData/schema/schD7_a.xsd
+1.1	msMeta/Schema_w3c.xml	schD7	../msData/schema/schD7_a.xsd	valid	invalid	unavailable	compile	msData/schema/schD7_a.xsd
+1.0	msMeta/Schema_w3c.xml	schD8	../msData/schema/schD8.xsd	valid	invalid	unavailable	compile	msData/schema/schD8.xsd
+1.1	msMeta/Schema_w3c.xml	schD8	../msData/schema/schD8.xsd	valid	invalid	unavailable	compile	msData/schema/schD8.xsd
+1.0	msMeta/Schema_w3c.xml	schE9	../msData/schema/schE9.xsd	valid	invalid	unavailable	compile	msData/schema/schE9.xsd
+1.1	msMeta/Schema_w3c.xml	schE9	../msData/schema/schE9.xsd	valid	invalid	unavailable	compile	msData/schema/schE9.xsd
+1.0	msMeta/Schema_w3c.xml	schG6	../msData/schema/schG6_a.xsd	invalid	invalid	invalid	compile	msData/schema/schG6_a.xsd
+1.1	msMeta/Schema_w3c.xml	schG6	../msData/schema/schG6_a.xsd	invalid	invalid	invalid	compile	msData/schema/schG6_a.xsd
+1.0	msMeta/Schema_w3c.xml	schG8	../msData/schema/schG8_a.xsd	valid	invalid	unavailable	compile	msData/schema/schG8_a.xsd
+1.1	msMeta/Schema_w3c.xml	schG8	../msData/schema/schG8_a.xsd	valid	invalid	unavailable	compile	msData/schema/schG8_a.xsd
+1.0	msMeta/Schema_w3c.xml	schG11	../msData/schema/schG11_a.xsd	invalid	invalid	invalid	compile	msData/schema/schG11_a.xsd
+1.1	msMeta/Schema_w3c.xml	schG11	../msData/schema/schG11_a.xsd	invalid	invalid	invalid	compile	msData/schema/schG11_a.xsd
+1.0	msMeta/Schema_w3c.xml	schG12.v	../msData/schema/schG12.xml	valid	valid	valid	validation	msData/schema/schG12_a.xsd
+1.1	msMeta/Schema_w3c.xml	schG12.v	../msData/schema/schG12.xml	valid	valid	valid	validation	msData/schema/schG12_a.xsd
+1.0	msMeta/Schema_w3c.xml	schH9	../msData/schema/schH9.xsd	valid	invalid	unavailable	compile	msData/schema/schH9.xsd
+1.1	msMeta/Schema_w3c.xml	schH9	../msData/schema/schH9.xsd	valid	invalid	unavailable	compile	msData/schema/schH9.xsd
+1.0	msMeta/Schema_w3c.xml	schU1	../msData/schema/schU1_a.xsd	valid	invalid	invalid	compile	msData/schema/schU1_a.xsd
+1.1	msMeta/Schema_w3c.xml	schU1	../msData/schema/schU1_a.xsd	valid	invalid	invalid	compile	msData/schema/schU1_a.xsd
+1.0	msMeta/Schema_w3c.xml	schZ012_b	../msData/schema/schZ012_b.xsd	valid	invalid	invalid	compile	msData/schema/schZ012_b.xsd
+1.1	msMeta/Schema_w3c.xml	schZ012_b	../msData/schema/schZ012_b.xsd	valid	invalid	invalid	compile	msData/schema/schZ012_b.xsd
+1.0	msMeta/Schema_w3c.xml	schZ012_c	../msData/schema/schZ012_c.xsd	valid	invalid	invalid	compile	msData/schema/schZ012_c.xsd
+1.1	msMeta/Schema_w3c.xml	schZ012_c	../msData/schema/schZ012_c.xsd	valid	invalid	invalid	compile	msData/schema/schZ012_c.xsd
+1.0	msMeta/SimpleType_w3c.xml	ste110	../msData/simpleType/stE110.xsd	valid	invalid	invalid	compile	msData/simpleType/stE110.xsd
+1.1	msMeta/SimpleType_w3c.xml	ste110	../msData/simpleType/stE110.xsd	valid	invalid	invalid	compile	msData/simpleType/stE110.xsd
+1.1	saxonMeta/Complex.testSet	complex018.xsd	../saxonData/Complex/complex018.bad.xsd	invalid	valid	valid	compile	saxonData/Complex/complex018.bad.xsd
+1.0	wgMeta/substitution-groups.testSet	schemaTest	../wgData/sg/upa.xsd	valid	invalid	invalid	compile	wgData/sg/upa.xsd
+1.0	wgMeta/substitution-groups.testSet	schemaTest	../wgData/sg/upa2.xsd	valid	invalid	invalid	compile	wgData/sg/upa2.xsd
+1.1	wgMeta/IRI.testSet	iri-001	../wgData/iri/ElementDeclarations.xsd	valid	valid	valid	compile	wgData/iri/ElementDeclarations.xsd
+1.0	ibmMeta/anyAttribute.testSet	s3_10_6v01s	../ibmData/instance_invalid/S3_10_6/s3_10_6ii01.xsd	valid	invalid	invalid	compile	ibmData/instance_invalid/S3_10_6/s3_10_6ii01.xsd
+1.0	ibmMeta/anyAttribute.testSet	s3_10_6v02s	../ibmData/instance_invalid/S3_10_6/s3_10_6ii02.xsd	valid	invalid	invalid	compile	ibmData/instance_invalid/S3_10_6/s3_10_6ii02.xsd
+1.0	ibmMeta/anyAttribute.testSet	s3_10_6v04s	../ibmData/instance_invalid/S3_10_6/s3_10_6ii04.xsd	valid	invalid	invalid	compile	ibmData/instance_invalid/S3_10_6/s3_10_6ii04.xsd
+1.0	ibmMeta/wildcard.testSet	s3_10_1ii08s	../ibmData/instance_invalid/S3_10_1/s3_10_1ii08.xsd	valid	invalid	invalid	compile	ibmData/instance_invalid/S3_10_1/s3_10_1ii08.xsd
+1.0	ibmMeta/wildcard.testSet	s3_10_1ii09s	../ibmData/instance_invalid/S3_10_1/s3_10_1ii09.xsd	valid	invalid	invalid	compile	ibmData/instance_invalid/S3_10_1/s3_10_1ii09.xsd
+1.0	msMeta/Additional_w3c.xml	addB004	../msData/additional/test64817a.xsd	invalid	invalid	invalid	compile	msData/additional/test64817a.xsd msData/additional/test64817b.xsd
+1.1	msMeta/Additional_w3c.xml	addB004	../msData/additional/test64817a.xsd	invalid	invalid	invalid	compile	msData/additional/test64817a.xsd msData/additional/test64817b.xsd
+1.0	msMeta/Additional_w3c.xml	addB040	../msData/additional/test72049_a.xsd	valid	valid	valid	compile	msData/additional/test72049_a.xsd msData/additional/test72049_b.xsd
+1.1	msMeta/Additional_w3c.xml	addB040	../msData/additional/test72049_a.xsd	valid	valid	valid	compile	msData/additional/test72049_a.xsd msData/additional/test72049_b.xsd
+1.0	msMeta/Additional_w3c.xml	addB132	../msData/additional/test66745_a.xsd	valid	valid	valid	compile	msData/additional/test66745_a.xsd msData/additional/test66745_b.xsd
+1.1	msMeta/Additional_w3c.xml	addB132	../msData/additional/test66745_a.xsd	valid	valid	valid	compile	msData/additional/test66745_a.xsd msData/additional/test66745_b.xsd
+1.0	msMeta/Additional_w3c.xml	addB140	../msData/additional/test78000a.xsd	valid	valid	valid	compile	msData/additional/test78000a.xsd msData/additional/test78000b.xsd
+1.1	msMeta/Additional_w3c.xml	addB140	../msData/additional/test78000a.xsd	valid	valid	valid	compile	msData/additional/test78000a.xsd msData/additional/test78000b.xsd
+1.0	msMeta/AttributeGroup_w3c.xml	attgD019	../msData/attributeGroup/attgD019.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD019.xsd msData/attributeGroup/attgD019a.xsd
+1.1	msMeta/AttributeGroup_w3c.xml	attgD019	../msData/attributeGroup/attgD019.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD019.xsd msData/attributeGroup/attgD019a.xsd
+1.0	msMeta/AttributeGroup_w3c.xml	attgD020	../msData/attributeGroup/attgD020.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD020.xsd msData/attributeGroup/attgD020a.xsd
+1.1	msMeta/AttributeGroup_w3c.xml	attgD020	../msData/attributeGroup/attgD020.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD020.xsd msData/attributeGroup/attgD020a.xsd
+1.0	msMeta/AttributeGroup_w3c.xml	attgD021	../msData/attributeGroup/attgD021.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD021.xsd msData/attributeGroup/attgD021a.xsd
+1.1	msMeta/AttributeGroup_w3c.xml	attgD021	../msData/attributeGroup/attgD021.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD021.xsd msData/attributeGroup/attgD021a.xsd
+1.0	msMeta/AttributeGroup_w3c.xml	attgD022	../msData/attributeGroup/attgD022.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD022.xsd msData/attributeGroup/attgD022a.xsd
+1.1	msMeta/AttributeGroup_w3c.xml	attgD022	../msData/attributeGroup/attgD022.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD022.xsd msData/attributeGroup/attgD022a.xsd
+1.0	msMeta/AttributeGroup_w3c.xml	attgD025	../msData/attributeGroup/attgD025.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD025.xsd msData/attributeGroup/attgD025a.xsd
+1.1	msMeta/AttributeGroup_w3c.xml	attgD025	../msData/attributeGroup/attgD025.xsd	valid	valid	valid	compile	msData/attributeGroup/attgD025.xsd msData/attributeGroup/attgD025a.xsd
+1.0	msMeta/ComplexType_w3c.xml	ctZ007	../msData/complexType/ctZ007_b.xsd	valid	valid	valid	compile	msData/complexType/ctZ007_b.xsd msData/complexType/ctZ007_a.xsd
+1.1	msMeta/ComplexType_w3c.xml	ctZ007	../msData/complexType/ctZ007_b.xsd	valid	valid	valid	compile	msData/complexType/ctZ007_b.xsd msData/complexType/ctZ007_a.xsd
+1.0	msMeta/Errata10_w3c.xml	errA002	../msData/errata10/errA002.xsd	valid	valid	valid	compile	msData/errata10/errA002.xsd msData/errata10/errA002a.xsd msData/errata10/errA002b.xsd
+1.1	msMeta/Errata10_w3c.xml	errA002	../msData/errata10/errA002.xsd	valid	valid	valid	compile	msData/errata10/errA002.xsd msData/errata10/errA002a.xsd msData/errata10/errA002b.xsd
+1.0	msMeta/IdentityConstraint_w3c.xml	idA017	../msData/identityConstraint/idA017.xsd	valid	valid	valid	compile	msData/identityConstraint/idA017.xsd msData/identityConstraint/idA017a.xsd
+1.1	msMeta/IdentityConstraint_w3c.xml	idA017	../msData/identityConstraint/idA017.xsd	valid	valid	valid	compile	msData/identityConstraint/idA017.xsd msData/identityConstraint/idA017a.xsd
+1.0	msMeta/Notations_w3c.xml	notatH001v	../msData/notations/notatH001.xsd	valid	valid	valid	compile	msData/notations/notatH001.xsd msData/notations/notatH001a.xsd
+1.1	msMeta/Notations_w3c.xml	notatH001v	../msData/notations/notatH001.xsd	valid	valid	valid	compile	msData/notations/notatH001.xsd msData/notations/notatH001a.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb003	../msData/particles/particlesOb003.xsd	valid	valid	valid	compile	msData/particles/particlesOb003.xsd msData/particles/particlesOb003b.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb003	../msData/particles/particlesOb003.xsd	valid	valid	valid	compile	msData/particles/particlesOb003.xsd msData/particles/particlesOb003b.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb006	../msData/particles/particlesOb006.xsd	valid	valid	valid	compile	msData/particles/particlesOb006.xsd msData/particles/particlesOb006b.xsd msData/particles/particlesOb006c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb006	../msData/particles/particlesOb006.xsd	valid	valid	valid	compile	msData/particles/particlesOb006.xsd msData/particles/particlesOb006b.xsd msData/particles/particlesOb006c.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb007	../msData/particles/particlesOb007.xsd	valid	valid	valid	compile	msData/particles/particlesOb007.xsd msData/particles/particlesOb007b.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb007	../msData/particles/particlesOb007.xsd	valid	valid	valid	compile	msData/particles/particlesOb007.xsd msData/particles/particlesOb007b.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb012	../msData/particles/particlesOb012.xsd	valid	valid	valid	compile	msData/particles/particlesOb012.xsd msData/particles/particlesOb012b.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb012	../msData/particles/particlesOb012.xsd	valid	valid	valid	compile	msData/particles/particlesOb012.xsd msData/particles/particlesOb012b.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb015	../msData/particles/particlesOb015.xsd	valid	valid	valid	compile	msData/particles/particlesOb015.xsd msData/particles/particlesOb015b.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb015	../msData/particles/particlesOb015.xsd	valid	valid	valid	compile	msData/particles/particlesOb015.xsd msData/particles/particlesOb015b.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb022	../msData/particles/particlesOb022.xsd	valid	valid	valid	compile	msData/particles/particlesOb022.xsd msData/particles/particlesOb022a.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb022	../msData/particles/particlesOb022.xsd	valid	valid	valid	compile	msData/particles/particlesOb022.xsd msData/particles/particlesOb022a.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb042	../msData/particles/particlesOb042.xsd	valid	valid	valid	compile	msData/particles/particlesOb042.xsd msData/particles/particlesOb042b.xsd msData/particles/particlesOb042c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb042	../msData/particles/particlesOb042.xsd	valid	valid	valid	compile	msData/particles/particlesOb042.xsd msData/particles/particlesOb042b.xsd msData/particles/particlesOb042c.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb047	../msData/particles/particlesOb047.xsd	valid	valid	valid	compile	msData/particles/particlesOb047.xsd msData/particles/particlesOb047b.xsd msData/particles/particlesOb047c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb047	../msData/particles/particlesOb047.xsd	valid	valid	valid	compile	msData/particles/particlesOb047.xsd msData/particles/particlesOb047b.xsd msData/particles/particlesOb047c.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb048	../msData/particles/particlesOb048.xsd	valid	valid	valid	compile	msData/particles/particlesOb048.xsd msData/particles/particlesOb048b.xsd msData/particles/particlesOb048c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb048	../msData/particles/particlesOb048.xsd	valid	valid	valid	compile	msData/particles/particlesOb048.xsd msData/particles/particlesOb048b.xsd msData/particles/particlesOb048c.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb052	../msData/particles/particlesOb052.xsd	valid	valid	valid	compile	msData/particles/particlesOb052.xsd msData/particles/particlesOb052a.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb052	../msData/particles/particlesOb052.xsd	valid	valid	valid	compile	msData/particles/particlesOb052.xsd msData/particles/particlesOb052a.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb054	../msData/particles/particlesOb054.xsd	valid	valid	valid	compile	msData/particles/particlesOb054.xsd msData/particles/particlesOb054b.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb054	../msData/particles/particlesOb054.xsd	valid	valid	valid	compile	msData/particles/particlesOb054.xsd msData/particles/particlesOb054b.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb057	../msData/particles/particlesOb057.xsd	valid	valid	valid	compile	msData/particles/particlesOb057.xsd msData/particles/particlesOb057a.xsd msData/particles/particlesOb057c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb057	../msData/particles/particlesOb057.xsd	valid	valid	valid	compile	msData/particles/particlesOb057.xsd msData/particles/particlesOb057a.xsd msData/particles/particlesOb057c.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb059	../msData/particles/particlesOb059.xsd	valid	valid	valid	compile	msData/particles/particlesOb059.xsd msData/particles/particlesOb059b.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb059	../msData/particles/particlesOb059.xsd	valid	valid	valid	compile	msData/particles/particlesOb059.xsd msData/particles/particlesOb059b.xsd
+1.0	msMeta/Particles_w3c.xml	particlesOb060	../msData/particles/particlesOb060.xsd	valid	valid	valid	compile	msData/particles/particlesOb060.xsd msData/particles/particlesOb060c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesOb060	../msData/particles/particlesOb060.xsd	valid	valid	valid	compile	msData/particles/particlesOb060.xsd msData/particles/particlesOb060c.xsd
+1.1	msMeta/Particles_w3c.xml	particlesZ026	../msData/particles/particlesZ026a.xsd	invalid	invalid	invalid	compile	msData/particles/particlesZ026a.xsd msData/particles/particlesZ026b.xsd
+1.0	msMeta/Schema_w3c.xml	schA5	../msData/schema/schA5_a.xsd	valid	valid	valid	compile	msData/schema/schA5_a.xsd msData/schema/schA5_b.xsd
+1.1	msMeta/Schema_w3c.xml	schA5	../msData/schema/schA5_a.xsd	valid	valid	valid	compile	msData/schema/schA5_a.xsd msData/schema/schA5_b.xsd
+1.0	msMeta/Schema_w3c.xml	schZ009	../msData/schema/schZ009a.xsd	valid	valid	valid	compile	msData/schema/schZ009a.xsd msData/schema/schZ009b.xsd msData/schema/schZ009c.xsd msData/schema/schZ009d.xsd
+1.1	msMeta/Schema_w3c.xml	schZ009	../msData/schema/schZ009a.xsd	valid	valid	valid	compile	msData/schema/schZ009a.xsd msData/schema/schZ009b.xsd msData/schema/schZ009c.xsd msData/schema/schZ009d.xsd
+1.0	msMeta/Schema_w3c.xml	schZ013	../msData/schema/schZ013a.xsd	valid	valid	valid	compile	msData/schema/schZ013a.xsd msData/schema/schZ013b.xsd
+1.1	msMeta/Schema_w3c.xml	schZ013	../msData/schema/schZ013a.xsd	valid	valid	valid	compile	msData/schema/schZ013a.xsd msData/schema/schZ013b.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG016	../msData/wildcards/wildG016.xsd	valid	valid	valid	compile	msData/wildcards/wildG016.xsd msData/wildcards/wildG016a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG016	../msData/wildcards/wildG016.xsd	valid	valid	valid	compile	msData/wildcards/wildG016.xsd msData/wildcards/wildG016a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG018	../msData/wildcards/wildG018.xsd	valid	valid	valid	compile	msData/wildcards/wildG018.xsd msData/wildcards/wildG018a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG018	../msData/wildcards/wildG018.xsd	valid	valid	valid	compile	msData/wildcards/wildG018.xsd msData/wildcards/wildG018a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG022	../msData/wildcards/wildG022.xsd	valid	valid	valid	compile	msData/wildcards/wildG022.xsd msData/wildcards/wildG022a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG022	../msData/wildcards/wildG022.xsd	valid	valid	valid	compile	msData/wildcards/wildG022.xsd msData/wildcards/wildG022a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG024	../msData/wildcards/wildG024.xsd	valid	valid	valid	compile	msData/wildcards/wildG024.xsd msData/wildcards/wildG024a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG024	../msData/wildcards/wildG024.xsd	valid	valid	valid	compile	msData/wildcards/wildG024.xsd msData/wildcards/wildG024a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG026	../msData/wildcards/wildG026.xsd	valid	valid	valid	compile	msData/wildcards/wildG026.xsd msData/wildcards/wildG026a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG026	../msData/wildcards/wildG026.xsd	valid	valid	valid	compile	msData/wildcards/wildG026.xsd msData/wildcards/wildG026a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG028	../msData/wildcards/wildG028.xsd	valid	valid	valid	compile	msData/wildcards/wildG028.xsd msData/wildcards/wildG028a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG028	../msData/wildcards/wildG028.xsd	valid	valid	valid	compile	msData/wildcards/wildG028.xsd msData/wildcards/wildG028a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG031	../msData/wildcards/wildG031.xsd	valid	valid	valid	compile	msData/wildcards/wildG031.xsd msData/wildcards/wildG031a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG031	../msData/wildcards/wildG031.xsd	valid	valid	valid	compile	msData/wildcards/wildG031.xsd msData/wildcards/wildG031a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG032	../msData/wildcards/wildG032.xsd	valid	valid	valid	compile	msData/wildcards/wildG032.xsd msData/wildcards/wildG032a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG032	../msData/wildcards/wildG032.xsd	valid	valid	valid	compile	msData/wildcards/wildG032.xsd msData/wildcards/wildG032a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG033	../msData/wildcards/wildG033.xsd	valid	valid	valid	compile	msData/wildcards/wildG033.xsd msData/wildcards/wildG033a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG033	../msData/wildcards/wildG033.xsd	valid	valid	valid	compile	msData/wildcards/wildG033.xsd msData/wildcards/wildG033a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG035	../msData/wildcards/wildG035.xsd	valid	valid	valid	compile	msData/wildcards/wildG035.xsd msData/wildcards/wildG035a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG035	../msData/wildcards/wildG035.xsd	valid	valid	valid	compile	msData/wildcards/wildG035.xsd msData/wildcards/wildG035a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG037	../msData/wildcards/wildG037.xsd	valid	valid	valid	compile	msData/wildcards/wildG037.xsd msData/wildcards/wildG037a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG037	../msData/wildcards/wildG037.xsd	valid	valid	valid	compile	msData/wildcards/wildG037.xsd msData/wildcards/wildG037a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildG039	../msData/wildcards/wildG039.xsd	valid	valid	valid	compile	msData/wildcards/wildG039.xsd msData/wildcards/wildG039a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildG039	../msData/wildcards/wildG039.xsd	valid	valid	valid	compile	msData/wildcards/wildG039.xsd msData/wildcards/wildG039a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildH002	../msData/wildcards/wildH002.xsd	valid	valid	valid	compile	msData/wildcards/wildH002.xsd msData/wildcards/wildH002a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildH002	../msData/wildcards/wildH002.xsd	valid	valid	valid	compile	msData/wildcards/wildH002.xsd msData/wildcards/wildH002a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildH006	../msData/wildcards/wildH006.xsd	valid	valid	valid	compile	msData/wildcards/wildH006.xsd msData/wildcards/wildH006a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildH006	../msData/wildcards/wildH006.xsd	valid	valid	valid	compile	msData/wildcards/wildH006.xsd msData/wildcards/wildH006a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildH009	../msData/wildcards/wildH009.xsd	valid	valid	valid	compile	msData/wildcards/wildH009.xsd msData/wildcards/wildH009a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildH009	../msData/wildcards/wildH009.xsd	valid	valid	valid	compile	msData/wildcards/wildH009.xsd msData/wildcards/wildH009a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildI005	../msData/wildcards/wildI005.xsd	valid	valid	valid	compile	msData/wildcards/wildI005.xsd msData/wildcards/wildI005a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildI005	../msData/wildcards/wildI005.xsd	valid	valid	valid	compile	msData/wildcards/wildI005.xsd msData/wildcards/wildI005a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildI006	../msData/wildcards/wildI006.xsd	valid	valid	valid	compile	msData/wildcards/wildI006.xsd msData/wildcards/wildI006a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildI006	../msData/wildcards/wildI006.xsd	valid	valid	valid	compile	msData/wildcards/wildI006.xsd msData/wildcards/wildI006a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO002	../msData/wildcards/wildO002.xsd	valid	valid	valid	compile	msData/wildcards/wildO002.xsd msData/wildcards/wildO002a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO002	../msData/wildcards/wildO002.xsd	valid	valid	valid	compile	msData/wildcards/wildO002.xsd msData/wildcards/wildO002a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO004	../msData/wildcards/wildO004.xsd	valid	valid	valid	compile	msData/wildcards/wildO004.xsd msData/wildcards/wildO004a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO004	../msData/wildcards/wildO004.xsd	valid	valid	valid	compile	msData/wildcards/wildO004.xsd msData/wildcards/wildO004a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO005	../msData/wildcards/wildO005.xsd	valid	valid	valid	compile	msData/wildcards/wildO005.xsd msData/wildcards/wildO005a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO005	../msData/wildcards/wildO005.xsd	valid	valid	valid	compile	msData/wildcards/wildO005.xsd msData/wildcards/wildO005a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO008	../msData/wildcards/wildO008.xsd	valid	valid	valid	compile	msData/wildcards/wildO008.xsd msData/wildcards/wildO008a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO008	../msData/wildcards/wildO008.xsd	valid	valid	valid	compile	msData/wildcards/wildO008.xsd msData/wildcards/wildO008a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO010	../msData/wildcards/wildO010.xsd	valid	valid	valid	compile	msData/wildcards/wildO010.xsd msData/wildcards/wildO010a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO010	../msData/wildcards/wildO010.xsd	valid	valid	valid	compile	msData/wildcards/wildO010.xsd msData/wildcards/wildO010a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO011	../msData/wildcards/wildO011.xsd	valid	valid	valid	compile	msData/wildcards/wildO011.xsd msData/wildcards/wildO011a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO011	../msData/wildcards/wildO011.xsd	valid	valid	valid	compile	msData/wildcards/wildO011.xsd msData/wildcards/wildO011a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO013	../msData/wildcards/wildO013.xsd	valid	valid	valid	compile	msData/wildcards/wildO013.xsd msData/wildcards/wildO013a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO013	../msData/wildcards/wildO013.xsd	valid	valid	valid	compile	msData/wildcards/wildO013.xsd msData/wildcards/wildO013a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO014	../msData/wildcards/wildO014.xsd	valid	valid	valid	compile	msData/wildcards/wildO014.xsd msData/wildcards/wildO014a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO014	../msData/wildcards/wildO014.xsd	valid	valid	valid	compile	msData/wildcards/wildO014.xsd msData/wildcards/wildO014a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO016	../msData/wildcards/wildO016.xsd	valid	valid	valid	compile	msData/wildcards/wildO016.xsd msData/wildcards/wildO016a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO016	../msData/wildcards/wildO016.xsd	valid	valid	valid	compile	msData/wildcards/wildO016.xsd msData/wildcards/wildO016a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO018	../msData/wildcards/wildO018.xsd	valid	valid	valid	compile	msData/wildcards/wildO018.xsd msData/wildcards/wildO018a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO018	../msData/wildcards/wildO018.xsd	valid	valid	valid	compile	msData/wildcards/wildO018.xsd msData/wildcards/wildO018a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO019	../msData/wildcards/wildO019.xsd	valid	valid	valid	compile	msData/wildcards/wildO019.xsd msData/wildcards/wildO019a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO019	../msData/wildcards/wildO019.xsd	valid	valid	valid	compile	msData/wildcards/wildO019.xsd msData/wildcards/wildO019a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO022	../msData/wildcards/wildO022.xsd	valid	valid	valid	compile	msData/wildcards/wildO022.xsd msData/wildcards/wildO022a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO022	../msData/wildcards/wildO022.xsd	valid	valid	valid	compile	msData/wildcards/wildO022.xsd msData/wildcards/wildO022a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO024	../msData/wildcards/wildO024.xsd	valid	valid	valid	compile	msData/wildcards/wildO024.xsd msData/wildcards/wildO024a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO024	../msData/wildcards/wildO024.xsd	valid	valid	valid	compile	msData/wildcards/wildO024.xsd msData/wildcards/wildO024a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO026	../msData/wildcards/wildO026.xsd	valid	valid	valid	compile	msData/wildcards/wildO026.xsd msData/wildcards/wildO026a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO026	../msData/wildcards/wildO026.xsd	valid	valid	valid	compile	msData/wildcards/wildO026.xsd msData/wildcards/wildO026a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO028	../msData/wildcards/wildO028.xsd	valid	valid	valid	compile	msData/wildcards/wildO028.xsd msData/wildcards/wildO028a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO028	../msData/wildcards/wildO028.xsd	valid	valid	valid	compile	msData/wildcards/wildO028.xsd msData/wildcards/wildO028a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO029	../msData/wildcards/wildO029.xsd	valid	valid	valid	compile	msData/wildcards/wildO029.xsd msData/wildcards/wildO029a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO029	../msData/wildcards/wildO029.xsd	valid	valid	valid	compile	msData/wildcards/wildO029.xsd msData/wildcards/wildO029a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO030	../msData/wildcards/wildO030.xsd	valid	valid	valid	compile	msData/wildcards/wildO030.xsd msData/wildcards/wildO030a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO030	../msData/wildcards/wildO030.xsd	valid	valid	valid	compile	msData/wildcards/wildO030.xsd msData/wildcards/wildO030a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO032	../msData/wildcards/wildO032.xsd	valid	valid	valid	compile	msData/wildcards/wildO032.xsd msData/wildcards/wildO032a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO032	../msData/wildcards/wildO032.xsd	valid	valid	valid	compile	msData/wildcards/wildO032.xsd msData/wildcards/wildO032a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO033	../msData/wildcards/wildO033.xsd	valid	valid	valid	compile	msData/wildcards/wildO033.xsd msData/wildcards/wildO033a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO033	../msData/wildcards/wildO033.xsd	valid	valid	valid	compile	msData/wildcards/wildO033.xsd msData/wildcards/wildO033a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO034	../msData/wildcards/wildO034.xsd	valid	valid	valid	compile	msData/wildcards/wildO034.xsd msData/wildcards/wildO034a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO034	../msData/wildcards/wildO034.xsd	valid	valid	valid	compile	msData/wildcards/wildO034.xsd msData/wildcards/wildO034a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO037	../msData/wildcards/wildO037.xsd	valid	valid	valid	compile	msData/wildcards/wildO037.xsd msData/wildcards/wildO037a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO037	../msData/wildcards/wildO037.xsd	valid	valid	valid	compile	msData/wildcards/wildO037.xsd msData/wildcards/wildO037a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO039	../msData/wildcards/wildO039.xsd	valid	valid	valid	compile	msData/wildcards/wildO039.xsd msData/wildcards/wildO039a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO039	../msData/wildcards/wildO039.xsd	valid	valid	valid	compile	msData/wildcards/wildO039.xsd msData/wildcards/wildO039a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildO040	../msData/wildcards/wildO040.xsd	valid	valid	valid	compile	msData/wildcards/wildO040.xsd msData/wildcards/wildO040a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildO040	../msData/wildcards/wildO040.xsd	valid	valid	valid	compile	msData/wildcards/wildO040.xsd msData/wildcards/wildO040a.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildZ002	../msData/wildcards/wildZ002.xsd	valid	valid	valid	compile	msData/wildcards/wildZ002.xsd msData/wildcards/wildZ002_a.xsd msData/wildcards/wildZ002_b.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildZ002	../msData/wildcards/wildZ002.xsd	valid	valid	valid	compile	msData/wildcards/wildZ002.xsd msData/wildcards/wildZ002_a.xsd msData/wildcards/wildZ002_b.xsd
+1.0	msMeta/Wildcards_w3c.xml	wildZ003	../msData/wildcards/wildZ003_b.xsd	valid	valid	valid	compile	msData/wildcards/wildZ003_b.xsd msData/wildcards/wildZ003_a.xsd
+1.1	msMeta/Wildcards_w3c.xml	wildZ003	../msData/wildcards/wildZ003_b.xsd	valid	valid	valid	compile	msData/wildcards/wildZ003_b.xsd msData/wildcards/wildZ003_a.xsd
+1.0	boeingMeta/BoeingXSDTestSet.testSet	ipo2	../boeingData/ipo2/ipo.xsd	valid	valid	valid	compile	boeingData/ipo2/ipo.xsd boeingData/ipo2/address.xsd
+1.1	boeingMeta/BoeingXSDTestSet.testSet	ipo2	../boeingData/ipo2/ipo.xsd	valid	valid	valid	compile	boeingData/ipo2/ipo.xsd boeingData/ipo2/address.xsd
+1.0	boeingMeta/BoeingXSDTestSet.testSet	ipo3	../boeingData/ipo3/ipo.xsd	valid	valid	valid	compile	boeingData/ipo3/ipo.xsd boeingData/ipo3/address.xsd boeingData/ipo3/itematt.xsd
+1.1	boeingMeta/BoeingXSDTestSet.testSet	ipo3	../boeingData/ipo3/ipo.xsd	valid	valid	valid	compile	boeingData/ipo3/ipo.xsd boeingData/ipo3/address.xsd boeingData/ipo3/itematt.xsd
+1.0	boeingMeta/BoeingXSDTestSet.testSet	ipo4	../boeingData/ipo4/ipo.xsd	valid	valid	valid	compile	boeingData/ipo4/ipo.xsd boeingData/ipo4/address.xsd boeingData/ipo4/itematt.xsd
+1.1	boeingMeta/BoeingXSDTestSet.testSet	ipo4	../boeingData/ipo4/ipo.xsd	valid	valid	valid	compile	boeingData/ipo4/ipo.xsd boeingData/ipo4/address.xsd boeingData/ipo4/itematt.xsd
+1.0	boeingMeta/BoeingXSDTestSet.testSet	ipo5	../boeingData/ipo5/ipo.xsd	valid	valid	valid	compile	boeingData/ipo5/ipo.xsd boeingData/ipo5/address.xsd boeingData/ipo5/itematt.xsd
+1.1	boeingMeta/BoeingXSDTestSet.testSet	ipo5	../boeingData/ipo5/ipo.xsd	valid	valid	valid	compile	boeingData/ipo5/ipo.xsd boeingData/ipo5/address.xsd boeingData/ipo5/itematt.xsd
+1.0	boeingMeta/BoeingXSDTestSet.testSet	ipo6	../boeingData/ipo6/ipo.xsd	valid	valid	valid	compile	boeingData/ipo6/ipo.xsd boeingData/ipo6/address.xsd boeingData/ipo6/itematt.xsd boeingData/ipo6/extend.xsd
+1.1	boeingMeta/BoeingXSDTestSet.testSet	ipo6	../boeingData/ipo6/ipo.xsd	valid	valid	valid	compile	boeingData/ipo6/ipo.xsd boeingData/ipo6/address.xsd boeingData/ipo6/itematt.xsd boeingData/ipo6/extend.xsd
+1.1	saxonMeta/Subsgroup.testSet	subsgroup003a.xsd	../saxonData/Subsgroup/subsgroup003a.xsd	valid	valid	valid	compile	saxonData/Subsgroup/subsgroup003a.xsd saxonData/Subsgroup/subsgroup003b.xsd saxonData/Subsgroup/subsgroup003c.xsd
+1.1	ibmMeta/assertion.testSet	d4_3_15ii29s	../ibmData/instance_invalid/D4_3_15/d4_3_15ii29.xsd	valid	valid	valid	compile	ibmData/instance_invalid/D4_3_15/d4_3_15ii29.xsd ibmData/instance_invalid/D4_3_15/d4_3_15ii29b.xsd
+1.1	ibmMeta/assertion.testSet	d4_3_15ii30s	../ibmData/instance_invalid/D4_3_15/d4_3_15ii30.xsd	valid	valid	valid	compile	ibmData/instance_invalid/D4_3_15/d4_3_15ii30.xsd ibmData/instance_invalid/D4_3_15/d4_3_15ii30b.xsd
+1.1	ibmMeta/constraintsOnAttribute.testSet	s3_2_3ii02s	../ibmData/instance_invalid/S3_2_3/s3_2_3ii02.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_2_3/s3_2_3ii02.xsd ibmData/instance_invalid/S3_2_3/s3_2_3ii02b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii01s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii01.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii01.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii01b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii03s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii03.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii03.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii03b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii05s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii05.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii05.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii05b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii06s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii06.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii06.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii06b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii07s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii07.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii07.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii07b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii08s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii08.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii08.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii08b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii09s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii09.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii09.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii09b.xsd
+1.1	ibmMeta/defaultAttributesApply.testSet	s3_4_2_4ii10s	../ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii10.xsd	valid	valid	valid	compile	ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii10.xsd ibmData/instance_invalid/S3_4_2_4/s3_4_2_4ii10b.xsd
+1.1	ibmMeta/xsImportReference.testSet	s4_2_6si01s	../ibmData/schema_invalid/S4_2_6/s4_2_6si01.xsd	invalid	invalid	invalid	compile	ibmData/schema_invalid/S4_2_6/s4_2_6si01.xsd ibmData/schema_invalid/S4_2_6/s4_2_6si01b.xsd
+1.1	wgMeta/IRI.testSet	URI-3986-valid-001	../wgData/iri/URI-3986-valid-001.xml	valid	valid	valid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	URI-3986-valid-002	../wgData/iri/URI-3986-valid-002.xml	valid	valid	valid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	URI-3986-valid-003	../wgData/iri/URI-3986-valid-003.xml	valid	valid	valid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	URI-3986-invalid-001	../wgData/iri/URI-3986-invalid-001.xml	invalid	invalid	invalid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	URI-3986-invalid-002	../wgData/iri/URI-3986-invalid-002.xml	invalid	invalid	invalid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	URI-3986-invalid-003	../wgData/iri/URI-3986-invalid-003.xml	invalid	invalid	invalid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	absolute-URI-3986-valid-001	../wgData/iri/absolute-URI-3986-valid-001.xml	valid	valid	valid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	absolute-URI-3986-valid-002	../wgData/iri/absolute-URI-3986-valid-002.xml	valid	valid	valid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	absolute-URI-3986-valid-003	../wgData/iri/absolute-URI-3986-valid-003.xml	valid	valid	valid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	absolute-URI-3986-invalid-001	../wgData/iri/absolute-URI-3986-invalid-001.xml	invalid	invalid	invalid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	absolute-URI-3986-invalid-002	../wgData/iri/absolute-URI-3986-invalid-002.xml	invalid	invalid	invalid	validation	wgData/iri/ElementDeclarations.xsd
+1.1	wgMeta/IRI.testSet	absolute-URI-3986-invalid-003	../wgData/iri/absolute-URI-3986-invalid-003.xml	invalid	invalid	invalid	validation	wgData/iri/ElementDeclarations.xsd

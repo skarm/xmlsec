@@ -904,7 +904,14 @@ func validXSD10URI(uri string) bool {
 
 	path, _, _ := strings.Cut(uri, "?")
 	if strings.HasPrefix(path, "//") {
-		authority, rest, _ := strings.Cut(path[2:], "/")
+		authority, rest, hasPath := strings.Cut(path[2:], "/")
+		// Follow the XSD test group's interpretation of the ambiguous
+		// empty authority (W3C issue 4048). A network path must supply
+		// an authority or an absolute path, as in file:///tmp.
+		if authority == "" && !hasPath {
+			return false
+		}
+
 		if !validXSD10Authority(authority) {
 			return false
 		}

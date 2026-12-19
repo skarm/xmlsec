@@ -18,6 +18,9 @@ import (
 	"github.com/skarm/xmlsec/resource"
 )
 
+// Only a standalone resolver signal can produce this internal error.
+var errAbsentDocument = errors.New("xsd: no document at schema location")
+
 // schemaLoader enforces the resource budgets for one compilation.
 type schemaLoader struct {
 	resolver          resource.Resolver
@@ -55,6 +58,11 @@ func (l *schemaLoader) parse(ctx context.Context, uri string) (*xdm.Document, er
 	r, err := l.resolver.Resolve(ctx, uri)
 	if !nilcheck.IsNil(r) {
 		defer func() { _ = r.Close() }()
+	}
+
+	if nilcheck.IsNil(r) && err == ErrLocationAbsent && ctx.Err() == nil { //nolint:errorlint // A wrapped or joined error must still fail.
+		l.documents--
+		return nil, errAbsentDocument
 	}
 
 	if err != nil || nilcheck.IsNil(r) {

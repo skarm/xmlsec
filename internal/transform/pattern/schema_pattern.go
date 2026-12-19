@@ -97,6 +97,12 @@ func translateSchemaProperty(name string, neg, inClass bool, syntax regexSyntax)
 	if strings.HasPrefix(name, unicodeBlockPrefix) {
 		block := name[len(unicodeBlockPrefix):]
 
+		// XSD 1.1 G.4.2 [96] requires an ASCII block name. Only a
+		// syntactically valid but unknown name gets the wildcard fallback.
+		if syntax == schema11Syntax && !validSchemaBlockName(block) {
+			return "", &regexError{Code: lexicon.ErrFORX0002, Message: "invalid Unicode block: " + name}
+		}
+
 		ranges, ok := schemaUnicodeBlock(block)
 		if syntax == schema10Syntax && strings.EqualFold(block, "PrivateUse") {
 			ranges, ok = schemaPrivateUseBlockRange, true
@@ -123,7 +129,7 @@ func translateSchemaProperty(name string, neg, inClass bool, syntax regexSyntax)
 		}
 	}
 
-	if script := isSchemaRegexScript(name); !script && len(name) != 1 && len(name) != 2 {
+	if !isGoSupportedProperty(name) {
 		return "", &regexError{Code: lexicon.ErrFORX0002, Message: "unknown Unicode property: " + name}
 	}
 
@@ -203,24 +209,14 @@ MusicalSymbols MathematicalAlphanumericSymbols CJKUnifiedIdeographsExtensionB CJ
 	return blocks
 }
 
-// isSchemaRegexScript lists script names supported by Go's regexp engine.
-func isSchemaRegexScript(local string) bool {
-	switch local {
-	case "Arabic", "Armenian", "Bengali", "Bopomofo",
-		"Braille", "Buhid", "Canadian_Aboriginal", "Cherokee",
-		"Common", "Cyrillic", "Devanagari", "Ethiopic",
-		"Georgian", "Greek", "Gujarati", "Gurmukhi",
-		"Han", "Hangul", "Hanunoo", "Hebrew",
-		"Hiragana", "Inherited", "Kannada", "Katakana",
-		"Khmer", "Lao", "Latin", "Limbu",
-		"Malayalam", "Mongolian", "Myanmar", "Ogham",
-		"Oriya", "Runic", "Sinhala", "Syriac",
-		"Tagalog", "Tagbanwa", "Tamil", "Telugu",
-		"Thaana", "Thai", "Tibetan", "Yi":
-		return true
-	default:
-		return false
+func validSchemaBlockName(name string) bool {
+	for _, r := range name {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
 	}
+
+	return name != ""
 }
 
 func complementClassRanges(spec string) (string, error) {

@@ -673,10 +673,7 @@ func (c *compiler) recordDerivationBaseRef(ctx context.Context, elem *xdm.Elemen
 // <xs:extension> under <xs:complexContent> (or a bare complexType derivation),
 // shared by parseRestriction/parseExtension so the two cannot diverge. kind selects
 // the restriction-vs-extension behavior (an extension warns+skips a pointless
-// use="prohibited" attribute). The XSD 3.4.2 body content model is
-// (annotation?, openContent?, (group|all|choice|sequence)?,
-// ((attribute|attributeGroup)*, anyAttribute?), assert*). This body grammar is
-// version-INDEPENDENT, so the ordering/cardinality checks (single model group,
+// use="prohibited" attribute). Common ordering/cardinality checks (single model group,
 // model group before attributes, attribute before anyAttribute, single
 // anyAttribute, annotation first/at-most-one, nothing after the trailing assert*,
 // reject stray children) run in BOTH XSD 1.0 and 1.1. openContent/assert are 1.1
@@ -736,6 +733,13 @@ func (c *compiler) parseComplexContentDerivationBody(ctx context.Context, elem *
 		if err := c.readComplexDerivationChild(ctx, elem, ce, td, &state, reportOrder, kind); err != nil {
 			return err
 		}
+	}
+
+	// XSD 1.1 Appendix A, complexRestrictionType: the optional branch
+	// is (openContent?, typeDefParticle). Only extension allows the
+	// particle to be absent when openContent is present.
+	if kind == derivationRestriction && state.openContentSeen && state.contentModelChild == "" {
+		reportOrder(elem, "An 'openContent' in a restriction must be followed by a group, all, choice or sequence.")
 	}
 
 	return nil

@@ -188,11 +188,30 @@ func substElementRestrictionAllowed(ctx context.Context) bool {
 	return v
 }
 
+// XSD 1.0 §3.9.6 ignores singleton choices with unit occurrence on
+// both sides before dispatching by term. Keep the child's own bounds.
+func unwrapChoice(p *particle) *particle {
+	for p.MinOccurs == 1 && p.MaxOccurs == 1 {
+		group, ok := p.Term.(*modelGroup)
+		if !ok || group.Compositor != compositorChoice || len(group.Particles) != 1 {
+			break
+		}
+
+		p = group.Particles[0]
+	}
+
+	return p
+}
+
 // particleValidRestriction reports whether the restriction particle r is a valid
 // restriction of the base particle b. Returning true means "accepted" — and, per
 // the conservative contract above, it also returns true for any case the
 // recursion is not confident enough to reject.
 func particleValidRestriction(ctx context.Context, r, b *particle, schema *Schema, version Version) bool {
+	if version == Version10 {
+		r, b = unwrapChoice(r), unwrapChoice(b)
+	}
+
 	switch rt := r.Term.(type) {
 	case *elementDeclaration:
 		switch bt := b.Term.(type) {
@@ -584,6 +603,10 @@ func groupRestrictsGroup(ctx context.Context, r *particle, rg *modelGroup, b *pa
 		if !occurrenceEmptiableRestriction(r, b, version) {
 			return false
 		}
+		// XSD 1.0 uses the ordered Recurse rule even for all:all.
+		if version == Version10 {
+			return recurseOrdered(ctx, rg.Particles, bg.Particles, schema, version)
+		}
 		// XSD 1.1: an xs:all may contain element wildcards. recurseAll maps each
 		// derived particle to ONE base particle, but a derived wildcard may need
 		// the UNION of the base all's wildcards, so use the wildcard-aware check.
@@ -593,24 +616,28 @@ func groupRestrictsGroup(ctx context.Context, r *particle, rg *modelGroup, b *pa
 
 		return recurseAll(ctx, rg.Particles, bg.Particles, schema, version)
 	case rg.Compositor == compositorChoice && bg.Compositor == compositorChoice:
-		if !occurrenceEmptiableRestriction(r, b, version) {
-			return false
-		}
-
-		if !recurseChoiceUnordered(ctx, rg.Particles, bg.Particles, schema, version) {
-			return false
-		}
-
-		if version == Version11 && choiceReadmitsBaseElementUnsoundly(ctx, bg, rg, schema, version) {
-			return false
-		}
-
-		return true
+		return choiceRestrictsChoice(ctx, r, rg, b, bg, schema, version)
 	case rg.Compositor == compositorSequence && bg.Compositor == compositorChoice:
 		return sequenceRestrictsChoice(ctx, r, rg, b, bg, schema, version)
 	default:
 		return mixedGroupsRestrict(ctx, r, rg, b, bg, schema, version)
 	}
+}
+
+func choiceRestrictsChoice(ctx context.Context, r *particle, rg *modelGroup, b *particle, bg *modelGroup, schema *Schema, version Version) bool {
+	if !occurrenceEmptiableRestriction(r, b, version) {
+		return false
+	}
+
+	if !recurseChoice(ctx, rg.Particles, bg.Particles, schema, version) {
+		return false
+	}
+
+	if version == Version11 && choiceReadmitsBaseElementUnsoundly(ctx, bg, rg, schema, version) {
+		return false
+	}
+
+	return true
 }
 
 func mixedGroupsRestrict(ctx context.Context, r *particle, rg *modelGroup, b *particle, bg *modelGroup, schema *Schema, version Version) bool {
@@ -686,20 +713,20 @@ func mixedGroupsRestrict(ctx context.Context, r *particle, rg *modelGroup, b *pa
 }
 
 func sequenceRestrictsChoice(ctx context.Context, r *particle, rg *modelGroup, b *particle, bg *modelGroup, schema *Schema, version Version) bool {
-	// MapAndSum (XSD §3.9.6): a derived SEQUENCE restricting a base CHOICE. Every
-	// member of the derived sequence must be a valid restriction of SOME branch
-	// of the base choice, AND the total number of elements the derived sequence
-	// can emit must be within the base choice particle's occurrence range — a
-	// base choice{bMin,bMax} accepts between bMin and bMax elements (each one
-	// matching a branch), so a derived sequence that emits [dMin,dMax] elements
-	// is valid iff bMin <= dMin and dMax <= bMax. The comparison is on the
-	// derived's TOTAL element-emission range, NOT the derived group's raw
-	// occurrence range (always 1,1 for a top-level sequence): base choice{2,2}
-	// must accept sequence(a,b) (emits 2), while base choice(a){1,1} must still
-	// reject sequence(a,b) (emits 2 > 1).
-	dMin, dMax := particleElementRange(r)
+	// XSD 1.0 MapAndSum counts one mapping per sequence member. The
+	// member's own occurrence is checked when matching the alternative.
+	// XSD 1.1 uses the effective language of each particle instead.
+	var dMin, dMax, bMin, bMax int
 
-	bMin, bMax := particleElementRange(b)
+	if version == Version10 {
+		n := len(nonEmittingFiltered(rg.Particles))
+		dMin, dMax = occursMul(r.MinOccurs, n), occursMul(r.MaxOccurs, n)
+		bMin, bMax = b.MinOccurs, b.MaxOccurs
+	} else {
+		dMin, dMax = particleElementRange(r)
+		bMin, bMax = particleElementRange(b)
+	}
+
 	if !occurrenceValidRestriction(dMin, dMax, bMin, bMax) {
 		return false
 	}
@@ -717,7 +744,7 @@ func sequenceRestrictsChoice(ctx context.Context, r *particle, rg *modelGroup, b
 			return false
 		}
 	}
-	// Element-over-wildcard precedence (as in recurseChoiceUnordered): a derived
+	// Element-over-wildcard precedence (as in recurseChoice): a derived
 	// sequence that drops a base choice element branch but carries a wildcard member
 	// re-admitting its name loses the base element's validation.
 	if version == Version11 && choiceReadmitsBaseElementUnsoundly(ctx, bg, rg, schema, version) {
@@ -1494,7 +1521,7 @@ func pointlessReduce(p *particle) (*particle, bool) {
 		// A prohibited SINGLE member cannot be `only`: it emits nothing, so the
 		// loop above skips it via particleEmitsNothing (like reduceSingletonGroup),
 		// hence only.MaxOccurs >= 1 always. A prohibited derived GROUP emits nothing
-		// too, and every caller (recurseOrdered/recurseChoiceUnordered/recurseAll,
+		// too, and every caller (recurseOrdered/recurseChoice/recurseAll,
 		// the sequence:choice map-and-sum, and the top-level ModelGroup base) drops
 		// a non-emitting derived particle BEFORE particleValidRestriction, so a
 		// prohibited group is filtered out before it could fold here.
@@ -1534,16 +1561,21 @@ func recurseOrdered(ctx context.Context, rParticles, bParticles []*particle, sch
 		}
 
 		if ri < len(rParticles) {
+			// Classify the same effective pair that the restriction check sees.
+			rp := rParticles[ri]
+			if version == Version10 {
+				rp, bp = unwrapChoice(rp), unwrapChoice(bp)
+			}
 			// A DIRECT element-to-element positional pair is the sound site for
 			// substitution-group-member restriction (see substElementRestrictionKey):
 			// enable it only here, so a group descent (e.g. sequence:choice MapAndSum)
 			// does not inherit it.
 			pairCtx := ctx
-			if isElementParticle(rParticles[ri]) && isElementParticle(bp) {
+			if isElementParticle(rp) && isElementParticle(bp) {
 				pairCtx = withSubstElementRestriction(ctx)
 			}
 
-			if particleValidRestriction(pairCtx, rParticles[ri], bp, schema, version) {
+			if particleValidRestriction(pairCtx, rp, bp, schema, version) {
 				ri++
 				continue
 			}
@@ -1626,13 +1658,9 @@ func nonEmittingFiltered(particles []*particle) []*particle {
 	return out
 }
 
-// recurseChoiceUnordered implements the choice→choice mapping (RecurseLax,
-// XSD §3.9.6): order is NOT significant in a choice, so each derived alternative
-// need only be a valid restriction of SOME base alternative, and base
-// alternatives may be dropped freely (narrowing a choice to fewer branches is a
-// valid restriction). A derived alternative with no matching base alternative is
-// a clear violation (it admits content the base choice does not).
-func recurseChoiceUnordered(ctx context.Context, rParticles, bParticles []*particle, schema *Schema, version Version) bool {
+// XSD 1.0 RecurseLax allows dropping alternatives but preserves their
+// order. In 1.1 a reordered choice can still accept the same language.
+func recurseChoice(ctx context.Context, rParticles, bParticles []*particle, schema *Schema, version Version) bool {
 	for _, rp := range rParticles {
 		// A prohibited derived alternative emits nothing — it admits no content the
 		// base must accept, so it needs no matching base alternative.
@@ -1642,9 +1670,14 @@ func recurseChoiceUnordered(ctx context.Context, rParticles, bParticles []*parti
 
 		matched := false
 
-		for _, bp := range bParticles {
+		for i, bp := range bParticles {
 			if particleValidRestriction(ctx, rp, bp, schema, version) {
+				if version == Version10 {
+					bParticles = bParticles[i+1:]
+				}
+
 				matched = true
+
 				break
 			}
 		}

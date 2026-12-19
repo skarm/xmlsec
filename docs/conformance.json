@@ -16359,7 +16359,15 @@
           "xsd/validate_elem.go",
           "xsd/link_refs.go",
           "xsd/restriction_particle.go",
-          "internal/transform/pattern/schema_pattern.go"
+          "internal/transform/pattern/schema_pattern.go",
+          "xsd/compile.go",
+          "xsd/compile_imports.go",
+          "xsd/read_elements.go",
+          "internal/transform/pattern/regex_translate.go",
+          "xsd/check_upa.go",
+          "xsd/check_element_consistent.go",
+          "internal/transform/xdm/lexical/validate.go",
+          "xsd/override.go"
         ]
       },
       "tests": {
@@ -16417,6 +16425,70 @@
           {
             "file": "xsd/profile_test.go",
             "name": "TestSchemaEffectiveParticles"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportAssembly"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaRestrictionOrder"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaUnknownXMLAttribute"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaChoiceSequenceMapping"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportNoNamespace"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaChoiceMappingCount"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchemaGroupingWithoutCaptures"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbsentLocation"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbstractSubstitutionCompetition"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestReciprocalRedefine"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestRepeatedLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_datatypes_test.go",
+            "name": "TestAnyURINetworkPath"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestImportedNotationSources"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestChoiceRestrictionOccurrenceGap"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestChoiceSubstitutionRestriction"
           }
         ],
         "negative": [
@@ -16471,6 +16543,70 @@
           {
             "file": "xsd/profile_test.go",
             "name": "TestSchemaEffectiveParticles"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportAssembly"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaRestrictionOrder"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaUnknownXMLAttribute"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaChoiceSequenceMapping"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportNoNamespace"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaChoiceMappingCount"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchemaGroupingWithoutCaptures"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbsentLocation"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbstractSubstitutionCompetition"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestReciprocalRedefine"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestRepeatedLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_datatypes_test.go",
+            "name": "TestAnyURINetworkPath"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestImportedNotationSources"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestChoiceRestrictionOccurrenceGap"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestChoiceSubstitutionRestriction"
           }
         ]
       },
@@ -16534,7 +16670,17 @@
           "xsd/validate_elem.go",
           "xsd/link_refs.go",
           "xsd/restriction_particle.go",
-          "internal/transform/pattern/schema_pattern.go"
+          "internal/transform/pattern/schema_pattern.go",
+          "xsd/compile.go",
+          "xsd/compile_imports.go",
+          "xsd/read_elements.go",
+          "internal/transform/pattern/regex_translate.go",
+          "xsd/check_upa.go",
+          "xsd/check_element_consistent.go",
+          "xsd/validate_idc.go",
+          "internal/transform/xdm/lexical/validate.go",
+          "xsd/read_types.go",
+          "xsd/override.go"
         ]
       },
       "tests": {
@@ -16604,6 +16750,74 @@
           {
             "file": "xsd/profile_test.go",
             "name": "TestSchema11DerivedAttributesAndAll"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportAssembly"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaRestrictionOrder"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaUnknownXMLAttribute"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaChoiceSequenceMapping"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportNoNamespace"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchemaGroupingWithoutCaptures"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbsentLocation"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbstractSubstitutionCompetition"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestReciprocalRedefine"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestInstanceAttributeFields"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestRepeatedLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_datatypes_test.go",
+            "name": "TestAnyURINetworkPath"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchema11PropertyGrammar"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchema11SupplementaryProperties"
+          },
+          {
+            "file": "xsd/open_content_restriction_test.go",
+            "name": "TestRestrictionOpenContentParticle"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestImportedNotationSources"
           }
         ],
         "negative": [
@@ -16670,6 +16884,74 @@
           {
             "file": "xsd/profile_test.go",
             "name": "TestSchema11DerivedAttributesAndAll"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportAssembly"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaRestrictionOrder"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaUnknownXMLAttribute"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaChoiceSequenceMapping"
+          },
+          {
+            "file": "xsd/profile_test.go",
+            "name": "TestSchemaImportNoNamespace"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchemaGroupingWithoutCaptures"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbsentLocation"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestAbstractSubstitutionCompetition"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestReciprocalRedefine"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestInstanceAttributeFields"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestRepeatedLocationOrder"
+          },
+          {
+            "file": "xsd/catalog_datatypes_test.go",
+            "name": "TestAnyURINetworkPath"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchema11PropertyGrammar"
+          },
+          {
+            "file": "internal/transform/pattern/regex_translate_test.go",
+            "name": "TestSchema11SupplementaryProperties"
+          },
+          {
+            "file": "xsd/open_content_restriction_test.go",
+            "name": "TestRestrictionOpenContentParticle"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestImportedNotationSources"
           }
         ]
       },

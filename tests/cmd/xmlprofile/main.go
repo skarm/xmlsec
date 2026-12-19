@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	origin    = "https://suite.invalid/"
-	edition11 = "1.1"
-	skipped   = "skip"
+	inputError = "input"
+	origin     = "https://suite.invalid/"
+	edition11  = "1.1"
+	skipped    = "skip"
 )
 
 // Large catalog documents and character-class fixtures exceed the host
@@ -65,6 +66,8 @@ func main() {
 	}
 }
 
+var errOffline = errors.New("offline reference")
+
 func (s suite) resolve(_ context.Context, id string) (io.ReadCloser, error) {
 	switch id {
 	case "http://www.w3.org/XML/2008/06/xlink.xsd":
@@ -74,7 +77,7 @@ func (s suite) resolve(_ context.Context, id string) (io.ReadCloser, error) {
 	}
 
 	if !strings.HasPrefix(id, origin) {
-		return nil, fmt.Errorf("offline reference %q", id)
+		return nil, fmt.Errorf("%w %q", errOffline, id)
 	}
 
 	name, err := url.PathUnescape(strings.TrimPrefix(id, origin))
@@ -184,7 +187,7 @@ func (s suite) xmlCase(ctx context.Context, base string, a map[string]string) {
 
 		var pe *os.PathError
 		if errors.As(err, &pe) || errors.Is(err, document.ErrLimit) {
-			status = "input"
+			status = inputError
 		} else if (err != nil) != (a["TYPE"] == "not-wf") {
 			status = "FAIL"
 		}

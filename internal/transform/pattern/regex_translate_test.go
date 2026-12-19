@@ -459,3 +459,62 @@ func assertRegexMatch(t *testing.T, compiled *Program, value string, want bool) 
 		t.Fatalf("Match(%q) = %v, %v; want %v", value, got, err, want)
 	}
 }
+
+func TestSchemaGroupingWithoutCaptures(t *testing.T) {
+	t.Parallel()
+	const n = maxBacktrackGroups + 1
+	for _, v := range []bool{false, true} {
+		p, err := CompileSchemaPattern(strings.Repeat("(a)", n)+`[(]\)`, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, suffix := range []string{"()", "(("} {
+			ok, err := p.Match(t.Context(), strings.Repeat("a", n)+suffix, Work{})
+			if err != nil || ok != (suffix == "()") {
+				t.Fatal(v, ok, err)
+			}
+		}
+
+		if _, err = CompileSchemaPattern(strings.Repeat("(", maxGroupDepth+1)+"a"+strings.Repeat(")", maxGroupDepth+1), v); err == nil {
+			t.Fatal("nesting limit lost")
+		}
+	}
+}
+
+func TestSchema11PropertyGrammar(t *testing.T) {
+	t.Parallel()
+	for _, pattern := range []string{`\p{Greek}`, `[\P{Yi}]`, `\p{Cs}`, `\p{Is}`, `\P{IsNot_A_Block}`, `[\p{IsBasic Latin}]`, `\p{IsBaſicLatin}`} {
+		if _, err := CompileSchemaPattern(pattern, true); err == nil {
+			t.Errorf("accepted %q", pattern)
+		}
+	}
+	for _, pattern := range []string{`\p{IsFuture-1}`, `\P{IsFuture-1}`} {
+		p, err := CompileSchemaPattern(pattern, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertRegexMatch(t, p, "A", true)
+		assertRegexMatch(t, p, "\U0001D7FF", true)
+	}
+}
+
+func TestSchema11SupplementaryProperties(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		pattern, yes, no string
+	}{
+		{`\p{Lu}`, "\U0001D7A8", "\U0001D7C9"},
+		{`\p{M}`, "\U0001D172", "\U0001D7A8"},
+		{`\d`, "\U0001D7FF", "\U0001D7CD"},
+		{`[\D]`, "\U0001D7CD", "\U0001D7CE"},
+		{`\p{IsPrivateUse}+`, "\uE000\U000F0000\U000FFFFD\U00100000\U0010FFFD", "\U0010FFFE"},
+	} {
+		p, err := CompileSchemaPattern(tc.pattern, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertRegexMatch(t, p, tc.yes, true)
+		assertRegexMatch(t, p, tc.no, false)
+	}
+}
