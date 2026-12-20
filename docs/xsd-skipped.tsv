@@ -35,10 +35,10 @@ edition	set	test	expected	path	reason	status	probe
 1.1	msMeta/Attribute_w3c.xml	attP031.i	-	../msData/attribute/attP031.xml	no expectation for edition / skip	unscored	blocked
 1.0	msMeta/DataTypes_w3c.xml	anyURI_a001_1336.v	valid	../msData/datatypes/Facets/anyURI/anyURI_a001.xml	requires 1.1 / skip	unscored	blocked
 1.0	msMeta/DataTypes_w3c.xml	anyURI_b004_1354.v	valid	../msData/datatypes/Facets/anyURI/anyURI_b004.xml	requires 1.1 / skip	unscored	blocked
-1.0	msMeta/DataTypes_w3c.xml	anyURI_b006_1356.i	invalid	../msData/datatypes/Facets/anyURI/anyURI_b006.xml	requires 1.1	unscored	invalid
+1.0	msMeta/DataTypes_w3c.xml	anyURI_b006_1356.i	invalid	../msData/datatypes/Facets/anyURI/anyURI_b006.xml	requires 1.1 / skip	unscored	blocked
 1.0	msMeta/DataTypes_w3c.xml	dtZ107447_a_2245.i	valid	../msData/datatypes/test107447.xml	requires 1.1 / skip	unscored	blocked
-1.0	msMeta/Element_w3c.xml	elemZ031	indeterminate	../msData/element/elemZ031.xsd	indeterminate	unscored	invalid
-1.1	msMeta/Element_w3c.xml	elemZ031	indeterminate	../msData/element/elemZ031.xsd	indeterminate	unscored	invalid
+1.0	msMeta/Element_w3c.xml	elemZ031	indeterminate	../msData/element/elemZ031.xsd	indeterminate	unscored	valid
+1.1	msMeta/Element_w3c.xml	elemZ031	indeterminate	../msData/element/elemZ031.xsd	indeterminate	unscored	valid
 1.1	msMeta/IdentityConstraint_w3c.xml	idH031	valid	../msData/identityConstraint/idH031.xsd	requires 1.0	unscored	valid
 1.1	msMeta/IdentityConstraint_w3c.xml	idH031.v	valid	../msData/identityConstraint/idH031.xml	requires 1.0	unscored	valid
 1.0	msMeta/IdentityConstraint_w3c.xml	idH031	valid	../msData/identityConstraint/idH031.xsd	requires 1.1	unscored	valid

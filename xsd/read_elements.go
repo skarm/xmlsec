@@ -98,8 +98,9 @@ func parseParticleOccurs(elem *xdm.Element) (int, int) {
 	minOccurs := 1
 	maxOccurs := 1
 
-	if v := getAttr(elem, attrMinOccurs); v != "" {
-		if n, ok := parseNonNegativeOccurs(v, false); ok {
+	minRaw := getAttr(elem, attrMinOccurs)
+	if minRaw != "" {
+		if n, ok := parseNonNegativeOccurs(minRaw, false); ok {
 			minOccurs = n
 		}
 	}
@@ -107,6 +108,11 @@ func parseParticleOccurs(elem *xdm.Element) (int, int) {
 	if v := getAttr(elem, attrMaxOccurs); v != "" {
 		if n, ok := parseNonNegativeOccurs(v, true); ok {
 			maxOccurs = n
+			// Overflow normally widens the upper bound. An exact count
+			// must stay exact or UPA sees a spurious optional repetition.
+			if n == unbounded && v != attrValUnbounded && minOccurs == occursOverflowClamp && compareNonNegDigits(minRaw, v) == 0 {
+				maxOccurs = minOccurs
+			}
 		}
 	}
 

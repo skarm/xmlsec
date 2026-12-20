@@ -321,3 +321,42 @@ func TestChoiceSubstitutionRestriction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExactParticleBeyondInt64(t *testing.T) {
+	const count = "100000000000000000000"
+	const next = `<xs:element name="a"/>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		for _, tc := range []struct {
+			maximum, following string
+			valid              bool
+		}{
+			{count, next, true},
+			{"00" + count, next, true},
+			// A nonempty optional tail only conflicts when another a follows.
+			{"100000000000000000001", "", true},
+			{"100000000000000000001", next, false},
+			{"unbounded", next, false},
+			// Test the reversed range in isolation to rule out a UPA failure.
+			{"99999999999999999999", "", false},
+		} {
+			source := `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+				<xs:element name="root"><xs:complexType><xs:sequence>
+					<xs:element name="a" minOccurs="` + count + `" maxOccurs="` + tc.maximum + `"/>
+					` + tc.following + `
+				</xs:sequence></xs:complexType></xs:element></xs:schema>`
+			schema, err := xsd.Compile(t.Context(), xml(t, source), xsd.CompileOptions{Version: v})
+			if !tc.valid {
+				if !errors.Is(err, xsd.ErrSchema) {
+					t.Fatalf("version %v, %+v: %v", v, tc, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("version %v, %+v: %v", v, tc, err)
+			}
+			if _, err = schema.Validate(t.Context(), xml(t, `<root><a/><a/></root>`)); !errors.Is(err, xsd.ErrValidation) {
+				t.Fatalf("version %v, %+v: short sequence: %v", v, tc, err)
+			}
+		}
+	}
+}

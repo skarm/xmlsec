@@ -76,16 +76,16 @@ failure establishes the validity of the instance.
 Of 213 former skips, 23 now agree, three differ and ten have input errors.
 The other 177 have the following dispositions.
 
-- 139 have no applicable binary result. The catalog specifies another
-  edition in 91 cases, a Unicode version in two, indeterminate validity in
-  30 and no applicable expectation in 16. Of these probes, 68 yielded
-  a binary outcome, 66 were blocked and five had input errors.
+- 139 have no applicable binary expectation. Of these probes, 67 yielded
+  a binary outcome, 67 were blocked and five had input errors. The
+  [unscored review](#rechecking-139-unscored-observations) accounts for
+  the edition and Unicode selectors.
 - 22 attMd instances have no governing declaration or explicit xsi:type.
   An empty-schema rejection cannot establish the intended check of the
   misspelled attributes.
 - 16 instances could not run after principal schema failure. They include
-  five IBM wildcard cases using 1.1 syntax in a 1.0 run, six circular
-  schema cases, two ste110 instances, particlesZ001.i, particlesZ007.i
+  five IBM wildcard cases using 1.1 syntax in a 1.0 run, six conflicting
+  redefinition cases, two ste110 instances, particlesZ001.i, particlesZ007.i
   and over027.n01.xml.
 
 The ten newly diagnosed input errors consist of addB063.i and addB124.i
@@ -163,6 +163,127 @@ All 46 original rows still count as FAIL.
   the prohibited attribute in attP031.i and supplying an integer in
   e1bis.xml each restore validity.
 
+### Rechecking 58 incomplete instance assessments
+
+[TestXSDIncompleteAssessments](../tests/cmd/xmlprofile/blocked_test.go)
+joins the [input rows](xsd-open-cases.tsv) and the [unassessed and skipped
+rows](xsd-skipped.tsv) to the publisher's groups by edition, set, name
+and path. All 58 expect an invalid instance. The controls change copies
+in memory and leave the original scores unchanged. There are 31 observations
+in 1.0 and 27 in 1.1. The 139 unscored rows have no applicable binary
+expectation and are outside this review.
+
+#### Input failures (20)
+
+Each of these ten fixtures runs in both editions.
+
+- The three Sun psContents instances have a missing end tag, a mismatched
+  end-tag prefix or a misplaced quote in a date attribute. Correcting only
+  the XML syntax makes all six instances pass their original schemas.
+- In addB063 removing text after the schema root exposes an unqualified
+  instance root. A qualified root with a typed wildcard child followed by
+  e2 passes. In addB120 the instance passes after removing the attribute
+  declaration from the sequence.
+- In addB124 closing and correctly capitalizing whiteSpace exposes a fixed
+  value on an ID in 1.0. Removing that constraint in 1.0 allows compilation.
+  In both editions the decimal att8 then fails with internal whitespace
+  and passes with `1.234`.
+- Both addB138 and addB139 attempt to undeclare a prefix in XML 1.0.
+  Removing the undeclaration suffices for addB139. In addB138 the empty
+  target namespace also blocks compilation. With the target omitted and
+  a local wildcard, strict assessment rejects the undeclared foo element.
+  Changing the wildcard to skip accepts it.
+- In addB181 replacing the unknown xsd:foo type with xsd:string leaves no
+  inline instance. Adding a Lists-namespace foo element exercises validation
+  successfully. In addB191 an explicit import for the no-namespace schema
+  resolves b and the unchanged instance passes.
+
+#### No governing declaration (22)
+
+For attMd001.i through attMd011.i, both Go and Xerces reject the original
+and a copy stripped of the disputed attributes for lack of a declaration
+for doc. With an explicit `xsi:type="xs:anyType"` both copies pass. These
+88 checks per processor isolate the missing root declaration. They give
+no evidence that the disputed attributes caused a rejection.
+
+#### Blocked by the principal schema (16)
+
+- The five IBM instances use the 1.1 wildcard controls described above.
+- For schU3, removing the competing c-g1 redefinition in module b leaves
+  the one reached through d. For schU4 and schU5, removing the competing
+  g-g1 in f first exposes the c-g1 conflict. Keeping one definition of
+  each group allows all six original instances to pass. The schema tests
+  themselves have indeterminate expectations.
+- Breaking the ste110 cycle still leaves root undeclared. Declaring it
+  with type st accepts the original text in both editions.
+- In particlesZ001.i the narrowed 1.0 restriction rejects four element
+  children and accepts one. In particlesZ007.i the enumerated NOTATION
+  control exposes a gMonth error on `--01--`. A root containing only the
+  declared foo alternative passes.
+- The over027 schema itself is expected to be invalid in 1.1. Restricting
+  NOTATION to foo and bar lets the validator reject bez in the second
+  paragraph. Replacing bez with bar passes.
+
+Xerces stops at compilation on 14 of the 16 original blocked rows. It
+reaches validation on particlesZ007.i (xsd:string on all-ct) and
+over027.n01.xml (bare NOTATION on the first paragraph). These two results
+use different schemas from the in-memory controls.
+
+### Rechecking 139 unscored observations
+
+[TestXSDUnscored](../tests/cmd/xmlprofile/unscored_test.go) checks the
+[register](xsd-skipped.tsv) against the diagnostic runner. It pairs editions
+within a publisher group because different schemas can use the same test
+name and instance path. The 80 observations in 1.0 and 59 in 1.1 include
+44 accepted probes, 23 rejected probes, 67 blocked by schema compilation
+and five missing files. None changes the scored totals.
+
+- **91 edition exclusions.** 56 require 1.1 and 35 require 1.0. In the
+  required edition 77 already have a binary result, including the known
+  e1bis.xml difference. Two particlesZ026 entries remain indeterminate.
+  The remaining 12 are in sg-abstract-edc. The group requires 1.1 and
+  its instances require 1.0, so neither edition applies to both. Seven
+  are blocked by edc.xsd and five reference absent files (`e1se1.xml`,
+  `e1ite1s.xml`, `e1ite1t.xml`, `e1ite1.xml` and `e1ie1.xml`). The
+  runner does not substitute similarly named files. The 1.0 probe of
+  anyURI_b006_1356.i is now blocked by the earlier schema correction.
+- **16 Unicode observations.** Only reS17.v explicitly selects Unicode 4.0
+  on the instance test. The other seven fixtures specify Unicode versions
+  only on their expectations, accounting for 14 rows reported as missing an
+  edition expectation. All eight 1.0 probes match the Unicode 4.0 results
+  and all eight 1.1 probes match the Unicode 6.0 results. The controls
+  replace U+1369 through U+1371, U+0BE6 and U+023F with ASCII digits or
+  punctuation to isolate the pattern behavior. Agreement on these values
+  does not establish a general mapping between XSD and Unicode editions.
+- **Two missing edition expectations.** attP029.v and attP031.i only have
+  1.0 expectations. Their schemas fail compilation as expected in 1.1.
+  In 1.0 the first instance passes and the second is a reviewed difference.
+- **30 indeterminate observations.** The catalog leaves validity open.
+  Both editions accept addC002, addB071, elemZ031, schA2.i, schA5.i,
+  schA7.i, schG14, schZ012_a and schZ015. Both reject addB064 and addD003
+  for duplicate built-in types and schU3 through schU5 for competing
+  redefinitions. Renaming anyType in the first two exposes a second
+  collision on string. In 1.0 particlesZ026 repeats an attribute use and
+  blocks particlesZ026.v.
+
+The elemZ031 schema specifies the same 29-digit occurrence count twice.
+The former overflow handling capped the lower bound and widened the upper
+bound to unbounded, creating an optional repetition before an identically
+named particle. Equal numeric bounds now share the same finite cap. The
+[regression test](../xsd/profile_test.go) covers leading zeros, unequal
+bounds, an explicit unbounded maximum and a short instance. The processor
+still uses bounded machine counts.
+
+For the independent replay, Xerces received the catalog schemas, the
+local xml.xsd for the four Additional schemas and schA7_b.xsd for the
+hinted ns-b namespace. Of 67 binary probes, 52 agree. The 15 differences
+cover eight Unicode results, four built-in type collisions, two elemZ031
+counts outside Xerces' supported range and stZ073b.i in 1.0. For the last
+case Xerces accepts an explicit integer type on a restricted union and Go
+rejects it. Of 67 blocked probes Xerces stops at compilation on 66 and
+rejects anyURI_b006_1356.i during validation. No peer verdict is available
+for the five missing inputs.
+
 ### Review controls
 
 The import checks cover two distinct documents declaring the same
@@ -229,7 +350,7 @@ the catalogs offline. Its larger XML limits apply only to diagnostics.
 (cd "$D/xmlconf" && xmllint --nonet --noent --dtdattr xmlconf.xml > ../catalog.xml)
 go run ./tests/cmd/xmlprofile xml "$D" > "$D/xml.tsv"
 go run ./tests/cmd/xmlprofile xsd "$D" > "$D/xsd.tsv"
-XMLSEC_XMLPROFILE_DIR="$D" go test -count=1 -run '^TestXSDResidualCauses$' ./tests/cmd/xmlprofile
+XMLSEC_XMLPROFILE_DIR="$D" go test -count=1 -run '^TestXSD(ResidualCauses|IncompleteAssessments|Unscored)$' ./tests/cmd/xmlprofile
 go test -count=1 -tags interop ./document -run 'TestXMLContracts|TestXMLListTypesLibxml'
 go test -count=1 -tags interop ./tests/interop -run TestXML11JAXP -suite portable,xmlsec
 go test -count=1 ./xsd

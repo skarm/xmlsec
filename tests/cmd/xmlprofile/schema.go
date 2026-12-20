@@ -70,20 +70,24 @@ func (s suite) schemas(ctx context.Context) error {
 		}
 
 		for _, g := range tests.Groups {
-			version := g.Version
-			if version == "" {
-				version = tests.Version
-			}
-
 			for _, v := range []string{"1.0", edition11} {
-				if version == "" || slices.Contains(strings.Fields(version), v) {
-					s.runGroup(ctx, r.Href, g, v)
+				if tests.includes(g, v) {
+					s.runGroup(ctx, r.Href, g, v, printObservation)
 				}
 			}
 		}
 	}
 
 	return nil
+}
+
+func (catalog set) includes(g group, v string) bool {
+	version := g.Version
+	if version == "" {
+		version = catalog.Version
+	}
+
+	return version == "" || slices.Contains(strings.Fields(version), v)
 }
 
 func (t test) expected(v string) string {
@@ -102,7 +106,17 @@ func (t test) expected(v string) string {
 	return want
 }
 
-func (s suite) runGroup(ctx context.Context, ref string, g group, v string) {
+type observation struct {
+	status, edition, ref, want, href, reason string
+	entry                                    test
+	err                                      error
+}
+
+func printObservation(o observation) {
+	fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", o.status, o.edition, o.ref, o.entry.Name, o.want, o.href, o.reason, o.entry.Current.Status, strings.ReplaceAll(fmt.Sprint(o.err), "\n", " "))
+}
+
+func (s suite) runGroup(ctx context.Context, ref string, g group, v string, emit func(observation)) {
 	var schema *xsd.Schema
 
 	for i, t := range append([]test{g.Schema}, g.Instances...) {
@@ -150,7 +164,7 @@ func (s suite) runGroup(ctx context.Context, ref string, g group, v string) {
 			status = "FAIL"
 		}
 
-		fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", status, v, ref, t.Name, want, p, reason, t.Current.Status, strings.ReplaceAll(fmt.Sprint(err), "\n", " "))
+		emit(observation{status, v, ref, want, p, reason, t, err})
 	}
 }
 

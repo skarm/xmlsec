@@ -16,16 +16,7 @@ import (
 // The review register identifies cases, not alternative catalog expectations.
 // A test name alone is ambiguous in the IBM sets.
 func TestXSDResidualCauses(t *testing.T) {
-	dir := os.Getenv("XMLSEC_XMLPROFILE_DIR")
-	if dir == "" {
-		t.Skip("set XMLSEC_XMLPROFILE_DIR to the offline XML profile directory")
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	s := suite{root}
+	s := reviewSuite(t)
 	review, err := os.ReadFile("../../../docs/xsd-review-48.tsv")
 	if err != nil {
 		t.Fatal(err)
@@ -118,8 +109,14 @@ func checkSchemaResidual(t *testing.T, s suite, g group, ref, version string) {
 		checkWildcardInstance(t, s, schema, ref, g.Instances[0])
 		return
 	}
+	_, err = compile(schemaControl(t, g.Schema.Name, raw), version)
+	checkValidity(t, err, xsd.ErrSchema, wantValid)
+}
+
+func schemaControl(t *testing.T, name string, raw []byte) []byte {
+	t.Helper()
 	var before, after string
-	switch g.Schema.Name {
+	switch name {
 	case "elemZ026":
 		before = ` substitutionGroup="test:basicBit"`
 	case "particlesV020":
@@ -140,9 +137,7 @@ func checkSchemaResidual(t *testing.T, s suite, g group, ref, version string) {
 	default:
 		t.Fatal("missing schema control")
 	}
-	edited := bytes.Replace(raw, []byte(before), []byte(after), 1)
-	_, err = compile(edited, version)
-	checkValidity(t, err, xsd.ErrSchema, wantValid)
+	return bytes.Replace(raw, []byte(before), []byte(after), 1)
 }
 
 func checkWildcardInstance(t *testing.T, s suite, schema *xsd.Schema, ref string, instance test) {
@@ -273,4 +268,18 @@ func checkInstanceResidual(t *testing.T, s suite, g group, instance test, ref, v
 		edited = bytes.Replace(raw, raw[index[0]:index[1]], []byte(substitute), 1)
 	}
 	validate(edited, version, wantValid)
+}
+
+func reviewSuite(t *testing.T) suite {
+	t.Helper()
+	dir := os.Getenv("XMLSEC_XMLPROFILE_DIR")
+	if dir == "" {
+		t.Skip("set XMLSEC_XMLPROFILE_DIR to the offline XML profile directory")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return suite{root}
 }
