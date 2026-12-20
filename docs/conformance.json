@@ -129943,15 +129943,11 @@
       },
       "tests": {
         "status": "partial",
-        "reason": "The named cases exercise the selected profile.",
+        "reason": "Tests check UTC conversion, fractional seconds, signed accuracy and rejection of invalid or unavailable time.",
         "positive": [
           {
             "file": "timestamp/tsa_test.go",
             "name": "TestTSARespondBindsPolicyAndRequest"
-          },
-          {
-            "file": "timestamp/tsa_test.go",
-            "name": "TestTSARespondPreservesImprintEncoding"
           }
         ],
         "negative": [
@@ -129975,12 +129971,16 @@
           {
             "file": "tests/interop/timestamp_http_test.go",
             "name": "TestTimestampHTTPOpenSSL"
+          },
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTSAOperationalRejectionsOpenSSL"
           }
         ],
         "fixtures": [
           "tests/interop/timestamp_http_test.go"
         ],
-        "reason": "Broader independent per-clause evidence remains open."
+        "reason": "OpenSSL reads the UTC issuance time and timeNotAvailable rejection. It cannot establish clock provenance or precision."
       },
       "policy": {
         "default": {
@@ -129992,8 +129992,8 @@
           "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "The configured provider supplies trusted UTC time. Invalid or unavailable time produces timeNotAvailable. Clock operations and accuracy guarantees are external.",
-      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
+      "gap": "The operator supplies the trusted clock and guarantees the advertised accuracy.",
+      "closure": "Document clock traceability and verify that the provider reports failure when synchronization or the advertised accuracy is lost."
     },
     {
       "id": "N-TSA-3161-SERIAL-UNIQUENESS",
@@ -130026,11 +130026,15 @@
       },
       "tests": {
         "status": "partial",
-        "reason": "The named cases exercise the selected profile.",
+        "reason": "Two issuers share a test allocator. Reservations survive failed clock and signing calls, service reconstruction and key rotation.",
         "positive": [
           {
             "file": "timestamp/tsa_test.go",
             "name": "TestTSARespondConcurrentlyReservesDistinctSerials"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSASerialReservationsAcrossRotation"
           }
         ],
         "negative": [
@@ -130045,6 +130049,10 @@
           {
             "file": "timestamp/tsa_test.go",
             "name": "TestTSAOperationalFailureResponses"
+          },
+          {
+            "file": "timestamp/tsa_test.go",
+            "name": "TestTSASerialReservationsAcrossRotation"
           }
         ]
       },
@@ -130054,12 +130062,16 @@
           {
             "file": "tests/interop/timestamp_http_test.go",
             "name": "TestTimestampHTTPOpenSSL"
+          },
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTSAOperationalRejectionsOpenSSL"
           }
         ],
         "fixtures": [
           "tests/interop/timestamp_http_test.go"
         ],
-        "reason": "Broader independent per-clause evidence remains open."
+        "reason": "OpenSSL reads full-width serials and systemFailure on allocator error. The fixture does not establish production durability."
       },
       "policy": {
         "default": {
@@ -130071,8 +130083,8 @@
           "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "The service requires an external durable unique positive serial allocator. The application owns atomicity across replicas, restarts and key rotation.",
-      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
+      "gap": "The operator must prevent serial reuse across replicas, restarts, recovery and key rotation.",
+      "closure": "Verify atomic durable reservation in the deployed store, including failover, backup restoration and crashes after reservation."
     },
     {
       "id": "N-TSA-3161-EXCLUSIVE-KEY",
@@ -130099,21 +130111,21 @@
         ],
         "code": [
           "timestamp/tsa.go",
-          "timestamp/format.go",
-          "timestamp/issue.go"
+          "timestamp/verify.go",
+          "internal/signature/signature.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "The named cases exercise the selected profile.",
+        "reason": "Tests check the explicit dedication declaration, key matching and a critical timestamp-only EKU.",
         "positive": [
           {
             "file": "timestamp/tsa_test.go",
-            "name": "TestTSARespondBindsPolicyAndRequest"
+            "name": "TestNewTSASigningPurpose"
           },
           {
             "file": "timestamp/tsa_test.go",
-            "name": "TestTSARespondPreservesImprintEncoding"
+            "name": "TestTSARespondBindsPolicyAndRequest"
           }
         ],
         "negative": [
@@ -130123,11 +130135,7 @@
           },
           {
             "file": "timestamp/tsa_test.go",
-            "name": "TestTSARespondRejectsInvalidRequestsBeforeCallbacks"
-          },
-          {
-            "file": "timestamp/tsa_test.go",
-            "name": "TestTSAOperationalFailureResponses"
+            "name": "TestNewTSASigningPurpose"
           }
         ]
       },
@@ -130137,12 +130145,16 @@
           {
             "file": "tests/interop/timestamp_http_test.go",
             "name": "TestTimestampHTTPOpenSSL"
+          },
+          {
+            "file": "tests/interop/timestamp_http_test.go",
+            "name": "TestTSASigningPurposeOpenSSL"
           }
         ],
         "fixtures": [
           "tests/interop/timestamp_http_test.go"
         ],
-        "reason": "Broader independent per-clause evidence remains open."
+        "reason": "OpenSSL and NewTSA agree on critical timestamp-only, noncritical and mixed EKUs. A certificate cannot establish all uses of a key."
       },
       "policy": {
         "default": {
@@ -130154,8 +130166,8 @@
           "reason": "The public operation selects this scoped profile."
         }
       },
-      "gap": "The application attests to key exclusivity and maintains key custody. The service validates key and certificate matching, the signing algorithm and critical exclusive timestamp EKU.",
-      "closure": "Extend independent coverage for the stated profile and preserve its documented security and resource boundaries."
+      "gap": "The operator must ensure the key was generated and is used exclusively for timestamping.",
+      "closure": "Audit key generation, custody and signing permissions across deployments and rotations to exclude other uses."
     },
     {
       "id": "N-TSA-3161-FAILURE-ISSUANCE",

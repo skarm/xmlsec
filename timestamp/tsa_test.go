@@ -14,7 +14,10 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,6 +101,42 @@ func TestNewTSARejectsInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestNewTSASigningPurpose(t *testing.T) {
+	chain := testcert.New(t)
+	purpose := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 8}
+	for _, tc := range []struct {
+		name            string
+		critical, valid bool
+		usages          []asn1.ObjectIdentifier
+	}{
+		{"noncritical", false, false, []asn1.ObjectIdentifier{purpose}},
+		{"code signing only", true, false, []asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 5, 7, 3, 3}}},
+		{"additional known purpose", true, false, []asn1.ObjectIdentifier{purpose, {1, 3, 6, 1, 5, 5, 7, 3, 3}}},
+		{"additional unknown purpose", true, false, []asn1.ObjectIdentifier{purpose, {1, 2, 3, 4, 5}}},
+		{"duplicate purpose", true, false, []asn1.ObjectIdentifier{purpose, purpose}},
+		{"critical timestamp only", true, true, []asn1.ObjectIdentifier{purpose}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value, err := asn1.Marshal(tc.usages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			template := *chain.TSA
+			template.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 37}, Critical: tc.critical, Value: value}}
+			config := testTSAConfig(chain)
+			config.CertificateDER = testcert.Issue(t, &template, chain.Root, chain.TSAKey.Public(), chain.RootKey).Raw
+			service, err := timestamp.NewTSA(config)
+			if tc.valid {
+				if err != nil || service == nil {
+					t.Fatal("exclusive timestamp EKU rejected", err)
+				}
+			} else if service != nil || !errors.Is(err, timestamp.ErrTrust) {
+				t.Fatal("unexpected TSA signing purpose decision", err)
+			}
+		})
+	}
+}
+
 func TestNewTSARejectsIssuerOutsideCMSNameProfile(t *testing.T) {
 	chain := testcert.New(t)
 	rootTemplate := *chain.Root
@@ -124,7 +163,7 @@ func TestTSARespondBindsPolicyAndRequest(t *testing.T) {
 	defaultPolicy := policy()
 	otherPolicy := asn1.ObjectIdentifier{1, 2, 3, 5, 2}
 	accuracy := 123*time.Millisecond + 4*time.Microsecond
-	at := testcert.Now().Add(-400 * time.Millisecond)
+	at := testcert.Now().Add(-400*time.Millisecond + 123*time.Nanosecond).In(time.FixedZone("source", 5*3600+1800))
 	config := testTSAConfig(chain)
 	config.AdditionalPolicies = []asn1.ObjectIdentifier{slices.Clone(otherPolicy)}
 	config.AllowedImprintHashes = []crypto.Hash{crypto.SHA384}
@@ -176,7 +215,7 @@ func TestTSARespondBindsPolicyAndRequest(t *testing.T) {
 		}
 		info := result.Info()
 		gotAccuracy, present := info.Accuracy()
-		if info.SerialNumber().Int64() != int64(i+1) || !info.GenTime().Equal(at) || !info.Policy().Equal(expectedPolicy) ||
+		if info.SerialNumber().Int64() != int64(i+1) || !info.GenTime().Equal(at) || info.GenTime().Location() != time.UTC || !info.Policy().Equal(expectedPolicy) ||
 			info.Nonce().Cmp(request.Nonce()) != 0 || !present || gotAccuracy != 123*time.Millisecond+4*time.Microsecond ||
 			info.Ordering() {
 			t.Fatal("unexpected authenticated request binding, policy, serial, time, or accuracy")
@@ -454,12 +493,32 @@ func TestTSAOperationalFailureResponses(t *testing.T) {
 		{"zero clock", func(c *timestamp.TSAConfig) {
 			c.Clock = func(context.Context) (time.Time, error) { return time.Time{}, nil }
 		}, 14, timestamp.ErrPolicy},
+		{"clock returns time and error", func(c *timestamp.TSAConfig) {
+			c.Clock = func(context.Context) (time.Time, error) { return testcert.Now(), backend }
+		}, 14, backend},
+		{"UTC year overflow", func(c *timestamp.TSAConfig) {
+			c.Clock = func(context.Context) (time.Time, error) {
+				return time.Date(9999, 12, 31, 23, 30, 0, 0, time.FixedZone("source", -3600)), nil
+			}
+		}, 14, timestamp.ErrPolicy},
 		{"expired certificate", func(c *timestamp.TSAConfig) {
 			c.Clock = func(context.Context) (time.Time, error) { return chain.TSA.NotAfter.Add(time.Nanosecond), nil }
 		}, 25, timestamp.ErrTrust},
 		{"serial source down", func(c *timestamp.TSAConfig) {
 			c.NextSerial = func(context.Context) (*big.Int, error) { return nil, backend }
 		}, 25, backend},
+		{"serial and error", func(c *timestamp.TSAConfig) {
+			c.NextSerial = func(context.Context) (*big.Int, error) { return big.NewInt(1), backend }
+		}, 25, backend},
+		{"nil serial", func(c *timestamp.TSAConfig) {
+			c.NextSerial = func(context.Context) (*big.Int, error) { return nil, nil }
+		}, 25, timestamp.ErrPolicy},
+		{"zero serial", func(c *timestamp.TSAConfig) {
+			c.NextSerial = func(context.Context) (*big.Int, error) { return big.NewInt(0), nil }
+		}, 25, timestamp.ErrPolicy},
+		{"negative serial", func(c *timestamp.TSAConfig) {
+			c.NextSerial = func(context.Context) (*big.Int, error) { return big.NewInt(-1), nil }
+		}, 25, timestamp.ErrPolicy},
 		{"oversize serial", func(c *timestamp.TSAConfig) {
 			c.NextSerial = func(context.Context) (*big.Int, error) { return new(big.Int).Lsh(big.NewInt(1), 160), nil }
 		}, 25, timestamp.ErrPolicy},
@@ -496,11 +555,92 @@ func (s tsaFailedSigner) Sign(io.Reader, []byte, crypto.SignerOpts) ([]byte, err
 	return nil, s.err
 }
 
-func TestTSARespondConcurrentlyReservesDistinctSerials(t *testing.T) {
+// Each allocator starts from scratch. Exclusive directory creation records
+// reservations in a shared test directory across service reconstruction.
+// This fixture does not model power loss or a distributed storage protocol.
+func serialReservations(dir string) func(context.Context) (*big.Int, error) {
+	return func(ctx context.Context) (*big.Int, error) {
+		for n := int64(1); ; n++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			err := os.Mkdir(filepath.Join(dir, strconv.FormatInt(n, 10)), 0o700)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			return big.NewInt(n), nil
+		}
+	}
+}
+
+func TestTSASerialReservationsAcrossRotation(t *testing.T) {
 	chain := testcert.New(t)
-	service, err := timestamp.NewTSA(testTSAConfig(chain))
+	dir := t.TempDir()
+	req, err := timestamp.CreateRequest(t.Context(), []byte("reservation"), timestamp.RequestOptions{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	backend := errors.New("backend unavailable")
+	// Keep the TSA identity and reservation store while replacing the key.
+	for i, step := range []string{"initial", "clock failure", "signer failure", "restart", "rotate"} {
+		if step == "rotate" {
+			template := *chain.TSA
+			template.SerialNumber = big.NewInt(5)
+			template.ExtraExtensions = chain.TSA.Extensions
+			chain.TSAKey = testcert.Key(t)
+			chain.TSA = testcert.Issue(t, &template, chain.Root, chain.TSAKey.Public(), chain.RootKey)
+		}
+		config := testTSAConfig(chain)
+		config.NextSerial = serialReservations(dir)
+		var bit int
+		switch step {
+		case "clock failure":
+			config.Clock = func(context.Context) (time.Time, error) { return time.Time{}, backend }
+			bit = 14
+		case "signer failure":
+			config.Signer = tsaFailedSigner{config.Signer, backend}
+			bit = 25
+		}
+		service, err := timestamp.NewTSA(config)
+		if err != nil {
+			t.Fatal(step, err)
+		}
+		raw, err := service.Respond(t.Context(), req.DER())
+		if err != nil {
+			t.Fatal(step, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, strconv.Itoa(i+1))); err != nil {
+			t.Fatal(step, "missing reservation", err)
+		}
+		if bit != 0 {
+			checkTSARejection(t, raw, bit)
+			continue
+		}
+		result, err := verifier(t, chain).VerifyResponse(t.Context(), raw, req, testcert.Now(), pki.Evidence{CRLs: [][]byte{testcert.CRL(t, chain)}})
+		if err != nil {
+			t.Fatal(step, err)
+		}
+		if got := result.Info().SerialNumber(); got.Cmp(big.NewInt(int64(i+1))) != 0 {
+			t.Fatalf("%s: serial %s, want %d", step, got, i+1)
+		}
+	}
+}
+
+func TestTSARespondConcurrentlyReservesDistinctSerials(t *testing.T) {
+	chain := testcert.New(t)
+	dir := t.TempDir()
+	var services [2]*timestamp.TSA
+	for i := range services {
+		config := testTSAConfig(chain)
+		config.NextSerial = serialReservations(dir)
+		service, err := timestamp.NewTSA(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		services[i] = service
 	}
 	request, err := timestamp.CreateRequest(t.Context(), []byte("data"), timestamp.RequestOptions{})
 	if err != nil {
@@ -513,7 +653,8 @@ func TestTSARespondConcurrentlyReservesDistinctSerials(t *testing.T) {
 	const count = 12
 	var pending sync.WaitGroup
 	serials := make(chan int64, count)
-	for range count {
+	for i := range count {
+		service := services[i%len(services)]
 		pending.Go(func() {
 			raw, err := service.Respond(t.Context(), requestDER)
 			if err != nil {
@@ -525,7 +666,12 @@ func TestTSARespondConcurrentlyReservesDistinctSerials(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			serials <- result.Info().SerialNumber().Int64()
+			serial := result.Info().SerialNumber()
+			if !serial.IsInt64() {
+				t.Errorf("unexpected serial %s", serial)
+				return
+			}
+			serials <- serial.Int64()
 		})
 	}
 	pending.Wait()

@@ -56,8 +56,8 @@ type TSAConfig struct {
 	// of 64 KiB and 16 MiB, respectively.
 	MaxRequestBytes  int
 	MaxResponseBytes int
-	// DedicatedSigningKey attests that the signer is reserved exclusively for
-	// time-stamping. The application must keep this property across deployments.
+	// DedicatedSigningKey attests that the key was generated and is used only
+	// for time-stamping. The application must keep this property across deployments.
 	DedicatedSigningKey bool
 	RSAPSS              bool
 }

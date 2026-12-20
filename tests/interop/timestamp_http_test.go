@@ -5,6 +5,7 @@ package interop_test
 import (
 	"bytes"
 	"context"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
 	wirebinary "encoding/binary"
@@ -16,7 +17,9 @@ import (
 	"net/http/httptest"
 	"net/mail"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,7 +39,7 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 	var serial atomic.Int64
 	handler, err := timestamp.NewTSA(timestamp.TSAConfig{
 		Signer: tsa.TSAKey, CertificateDER: tsa.TSA.Raw, DedicatedSigningKey: true, DefaultPolicy: policy,
-		Clock: func(context.Context) (time.Time, error) { return at, nil },
+		Clock: func(context.Context) (time.Time, error) { return at.In(time.FixedZone("source", -7*3600)), nil },
 		NextSerial: func(context.Context) (*big.Int, error) {
 			return new(big.Int).SetBit(big.NewInt(serial.Add(1)), 159, 1), nil
 		},
@@ -52,6 +55,7 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 
 	for _, name := range []string{"certificates requested", "certificates omitted"} {
 		t.Run(name, func(t *testing.T) {
+			next := serial.Load() + 1
 			queryFile, replyFile := filepath.Join(t.TempDir(), "query.tsq"), filepath.Join(t.TempDir(), "response.tsr")
 			query := []string{"ts", "-query", "-data", payload, "-sha384", "-tspolicy", policy.String(), "-out", queryFile}
 			verify := []string{"ts", "-verify", "-queryfile", queryFile, "-in", replyFile, "-CAfile", root, "-attime", strconv.FormatInt(at.Unix(), 10)}
@@ -71,10 +75,17 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 				t.Fatal(err)
 			}
 			info, err := timestamp.InspectToken(t.Context(), parsed.TokenDER())
-			if err != nil || info.SerialNumber().BitLen() != 160 {
-				t.Fatal("serial width", err)
+			wantSerial := new(big.Int).SetBit(big.NewInt(next), 159, 1)
+			if err != nil || info.SerialNumber().Cmp(wantSerial) != 0 || !info.GenTime().Equal(at) {
+				t.Fatal("unexpected issuance time or serial", err)
 			}
 			write(t, replyFile, reply)
+			text, _ := command(t, fixture, true, nil, "openssl", "ts", "-reply", "-in", replyFile, "-text")
+			wantTime := at.Format("Jan _2 15:04:05 2006 GMT")
+			lines := strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n")
+			if !slices.Contains(lines, "Time stamp: "+wantTime) || !slices.Contains(lines, "Serial number: 0x"+wantSerial.Text(16)) {
+				t.Fatalf("unexpected OpenSSL timestamp fields: %s", text)
+			}
 			out, stderr := command(t, fixture, true, nil, "openssl", verify...)
 			if !bytes.Contains(out, []byte("Verification: OK")) {
 				t.Fatalf("OpenSSL did not verify TSA token: %s %s", out, stderr)
@@ -83,6 +94,7 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 	}
 
 	t.Run("unaccepted extension", func(t *testing.T) {
+		before := serial.Load()
 		file := filepath.Join(t.TempDir(), "query.tsq")
 		command(t, fixture, true, nil, "openssl", "ts", "-query", "-data", payload, "-sha256", "-out", file)
 		q := read(t, file)
@@ -94,11 +106,12 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 		reply := submitTimestampHTTP(t, server, der.Seq(v.Bytes, der.Ctx(0, ext)))
 		path := write(t, filepath.Join(t.TempDir(), "rejected.tsr"), reply)
 		out, _ := command(t, fixture, true, nil, "openssl", "ts", "-reply", "-in", path, "-text")
-		if !bytes.Contains(out, []byte("Rejected")) || !bytes.Contains(bytes.ToLower(out), []byte("extension")) {
+		if serial.Load() != before || !bytes.Contains(out, []byte("Rejected")) || !bytes.Contains(bytes.ToLower(out), []byte("extension")) {
 			t.Fatal(string(out))
 		}
 	})
 	t.Run("badAlg reply", func(t *testing.T) {
+		before := serial.Load()
 		queryFile, replyFile := filepath.Join(t.TempDir(), "query.tsq"), filepath.Join(t.TempDir(), "response.tsr")
 		command(t, fixture, true, nil, "openssl", "ts", "-query", "-data", payload, "-sha1", "-out", queryFile)
 		write(t, replyFile, submitTimestampHTTP(t, server, read(t, queryFile)))
@@ -106,7 +119,7 @@ func TestTimestampHTTPOpenSSL(t *testing.T) {
 		if !bytes.Contains(out, []byte("Status: Rejected.")) || !bytes.Contains(out, []byte("unrecognized or unsupported algorithm identifier")) {
 			t.Fatalf("OpenSSL did not recognize rejected badAlg response: %s %s", out, stderr)
 		}
-		if serial.Load() != 2 {
+		if serial.Load() != before {
 			t.Fatal("negative request consumed a serial")
 		}
 	})
@@ -219,5 +232,85 @@ func TestTimestampFailureOpenSSL(t *testing.T) {
 	ok := errors.As(err, &detail)
 	if !ok || r.Status() != 2 || len(detail.FailureBits) != 1 || detail.FailureBits[0] != 25 {
 		t.Fatal(err)
+	}
+}
+
+func TestTSAOperationalRejectionsOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	chain := testcert.New(t)
+	req, err := timestamp.CreateRequest(t.Context(), []byte("timestamp failure"), timestamp.RequestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := errors.New("private operational detail")
+	for _, tc := range []struct{ name, reason string }{
+		{"clock", "time source is not available"},
+		{"allocator", "system failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := timestamp.TSAConfig{
+				Signer: chain.TSAKey, CertificateDER: chain.TSA.Raw, DedicatedSigningKey: true, DefaultPolicy: asn1.ObjectIdentifier{1, 2, 3, 4, 17},
+				Clock:      func(context.Context) (time.Time, error) { return testcert.Now(), nil },
+				NextSerial: func(context.Context) (*big.Int, error) { return big.NewInt(1), nil },
+			}
+			if tc.name == "clock" {
+				config.Clock = func(context.Context) (time.Time, error) { return testcert.Now(), backend }
+			} else {
+				config.NextSerial = func(context.Context) (*big.Int, error) { return big.NewInt(1), backend }
+			}
+			service, err := timestamp.NewTSA(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := service.Respond(t.Context(), req.DER())
+			if err != nil || bytes.Contains(raw, []byte(backend.Error())) {
+				t.Fatal("unexpected service response", err)
+			}
+			file := write(t, filepath.Join(t.TempDir(), "rejection.tsr"), raw)
+			out, _ := command(t, fixture, true, nil, "openssl", "ts", "-reply", "-in", file, "-text")
+			if !bytes.Contains(out, []byte("Status: Rejected.")) || !bytes.Contains(bytes.ToLower(out), []byte(tc.reason)) {
+				t.Fatal(string(out))
+			}
+		})
+	}
+}
+
+func TestTSASigningPurposeOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	fixture := newInteropFixture(t)
+	root, chain := timeStampHTTPCredentials(t, fixture, time.Now().UTC())
+	purpose := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 8}
+	for _, tc := range []struct {
+		name            string
+		critical, valid bool
+		usages          []asn1.ObjectIdentifier
+	}{
+		{"timestamp only", true, true, []asn1.ObjectIdentifier{purpose}},
+		{"noncritical", false, false, []asn1.ObjectIdentifier{purpose}},
+		{"mixed", true, false, []asn1.ObjectIdentifier{purpose, {1, 3, 6, 1, 5, 5, 7, 3, 3}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value, err := asn1.Marshal(tc.usages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			template := *chain.TSA
+			template.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 37}, Critical: tc.critical, Value: value}}
+			cert := testcert.Issue(t, &template, chain.Root, chain.TSAKey.Public(), chain.RootKey)
+			file := write(t, filepath.Join(t.TempDir(), "tsa.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+			out, stderr := command(t, fixture, tc.valid, nil, "openssl", "verify", "-purpose", "timestampsign", "-CAfile", root, file)
+			if !tc.valid && !bytes.Contains(bytes.ToLower(append(out, stderr...)), []byte("certificate purpose")) {
+				t.Fatalf("unexpected verification failure %s %s", out, stderr)
+			}
+			_, err = timestamp.NewTSA(timestamp.TSAConfig{
+				Signer: chain.TSAKey, CertificateDER: cert.Raw, DedicatedSigningKey: true, DefaultPolicy: asn1.ObjectIdentifier{1, 2, 3, 4, 17},
+				Clock:      func(context.Context) (time.Time, error) { return time.Now(), nil },
+				NextSerial: func(context.Context) (*big.Int, error) { return big.NewInt(1), nil },
+			})
+			if (tc.valid && err != nil) || (!tc.valid && !errors.Is(err, timestamp.ErrTrust)) {
+				t.Fatal("unexpected TSA signing purpose decision", err)
+			}
+		})
 	}
 }
