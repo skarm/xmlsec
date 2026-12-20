@@ -318,7 +318,8 @@ func (p *streamOutputPlan) positionFunction(e *xpath.Expression) bool {
 	return true
 }
 
-// Repeated references to the input document share one output copy.
+// A shallow-descent function may return the input document directly or
+// repeat it over a local sequence. Both forms share one document snapshot.
 func documentRepetition(fn *xslFunction) bool {
 	if fn == nil || fn.Streamability != lexicon.StreamShallowDescent || len(fn.Body) != 1 || len(fn.Params) != 1 {
 		return false
@@ -329,12 +330,16 @@ func documentRepetition(fn *xslFunction) bool {
 		return false
 	}
 
-	m, ok := seq.Select.AST().(xpath.SimpleMapExpr)
-	if !ok || !outputLocal(seq.Select, m.Left) {
-		return false
+	result := seq.Select.AST()
+	if m, mapped := result.(xpath.SimpleMapExpr); mapped {
+		if !outputLocal(seq.Select, m.Left) {
+			return false
+		}
+
+		result = m.Right
 	}
 
-	v, ok := m.Right.(xpath.VariableExpr)
+	v, ok := result.(xpath.VariableExpr)
 
 	return ok && v.Name == fn.Params[0].Name
 }

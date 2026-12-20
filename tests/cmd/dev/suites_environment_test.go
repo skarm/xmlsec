@@ -814,3 +814,35 @@ func TestSuiteAvailableDocumentScope(t *testing.T) {
 		}
 	}
 }
+
+func TestSuiteXMLSchemaAliasSharesDeclarations(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixture(t, root, "xml.xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://www.w3.org/XML/1998/namespace">
+		<xs:attribute name="base" type="xs:anyURI"/>
+	</xs:schema>`)
+	for name, location := range map[string]string{"local": "xml.xsd", "canonical": suiteXMLSchemaURI} {
+		writeFixture(t, root, name+".xsd", `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:`+name+`">
+			<xs:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="`+location+`"/>
+		</xs:schema>`)
+	}
+
+	item, _, err := decodeSuiteNode([]byte(`<test-case xmlns="`+suiteXSLTNamespace+`"><environment>
+		<schema file="local.xsd" role="source-reference"/>
+		<schema file="xml.xsd" role="secondary"/>
+		<schema file="canonical.xsd" role="source-reference"/>
+	</environment></test-case>`), filepath.Join(root, "test.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	options := suiteOptions{kind: suiteXSLT, directory: root, schemaAware: true}
+	if _, err := prepareSuiteEnvironment(t.Context(), options, suiteCase{base: root, node: item}); err != nil {
+		t.Fatal(err)
+	}
+}

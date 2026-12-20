@@ -2502,6 +2502,10 @@ func TestXSLTResidualCauses(t *testing.T) {
 	}
 	runXSLTResidualCompetingErrors(t, directory)
 	runXSLTSelectedSchemaCases(t, directory)
+	runXSLTAdditionalSchemaControls(t, directory)
+	runXSLTSourceTypeControls(t, directory)
+	runXSLTErrorControls(t, directory)
+	t.Run("streaming", func(t *testing.T) { runXSLTStreamingControls(t, directory) })
 	t.Run("expose-925", func(t *testing.T) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/expose/_expose-test-set.xml", "expose-925")
 		options := suiteOptions{
@@ -2526,6 +2530,7 @@ func TestXSLTResidualCauses(t *testing.T) {
 	runXSLTResidualPackageCorrections(t, directory)
 	runXSLTResidualTypeProfiles(t, directory)
 	runXSLTResidualPriming(t, directory)
+	runXSLTParameterControls(t, directory)
 	runXSLTResidualEvaluateLibrary(t, directory)
 	runXSLTResidualJSONTyping(t, directory)
 	runXSLTResidualNumberProfiles(t, directory)
@@ -2665,14 +2670,18 @@ func loadPinnedResidualCase(t *testing.T, directory, kind, file, name string) su
 	return suiteCase{}
 }
 
+func residualContext(t *testing.T, options suiteOptions) (context.Context, context.CancelFunc) {
+	t.Helper()
+	if options.timeout > 0 {
+		return context.WithTimeout(t.Context(), options.timeout)
+	}
+	return context.WithCancel(t.Context())
+}
+
 func evaluateResidualCase(t *testing.T, options suiteOptions, item suiteCase) residualCaseResult {
 	t.Helper()
-	ctx := t.Context()
-	if options.timeout > 0 {
-		bounded, cancel := context.WithTimeout(ctx, options.timeout)
-		defer cancel()
-		ctx = bounded
-	}
+	ctx, cancel := residualContext(t, options)
+	defer cancel()
 	if status, reason := suiteApplicability(options, item); status != "" {
 		t.Fatal("proof must execute an applicable original case", status, reason)
 	}
@@ -2786,7 +2795,7 @@ func runXSLTResidualSerialization(t *testing.T, directory string) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
-			options := suiteOptions{kind: suiteXSLT, directory: directory, version: suiteVersion30, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
+			options := suiteOptions{kind: suiteXSLT, directory: directory, version: suiteVersion30, schemaAware: test.kind == "uri", xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
 			original := evaluateResidualCase(t, options, item)
 			wantPass := test.kind != "uri"
 			if original.executionError() != nil || (original.AssertionError == nil) != wantPass {
@@ -3251,11 +3260,13 @@ func evaluateXSLTResidualSourceVariant(t *testing.T, options suiteOptions, item 
 
 func evaluateXSLTResidualSourceEdit(t *testing.T, options suiteOptions, item suiteCase, edit func([]byte) []byte) residualCaseResult {
 	t.Helper()
-	environment, err := prepareSuiteEnvironment(t.Context(), options, item)
+	ctx, cancel := residualContext(t, options)
+	defer cancel()
+	environment, err := prepareSuiteEnvironment(ctx, options, item)
 	if err != nil {
 		return residualCaseResult{PrepareError: err}
 	}
-	if err := prepareSuiteInvocation(t.Context(), options, item, item.node.child("test"), environment); err != nil {
+	if err := prepareSuiteInvocation(ctx, options, item, item.node.child("test"), environment); err != nil {
 		return residualCaseResult{PrepareError: err}
 	}
 	raw, settings, err := suiteStylesheetSource(options, environment)
@@ -3263,22 +3274,28 @@ func evaluateXSLTResidualSourceEdit(t *testing.T, options suiteOptions, item sui
 		return residualCaseResult{PrepareError: err}
 	}
 	controlled := edit(raw)
-	compiled, err := environment.engine.CompileXSLT(t.Context(), controlled, settings)
+	var compiled *transform.Stylesheet
+	if options.streamingDiagnostics {
+		environment.streamingDiagnostic = &suiteStreamingDiagnostic{}
+		compiled, err = compileStreamingDiagnostic(ctx, environment, controlled, settings)
+	} else {
+		compiled, err = environment.engine.CompileXSLT(ctx, controlled, settings)
+	}
 	evaluation := &suiteEvaluation{environment: environment, options: options, item: item, err: err}
 	if err == nil {
-		evaluation.result, evaluation.err = evaluateCompiledXSLTSuite(t.Context(), item, environment, compiled, func(string) {
+		evaluation.result, evaluation.err = evaluateCompiledXSLTSuite(ctx, item, environment, compiled, func(string) {
 			evaluation.warningEmitted = true
 		})
 		if evaluation.result != nil {
 			evaluation.sequence = evaluation.result.Primary()
 			if environment.output != nil && evaluation.err == nil {
-				evaluation.err = evaluation.prepareOutput(t.Context())
+				evaluation.err = evaluation.prepareOutput(ctx)
 			}
 		}
 	}
 	return residualCaseResult{
 		Evaluation: evaluation, Environment: environment,
-		AssertionError: checkSuiteAssertion(t.Context(), evaluation, item.node.child(suiteResultVariable)),
+		AssertionError: checkSuiteAssertion(ctx, evaluation, item.node.child(suiteResultVariable)),
 	}
 }
 
@@ -3325,7 +3342,7 @@ func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
-				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+				schemaAware: true, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			t.Run("original", func(t *testing.T) {
 				original := evaluateResidualCase(t, options, item)
@@ -3920,7 +3937,7 @@ func runXSLTResidualSingleCorrections(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
-				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+				schemaAware: test.name == "evaluate-042" || test.name == "extension-functions-0105" || test.name == "expose-926", xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
 			if (original.AssertionError == nil) != (test.name == "override-f-020") || residualErrorCode(original.executionError()) != test.code {
@@ -4254,26 +4271,29 @@ func xsltResidualXMLTokens(t *testing.T, raw []byte, dropWhitespace, expanded bo
 
 func runXSLTResidualWhitespace(t *testing.T, directory string) {
 	t.Helper()
+	const ignorableDTD = -1
+
 	for _, test := range []struct {
 		name        string
 		file        string
-		inputLayout bool
+		layoutNodes int
 	}{
-		{"as-1303", "tests/attr/as/_as-test-set.xml", false},
-		{"as-1304", "tests/attr/as/_as-test-set.xml", false},
-		{"attribute-set-1508", "tests/decl/attribute-set/_attribute-set-test-set.xml", false},
-		{"attribute-set-1509", "tests/decl/attribute-set/_attribute-set-test-set.xml", false},
-		{"function-1701", "tests/decl/function/_function-test-set.xml", false},
-		{"for-each-group-085", "tests/insn/for-each-group/_for-each-group-test-set.xml", true},
-		{"id-003", "tests/fn/id/_id-test-set.xml", true},
-		{"id-036", "tests/fn/id/_id-test-set.xml", true},
-		{"number-4501", "tests/insn/number/_number-test-set.xml", true},
-		{"on-non-empty-004", "tests/insn/on-non-empty/_on-non-empty-test-set.xml", true},
-		{"on-non-empty-005", "tests/insn/on-non-empty/_on-non-empty-test-set.xml", true},
-		{"use-package-170", "tests/decl/use-package/_use-package-test-set.xml", true},
-		{"use-package-171", "tests/decl/use-package/_use-package-test-set.xml", true},
-		{"use-package-172", "tests/decl/use-package/_use-package-test-set.xml", true},
-		{"use-package-173", "tests/decl/use-package/_use-package-test-set.xml", true},
+		{"type-0114", "tests/type/type/_type-test-set.xml", 0},
+		{"as-1303", "tests/attr/as/_as-test-set.xml", 0},
+		{"as-1304", "tests/attr/as/_as-test-set.xml", 0},
+		{"attribute-set-1508", "tests/decl/attribute-set/_attribute-set-test-set.xml", 0},
+		{"attribute-set-1509", "tests/decl/attribute-set/_attribute-set-test-set.xml", 0},
+		{"function-1701", "tests/decl/function/_function-test-set.xml", 0},
+		{"for-each-group-085", "tests/insn/for-each-group/_for-each-group-test-set.xml", 5},
+		{"id-003", "tests/fn/id/_id-test-set.xml", ignorableDTD},
+		{"id-036", "tests/fn/id/_id-test-set.xml", ignorableDTD},
+		{"number-4501", "tests/insn/number/_number-test-set.xml", ignorableDTD},
+		{"on-non-empty-004", "tests/insn/on-non-empty/_on-non-empty-test-set.xml", 4},
+		{"on-non-empty-005", "tests/insn/on-non-empty/_on-non-empty-test-set.xml", 4},
+		{"use-package-170", "tests/decl/use-package/_use-package-test-set.xml", 3},
+		{"use-package-171", "tests/decl/use-package/_use-package-test-set.xml", 3},
+		{"use-package-172", "tests/decl/use-package/_use-package-test-set.xml", 3},
+		{"use-package-173", "tests/decl/use-package/_use-package-test-set.xml", 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
@@ -4281,35 +4301,37 @@ func runXSLTResidualWhitespace(t *testing.T, directory string) {
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
 				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
+			dtdContent := test.layoutNodes == ignorableDTD
+			options.schemaAware = !dtdContent
 			original := evaluateResidualCase(t, options, item)
-			dtdContent := test.name == "id-003" || test.name == "id-036" || test.name == "number-4501"
 			if original.executionError() != nil || (original.AssertionError == nil) != dtdContent {
 				t.Fatal("unexpected outcome of the exact whitespace assertion", original.executionError(), original.AssertionError)
 			}
 			raw, sourcePath := xsltResidualInputBytes(t, options, item)
-			var oracleOptions []string
-			if dtdContent {
-				oracleOptions = []string{"-strip:ignorable"}
+			if !dtdContent {
+				checkLayoutNodes(t, original.Evaluation, test.layoutNodes)
 			}
-			oracle, _ := xsltResidualSaxonOriginal(t, options, item, original.Environment, raw, sourcePath, oracleOptions...)
-			actual, err := original.Evaluation.assertionValue(t.Context(), `serialize($result,map{'method':'xml','omit-xml-declaration':true(),'indent':false()})`, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			actualXML := []byte(residualSequenceText(t, actual))
-			if !slices.Equal(xsltResidualXMLTokens(t, actualXML, false, true), xsltResidualXMLTokens(t, oracle, false, true)) {
-				t.Fatal("independent engine must preserve the same original result whitespace", string(actualXML), string(oracle))
-			}
+			actualXML := residualLayoutXML(t, original.Evaluation)
+			t.Run("saxon", func(t *testing.T) {
+				var oracleOptions []string
+				if dtdContent {
+					oracleOptions = []string{"-strip:ignorable"}
+				}
+				oracle, _ := xsltResidualSaxonOriginal(t, options, item, original.Environment, raw, sourcePath, oracleOptions...)
+				if !slices.Equal(xsltResidualXMLTokens(t, actualXML, false, true), xsltResidualXMLTokens(t, oracle, false, true)) {
+					t.Fatal("independent engine must preserve the same original result whitespace", string(actualXML), string(oracle))
+				}
+			})
 			if dtdContent {
 				return
 			}
-			if !test.inputLayout {
+			if test.layoutNodes == 0 {
 				expected, err := suiteExpectedBytes(original.Evaluation, item.node.child(suiteResultVariable).child("assert-xml"))
 				if err != nil {
 					t.Fatal(err)
 				}
 				for _, expanded := range []bool{false, true} {
-					if !slices.Equal(xsltResidualXMLTokens(t, actualXML, true, expanded), xsltResidualXMLTokens(t, expected, true, expanded)) {
+					if !slices.Equal(xsltResidualXMLTokens(t, actualXML, false, expanded), xsltResidualXMLTokens(t, expected, true, expanded)) {
 						t.Fatal("the publisher/native difference must consist only of whitespace text nodes", string(actualXML), string(expected))
 					}
 				}
@@ -4334,10 +4356,86 @@ func runXSLTResidualWhitespace(t *testing.T, directory string) {
 				t.Fatal(err)
 			}
 			controlled := evaluateSuiteCase(t.Context(), options, item, environment)
+			checkLayoutNodes(t, controlled, 0)
 			if err := checkSuiteAssertion(t.Context(), controlled, item.node.child(suiteResultVariable)); err != nil {
 				t.Fatal("removing only supplied input layout must satisfy the unchanged assertion", controlled.err, err)
 			}
 		})
+	}
+	t.Run("stream-210", func(t *testing.T) {
+		checkStreamLayout(t, directory)
+	})
+}
+
+func residualLayoutXML(t *testing.T, evaluation *suiteEvaluation) []byte {
+	t.Helper()
+	actual, err := evaluation.assertionValue(t.Context(), `serialize($result,map{'method':'xml','omit-xml-declaration':true(),'indent':false()})`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(residualSequenceText(t, actual))
+}
+
+func checkLayoutNodes(t *testing.T, evaluation *suiteEvaluation, want int) {
+	t.Helper()
+	count, err := evaluation.assertionValue(t.Context(), `count($result//text()[not(normalize-space(.))])`, nil)
+	if err != nil || residualSequenceText(t, count) != strconv.Itoa(want) {
+		t.Fatalf("expected %d whitespace-only text nodes before serialization, got %v (%v)", want, count, err)
+	}
+}
+
+func checkStreamLayout(t *testing.T, directory string) {
+	t.Helper()
+	item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/insn/source-document/_source-document-test-set.xml", "stream-210")
+	options := suiteOptions{
+		kind: suiteXSLT, directory: directory, version: suiteVersion30, schemaAware: true,
+		streamingSourceDocuments: true, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+	}
+	original := evaluateResidualCase(t, options, item)
+	if original.executionError() != nil || original.AssertionError == nil {
+		t.Fatal("expected a secondary document mismatch", original.executionError(), original.AssertionError)
+	}
+	results := make(map[string][]byte)
+	want := map[string]int{"product-1-result.xml": 4, "product-3-result.xml": 2}
+	for _, assertion := range item.node.child(suiteResultVariable).child("all-of").children("assert-result-document") {
+		name := assertion.attr(suiteURIAttribute)
+		if suiteSecondaryAssertion(t.Context(), original.Evaluation, assertion) == nil {
+			t.Fatalf("%s unexpectedly matched the original assertion", name)
+		}
+		uri, err := resolveSuiteURI(original.Environment.baseOutputURI, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secondary := *original.Evaluation
+		secondary.sequence = secondary.result.Secondary()[uri]
+		checkLayoutNodes(t, &secondary, want[name])
+		results[name] = residualLayoutXML(t, &secondary)
+	}
+
+	if len(results) != len(want) {
+		t.Fatal("expected both product documents")
+	}
+
+	// Saxon HE evaluates the stylesheet without streaming. Compare the two
+	// result trees, not the execution strategy.
+	t.Run("saxon", func(t *testing.T) {
+		out := t.TempDir()
+		xsltResidualSaxonOriginal(t, options, item, original.Environment, []byte("<dummy/>"), "", "-o:"+filepath.Join(out, "principal.xml"))
+		for name, actual := range results {
+			oracle, err := os.ReadFile(filepath.Join(out, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(xsltResidualXMLTokens(t, actual, false, true), xsltResidualXMLTokens(t, oracle, false, true)) {
+				t.Errorf("%s differs from Saxon: %s vs %s", name, actual, oracle)
+			}
+		}
+	})
+
+	// Strip only the layout inside product, leaving both reads and copies intact.
+	control := evaluateXSLTResidualSourceVariant(t, options, item, `<xsl:template`, `<xsl:strip-space elements="product"/><xsl:template`)
+	if control.executionError() != nil || control.AssertionError != nil {
+		t.Fatal("both secondary documents must match", control.executionError(), control.AssertionError)
 	}
 }
 
@@ -4557,7 +4655,7 @@ func runXSLTResidualPackageCorrections(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/package/_package-test-set.xml", name)
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: suiteVersion30,
-				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+				schemaAware: true, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
 			if residualErrorCode(original.executionError()) != "XTSE0020" || original.AssertionError == nil {
@@ -4599,7 +4697,7 @@ func runXSLTResidualTypeProfiles(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/fn/type-available/_type-available-test-set.xml", test.name)
 			options := suiteOptions{
 				kind: suiteXSLT, directory: directory, version: test.version,
-				xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+				schemaAware: test.version == suiteVersion30, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
 			if original.executionError() != nil || original.AssertionError == nil {
@@ -4646,7 +4744,7 @@ func runXSLTResidualPriming(t *testing.T, directory string) {
 	t.Run("error-0610d", func(t *testing.T) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/misc/error/_error-test-set.xml", "error-0610d")
 		options := suiteOptions{
-			kind: suiteXSLT, directory: directory, version: suiteVersion30,
+			kind: suiteXSLT, directory: directory, version: suiteVersion30, schemaAware: true,
 			xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 		}
 		original := evaluateResidualCase(t, options, item)
@@ -4682,7 +4780,7 @@ func runXSLTResidualEvaluateLibrary(t *testing.T, directory string) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/insn/evaluate/_evaluate-test-set.xml", "evaluate-048")
 		options := suiteOptions{
 			kind: suiteXSLT, directory: directory, version: suiteVersion30,
-			xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+			schemaAware: true, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 		}
 		original := evaluateResidualCase(t, options, item)
 		if residualErrorCode(original.executionError()) != "XPTY0004" || original.AssertionError == nil {
@@ -4770,7 +4868,7 @@ func runXSLTResidualNumberProfiles(t *testing.T, directory string) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/insn/number/_number-test-set.xml", "number-0111")
 		options := suiteOptions{
 			kind: suiteXSLT, directory: directory, version: suiteVersion30,
-			xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+			schemaAware: true, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 		}
 		original := evaluateResidualCase(t, options, item)
 		if original.executionError() != nil || original.AssertionError == nil {
@@ -5025,7 +5123,7 @@ func runXSLTResidualCalendarMonthWeek(t *testing.T, directory string) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/fn/format-date/_format-date-test-set.xml", "format-date-011")
 		for _, version := range []string{suiteVersion20, suiteVersion30} {
 			t.Run("XSLT"+version, func(t *testing.T) {
-				options := suiteOptions{kind: suiteXSLT, directory: directory, version: version, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
+				options := suiteOptions{kind: suiteXSLT, directory: directory, version: version, schemaAware: version == suiteVersion30, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default"}
 				original := evaluateResidualCase(t, options, item)
 				if original.executionError() != nil || original.AssertionError == nil {
 					t.Fatal("expected unchanged publisher XML value mismatch", original.executionError(), original.AssertionError)

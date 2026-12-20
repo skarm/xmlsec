@@ -157,6 +157,11 @@ independently for each outer record. The parser checks the entire XML source.
 During execution it retains the open ancestors, the current parser token and
 any subtree currently being grounded. The transform still retains its result.
 
+A single-parameter `shallow-descent` function called on the source document
+can return the parameter directly or repeat it with a simple map over a
+local sequence. Both forms retain one document snapshot. Memory for the
+snapshot scales with input size and the result includes each requested copy.
+
 A constructor can use a supported count or existence test in
 `xsl:value-of`, or atomize a forward element selection with `data()`.
 An independent conditional can select that projection, a `copy-of()`

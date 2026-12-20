@@ -234,7 +234,7 @@ type suiteSchemaResolver struct {
 
 // The XSLT catalog ships xml.xsd as a secondary schema for imports that use
 // the canonical W3C URI. Authorize the alias only for that explicit fixture.
-func (r suiteSchemaResolver) registerXMLNamespaceSchema(ctx context.Context, node *suiteNode, uri string) error {
+func (r *suiteSchemaResolver) registerXMLNamespaceSchema(ctx context.Context, node *suiteNode, uri string) error {
 	if node.XMLName.Space != suiteXSLTNamespace || node.attr(suiteRoleAttribute) != suiteSecondary || path.Base(node.attr(suiteFile)) != "xml.xsd" {
 		return nil
 	}
@@ -249,7 +249,24 @@ func (r suiteSchemaResolver) registerXMLNamespaceSchema(ctx context.Context, nod
 		return nil
 	}
 
-	return bindSuiteSchemaResource(r.resources, suiteXMLSchemaURI, uri)
+	if err := bindSuiteSchemaResource(r.resources, suiteXMLSchemaURI, uri); err != nil {
+		return err
+	}
+
+	// A catalog may import xml.xsd both by relative path and by W3C URI.
+	// Include the physical URI so the compiler sees a single set of declarations.
+	alias, err := suiteSchemaComposition(document.XMLNamespace, []suiteSchemaResource{{uri: uri}}, false)
+	if err != nil {
+		return err
+	}
+
+	if r.compositions == nil {
+		r.compositions = make(map[string][]byte)
+	}
+
+	r.compositions[suiteXMLSchemaURI] = alias
+
+	return nil
 }
 
 // The published schema fixtures may have a legacy XML encoding or a DTD.

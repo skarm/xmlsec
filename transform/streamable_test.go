@@ -5635,3 +5635,43 @@ func TestXSLTStreamingProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestXSLTStreamedShallowDescentIdentity(t *testing.T) {
+	t.Parallel()
+	const input = `<root a="1">before<child/>after</root>`
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+		xmlns:f="urn:test" exclude-result-prefixes="f">
+		<xsl:output omit-xml-declaration="yes"/>
+		<xsl:function name="f:identity" streamability="shallow-descent">
+			<xsl:param name="doc" as="node()"/>
+			<xsl:sequence select="$doc"/>
+		</xsl:function>
+		<xsl:template name="start">
+			<xsl:source-document href="items.xml" streamable="yes">
+				<out><xsl:sequence select="f:identity(.)"/></out>
+			</xsl:source-document>
+		</xsl:template>
+	</xsl:stylesheet>`
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	})})
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{
+		BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true, Streaming: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sheet.Execute(t.Context(), nil, transform.XSLTContext{
+		Template: transform.Name{Local: "start"}, RequireStreamedSourceDocuments: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := result.Serialize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.StreamedSourceDocument() || string(output.Primary) != "<out>"+input+"</out>" {
+		t.Fatalf("streamed=%t output=%s", result.StreamedSourceDocument(), output.Primary)
+	}
+}
