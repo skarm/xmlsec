@@ -75,7 +75,7 @@ func TestKeyWrapRejectsTamperingAndConfusion(t *testing.T) {
 		data[len(data)-1] ^= 1
 
 		bad := replace(value.Text(), base64.StdEncoding.EncodeToString(data))
-		if out, err := xmlenc.DecryptBytesWithKeyWrap(ctx, bad, kek, xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
+		if out, err := xmlenc.DecryptBytesWithKeyWrap(ctx, bad, kek, xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) {
 			t.Fatal("accepted tampering", err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestKeyWrapRejectsTamperingAndConfusion(t *testing.T) {
 	wrapped := doc.Root().Children()[1].Children()[0].Children()[1].Children()[0]
 	for _, size := range []int{0, 24, 32, 39, 41, 48, 2048} {
 		bad := replace(wrapped.Text(), base64.StdEncoding.EncodeToString(make([]byte, size)))
-		if out, err := xmlenc.DecryptBytesWithKeyWrap(ctx, bad, kek, xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
+		if out, err := xmlenc.DecryptBytesWithKeyWrap(ctx, bad, kek, xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) {
 			t.Fatalf("wrapped length %d: %v", size, err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestKeyWrapRejectsTamperingAndConfusion(t *testing.T) {
 	wrong := bytes.Clone(kek)
 
 	wrong[0] ^= 1
-	if out, err := xmlenc.DecryptBytesWithKeyWrap(ctx, doc, wrong, xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
+	if out, err := xmlenc.DecryptBytesWithKeyWrap(ctx, doc, wrong, xmlenc.KeyWrapOptions{}, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) {
 		t.Fatal("wrong KEK", err)
 	}
 	// A caller with an RSA key cannot accidentally enter the symmetric path.
@@ -185,8 +185,8 @@ func TestTripleDESKeyWrapPublishedVector(t *testing.T) {
 			bad = bad[:size]
 		}
 		mutated := parse(t, []byte(strings.Replace(body, base64.StdEncoding.EncodeToString(wrapped), base64.StdEncoding.EncodeToString(bad), 1)))
-		if out, err := xmlenc.DecryptBytesWithKeyWrap(t.Context(), mutated, kek, options, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
-			t.Fatal(size, out, err)
+		if out, err := xmlenc.DecryptBytesWithKeyWrap(t.Context(), mutated, kek, options, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) {
+			t.Fatalf("wrapped length %d: nil output=%t, error type=%T", size, out == nil, err)
 		}
 	}
 	denied := options

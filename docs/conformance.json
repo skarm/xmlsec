@@ -100967,14 +100967,26 @@
       },
       "tests": {
         "status": "partial",
-        "reason": "The named positive/negative cases establish the stated finite operation and its recorded boundary.",
+        "reason": "RSA transport and symmetric key wrap return nil and the exact ErrDecrypt sentinel on the tested cryptographic failures. Provider result buffers are checked for clearing. These are functional checks only.",
         "positive": [
           {
-            "file": "xmlenc/xmlenc_test.go",
-            "name": "TestRoundTripAndPrimitives"
+            "file": "xmlenc/decrypt_bytes_test.go",
+            "name": "TestRSADataAlgorithms"
+          },
+          {
+            "file": "xmlenc/decrypt_bytes_with_key_wrap_test.go",
+            "name": "TestTripleDESKeyWrapPublishedVector"
           }
         ],
         "negative": [
+          {
+            "file": "xmlenc/decrypt_bytes_test.go",
+            "name": "TestRSADataAlgorithms"
+          },
+          {
+            "file": "xmlenc/xmlenc_test.go",
+            "name": "TestRejectsTamperingAndDowngrade"
+          },
           {
             "file": "xmlenc/decrypt_bytes_test.go",
             "name": "TestProviderFailureNeverReturnsPlaintext"
@@ -100982,6 +100994,14 @@
           {
             "file": "xmlenc/decrypt_bytes_test.go",
             "name": "TestLegacyCBCProviderAndPlaintextLimits"
+          },
+          {
+            "file": "xmlenc/decrypt_bytes_with_key_wrap_test.go",
+            "name": "TestKeyWrapRejectsTamperingAndConfusion"
+          },
+          {
+            "file": "xmlenc/decrypt_bytes_with_key_wrap_test.go",
+            "name": "TestTripleDESKeyWrapPublishedVector"
           }
         ]
       },
@@ -100991,12 +101011,17 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecLegacyEncryption"
+          },
+          {
+            "file": "xmlenc/decrypt_bytes_with_key_wrap_test.go",
+            "name": "TestTripleDESKeyWrapPublishedVector"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "xmlenc/decrypt_bytes_with_key_wrap_test.go"
         ],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "The RFC 3217 vector and xmlsec1 exercise legacy interoperability. Neither supplies timing evidence."
       },
       "policy": {
         "default": {
@@ -101008,8 +101033,8 @@
           "reason": "Only documented feature-specific algorithm/resource options apply; no general compatibility mode supplies missing behavior."
         }
       },
-      "gap": "Dummy-key processing and generic ErrDecrypt do not prove indistinguishable timing. No statistical side-channel audit covers Go/provider implementations, CBC padding and application response paths.",
-      "closure": "Retain explicit CBC opt-in/integrity requirements and obtain a provider/deployment-specific timing audit before asserting resistance to chosen-ciphertext timing oracles."
+      "gap": "The API suppresses provider diagnostics and uses a dummy key after unwrap failure. Timing across providers, ciphers and application responses remains unverified.",
+      "closure": "Keep CBC opt-in and require independent integrity protection. Timing assurance requires separate evidence for the deployed implementation and application."
     },
     {
       "id": "N-ENC-GCM-NONCE",
@@ -106537,32 +106562,51 @@
         "status": "limited",
         "apis": [
           "xmlenc.DecryptBytes",
-          "xmlenc.DecryptBytesWithKeyWrap"
+          "xmlenc.AdaptContextDecrypter"
         ],
         "code": [
           "xmlenc/decrypt.go",
           "xmlenc/provider.go",
-          "xmlenc/keywrap.go",
-          "xmlenc/keywrap_des.go"
+          "xmlenc/oaep.go"
         ]
       },
       "tests": {
         "status": "partial",
-        "reason": "The named positive/negative cases establish the stated finite operation and its recorded boundary.",
+        "reason": "Published OAEP vectors and explicit providers exercise the byte API. Cryptographic failures return nil and exactly ErrDecrypt. Cancellation, configuration and envelope format errors remain separate.",
         "positive": [
           {
+            "file": "xmlenc/decrypt_bytes_test.go",
+            "name": "TestRSADataAlgorithms"
+          },
+          {
             "file": "xmlenc/xmlenc_test.go",
-            "name": "TestRoundTripAndPrimitives"
+            "name": "TestProviderAndCancellation"
+          },
+          {
+            "file": "xmlenc/decrypt_bytes_test.go",
+            "name": "TestPublishedOAEPDecryptionVectors"
           }
         ],
         "negative": [
           {
             "file": "xmlenc/decrypt_bytes_test.go",
-            "name": "TestProviderFailureNeverReturnsPlaintext"
+            "name": "TestRSADataAlgorithms"
+          },
+          {
+            "file": "xmlenc/xmlenc_test.go",
+            "name": "TestProviderAndCancellation"
           },
           {
             "file": "xmlenc/decrypt_bytes_test.go",
-            "name": "TestLegacyCBCProviderAndPlaintextLimits"
+            "name": "TestProviderFailureNeverReturnsPlaintext"
+          },
+          {
+            "file": "xmlenc/xmlenc_test.go",
+            "name": "TestRejectsTamperingAndDowngrade"
+          },
+          {
+            "file": "xmlenc/decrypt_bytes_test.go",
+            "name": "TestPublishedOAEPDecryptionVectors"
           }
         ]
       },
@@ -106570,14 +106614,19 @@
         "status": "pending",
         "tests": [
           {
+            "file": "xmlenc/decrypt_bytes_test.go",
+            "name": "TestPublishedOAEPDecryptionVectors"
+          },
+          {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecEncryption"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "xmlenc/decrypt_bytes_test.go"
         ],
-        "reason": "No independent executable fixture for this exact operation is currently mapped; no broad family run is treated as agreement."
+        "reason": "C2SP/Wycheproof vectors provide independent OAEP inputs and primitive expectations. xmlsec1 checks envelope interoperability. Timing assurance remains pending."
       },
       "policy": {
         "default": {
@@ -106589,8 +106638,8 @@
           "reason": "Only documented feature-specific algorithm/resource options apply; no general compatibility mode supplies missing behavior."
         }
       },
-      "gap": "Dummy-key processing and generic ErrDecrypt do not prove indistinguishable timing. No statistical side-channel audit covers Go/provider implementations, CBC padding and application response paths.",
-      "closure": "Retain explicit CBC opt-in/integrity requirements and obtain a provider/deployment-specific timing audit before asserting resistance to chosen-ciphertext timing oracles."
+      "gap": "The tested OAEP failures expose no provider detail through the public result. The tests do not establish timing equivalence for the selected RSA provider or application.",
+      "closure": "Retain the exact public error contract and require separate timing assurance for the deployed OAEP provider and calling application."
     },
     {
       "id": "N-DSIG-PI-CANONICAL-BYTES",

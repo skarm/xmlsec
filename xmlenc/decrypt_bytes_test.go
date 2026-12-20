@@ -23,6 +23,11 @@ import (
 	"github.com/skarm/xmlsec/xmlenc"
 )
 
+// errors.Is would also accept a wrapped or joined provider diagnostic.
+func isDecryptFailure(out []byte, err error) bool {
+	return out == nil && err == xmlenc.ErrDecrypt //nolint:errorlint // The public error must be the exact sentinel.
+}
+
 func TestRSADataAlgorithms(t *testing.T) {
 	k := key(t)
 	for _, algorithm := range gcmAlgorithms() {
@@ -48,6 +53,15 @@ func testRSADataAlgorithmsCase(t *testing.T, algorithm *algorithmSpec, k **rsa.P
 	out, err := xmlenc.DecryptBytes(t.Context(), doc, *k, options, xmlenc.DecryptOptions{})
 	if err != nil || string(out) != "payload" {
 		t.Fatal(err)
+	}
+
+	// A provider error takes precedence even when it returns the correct key.
+	provider := &failingProvider{public: &(*k).PublicKey, result: symmetric, err: errors.New("private provider detail")}
+	if !isDecryptFailure(xmlenc.DecryptBytes(t.Context(), doc, provider, options, xmlenc.DecryptOptions{})) || provider.calls != 1 {
+		t.Fatal("expected one provider call, nil output and exactly ErrDecrypt")
+	}
+	if !bytes.Equal(symmetric, make([]byte, algorithm.keyBytes)) {
+		t.Fatal("temporary provider result not cleared")
 	}
 
 	for _, other := range gcmAlgorithms() {
@@ -160,8 +174,8 @@ func TestProviderFailureNeverReturnsPlaintext(t *testing.T) {
 				p.err = errors.New("private provider detail")
 			}
 
-			if out, err := xmlenc.DecryptBytes(t.Context(), doc, p, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
-				t.Fatalf("provider length %d error %t: %v", size, failed, err)
+			if out, err := xmlenc.DecryptBytes(t.Context(), doc, p, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) || p.calls != 1 {
+				t.Fatalf("provider length %d error %t: calls=%d, nil output=%t, error type=%T", size, failed, p.calls, out == nil, err)
 			}
 
 			if !bytes.Equal(result, make([]byte, size)) {
@@ -220,8 +234,8 @@ func TestLegacyCBCProviderAndPlaintextLimits(t *testing.T) {
 			for _, size := range []int{0, 16, 24, 32, 33} {
 				actual := bytes.Repeat([]byte{0x42}, size)
 				provider := &failingProvider{public: &k.PublicKey, result: actual, err: errors.New("private unwrap failure")}
-				if out, err := xmlenc.DecryptBytes(t.Context(), envelope, provider, opts, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
-					t.Fatal(size, out, err)
+				if out, err := xmlenc.DecryptBytes(t.Context(), envelope, provider, opts, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) || provider.calls != 1 {
+					t.Fatalf("provider length %d: calls=%d, nil output=%t, error type=%T", size, provider.calls, out == nil, err)
 				}
 				if !bytes.Equal(actual, make([]byte, size)) {
 					t.Fatal("provider key was not cleared")
@@ -236,7 +250,7 @@ func TestLegacyCBCProviderAndPlaintextLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			opts.MaxPlaintextBytes = b // Wire fits max+IV+onepadblock; only unpadded length exceeds max.
-			if out, err := xmlenc.DecryptBytes(t.Context(), envelope, k, opts, xmlenc.DecryptOptions{}); out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
+			if out, err := xmlenc.DecryptBytes(t.Context(), envelope, k, opts, xmlenc.DecryptOptions{}); !isDecryptFailure(out, err) {
 				t.Fatal("post-decrypt plaintext bound", out, err)
 			}
 		})
@@ -510,8 +524,8 @@ func TestPublishedOAEPDecryptionVectors(t *testing.T) {
 				if err != nil || string(out) != "published OAEP CEK" {
 					t.Fatal(out, err)
 				}
-			} else if out != nil || !errors.Is(err, xmlenc.ErrDecrypt) {
-				t.Fatal("invalid OAEP or CEK length accepted", out, err)
+			} else if !isDecryptFailure(out, err) {
+				t.Fatal("expected nil and exactly ErrDecrypt", err)
 			}
 			if len(ciphertext) != k.Size() {
 				if p.calls != 0 {
@@ -615,6 +629,7 @@ func gcmAlgorithms() []algorithmSpec {
 }
 
 type failingProvider struct {
+	calls  int
 	public *rsa.PublicKey
 	result []byte
 	err    error
@@ -623,6 +638,7 @@ type failingProvider struct {
 func (p *failingProvider) Public() crypto.PublicKey { return p.public }
 
 func (p *failingProvider) Decrypt(_ io.Reader, _ []byte, _ crypto.DecrypterOpts) ([]byte, error) {
+	p.calls++
 	return p.result, p.err
 }
 

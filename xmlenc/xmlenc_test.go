@@ -133,13 +133,13 @@ func TestRejectsTamperingAndDowngrade(t *testing.T) {
 		b[len(b)-1] ^= 1
 
 		bad := parse(t, []byte(strings.Replace(text, v.Text(), base64.StdEncoding.EncodeToString(b), 1)))
-		if p, e := xmlenc.DecryptBytes(t.Context(), bad, k, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); p != nil || !errors.Is(e, xmlenc.ErrDecrypt) {
+		if p, e := xmlenc.DecryptBytes(t.Context(), bad, k, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); !isDecryptFailure(p, e) {
 			t.Fatalf("%d %v", i, e)
 		}
 	}
 
 	wrong := key(t)
-	if p, e := xmlenc.DecryptBytes(t.Context(), d, wrong, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); p != nil || !errors.Is(e, xmlenc.ErrDecrypt) {
+	if p, e := xmlenc.DecryptBytes(t.Context(), d, wrong, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); !isDecryptFailure(p, e) {
 		t.Fatal(e)
 	}
 
@@ -168,14 +168,19 @@ func TestProviderAndCancellation(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	if _, e := xmlenc.DecryptBytes(ctx, d, a, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); e != nil || p.calls != 1 {
-		t.Fatal(e)
+	if out, e := xmlenc.DecryptBytes(ctx, d, a, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); e != nil || string(out) != "hello" || p.calls != 1 {
+		t.Fatal("expected one successful provider call", p.calls, e)
 	}
 
+	p.failure = errors.New("private provider detail")
+	if !isDecryptFailure(xmlenc.DecryptBytes(ctx, d, a, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{})) || p.calls != 2 {
+		t.Fatal("expected one provider call and only ErrDecrypt")
+	}
+	p.failure = nil
 	p.cancel = cancel
 
-	if out, e := xmlenc.DecryptBytes(ctx, d, a, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); out != nil || !errors.Is(e, context.Canceled) {
-		t.Fatal(e)
+	if out, e := xmlenc.DecryptBytes(ctx, d, a, xmlenc.RSAOptions{}, xmlenc.DecryptOptions{}); out != nil || !errors.Is(e, context.Canceled) || p.calls != 3 {
+		t.Fatal("expected cancellation during the third provider call", p.calls, e)
 	}
 
 	var nilProvider *provider
@@ -617,10 +622,11 @@ func parse(t *testing.T, b []byte) *document.Document {
 }
 
 type provider struct {
-	k      *rsa.PrivateKey
-	want   context.Context
-	calls  int
-	cancel context.CancelFunc
+	k       *rsa.PrivateKey
+	want    context.Context
+	calls   int
+	cancel  context.CancelFunc
+	failure error
 }
 
 func (p *provider) Public() crypto.PublicKey { return &p.k.PublicKey }
@@ -631,6 +637,9 @@ func (p *provider) Decrypt(ctx context.Context, r io.Reader, c []byte, o crypto.
 	}
 
 	p.calls++
+	if p.failure != nil {
+		return nil, p.failure
+	}
 	if p.cancel != nil {
 		p.cancel()
 	}

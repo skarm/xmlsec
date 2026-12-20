@@ -32,6 +32,28 @@ DH exchange and a deployment side-channel audit were outside this run.
   socket tests used encoded messages and framing controls. No production
   service, clock, hardware key, or persistent serial allocator was assessed.
 
+## XML Encryption failure handling follow-up
+
+The original counts above describe the initial review. The updated mappings
+below count each local test function once per requirement. Both requirements
+remain open because timing assurance depends on the deployed provider and
+application.
+
+- [XML Encryption 1.1 §6.8](https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/#sec-TimingAttacks)
+  concerns processing time. The RSA, AES key wrap and legacy CBC tests check
+  the public failure result. The RFC 3217 vector and xmlsec1 interoperability
+  tests provide functional controls only.
+- [RFC 8017 §7.1.2](https://www.rfc-editor.org/rfc/rfc8017.html#section-7.1.2)
+  also covers the error reported to the caller. The [25 published OAEP
+  cases](../xmlenc/decrypt_bytes_test.go) check the envelope result and
+  whether the RSA provider was called. For inputs passed to the provider,
+  the tests also check its result separately. Rejections must return nil and exactly
+  `xmlenc.ErrDecrypt`. A wrapped or joined error fails this check even if
+  `errors.Is` succeeds. The provider tests include a correct content key
+  returned with an error and check that the temporary key is cleared.
+  Caller cancellation, policy errors and malformed envelopes retain their
+  separate API behavior.
+
 ## Canonicalization
 
 1. Covered — `N-C14N-INHERIT` — 7 local, `TestCanonicalVectorsAgainstJDK`, `TestCanonicalVectorsAgainstLibXML`, `TestCanonicalLegacyInputs`.
@@ -82,7 +104,7 @@ DH exchange and a deployment side-channel audit were outside this run.
 43. Covered — `N-ENC-DH-SECRET` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
 44. Covered — `N-ENC-DH-EXPLICIT-KDF` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
 45. Covered — `N-ENC-DH-LEGACY-KDF` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
-46. **Open** — `N-ENC-TIMING` — 3 local, `TestXMLSecLegacyEncryption`. Dummy-key processing and generic ErrDecrypt do not prove indistinguishable timing. No statistical side-channel audit covers Go/provider implementations, CBC padding and application response paths.
+46. **Open** — `N-ENC-TIMING` — 6 local, `TestXMLSecLegacyEncryption`, `TestTripleDESKeyWrapPublishedVector`.
 47. Covered — `N-ENC-AES-PADDED-WRAP` — 2 local, `TestReservedKeyWrapXML`.
 48. Covered — `N-ENC-RFC5649-WRAP` — 4 local, `TestAESKeyWrapWithPaddingOpenSSL`.
 49. Covered — `N-ENC-RFC5649-UNWRAP` — 4 local, `TestAESKeyWrapWithPaddingOpenSSL`.
@@ -100,7 +122,7 @@ DH exchange and a deployment side-channel audit were outside this run.
 61. Covered — `N-ENC-CIPHER-C14N-EXCLUSIVE` — 1 local, `TestCanonicalCipherReferenceNative`.
 62. Covered — `N-ENC-CIPHER-C14N-EXCLUSIVE-COMMENTS` — 1 local, `TestCanonicalCipherReferenceNative`.
 63. Covered — `N-ENC-CCA-POLICY` — 6 local, `TestXMLSecLegacyEncryption`, `TestXMLSecEncryptedSAML`.
-64. **Open** — `N-ENC-RFC8017-OAEP-SAME-FAILURE` — 3 local, `TestXMLSecEncryption`. Dummy-key processing and generic ErrDecrypt do not prove indistinguishable timing. No statistical side-channel audit covers Go/provider implementations, CBC padding and application response paths.
+64. **Open** — `N-ENC-RFC8017-OAEP-SAME-FAILURE` — 5 local, `TestPublishedOAEPDecryptionVectors`, `TestXMLSecEncryption`.
 
 ## Lightweight OCSP
 
