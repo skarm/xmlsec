@@ -133,6 +133,36 @@ The particlesZ007 union uses bare NOTATION. Its expected result conflicts
 with the interpretation in simple093. The implementation retains the
 stricter check. Both structures requirements remain open.
 
+### Rechecking the 46 remaining differences
+
+[TestXSDResidualCauses](../tests/cmd/xmlprofile/residual_test.go) checks the
+publisher's expectation and reproduces each difference at compilation
+(12 cases) or validation (34 cases). It then varies the edition or edits
+a copy in memory. Passing this diagnostic confirms the recorded behavior.
+All 46 original rows still count as FAIL.
+
+- **22 Unicode instances.** The tested values contain 63 characters
+  covering 36 distinct code points. Of the 63 characters, 32 lie outside
+  the Basic Multilingual Plane. Changing one such character reverses the
+  pattern result in each case.
+- **Six location hints.** In addB159, 161, 162, 163, 164 and 166 the
+  original instances fail in 1.0 and pass in 1.1. Removing only the last
+  hint makes each instance pass in 1.0.
+- **Five IBM schemas.** All compile in 1.1 and reject the supplied
+  instances. Permitted names pass. In ii02 the undeclared attribute
+  `d` masks the exclusions. With it removed, `c:b` passes and each
+  of `b:a` and `c:a` fails independently.
+- **Seven other schema cases.** The controls vary substitution group
+  membership (elemZ026), occurrence bounds (particlesV020 and particlesZ001)
+  and particle ambiguity (particlesZ033_g). Breaking the ste110 union cycle
+  allows compilation in both editions. Using an enumerated NOTATION
+  restriction in particlesZ007 allows compilation but leaves the original
+  question about [direct use](https://www.w3.org/TR/xmlschema11-2/#NOTATION) open.
+- **Six other instances.** A URI outside the enumeration fails in both
+  editions. Removing the extra hyphens fixes both gMonth values. Omitting
+  the prohibited attribute in attP031.i and supplying an integer in
+  e1bis.xml each restore validity.
+
 ### Review controls
 
 The import checks cover two distinct documents declaring the same
@@ -199,6 +229,7 @@ the catalogs offline. Its larger XML limits apply only to diagnostics.
 (cd "$D/xmlconf" && xmllint --nonet --noent --dtdattr xmlconf.xml > ../catalog.xml)
 go run ./tests/cmd/xmlprofile xml "$D" > "$D/xml.tsv"
 go run ./tests/cmd/xmlprofile xsd "$D" > "$D/xsd.tsv"
+XMLSEC_XMLPROFILE_DIR="$D" go test -count=1 -run '^TestXSDResidualCauses$' ./tests/cmd/xmlprofile
 go test -count=1 -tags interop ./document -run 'TestXMLContracts|TestXMLListTypesLibxml'
 go test -count=1 -tags interop ./tests/interop -run TestXML11JAXP -suite portable,xmlsec
 go test -count=1 ./xsd

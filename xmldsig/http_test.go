@@ -146,6 +146,8 @@ func TestHTTPRedirectNetHTTP(t *testing.T) {
 			if uri == httpOriginal {
 				h.Set("Location", "../data/manifest.xml")
 				status = code
+			} else if uri != httpDestination {
+				return nil, errors.New("unexpected redirect target: " + uri)
 			}
 			return &http.Response{StatusCode: status, Header: h, Body: http.NoBody}, nil
 		}

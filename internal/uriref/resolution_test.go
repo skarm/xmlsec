@@ -28,7 +28,7 @@ func TestURIParserVectors(t *testing.T) {
 	}
 	counts := map[string]int{}
 	for _, line := range lines[1:] {
-		fields := strings.Split(line, "\t")
+		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
 		if len(fields) != 4 {
 			t.Fatal(line)
 		}
