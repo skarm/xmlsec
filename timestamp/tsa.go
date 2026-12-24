@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
@@ -29,6 +30,9 @@ type TSAConfig struct {
 	// Clock provides trusted generation time. Returning an error or invalid
 	// time causes timeNotAvailable. There is no system-clock fallback.
 	Clock func(context.Context) (time.Time, error)
+	// AuthorityClock selects a pinned, independently signed time source
+	// instead of Clock. It requires a positive Accuracy up to ten minutes.
+	AuthorityClock *AuthorityClock
 	// NextSerial durably reserves and returns an owned, positive serial of at
 	// most 160 bits, unique for the TSA across processes, restarts and key
 	// rotation. A reservation is consumed even if no token is sent.
@@ -67,7 +71,7 @@ type TSAConfig struct {
 type TSA struct {
 	signer           crypto.Signer
 	cert             *x509.Certificate
-	clock            func(context.Context) (time.Time, error)
+	clock            func(context.Context, *big.Int, *Request) (time.Time, error)
 	nextSerial       func(context.Context) (*big.Int, error)
 	onError          func(context.Context, error)
 	issueOptions     IssueOptions
@@ -80,7 +84,7 @@ type TSA struct {
 // NewTSA validates and snapshots the configuration. It does not read the
 // clock, allocate a serial number or use the private key.
 func NewTSA(c TSAConfig) (*TSA, error) {
-	if nilcheck.IsNil(c.Signer) || !c.DedicatedSigningKey || c.Clock == nil || c.NextSerial == nil {
+	if nilcheck.IsNil(c.Signer) || !c.DedicatedSigningKey || (c.Clock == nil) == (c.AuthorityClock == nil) || c.NextSerial == nil {
 		return nil, ErrPolicy
 	}
 
@@ -112,8 +116,22 @@ func NewTSA(c TSAConfig) (*TSA, error) {
 		return nil, err
 	}
 
+	localClock := c.Clock
+	clock := func(ctx context.Context, _ *big.Int, _ *Request) (time.Time, error) { return localClock(ctx) }
+
+	if c.AuthorityClock != nil {
+		if !c.AuthorityClock.valid(options.Accuracy) || c.AuthorityClock.CertificateSHA256 == sha256.Sum256(cert.Raw) {
+			return nil, ErrPolicy
+		}
+
+		source := *c.AuthorityClock
+		clock = func(ctx context.Context, serial *big.Int, q *Request) (time.Time, error) {
+			return source.sample(ctx, serial, q, *options.Accuracy)
+		}
+	}
+
 	return &TSA{
-		signer: c.Signer, cert: cert, clock: c.Clock, nextSerial: c.NextSerial, onError: c.OnError,
+		signer: c.Signer, cert: cert, clock: clock, nextSerial: c.NextSerial, onError: c.OnError,
 		issueOptions: options, policies: policies, imprintHashes: hashes,
 		maxRequestBytes: c.MaxRequestBytes, maxResponseBytes: c.MaxResponseBytes,
 	}, nil
@@ -325,7 +343,7 @@ func (s *TSA) issue(ctx context.Context, request *Request, options IssueOptions)
 		return nil, failureSystem, err
 	}
 
-	at, err := s.clock(ctx)
+	at, err := s.clock(ctx, serial, request)
 	if err != nil {
 		return nil, failureTimeNotAvailable, fmt.Errorf("timestamp clock: %w", err)
 	}

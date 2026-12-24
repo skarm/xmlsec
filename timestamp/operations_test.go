@@ -1,0 +1,281 @@
+package timestamp_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"errors"
+	"io"
+	"math/big"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/skarm/xmlsec/internal/testutil/testcert"
+	"github.com/skarm/xmlsec/pki"
+	"github.com/skarm/xmlsec/timestamp"
+)
+
+func journal(t *testing.T) *os.Root {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return root
+}
+
+func TestSerialJournals(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX directory sync and modes")
+	}
+	a, b := journal(t), journal(t)
+	if _, err := timestamp.ReserveSerialRange(t.Context(), a, a); err == nil {
+		t.Fatal("same journal")
+	}
+	if _, err := timestamp.ReserveSerialRange(t.Context(), a, b); err != nil {
+		t.Fatal(err)
+	}
+	const replicas = 5
+	const count = 16
+	var wg sync.WaitGroup
+	numbers := make(chan uint64, replicas*count)
+	for range replicas {
+		wg.Go(func() {
+			next, err := timestamp.ReserveSerialRange(t.Context(), a, b)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			for range count {
+				id, err := next(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				numbers <- id.Uint64()
+				id.SetInt64(0)
+			}
+		})
+	}
+	wg.Wait()
+	close(numbers)
+	seen := map[uint64]bool{}
+	for n := range numbers {
+		if seen[n] || n>>32 < 2 {
+			t.Fatal(n)
+		}
+		seen[n] = true
+	}
+	if len(seen) != replicas*count {
+		t.Fatal(len(seen))
+	}
+	for _, pair := range [][2]*os.Root{{journal(t), b}, {a, journal(t)}} {
+		next, err := timestamp.ReserveSerialRange(t.Context(), pair[0], pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := next(t.Context())
+		if err != nil || seen[id.Uint64()] || id.Uint64()>>32 <= replicas+1 {
+			t.Fatal(id, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := timestamp.ReserveSerialRange(ctx, a, b); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestEphemeralTSA(t *testing.T) {
+	chain := testcert.New(t)
+	c := testTSAConfig(chain)
+	c.CertificateDER, c.Signer, c.DedicatedSigningKey = nil, nil, false
+	var last []byte
+	for i := range 2 {
+		service, err := timestamp.NewEphemeralTSA(t.Context(), c, func(_ context.Context, spki []byte) ([]byte, error) {
+			if bytes.Equal(last, spki) {
+				t.Fatal("key reused")
+			}
+			last = bytes.Clone(spki)
+			pub, err := x509.ParsePKIXPublicKey(spki)
+			if err != nil {
+				return nil, err
+			}
+			template := *chain.TSA
+			template.SerialNumber = big.NewInt(100 + int64(i))
+			template.ExtraExtensions = chain.TSA.Extensions
+			chain.TSA = testcert.Issue(t, &template, chain.Root, pub, chain.RootKey)
+			return chain.TSA.Raw, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := timestamp.CreateRequest(t.Context(), []byte("rotation"), timestamp.RequestOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := service.Respond(t.Context(), q.DER())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := verifier(t, chain).VerifyResponse(t.Context(), raw, q, testcert.Now(), pki.Evidence{CRLs: [][]byte{testcert.CRL(t, chain)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := timestamp.NewEphemeralTSA(t.Context(), c, func(context.Context, []byte) ([]byte, error) { return chain.TSA.Raw, nil }); err == nil {
+		t.Fatal("accepted different key")
+	}
+}
+
+func TestAuthorityClock(t *testing.T) {
+	upstream := testcert.New(t)
+	downstream := testcert.New(t)
+	precision := time.Millisecond
+	budget := 5 * time.Second
+	q, err := timestamp.CreateRequest(t.Context(), []byte("clock"), timestamp.RequestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreamConfig := testTSAConfig(upstream)
+	upstreamConfig.Accuracy = &precision
+	var saved []byte
+	for _, mode := range []string{"valid", "replay", "lost sync", "missing accuracy", "excess uncertainty", "record failure", "wrong authority", "revoked", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := upstreamConfig
+			switch mode {
+			case "missing accuracy":
+				cfg.Accuracy = nil
+			case "excess uncertainty":
+				d := budget + time.Microsecond
+				cfg.Accuracy = &d
+			case "lost sync":
+				cfg.Clock = func(context.Context) (time.Time, error) { return testcert.Now().Add(-time.Minute), nil }
+			}
+			source, err := timestamp.NewTSA(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := testTSAConfig(downstream)
+			c.Clock = nil
+			c.Accuracy = &budget
+			recorded := false
+			c.AuthorityClock = &timestamp.AuthorityClock{
+				Verifier: verifier(t, upstream), Now: testcert.Now, CertificateSHA256: sha256.Sum256(upstream.TSA.Raw),
+				Evidence: func(context.Context) (pki.Evidence, error) {
+					crl := testcert.CRL(t, upstream)
+					if mode == "revoked" {
+						crl = testcert.CRL(t, upstream, upstream.TSA)
+					}
+					return pki.Evidence{CRLs: [][]byte{crl}}, nil
+				},
+				Transport: timestamp.TransportFunc(func(ctx context.Context, data []byte) (io.ReadCloser, error) {
+					if mode == "offline" {
+						return nil, io.EOF
+					}
+					if mode == "replay" {
+						return io.NopCloser(bytes.NewReader(saved)), nil
+					}
+					raw, err := source.Respond(ctx, data)
+					if mode == "valid" {
+						saved = bytes.Clone(raw)
+					}
+					return io.NopCloser(bytes.NewReader(raw)), err
+				}),
+				Record: func(_ context.Context, id *big.Int, req *timestamp.Request, result *timestamp.Result) error {
+					if mode == "record failure" {
+						return io.ErrClosedPipe
+					}
+					if id.Sign() <= 0 || req.Nonce().Cmp(result.Info().Nonce()) != 0 {
+						t.Fatal("wrong audit binding")
+					}
+					id.SetInt64(0)
+					recorded = true
+					return nil
+				},
+			}
+			if mode == "wrong authority" {
+				c.AuthorityClock.CertificateSHA256 = sha256.Sum256(downstream.TSA.Raw)
+				if self, err := timestamp.NewTSA(c); !errors.Is(err, timestamp.ErrPolicy) || self != nil {
+					t.Fatal("self-referential clock", err)
+				}
+				c.AuthorityClock.CertificateSHA256 = sha256.Sum256(upstream.Root.Raw)
+			}
+			service, err := timestamp.NewTSA(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.AuthorityClock.Transport = nil
+			raw, err := service.Respond(t.Context(), q.DER())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "valid" {
+				checkTSARejection(t, raw, 14)
+				if recorded {
+					t.Fatal("recorded unusable sample")
+				}
+				return
+			}
+			result, err := verifier(t, downstream).VerifyResponse(t.Context(), raw, q, testcert.Now(), pki.Evidence{CRLs: [][]byte{testcert.CRL(t, downstream)}})
+			if err != nil || !recorded || !result.Info().GenTime().Equal(testcert.Now()) {
+				t.Fatal(err)
+			}
+			if d, ok := result.Info().Accuracy(); !ok || d != budget {
+				t.Fatal(d)
+			}
+		})
+	}
+}
+
+// A process that exits immediately after reservation must consume its range.
+func TestSerialProcessExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX directory sync and modes")
+	}
+	const helper = "XMLSEC_TEST_RESERVE_AND_EXIT"
+	if os.Getenv(helper) == "1" {
+		a, err := os.OpenRoot(os.Getenv("XMLSEC_TEST_PRIMARY"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.OpenRoot(os.Getenv("XMLSEC_TEST_WITNESS"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := timestamp.ReserveSerialRange(t.Context(), a, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := next(t.Context())
+		if err != nil || id.Uint64() != 1<<32 {
+			t.Fatal(id, err)
+		}
+		os.Exit(37)
+	}
+	a, b := journal(t), journal(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSerialProcessExit$")
+	cmd.Env = append(os.Environ(), helper+"=1", "XMLSEC_TEST_PRIMARY="+a.Name(), "XMLSEC_TEST_WITNESS="+b.Name())
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 37 {
+		t.Fatalf("%v %s", err, out)
+	}
+	next, err := timestamp.ReserveSerialRange(t.Context(), a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := next(t.Context())
+	if err != nil || id.Uint64() != 2<<32 {
+		t.Fatal(id, err)
+	}
+}
