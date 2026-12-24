@@ -147,6 +147,8 @@ type Transform struct {
 	// InclusivePrefixes applies only to Exclusive C14N. #default denotes the
 	// default namespace; prefixes do not change an explicit node selection.
 	InclusivePrefixes []string `json:"inclusive_prefixes,omitempty"`
+	// Relationships selects OPC relationships by ID or type.
+	Relationships []RelationshipSelector `json:"relationships,omitempty"`
 	// XPointer is the explicit RFC 9231 transform parameter, without a URI fragment marker.
 	XPointer string `json:"xpointer,omitempty"`
 	// XPath contains one XPath expression or the ordered Filter2 expressions.
@@ -344,6 +346,7 @@ func CloneTransforms(ts []Transform) []Transform {
 	for i := range out {
 		out[i].InclusivePrefixes = append([]string(nil), out[i].InclusivePrefixes...)
 		out[i].Stylesheet = append([]byte(nil), out[i].Stylesheet...)
+		out[i].Relationships = append([]RelationshipSelector(nil), out[i].Relationships...)
 		out[i].ExceptURIs = append([]string(nil), out[i].ExceptURIs...)
 		out[i].XPath = append([]XPathExpression(nil), out[i].XPath...)
 

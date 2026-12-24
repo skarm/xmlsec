@@ -795,7 +795,7 @@ func parseTransform(ctx context.Context, tr *tree.Node, doc *document.Document) 
 		return reference.Transform{}, err
 	}
 
-	if algorithm == reference.XPointerTransform {
+	if algorithm == reference.XPointerTransform || algorithm == reference.RelationshipTransform {
 		method, err := transformxml.Parse(ctx, doc, tr)
 		return method, transformXMLError(err)
 	}

@@ -212,6 +212,10 @@ func Parse(ctx context.Context, doc *document.Document, n *tree.Node) (reference
 		return reference.Transform{}, err
 	}
 
+	if algorithm == reference.RelationshipTransform {
+		return parseRelationships(children)
+	}
+
 	if algorithm == reference.XPointerTransform {
 		return parsePointer(children)
 	}
@@ -255,6 +259,11 @@ func AppendParameters(ctx context.Context, n *tree.Node, t reference.Transform) 
 
 	if reference.IsExtension(t.Algorithm) {
 		return AppendProgram(ctx, n, t)
+	}
+
+	if t.Algorithm == reference.RelationshipTransform {
+		appendRelationships(n, t.Relationships)
+		return nil
 	}
 
 	if t.Algorithm == reference.XPointerTransform {

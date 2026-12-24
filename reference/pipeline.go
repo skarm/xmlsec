@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/skarm/xmlsec/c14n"
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/tree"
 )
@@ -43,7 +44,7 @@ func (p *transformPipeline) run(dst io.Writer, transforms []Transform) (*Report,
 		var err error
 
 		switch {
-		case tr.Algorithm == c14n.Minimal || tr.Algorithm == XPointerTransform:
+		case tr.Algorithm == c14n.Minimal || tr.Algorithm == XPointerTransform || tr.Algorithm == RelationshipTransform:
 			err = p.octetTransform(tr, i)
 		case tr.Algorithm == Base64:
 			err = p.base64(tr, i)
@@ -445,7 +446,7 @@ func (r *producedReader) Close() error {
 	return nil
 }
 
-// Both historical RFC 9231 transforms consume the serialized octet stream,
+// The RFC 9231 and OPC transforms consume the serialized octet stream,
 // including the mandatory implicit conversion of a node-set input.
 func (p *transformPipeline) octetTransform(tr Transform, index int) error {
 	if p.value.kind == NodeSet {
@@ -478,7 +479,19 @@ func (p *transformPipeline) octetTransform(tr Transform, index int) error {
 
 	report := &p.processor.out
 
-	set, visits, err := selectXPointer(p.ctx, p.value.nodes, tr.XPointer, opt.IDRules, opt.MaxNodeVisits-report.visits)
+	var (
+		set    document.NodeSet
+		visits int
+		err    error
+	)
+
+	budget := opt.MaxNodeVisits - report.visits
+	if tr.Algorithm == RelationshipTransform {
+		set, visits, err = selectRelationships(p.ctx, p.value.nodes, tr.Relationships, budget)
+	} else {
+		set, visits, err = selectXPointer(p.ctx, p.value.nodes, tr.XPointer, opt.IDRules, budget)
+	}
+
 	if err != nil {
 		return err
 	}

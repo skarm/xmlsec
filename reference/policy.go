@@ -126,7 +126,7 @@ func normalize(opt Options) (Options, error) {
 	}
 
 	for _, a := range opt.AllowedTransforms {
-		if !isC14N(a) && a != XPointerTransform && a != c14n.Minimal && a != Base64 && a != EnvelopedSignature && !IsExtension(a) && !IsDecryptionTransform(a) {
+		if !isC14N(a) && a != RelationshipTransform && a != XPointerTransform && a != c14n.Minimal && a != Base64 && a != EnvelopedSignature && !IsExtension(a) && !IsDecryptionTransform(a) {
 			return opt, fmt.Errorf("%w: algorithm %q", ErrUnsupported, a)
 		}
 	}
@@ -169,7 +169,7 @@ func validate(ctx context.Context, ts []Transform, opt Options) error {
 			return &StepError{i, t.Algorithm, fmt.Errorf("%w: XML decryption requires Canonical XML 1.0", ErrPolicy)}
 		}
 
-		if !isC14N(t.Algorithm) && t.Algorithm != XPointerTransform && t.Algorithm != c14n.Minimal && t.Algorithm != Base64 && t.Algorithm != EnvelopedSignature && !IsExtension(t.Algorithm) && !IsDecryptionTransform(t.Algorithm) {
+		if !isC14N(t.Algorithm) && t.Algorithm != RelationshipTransform && t.Algorithm != XPointerTransform && t.Algorithm != c14n.Minimal && t.Algorithm != Base64 && t.Algorithm != EnvelopedSignature && !IsExtension(t.Algorithm) && !IsDecryptionTransform(t.Algorithm) {
 			return &StepError{i, t.Algorithm, ErrUnsupported}
 		}
 

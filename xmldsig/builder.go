@@ -508,7 +508,7 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 				if err := appendProgramParameters(ctx, t, tr); err != nil {
 					return nil, err
 				}
-			} else if tr.Algorithm == reference.XPointerTransform {
+			} else if tr.Algorithm == reference.XPointerTransform || tr.Algorithm == reference.RelationshipTransform {
 				if err := transformxml.AppendParameters(ctx, t, tr); err != nil {
 					return nil, err
 				}
@@ -532,7 +532,7 @@ func referenceTemplateNode(ctx context.Context, r ReferenceTemplate) (*tree.Node
 
 func checkTemplateTransforms(transforms []reference.Transform) error {
 	for _, tr := range transforms {
-		if reference.IsExtension(tr.Algorithm) || reference.IsDecryptionTransform(tr.Algorithm) || tr.Algorithm == reference.XPointerTransform || tr.Algorithm == c14n.Minimal {
+		if reference.IsExtension(tr.Algorithm) || reference.IsDecryptionTransform(tr.Algorithm) || tr.Algorithm == reference.XPointerTransform || tr.Algorithm == reference.RelationshipTransform || tr.Algorithm == c14n.Minimal {
 			if err := reference.ValidateTransformParameters(tr); err != nil {
 				return err
 			}

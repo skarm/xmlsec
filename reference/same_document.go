@@ -20,6 +20,10 @@ const (
 	maximumIDRules        = 32
 )
 
+// ErrUnresolvedID identifies a missing target in an otherwise valid ID scope.
+// It also matches ErrInput through errors.Is.
+var ErrUnresolvedID = fmt.Errorf("%w: unresolved ID", ErrInput)
+
 // SameDocumentResolver indexes explicitly typed IDs in one immutable snapshot.
 // IDs must be unique NCNames. Resolve supports concurrent calls; it performs no
 // schema-based typing or XPath evaluation.
@@ -258,7 +262,7 @@ func (r *SameDocumentResolver) Select(ctx context.Context, uri string, maxNodeVi
 	if !result.whole {
 		target, ok := r.ids[id]
 		if !ok {
-			return SameDocumentSelection{}, fmt.Errorf("%w: unresolved ID %q", ErrInput, id)
+			return SameDocumentSelection{}, fmt.Errorf("%w %q", ErrUnresolvedID, id)
 		}
 
 		result.target = target
