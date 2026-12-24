@@ -85,7 +85,12 @@ output. The timezone must be whole minutes within ±14 hours.
 1.1. To validate a document and use XSD types, compile the schema with
 `xsd.Compile`, configure `Config.Schema`, and pass the supplied snapshot
 to `Engine.ValidateXML`. The resulting XDM view exposes known node annotations,
-typed values and defaulted nodes. An ordinary `Import` keeps an untyped view.
+typed values and defaulted nodes. Under [XDM 3.1 §6.7.4](https://www.w3.org/TR/xpath-datamodel-31/),
+the view discards whitespace-only children in element-only content before
+evaluating positions. Mixed and simple content retain their text children.
+For a token, `string($element)` uses its normalized value and
+`string($element/text())` can still expose the original spaces.
+An ordinary `Import` keeps an untyped view of the unmodified snapshot.
 `ValidateDocument` validates an imported XDM document while retaining its URI.
 A resolver implementing `DocumentValidationResolver` can request validation
 of individual documents loaded by `doc()` and `document()`.
@@ -270,3 +275,31 @@ expressions. The configured timeout still bounds each runtime invocation, includ
 values shorter than three seconds.
 Resource preflight and program checks happen before execution. For standalone
 XPath and XSLT usage, see the [runnable examples](../examples/transforms/main.go).
+
+## Checking the typed and streaming profiles
+
+Use a JDK with Java source-file support (such as the project's Java 21+
+tooling), set `SAXON_CLASSPATH` to the Saxon-HE 12.10 jar and its `lib/*`,
+and point `XMLSEC_XDM_PYTHON` at a Python environment containing
+`xmlschema==4.3.2` and `elementpath==5.1.4`. Check the verbose output for
+skips when the optional runtimes are absent.
+
+```sh
+go test -count=1 -tags interop ./transform -v \
+  -run '^Test(SchemaCopiesJAXP|SchemaHost|StreamHostsSaxonStAX|BoundedStreamHosts|CompareSaxonStreamableForwardSelection)'
+```
+
+The Python peer validates the instance independently and evaluates 18 XPath
+expressions. The Go tests evaluate them on the validated source and on XSLT
+copies with strict, lax and preserved annotations. One additional diagnostic
+stays separate. On the nilled token, elementpath 5.1.4 reports one atom and
+[XDM 3.1 §5.14](https://www.w3.org/TR/xpath-datamodel-31/) requires zero.
+The JDK runs a copying transform and schema validation in separate steps.
+These checks compare typed values and document properties. They do not
+establish agreement with a second schema-aware XSLT 3.0 compiler.
+
+For principal input, source documents and merge sources, Saxon-HE supplies
+the grounded result and StAX computes group totals in one forward read.
+The Go tests require input larger than the tree budget and check malformed
+tails and descending merge keys. The [publisher differences](xslt-open-cases.md)
+are tracked separately from these comparisons.

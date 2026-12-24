@@ -276,9 +276,9 @@ func fnData(ctx context.Context, args []xdm.Sequence) (xdm.Sequence, error) {
 	return result, nil
 }
 
-// atomizeTypedValue atomizes a sequence through the XDM 3.1 §5.15 typed-value
-// rules, interleaving a typed-value check with atomization: a NILLED element has
-// no typed value and is skipped (typed value ()); an element whose schema type
+// atomizeTypedValue atomizes a sequence through the XDM 3.1 §5.14 typed-value
+// rules, interleaving a typed-value check with atomization: a nilled element contributes
+// no atoms (typed value ()); an element whose schema type
 // annotation resolves to ELEMENT-ONLY complex content has no typed value and
 // raises err:FOTY0012, fabricating no xs:untypedAtomic from its
 // string value; an element with EMPTY complex content has typed value () and is
@@ -493,7 +493,7 @@ func isInsignificantWhitespaceText(n xdm.Node) bool {
 }
 
 // checkContentKindItem resolves the typed-value ACTION for one item
-// (XDM 3.1 §5.15). For an element node whose type annotation resolves (via the
+// (XDM 3.1 §5.14). For an element node whose type annotation resolves (via the
 // ContentTypeKindProvider) to a complex content kind it returns: element-only →
 // err:FOTY0012 (no typed value); empty → skip=true (typed value (), no atoms).
 // Mixed/simple content, an unresolved annotation, and every non-element /

@@ -10,6 +10,7 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/transform/xpath"
+	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/xsd"
 )
 
@@ -157,12 +158,34 @@ func WrapValidation(ctx context.Context, result *xsd.Result, identity any, url s
 		return nil, err
 	}
 
-	validation := &xdm.DocumentValidation{
-		Identity: identity, Annotations: make(map[xdm.Node]string), Values: make(map[xdm.Node]*xdm.ValidatedValue),
-		Nilled: make(map[xdm.Node]struct{}), IDNodes: make(map[xdm.Node]struct{}), IDRefNodes: make(map[xdm.Node]struct{}),
-	}
+	validation := xdm.NewDocumentValidation(identity)
 	if err := readSchemaAnnotation(ctx, result, native.DocumentElement(), validation); err != nil {
 		return nil, err
+	}
+
+	if hasElementWhitespace(validation) {
+		// The augmented snapshot can still alias the caller's document.
+		// Only filter private storage, and rebind all PSVI node identities.
+		clone, err := tree.Clone(ctx, native.Snapshot())
+		if err != nil {
+			return nil, err
+		}
+
+		copied, err := xdm.WrapDocument(ctx, clone)
+		if err != nil {
+			return nil, err
+		}
+
+		mapped := xdm.NewDocumentValidation(identity)
+		validation.CopyValidationElements(mapped, native.DocumentElement(), copied.DocumentElement())
+
+		for node, value := range mapped.Values {
+			if !value.Available && node.Type() == xdm.ElementNode {
+				xdm.FilterChildren(node, keepSchemaChild)
+			}
+		}
+
+		native, validation = copied, mapped
 	}
 
 	native.SetURL(url)
@@ -170,6 +193,30 @@ func WrapValidation(ctx context.Context, result *xsd.Result, identity any, url s
 	native.Freeze()
 
 	return native, nil
+}
+
+// XDM 3.1 §6.7.4 discards whitespace-only text children of elements
+// with element-only content before child positions or text() are evaluated.
+// Mixed and simple types have typed values, including the empty sequence.
+func hasElementWhitespace(v *xdm.DocumentValidation) bool {
+	for node, value := range v.Values {
+		if value.Available || node.Type() != xdm.ElementNode {
+			continue
+		}
+
+		for child := range xdm.Children(node) {
+			if !keepSchemaChild(child) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func keepSchemaChild(child xdm.Node) bool {
+	return child.Type() != xdm.TextNode && child.Type() != xdm.CDATASectionNode ||
+		strings.Trim(xdm.CharacterData(child), lexicon.XMLWhitespace) != ""
 }
 
 func readSchemaAnnotation(ctx context.Context, result *xsd.Result, element *xdm.Element, validation *xdm.DocumentValidation) error {

@@ -206,8 +206,8 @@ func atomizeBounded(ctx context.Context, ec *evalContext, seq xdm.Sequence, yiel
 // contentKindCheck, when non-nil (the fn:data / typed-value path only), is
 // consulted for each non-array item in encounter order BEFORE that item is
 // atomized, walking with the SAME order and array recursion as atomization. It
-// returns an ACTION per XDM 3.1 §5.15: a NILLED element has no typed value and
-// is SKIPPED (typed value ()); an element whose type annotation resolves to
+// returns an ACTION per XDM 3.1 §5.14: a nilled element contributes no
+// atoms (typed value ()); an element whose type annotation resolves to
 // element-only complex content has no typed value and raises err:FOTY0012; one
 // with empty complex content has typed value () and is SKIPPED (contributes no
 // atoms); everything else atomizes normally. Because the check is interleaved

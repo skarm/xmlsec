@@ -171,7 +171,7 @@ const (
 // typed-value accessor path type-asserts the active SchemaDeclarations to this
 // interface and, when an element node's type annotation resolves to a complex
 // type with element-only content, raises err:FOTY0012 — element-only content
-// has no typed value (XDM 3.1 §5.15). Implementations that do not provide this
+// has no typed value (XDM 3.1 §5.14). Implementations that do not provide this
 // interface are unaffected: atomization keeps its non-schema-aware behavior, and
 // mixed/simple/empty content still atomizes normally.
 type ContentTypeKindProvider interface {
