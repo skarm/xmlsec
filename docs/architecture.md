@@ -41,6 +41,8 @@ processors and applies aggregate invocation budgets.
 - `keyinfo`: untrusted key descriptions and explicitly authorized retrieval.
 - `xmlenc`: bounded XML/byte encryption and configured key relationships.
 - `keys`: key/container encodings.
+- `keys/keystore`: explicit encrypted PKCS#8 versions in an owner-controlled
+  directory with separately held credentials.
 - `pki`: offline certificate, CRL and OCSP validation.
 - `cms`, `timestamp`, `xades`: signed containers, trusted timestamps and the
   supported XML signature-evidence workflows.
