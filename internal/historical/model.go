@@ -121,8 +121,21 @@ type Input struct {
 	ArchiveProofs []ArchiveProof
 }
 
+// Scope caps recovery during validation. No timestamp authority can
+// use past validation outside Complete.
+type Scope uint8
+
+const (
+	Complete Scope = iota
+	CurrentOnly
+	WithTime
+)
+
 // Config is immutable after construction of a public format validator.
 type Config struct {
+	// CheckBasicFirst requires a current status assessment before recovery at signature time.
+	CheckBasicFirst bool
+	Scope           Scope
 	// Signer supplies the signer's current certificate and revocation policy.
 	Signer *pki.Verifier
 	// SignerHistory supplies the signer's historical certificate policy.
@@ -169,6 +182,11 @@ type Step struct {
 
 // Stamp records a timestamp's outcome and its exact token/binding identity.
 type Stamp struct {
+	// Assessment retains the TSA role check before historical recovery.
+	Assessment *pki.CertificateAssessment
+	// ImprintHash and ImprintHex retain the verified message imprint.
+	ImprintHash crypto.Hash
+	ImprintHex  string
 	// Generation is the authenticated timestamp generation time.
 	Generation time.Time
 	// Upper is the generation-time upper bound including the accepted accuracy.
@@ -197,6 +215,8 @@ type Stamp struct {
 
 // Report is an operation-local immutable result after Validate returns.
 type Report struct {
+	// Initial is the current certificate check before the with-time comparison.
+	Initial pki.CertificateAssessment
 	// Indication is the overall three-state historical validation outcome.
 	Indication Indication
 	// SubIndication is the detailed reason for the outcome.
@@ -211,6 +231,8 @@ type Report struct {
 	Path *pki.HistoricalPath
 	// Current retains acceptance under the current signer policy, when established.
 	Current *pki.Result
+	// Certificate describes the signer check before past recovery.
+	Certificate pki.CertificateAssessment
 	// Past retains successful past certificate validation, when established.
 	Past *pki.PastCertificateResult
 	// Proofs is the immutable exact-byte proof-of-existence snapshot.

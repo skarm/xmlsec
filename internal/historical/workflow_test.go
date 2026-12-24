@@ -502,12 +502,12 @@ func TestTimestampProofCancellationPreservesAuthenticatedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	archiveOutcome, err := validateStamp(t.Context(), Config{}, archive, now, session, nil)
+	archiveOutcome, err := validateStamp(t.Context(), Config{}, archive, now, session, &Report{At: now})
 	if err != nil || archiveOutcome.Indication != Passed {
 		t.Fatalf("archive outcome = %+v, error = %v", archiveOutcome, err)
 	}
 
-	protectedOutcome, err := validateStamp(t.Context(), Config{}, protected, now, session, nil)
+	protectedOutcome, err := validateStamp(t.Context(), Config{}, protected, now, session, &Report{At: now})
 	if err != nil || protectedOutcome.Indication != Passed {
 		t.Fatalf("protected timestamp outcome = %+v, error = %v", protectedOutcome, err)
 	}
@@ -564,7 +564,7 @@ func TestValidateStampHonorsTrustAnchorSunset(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := validateStamp(t.Context(), Config{TSAHistory: options}, stamp, now, session, proofs)
+			got, err := validateStamp(t.Context(), Config{TSAHistory: options}, stamp, now, session, &Report{At: now, Proofs: proofs})
 			if !errors.Is(err, tc.wantErr) || got.Indication != tc.wantStatus || got.SubIndication != tc.wantSub {
 				t.Fatalf("validateStamp = %+v, %v, want indication %v, sub-indication %q, error %v", got, err, tc.wantStatus, tc.wantSub, tc.wantErr)
 			}

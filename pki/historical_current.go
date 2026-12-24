@@ -81,6 +81,7 @@ func historicalResultPath(result *Result, path *HistoricalPath) bool {
 }
 
 type currentPolicyEvaluation struct {
+	report  *CertificateAssessment
 	session *HistoricalSession
 	active  map[[sha256.Size]byte]struct{}
 }
@@ -148,6 +149,12 @@ func (e *currentPolicyEvaluation) checkCertificate(ctx context.Context, path *Hi
 		return historicalTryLater, err
 	}
 
+	e.report.record(selected)
+
+	if evaluator.cryptoBoundary(certificate, selected, s.now) {
+		return codeCryptoConstraintsFailureNoPoe, ErrPolicy
+	}
+
 	if selected.revoked {
 		if index == 0 && !source {
 			if selected.reason == lexicon.RevocationReasonCertificateHold {
@@ -160,10 +167,6 @@ func (e *currentPolicyEvaluation) checkCertificate(ctx context.Context, path *Hi
 		return codeRevokedCaNoPoe, ErrRevoked
 	}
 
-	if evaluator.cryptoBoundary(certificate, selected, s.now) {
-		return codeCryptoConstraintsFailureNoPoe, ErrPolicy
-	}
-
 	return e.checkSources(ctx, path, index, selected)
 }
 
@@ -174,6 +177,10 @@ func (e *currentPolicyEvaluation) checkSources(ctx context.Context, path *Histor
 		}
 
 		if !claim.dependency && !historicalFresh(claim.fact.this, claim.fact.next, e.session.now, e.session.options.RevocationFreshness) {
+			if e.report != nil {
+				e.report.RetryAt = claim.fact.next
+			}
+
 			return historicalTryLater, fmt.Errorf("%w: revocation freshness", ErrUnavailable)
 		}
 

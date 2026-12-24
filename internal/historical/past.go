@@ -413,3 +413,15 @@ func decodeDigest(value string) [sha256.Size]byte {
 
 	return digest
 }
+
+// Keep the object boundary explicit even if the path search finds no candidate.
+func (r *Report) recordPast(material signedMaterial, current string, past pastOutcome) {
+	const clause = "5.6.2.4"
+
+	r.Steps = append(r.Steps, Step{Clause: clause, Action: "attempt-past-validation", Object: material.digest, SubIndication: current, Before: r.At, After: past.best})
+	r.Steps = append(r.Steps, past.steps...)
+
+	if past.indication != Passed {
+		r.Steps = append(r.Steps, Step{Clause: clause, Action: "reject-past-validation", Object: material.digest, SubIndication: past.sub, Before: r.At, After: past.best})
+	}
+}

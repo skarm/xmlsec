@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -64,7 +65,7 @@ const (
 // Normalize snapshots policy and checks non-PKIX workflow limits. The PKI
 // session factories validate their own immutable historical options.
 func Normalize(c Config) (Config, error) {
-	if c.Signer == nil || c.TSA == nil || c.Signer.RevocationMode() == pki.NoRevocation || c.TSA.RevocationMode() == pki.NoRevocation {
+	if c.Scope > WithTime || c.Signer == nil || c.TSA == nil || c.Signer.RevocationMode() == pki.NoRevocation || c.TSA.RevocationMode() == pki.NoRevocation {
 		return c, ErrInput
 	}
 
@@ -171,6 +172,10 @@ func (w *validationWorkflow) initialize() error {
 	}
 
 	w.config = config
+
+	if err := w.checkScope(); err != nil {
+		return err
+	}
 
 	certificate, err := x509cert.ParseDefault(w.input.Certificate)
 	if err != nil || w.input.SignatureMethod == x509.UnknownSignatureAlgorithm {
@@ -512,7 +517,9 @@ func (w *validationWorkflow) updateProofs() error {
 	}
 
 	w.report.Proofs = proofs
-	w.report.Best, _ = proofs.Earliest(w.input.Signature)
+	if w.config.Scope != CurrentOnly {
+		w.report.Best, _ = proofs.Earliest(w.input.Signature)
+	}
 
 	return nil
 }
@@ -539,7 +546,7 @@ func (w *validationWorkflow) processTimestamps() error {
 }
 
 func (w *validationWorkflow) processTimestamp(stamp preparedStamp, accepted []preparedStamp) (bool, error) {
-	outcome, err := validateStamp(w.ctx, w.config, stamp, w.now, w.tsaSession, w.report.Proofs)
+	outcome, err := validateStamp(w.ctx, w.config, stamp, w.now, w.tsaSession, w.report)
 	w.report.Stamps = append(w.report.Stamps, outcome)
 
 	if err != nil {
@@ -604,39 +611,35 @@ func (w *validationWorkflow) verifySigner() error {
 		return ErrValidation
 	}
 
-	current, currentReport, currentErr := w.config.Signer.Verify(w.ctx, w.input.Certificate, w.now, w.signerEvidence)
+	if w.config.Scope != Complete {
+		return w.verifyScopedSigner()
+	}
+
+	current, assessment, currentErr := w.signerSession.ValidateCurrentCertificate(w.ctx, w.input.Certificate)
+
+	w.report.Certificate = assessment
 	if currentErr != nil && (w.ctx.Err() != nil || errors.Is(currentErr, pki.ErrLimit)) {
 		return currentErr
 	}
 
 	w.material = signedMaterial{digest: w.input.Signature, certificate: w.input.Certificate, algorithm: w.input.SignatureMethod, hashes: w.input.Hashes, uses: w.input.Uses}
-	policySub := ""
+	sub := assessment.SubIndication
 
-	var policyErr error
 	if currentErr == nil {
-		policySub, policyErr = w.signerSession.CheckCurrentPolicy(w.ctx, current)
-	}
-
-	if policyErr != nil && (w.ctx.Err() != nil || errors.Is(policyErr, pki.ErrLimit)) {
-		return policyErr
-	}
-
-	if currentErr == nil && policyErr == nil && materialReliable(w.material, w.certificate, w.now, w.config.SignerHistory.CryptoConstraints) {
-		w.report.Current, w.report.Validation = current, w.now
-
-		return nil
-	}
-
-	sub := currentSubIndication(currentErr, currentReport, w.certificate, w.now)
-	if currentErr == nil {
-		sub = cryptoFailure
-		if policySub != "" {
-			sub = policySub
+		if materialReliable(w.material, w.certificate, w.now, w.config.SignerHistory.CryptoConstraints) {
+			w.report.Current, w.report.Validation = current, w.now
+			return nil
 		}
+
+		sub = cryptoFailure
+	}
+
+	if err := w.rejectLateContent(sub); err != nil {
+		return err
 	}
 
 	past := pastSignature(w.ctx, w.signerSession, w.material, sub, w.report.Proofs, w.config.SignerHistory)
-	w.report.Steps = append(w.report.Steps, past.steps...)
+	w.report.recordPast(w.material, sub, past)
 
 	if past.indication != Passed {
 		w.report.Indication, w.report.SubIndication = past.indication, past.sub
@@ -696,7 +699,7 @@ func (w *validationWorkflow) finish() error {
 	}
 
 	w.report.Indication = Passed
-	w.report.Steps = append(w.report.Steps, Step{Clause: clause563410, Action: stageReturnPassed, Object: w.input.Signature, Before: w.now, After: w.report.Validation})
+	w.report.Steps = append(w.report.Steps, Step{Clause: w.returnClause(), Action: stageReturnPassed, Object: w.input.Signature, Before: w.now, After: w.report.Validation})
 
 	return nil
 }
@@ -747,7 +750,8 @@ func (w *validationWorkflow) proveObjects() error {
 	return nil
 }
 
-func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.Time, session *pki.HistoricalSession, proofs *historicalproof.Set) (Stamp, error) {
+func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.Time, session *pki.HistoricalSession, report *Report) (Stamp, error) {
+	proofs := report.Proofs
 	assertion := stamp.assertion
 	info := assertion.Info()
 	out := Stamp{Token: assertion.TokenSHA256(), Certificate: sha256.Sum256(assertion.CertificateDER()), Generation: info.GenTime(), Upper: stamp.upper, Archive: stamp.candidate.Archive, Content: stamp.candidate.Content, Ordering: info.Ordering()}
@@ -759,34 +763,30 @@ func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.
 		return out, ErrValidation
 	}
 
-	trusted, currentReport, err := session.VerifyCurrent(ctx, assertion.CertificateDER())
-	policySub := ""
-
-	var policyErr error
-	if err == nil {
-		policySub, policyErr = session.CheckCurrentPolicy(ctx, trusted)
-	}
+	assessment, err := checkTSACertificate(ctx, c, session, stamp, now)
+	out.Assessment = &assessment
 
 	if err != nil && (ctx.Err() != nil || errors.Is(err, pki.ErrLimit)) {
 		return out, err
 	}
 
-	if policyErr != nil && (ctx.Err() != nil || errors.Is(policyErr, pki.ErrLimit)) {
-		return out, policyErr
-	}
-
-	if err == nil && policyErr == nil && materialReliable(material, stamp.certificate, now, c.TSAHistory.CryptoConstraints) {
+	if err == nil && materialReliable(material, stamp.certificate, now, c.TSAHistory.CryptoConstraints) {
 		out.Validation = now
 	} else {
-		sub := currentSubIndication(err, currentReport, stamp.certificate, now)
+		sub := assessment.SubIndication
 		if err == nil {
 			sub = cryptoFailure
-			if policySub != "" {
-				sub = policySub
-			}
+		}
+
+		if c.Scope != Complete {
+			out.SubIndication = sub
+
+			return out, errors.Join(ErrValidation, err)
 		}
 
 		past := pastSignature(ctx, session, material, sub, proofs, c.TSAHistory)
+		report.recordPast(material, sub, past)
+
 		if past.indication != Passed {
 			out.Indication, out.SubIndication = past.indication, past.sub
 			return out, errors.Join(ErrValidation, past.err)
@@ -801,9 +801,28 @@ func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.
 		return out, ErrValidation
 	}
 
+	imprint := info.Imprint()
+	out.ImprintHash = imprint.Hash
+	out.ImprintHex = hex.EncodeToString(imprint.Digest)
 	out.Indication = Passed
 
 	return out, nil
+}
+
+// A rejected delegated responder has its own historical proof obligations.
+// Preserve the current OCSP verifier's target-level failure in that case.
+// A responder is not a CA in the timestamp certificate chain.
+func checkTSACertificate(ctx context.Context, c Config, session *pki.HistoricalSession, stamp preparedStamp, now time.Time) (pki.CertificateAssessment, error) {
+	if c.TSA.RevocationMode() == pki.RequireOCSP {
+		_, detail, err := session.VerifyCurrent(ctx, stamp.certificate.Raw)
+		if err != nil {
+			return pki.CertificateAssessment{At: now, SubIndication: currentSubIndication(err, detail, stamp.certificate, now), Evidence: detail.Evidence()}, err
+		}
+	}
+
+	_, assessment, err := session.ValidateCurrentCertificate(ctx, stamp.certificate.Raw)
+
+	return assessment, err
 }
 
 func currentSubIndication(err error, report pki.Report, certificate *x509.Certificate, now time.Time) string {

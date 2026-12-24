@@ -1,0 +1,175 @@
+package pki
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"time"
+
+	"github.com/skarm/xmlsec/internal/lexicon"
+)
+
+// CertificateAssessment describes the EN 319 102-1 certificate check before
+// any past validation. A path or status assertion on failure is diagnostic
+// only. Trust requires a nonnil Result and a nil error.
+type CertificateAssessment struct {
+	// At is the session's explicit evaluation instant.
+	At time.Time
+	// Path is the successful path or the last prospective chain evaluated.
+	Path *HistoricalPath
+	// SubIndication is empty on success.
+	SubIndication string
+	// Evidence contains selected authenticated status assertions, including
+	// stale assertions and certificate holds. Callers own the returned slice.
+	Evidence []*VerifiedEvidence
+	// RetryAt is nextUpdate when the failing status suggested a retry time.
+	RetryAt time.Time
+}
+
+// ValidateCurrentCertificate requires both ordinary PKI acceptance and the
+// session's temporal constraints. It retains diagnostics when the ordinary
+// validity check fails before revocation processing. No proof is inferred.
+func (s *HistoricalSession) ValidateCurrentCertificate(ctx context.Context, targetDER []byte) (*Result, CertificateAssessment, error) {
+	if err := s.request(ctx); err != nil {
+		return nil, CertificateAssessment{}, err
+	}
+
+	report := CertificateAssessment{At: s.now, SubIndication: "NO_CERTIFICATE_CHAIN_FOUND"}
+
+	paths, err := s.Paths(ctx, targetDER)
+	if err != nil || len(paths) == 0 {
+		var constraint historicalConstraintFailure
+		if errors.As(err, &constraint) {
+			report.SubIndication = lexicon.HistoricalCodeChainConstraintsFailure
+		}
+
+		return nil, report, errors.Join(ErrCertificate, err)
+	}
+
+	var fatal error
+
+	check := func(raw [][]byte) error {
+		if fatal != nil {
+			return fatal
+		}
+
+		for _, path := range paths {
+			if !historicalResultPath(&Result{chain: raw}, path) {
+				continue
+			}
+
+			var cause error
+
+			report, cause = s.assessPath(ctx, path)
+			if errors.Is(cause, ErrLimit) || report.finalStatus(cause) {
+				fatal = cause
+			}
+
+			return cause
+		}
+
+		return ErrCertificate
+	}
+
+	result, _, verifyErr := s.verifier.VerifyWithPathCheck(ctx, targetDER, s.now, s.evidence, check)
+	if ctx.Err() != nil || errors.Is(verifyErr, ErrLimit) || fatal != nil {
+		return nil, report, errors.Join(ctx.Err(), verifyErr, fatal)
+	}
+
+	if verifyErr == nil {
+		return result, report, nil
+	}
+
+	// Ordinary PKIX can fail the signer calendar check before considering
+	// a path. Run source authentication separately, without granting trust.
+	if report.Path == nil {
+		for _, path := range paths {
+			report, err = s.assessPath(ctx, path)
+			if ctx.Err() != nil || errors.Is(err, ErrLimit) || report.finalStatus(err) || report.SubIndication == "OUT_OF_BOUNDS_NOT_REVOKED" {
+				break
+			}
+		}
+	}
+
+	if report.SubIndication == "" {
+		report.SubIndication = historicalChainFailure
+	}
+
+	return nil, report, errors.Join(verifyErr, err)
+}
+
+func (a *CertificateAssessment) finalStatus(err error) bool {
+	return a.SubIndication == codeRevokedNoPoe || a.SubIndication == historicalTryLater && errors.Is(err, ErrRevoked)
+}
+
+func (s *HistoricalSession) assessPath(ctx context.Context, path *HistoricalPath) (CertificateAssessment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	report := CertificateAssessment{At: s.now, Path: path}
+	evaluation := currentPolicyEvaluation{session: s, active: make(map[[sha256.Size]byte]struct{}), report: &report}
+
+	sub, cause := evaluation.check(ctx, path, false, false)
+	report.SubIndication = sub
+
+	if report.classifyBounds(path, cause) {
+		cause = errors.Join(ErrCertificate, cause)
+	}
+
+	return report, cause
+}
+
+// A stale assertion, an entry issued before expiry or a post-expiry
+// not-listed assertion without retention cannot establish known good status.
+// selectHistoricalStatusFor already enforces the signed retention cutoff.
+func (a *CertificateAssessment) classifyBounds(path *HistoricalPath, err error) bool {
+	leaf := path.chain[0]
+	if !a.At.Before(leaf.NotBefore) && !a.At.After(leaf.NotAfter) {
+		return false
+	}
+
+	if err != nil && (a.SubIndication != historicalTryLater || errors.Is(err, ErrRevoked)) {
+		return false
+	}
+
+	a.SubIndication = "OUT_OF_BOUNDS_NO_POE"
+	if err == nil && a.At.After(leaf.NotAfter) && a.retainedGood(path) {
+		a.SubIndication = "OUT_OF_BOUNDS_NOT_REVOKED"
+	}
+
+	return true
+}
+
+func (a *CertificateAssessment) retainedGood(path *HistoricalPath) bool {
+	leaf := path.chain[0]
+	digest := sha256.Sum256(leaf.Raw)
+	found := false
+
+	for _, fact := range a.Evidence {
+		if fact.target != digest {
+			continue
+		}
+
+		if !fact.ThisUpdate().After(leaf.NotAfter) {
+			return false
+		}
+
+		found = true
+	}
+
+	return found
+}
+
+func (a *CertificateAssessment) record(status historicalStatus) {
+	if a == nil {
+		return
+	}
+
+	for _, claim := range status.claims {
+		a.Evidence = append(a.Evidence, claim.fact)
+	}
+
+	if status.revoked && status.reason == lexicon.RevocationReasonCertificateHold {
+		a.RetryAt = status.next
+	}
+}
