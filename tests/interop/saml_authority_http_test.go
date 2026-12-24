@@ -64,6 +64,16 @@ func TestShibbolethAuthorityHTTP(t *testing.T) {
 	key := generateKey(t, f.work, nameRSASHA256)
 	home := installShibboleth(t, f, dist, key)
 	endpoint, httpClient := startShibboleth(t, f, home, jetty)
+	t.Run("reject-untrusted-server", func(t *testing.T) {
+		transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: x509.NewCertPool(), MinVersion: tls.VersionTLS12}}
+		defer transport.CloseIdleConnections()
+		client := binding.URIClient{Client: &http.Client{Transport: transport, Timeout: shibbolethHTTPTimeout}}
+		got, err := client.Resolve(t.Context(), endpoint, "_unknown")
+		var untrusted x509.UnknownAuthorityError
+		if got != nil || !errors.As(err, &untrusted) {
+			t.Fatalf("untrusted Jetty peer: %v", err)
+		}
+	})
 	recorder := &authorityHTTPRecorder{base: httpClient.Transport, directory: t.ArtifactDir()}
 	httpClient.Transport = recorder
 	block, _ := pem.Decode(read(t, filepath.Join(home, "credentials/idp-signing.crt")))

@@ -45,12 +45,15 @@ public class CoreOracle {
         return bad?f.newReference(uri,dm,ts,null,null,new byte[32]):f.newReference(uri,dm,ts,null,null);
     }
     static void signSAMLTarget(XMLSignatureFactory factory, Key signer, Element target, String method) throws Exception {
+        signSAMLTarget(factory,signer,target,method,EXC);
+    }
+    static void signSAMLTarget(XMLSignatureFactory factory, Key signer, Element target, String method, String canonicalization) throws Exception {
         Element issuer = (Element) target.getFirstChild();
         if (!"Issuer".equals(issuer.getLocalName())) {
             throw new IllegalArgumentException("expected SAML Issuer before Signature");
         }
-        Reference reference = ref(factory, "#" + target.getAttribute("ID"), List.of(Transform.ENVELOPED, EXC), false);
-        SignedInfo info = factory.newSignedInfo(factory.newCanonicalizationMethod(EXC, (C14NMethodParameterSpec) null),
+        Reference reference = ref(factory, "#" + target.getAttribute("ID"), List.of(Transform.ENVELOPED, canonicalization), false);
+        SignedInfo info = factory.newSignedInfo(factory.newCanonicalizationMethod(canonicalization, (C14NMethodParameterSpec) null),
                 factory.newSignatureMethod(method, null), List.of(reference));
         DOMSignContext context = new DOMSignContext(signer, target, issuer.getNextSibling());
         context.setDefaultNamespacePrefix("ds");
@@ -65,11 +68,17 @@ public class CoreOracle {
         ids(root);
         Key signer = DetachedOracle.key(Path.of(args[1]), true);
         NodeList assertions = root.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:assertion", "Assertion");
-        if (assertions.getLength() != 1) {
+        if (args[0].equals("sign-saml-envelope")) {
+            if (assertions.getLength() != 0) throw new IllegalArgumentException("unexpected assertion");
+        } else if (args[0].equals("sign-saml-set")) {
+            if (assertions.getLength() != 2) throw new IllegalArgumentException("expected pair");
+            for (int i=0;i<2;i++) signSAMLTarget(factory,signer,(Element)assertions.item(i),args[4]);
+        } else if (assertions.getLength() != 1) {
             throw new IllegalArgumentException("expected one SAML assertion");
         }
-        signSAMLTarget(factory, signer, (Element) assertions.item(0), args[4]);
-        signSAMLTarget(factory, signer, root, args[4]);
+        String canonicalization = args[0].equals("sign-saml-inclusive") ? CanonicalizationMethod.INCLUSIVE : EXC;
+        if (assertions.getLength() == 1) signSAMLTarget(factory, signer, (Element) assertions.item(0), args[4], canonicalization);
+        signSAMLTarget(factory, signer, root, args[4], canonicalization);
 
         TransformerFactory transformers = TransformerFactory.newInstance();
         transformers.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
@@ -79,7 +88,7 @@ public class CoreOracle {
         transformer.transform(new DOMSource(document), new StreamResult(Path.of(args[3]).toFile()));
     }
 
-    static void legacyFixture(XMLSignatureFactory f,String method,Path publicFile,Path output) throws Exception {
+    static void legacyFixture(XMLSignatureFactory f,String method,Path publicFile,Path output,Path saml) throws Exception {
         // Dedicated compatibility fixture mode. Ordinary oracle modes retain
         // JSR 105 secure validation. No legacy private key is written to disk.
         String sha1=DS+"sha1";
@@ -94,15 +103,25 @@ public class CoreOracle {
             KeyPair pair=generator.generateKeyPair();signingKey=pair.getPrivate();publicKey=pair.getPublic();
             Files.writeString(publicFile,"-----BEGIN PUBLIC KEY-----\n"+Base64.getMimeEncoder(64,new byte[]{10}).encodeToString(publicKey.getEncoded())+"\n-----END PUBLIC KEY-----\n");
         }
-        Document d=DetachedOracle.builder().newDocument();Element root=d.createElement("root");root.setAttribute("ID","root");d.appendChild(root);
-        root.appendChild(item(d,"data","legacy fixture"));ids(root);
+        Document d;
+        Element root;
+        if(saml==null){
+            d=DetachedOracle.builder().newDocument();root=d.createElement("root");root.setAttribute("ID","root");d.appendChild(root);
+            root.appendChild(item(d,"data","legacy fixture"));
+        }else{
+            d=DetachedOracle.builder().parse(saml.toFile());root=d.getDocumentElement();
+        }
+        ids(root);
         DigestMethod digest=f.newDigestMethod(sha1,null);
         List<Reference> refs=List.of(
-            f.newReference("#root",digest,List.of(f.newTransform(Transform.ENVELOPED,(TransformParameterSpec)null),f.newTransform(EXC,(TransformParameterSpec)null)),null,null),
+            f.newReference("#"+root.getAttribute("ID"),digest,List.of(f.newTransform(Transform.ENVELOPED,(TransformParameterSpec)null),f.newTransform(EXC,(TransformParameterSpec)null)),null,null),
             f.newReference("#data",digest,List.of(f.newTransform(EXC,(TransformParameterSpec)null)),null,null));
+        if(saml!=null)refs=List.of(refs.get(0));
         SignedInfo si=f.newSignedInfo(f.newCanonicalizationMethod(EXC,(C14NMethodParameterSpec)null),f.newSignatureMethod(method,null),refs);
         javax.xml.crypto.dsig.keyinfo.KeyInfo ki=publicKey==null?null:f.getKeyInfoFactory().newKeyInfo(List.of(f.getKeyInfoFactory().newKeyValue(publicKey)));
-        DOMSignContext ctx=new DOMSignContext(signingKey,root);ctx.setDefaultNamespacePrefix("ds");ctx.setProperty("org.jcp.xml.dsig.secureValidation",Boolean.FALSE);ctx.setURIDereferencer(resolver(f));
+        DOMSignContext ctx=new DOMSignContext(signingKey,root);
+        if(saml!=null)ctx.setNextSibling(root.getFirstChild().getNextSibling());
+        ctx.setDefaultNamespacePrefix("ds");ctx.setProperty("org.jcp.xml.dsig.secureValidation",Boolean.FALSE);ctx.setURIDereferencer(resolver(f));
         f.newXMLSignature(si,ki).sign(ctx);
         DOMValidateContext check=new DOMValidateContext(publicKey==null?signingKey:publicKey,d.getElementsByTagNameNS(DS,"Signature").item(0));
         check.setProperty("org.jcp.xml.dsig.secureValidation",Boolean.FALSE);check.setURIDereferencer(resolver(f));
@@ -115,9 +134,9 @@ public class CoreOracle {
         XMLSignatureFactory f=XMLSignatureFactory.getInstance("DOM");
         String mode=args[0];
         if(mode.equals("legacy-fixture")){
-            legacyFixture(f,args[1],Path.of(args[2]),Path.of(args[3]));return;
+            legacyFixture(f,args[1],Path.of(args[2]),Path.of(args[3]),args.length==5?Path.of(args[4]):null);return;
         }
-        if (mode.equals("sign-saml")) {
+        if (mode.equals("sign-saml-inclusive") || mode.equals("sign-saml") || mode.equals("sign-saml-envelope") || mode.equals("sign-saml-set")) {
             signSAML(f, args);
             return;
         }

@@ -1,0 +1,7 @@
+login.example.test.	10	1	-	-	-	records.example.test.
+records.example.test.	30	5	U	PID2U+https:entity	!^.*$!ORIGIN/later!	.
+records.example.test.	5	5	U	PID2U+https:entity:spsso	!^.*$!ORIGIN/other!	.
+records.example.test.	20	50	U	PID2U+https:entity:idpsso	!^.*$!ORIGIN/secondary!	.
+records.example.test.	20	5	U	PID2U+https:entitygroup:idpsso	!^https://[^/]+/group/(.*)$!ORIGIN/metadata/\1!	.
+example.test.	10	1	U	NID2U+https:entitygroup:idp	!^([^@]+)@.*$!ORIGIN/metadata/\1!	.
+login.example.test.	5	1	U	PID2U+uddi:entity:si:foo	!^.*$!ORIGIN/service.wsdl!	.

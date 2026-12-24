@@ -11,7 +11,8 @@
     "kind": "metadata",
     "certificate": "rsa.der",
     "at": "2026-10-08T00:00:29Z",
-    "valid": false
+    "valid": true,
+    "defaultACS": "https://sp.example/acs"
   },
   {
     "name": "rsa-request-valid",
@@ -67,7 +68,8 @@
     "kind": "metadata",
     "certificate": "ecdsa.der",
     "at": "2026-10-08T00:00:29Z",
-    "valid": false
+    "valid": true,
+    "defaultACS": "https://sp.example/acs"
   },
   {
     "name": "ecdsa-request-valid",

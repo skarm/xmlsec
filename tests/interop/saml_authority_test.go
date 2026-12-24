@@ -3,7 +3,9 @@
 package interop_test
 
 import (
+	"bytes"
 	"crypto"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,6 +43,11 @@ func TestOpenSAMLAuthorityContracts(t *testing.T) {
 			var q protocol.Query
 			var mapping protocol.NameIDMappingRequest
 			if kind == "NameIDMappingRequest" {
+				wrong := o
+				wrong.Destination = "https://other.test/mapping"
+				if _, err := protocol.VerifyNameIDMappingRequest(t.Context(), d, keys, wrong); err == nil {
+					t.Fatal("wrong mapping endpoint")
+				}
 				v, err := protocol.VerifyNameIDMappingRequest(t.Context(), d, keys, o)
 				if err != nil {
 					t.Fatal(err)
@@ -73,9 +80,19 @@ func TestOpenSAMLAuthorityContracts(t *testing.T) {
 			requestID, _ := d.Root().Attribute(document.Name{Local: "ID"})
 			options := protocol.ExchangeOptions{Issuer: authority, ExpectedRequestID: requestID, At: at, Binding: metadata.SOAP}
 			if kind == "NameIDMappingRequest" {
+				wrong := options
+				wrong.ExpectedRequestID = "_wrong"
+				if _, err := protocol.VerifyNameIDMappingResponse(t.Context(), response, keys, wrong); err == nil {
+					t.Fatal("uncorrelated mapping")
+				}
 				v, err := protocol.VerifyNameIDMappingResponse(t.Context(), response, keys, options)
 				if err != nil {
 					t.Fatal(err)
+				}
+				other := mapping.Policy
+				other.SPNameQualifier = "https://other.test/entity"
+				if protocol.CheckMappedPolicy(t.Context(), v.Identifier(), other) == nil {
+					t.Fatal("cross-federation mapping")
 				}
 				if err = protocol.CheckMappedPolicy(t.Context(), v.Identifier(), mapping.Policy); err != nil {
 					t.Fatal(err)
@@ -108,6 +125,56 @@ func TestOpenSAMLAuthorityContracts(t *testing.T) {
 				}
 				oracle(t, "verify", write(t, filepath.Join(f.work, "go-empty.xml"), xmlBytes(t, empty)), key.public)
 				verified := v.Assertions()
+				wrong := q
+				switch kind {
+				case "AuthnQuery":
+					wrong.SessionIndex = "other-session"
+				case "AttributeQuery":
+					wrong.Attributes = []*document.Document{xmlDoc(t, []byte(`<saml:Attribute xmlns:saml="`+protocol.AssertionNamespace+`" Name="another"/>`))}
+					if !bytes.Contains(raw, []byte("InclusiveNamespaces")) {
+						t.Errorf("peer emitted no prefix list")
+					}
+					modified := bytes.ReplaceAll(raw, []byte(`http://www.w3.org/2001/XMLSchema"`), []byte(`urn:other:type"`))
+					if bytes.Equal(raw, modified) {
+						t.Fatal("missing XML Schema type")
+					}
+					if _, err := protocol.VerifyQueryResponse(t.Context(), xmlDoc(t, modified), keys, q, protocol.QueryResponseOptions{ExchangeOptions: options, Audience: requester}); err == nil {
+						t.Fatal("modified type namespace accepted")
+					}
+				case "AuthzDecisionQuery":
+					wrong.Resource = "urn:other:resource"
+				case "AssertionIDRequest":
+					wrong.AssertionIDs = []string{"_other"}
+				}
+				if err := protocol.MatchQueryResponse(t.Context(), wrong, verified, protocol.QueryMatchOptions{}); err == nil {
+					t.Fatal("result disclosed for mismatched query")
+				}
+				if q.Subject != nil {
+					wrong = q
+					wrong.Subject, err = protocol.NewSubject(t.Context(), protocol.NameIdentifier{Value: "other"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := protocol.MatchQueryResponse(t.Context(), wrong, verified, protocol.QueryMatchOptions{}); err == nil {
+						t.Fatal("different principal matched")
+					}
+				}
+				if kind == "AuthnQuery" {
+					for _, classes := range [][]string{{"urn:other", "urn:example:strong"}, {"urn:example:strong", "urn:other"}, {"urn:other"}} {
+						candidate := q
+						candidate.Context = &protocol.RequestedContext{Classes: classes}
+						matchErr := protocol.MatchQueryResponse(t.Context(), candidate, verified, protocol.QueryMatchOptions{})
+						if len(classes) == 2 && matchErr != nil {
+							t.Fatal("ordered classes", matchErr)
+						}
+						if len(classes) == 1 {
+							var status *protocol.StatusError
+							if !errors.As(matchErr, &status) || status.Code != protocol.Responder || len(status.Subcodes) != 1 || status.Subcodes[0] != protocol.NoAuthnContext {
+								t.Fatal("unavailable class", matchErr)
+							}
+						}
+					}
+				}
 				assertions := make([]*document.Document, 0, len(verified))
 				for _, a := range verified {
 					assertions = append(assertions, a.Document())
@@ -125,7 +192,10 @@ func TestOpenSAMLAuthorityContracts(t *testing.T) {
 		role := func(service string) *metadata.RoleDescriptor {
 			return &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{CertificateDER: key.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{service: {{Binding: metadata.SOAP, Location: endpoint}}, metadata.AssertionIDRequestService: {{Binding: metadata.SOAP, Location: endpoint}, {Binding: metadata.URI, Location: "https://authority.test/assertions"}}}}
 		}
-		d, err := metadata.Build(t.Context(), metadata.EntityDescriptor{EntityID: authority, ValidUntil: at.Add(time.Hour), AuthnAuthority: role(metadata.AuthnQueryService), AttributeAuthority: role(metadata.AttributeService), PDP: role(metadata.AuthzService)}, at, metadata.Options{})
+		idp := role(metadata.NameIDMappingService)
+		delete(idp.Endpoints, metadata.AssertionIDRequestService)
+		idp.Endpoints[metadata.SingleSignOnService] = []metadata.Endpoint{{Binding: metadata.HTTPRedirect, Location: "https://authority.test/sso"}}
+		d, err := metadata.Build(t.Context(), metadata.EntityDescriptor{EntityID: authority, IDP: idp, ValidUntil: at.Add(time.Hour), AuthnAuthority: role(metadata.AuthnQueryService), AttributeAuthority: role(metadata.AttributeService), PDP: role(metadata.AuthzService)}, at, metadata.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}

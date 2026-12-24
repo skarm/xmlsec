@@ -1,5 +1,5 @@
 # SHA-256, official URL, cache-relative destination. Runtime tests are offline.
-5ad3f26cfbb76c94137b79c0ccc35c068b19e209c5f8e32b9787bafb73446e96 https://shibboleth.net/downloads/identity-provider/5.2.3/shibboleth-identity-provider-5.2.3.zip idp.zip
+5ad3f26cfbb76c94137b79c0ccc35c068b19e209c5f8e32b9787bafb73446e96 https://shibboleth.net/downloads/identity-provider/archive/5.2.3/shibboleth-identity-provider-5.2.3.zip idp.zip
 f269b7b98691a48647e54ca5bce9d1042c0eb5f12a0887879974f418f70baa23 https://repo.maven.apache.org/maven2/org/eclipse/jetty/jetty-home/12.1.14/jetty-home-12.1.14.tar.gz jetty.tar.gz
 c5301a890b0265a705f0806269aa37345aa47d7245a78900b941af65290b16fa https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/xenc-schema.xsd xmlenc/xenc-schema.xsd
 2b48432f036262345638536601d4ea3224897e2d41901163c04eebf350477958 https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/xenc-schema-11.xsd xmlenc/xenc-schema-11.xsd
