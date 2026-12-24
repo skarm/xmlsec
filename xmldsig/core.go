@@ -48,6 +48,12 @@ const (
 // references are enabled by default. External resources and recursive Manifest
 // checks require opt-in.
 type SignatureOptions struct {
+	// VerifyLocalDigestsFirst selects the EN 319 102-1 cryptographic check
+	// order for local public-key signatures. It forces recursive local
+	// Manifest checks and excludes external resources, extension processors,
+	// DTDs and transforms outside the default list. The default verifies
+	// SignatureValue before processing references.
+	VerifyLocalDigestsFirst bool
 	// AllowRFC6931Aliases accepts the two incorrect index spellings only
 	// for verification of SignedInfo. The correct methods must independently
 	// pass policy. The authenticated bytes and reported wire URI are preserved.
@@ -511,6 +517,12 @@ func verifySignatureDetailed(ctx context.Context, doc *document.Document, select
 		finalizeVerificationReport(report, stage, resultErr)
 	}()
 
+	if opt.VerifyLocalDigestsFirst {
+		if err := opt.localDigestOrder(credential.mac); err != nil {
+			return nil, report, err
+		}
+	}
+
 	plan, err := prepareCore(ctx, doc, selected, opt, false, report)
 	if err != nil {
 		return nil, report, err
@@ -523,6 +535,25 @@ func verifySignatureDetailed(ctx context.Context, doc *document.Document, select
 	}
 
 	budget := newCoreBudget(plan)
+	result = &SignatureResult{doc: doc, signature: selected, algorithm: plan.method, parameters: plan.spec.parameters()}
+
+	verifyReferences := func() error {
+		stage = stageReferences
+
+		err := plan.graph.verify(ctx, doc, plan, budget, result, report)
+		if _, ok := errors.AsType[*ManifestReferenceError](err); ok {
+			stage = stageManifests
+		}
+
+		return err
+	}
+
+	if opt.VerifyLocalDigestsFirst {
+		if err := verifyReferences(); err != nil {
+			return nil, report, err
+		}
+	}
+
 	stage = stageSignedInfo
 
 	canonical, err := credential.prepareInput(ctx, plan.spec, func(dst io.Writer) error { return budget.signedInfo(ctx, dst, doc, plan) })
@@ -541,15 +572,11 @@ func verifySignatureDetailed(ctx context.Context, doc *document.Document, select
 	}
 
 	report.SignatureValue = Valid
-	result = &SignatureResult{doc: doc, signature: selected, algorithm: plan.method, parameters: plan.spec.parameters()}
-	stage = stageReferences
 
-	if err := plan.graph.verify(ctx, doc, plan, budget, result, report); err != nil {
-		if _, ok := errors.AsType[*ManifestReferenceError](err); ok {
-			stage = stageManifests
+	if !opt.VerifyLocalDigestsFirst {
+		if err := verifyReferences(); err != nil {
+			return nil, report, err
 		}
-
-		return nil, report, err
 	}
 
 	stage = stageCoverage
