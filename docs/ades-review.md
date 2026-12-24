@@ -1,0 +1,455 @@
+# Historical AdES validation
+
+This review covers 31 previously open historical contracts in [the register](conformance.json).
+They cover the selected historical workflow under
+[EN 319 102-1 V1.4.1](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf).
+The following checks have separate scopes.
+
+## Signed claims
+
+`HistoricalConfig.Claims` selects signed-property checks for clauses
+5.2.8.4.2.2 through 5.2.8.4.2.4. By default the caller can inspect
+`HistoricalResult.Baseline()` without additional restrictions.
+
+- `SigningTimeFrom` and `SigningTimeThrough` set inclusive bounds. A zero
+  endpoint leaves that side open. Comparison preserves fractional precision.
+- `ObjectReference` and `MIMEType` require one matching format claim.
+  Use the fragment identifying the signed Reference, such as `#data`.
+- `CountryName` selects a literal production-place country claim.
+
+The validator runs these checks after historical trust succeeds. It records
+each unsatisfied clause and returns an indeterminate signature-constraints
+failure. A plain XMLDSig countersignature supplies none of these claims.
+Earlier format checks may reject malformed properties. This profile does
+not implement general optional-property recovery or all SAV decision orders.
+
+The [native tests](../xades/historical_claims_test.go) include an expired
+signer and TSA with the same signature before and after archive protection.
+A matching signing-time claim alone cannot restore historical trust.
+The [JDK control](../xades/testdata/HistoricalClaims.java) independently
+verifies the matching and mismatching signed documents, the Reference
+bindings and the effect of changing each property. It does not evaluate
+historical trust.
+
+```sh
+go test ./xades -run '^TestHistorical(Claim|PlainCounter)'
+go test -tags interop ./xades -run '^TestHistoricalJDKClaims$'
+```
+
+## Historical PKI controls
+
+The [DSS runner](testing.md) submits the archive pair to DSS 6.5.1 and to
+the native validator. Both use the fixture CA, validation instant and exact
+signed XML. The [comparison](../tests/interop/dss_historical_pki_test.go)
+checks each timestamp digest, signer and generation time. The protected
+input requires the same past certificate path and the same control time
+for the signer and expired TSA. DSS must select the same CRL for each
+certificate, including its issuer, input origin and update interval.
+Removing the archive leaves both outcomes indeterminate. DSS reports
+`OUT_OF_BOUNDS_NOT_REVOKED`, while the native workflow reports
+`OUT_OF_BOUNDS_NO_POE`.
+
+The default DSS policy ignores freshness. Two more requests modify only
+the signer freshness constraint and the policy name in the pinned policy
+resource. At the fixture's validation time the CRL is 48 hours and two
+minutes old. A three-day limit passes. A one-day limit produces
+`INDETERMINATE/TRY_LATER` in the DSS freshness checker. The isolated native
+past-certificate check moves the control time to the CRL's `thisUpdate`
+only in the one-day case. DSS still returns overall success under both
+policies. Its later time-sliding process retains the original control time.
+The comparison covers the freshness decision and the default-policy
+historical pair. It does not claim that both engines compose every policy
+the same way.
+
+## Closed enveloped creation and claim checks
+
+The [creation tests](../xades/creation_test.go) record the digest handed to
+the signer. [JSR 105](../xades/testdata/AdESCreation.java) independently
+replays the two transformed References, canonical SignedInfo, SHA-256 and
+SHA-384 signer inputs and signing-key verification. Cases include a
+different key, modified document, modified properties, reordered references,
+cancellation and exhausted canonical or reference budgets. This verifies
+the XML creation steps of EN 319 102-1 clauses 4.2.2–4.2.4 and 4.2.6–4.2.10.
+The calling application remains responsible for signer authorization,
+presentation and interaction.
+
+`VerifyOptions.Claims` sets optional signing-time and data-format checks on
+the closed profile. Time endpoints are inclusive. `ObjectReference` selects
+the fragment identifying the signed Reference. `MIMEType` is compared
+literally. Both claims are checked after XML signature authentication.
+`ErrClaimedSigningTime` and `ErrDataObjectFormat` identify failures
+independently, including when both constraints fail. The [timed
+control](../xades/testdata/AdESTimed.java) reconstructs the exclusive
+canonical form of this fixture's SignatureValue for OpenSSL to check the
+timestamp and reject an altered imprint or expired TSA.
+
+## Signed data and signature errors
+
+The [DSS controls](../tests/interop/dss_historical_errors_test.go) vary one
+input at a time in the archived signature. Modified data gives
+`HASH_FAILURE`, a changed SignatureValue gives `SIG_CRYPTO_FAILURE` and
+the unresolved signed reference gives `SIGNED_DATA_NOT_FOUND`. The latter
+is indeterminate. The other two are failed. Historical reports retain the
+failed URI in the underlying ReferenceError. XMLDSig verifies SignatureValue
+before processing potentially external references. For local public-key
+signatures, set `VerifyLocalDigestsFirst` to resolve the graph before
+checking its digests and finally SignatureValue. The [JDK checks](../xades/testdata/AdESOrder.java)
+separate each operation on the same input. A missing later SignedProperties
+reference takes priority over an earlier digest error, and a bad digest
+takes priority over a bad signature in all three modes. Local Manifests
+are followed recursively under the same processing limits. This order
+excludes external inputs, DTDs, custom transforms and MACs.
+
+## Sealing records
+
+`SealingEvidenceRecordOptions.Parallel` adds a peer to the final property.
+It requires an existing property of the same format. Serial issuance still
+appends a property covering the previous one. The [JDK sealing
+control](../xades/testdata/AdESSealing.java) reconstructs two groups for
+each of DER and XML, including the prior property in the second group.
+OpenSSL verifies both parallel timestamps per group. These tests cover
+direct syntax and selected coverage under
+[TS 119 132-3](https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf).
+A ninth token covers both Manifest objects and the recursively referenced
+leaf. JSR 105 rejects the changed leaf. The direct groups include the
+signature timestamp and its associated validation data, checked against
+the original TSA certificate and CRL. Parallel issuance copies the last
+container before appending, preserving the original snapshot.
+
+For a new serial record, pass missing validation material explicitly in
+`SealingEvidenceRecordOptions.ValidationData`. The library places data for
+an unsigned timestamp immediately after that timestamp. For signed content
+it uses the first unsigned position and a local URI referencing the
+timestamp’s `Id`, selectable with `DataTimestampProperty.ID`. The issuance
+check requires ordinary timestamps to validate without detached TSA status
+data. Trust anchors are still explicitly configured. The caller chooses
+the material to publish. The library never copies the external evidence
+bundle into the document automatically. Adding data to a parallel group
+is rejected because it would change the already sealed bytes. Distributed
+incorporation under 5.2.2.3 remains outside this direct profile.
+
+```sh
+go test ./xades -run '^Test(AdES|HistoricalParallel)'
+go test -tags interop ./xades -run '^TestAdES'
+```
+
+## Historical content and countersignatures
+
+`HistoricalConfig.RequireDataTimestamp` requires at least one signed
+data-object timestamp and accepts only valid tokens of this kind. Individual
+timestamps may cover a subset of the data. A signature timestamp cannot
+substitute for a content timestamp. The report retains the token-level
+imprint diagnosis and records a signature constraint failure under clause
+5.2.8.4.2.5. The [JDK control](../xades/testdata/AdESContent.java) verifies
+the signature, resolves the individual Include and extracts the transformed
+Reference for OpenSSL to check both matching and mismatched imprints.
+
+The [nested control](../xades/testdata/AdESCounter.java) verifies all
+three signature values and the exact parent bindings at two depths.
+It distinguishes an independently valid signature over a different
+object and checks that a changed nested value remains detectable even
+when both outer signatures still verify. Historical PKI, evidence limits
+and child-result associations are checked in the native graph tests.
+
+## Third-party attributes
+
+The [authority test](../xades/historical_authority_interop_test.go) exercises
+the application verifier interfaces for OtherAttributeCertificate and
+SignedAssertion. A test-only signed authorization binds the carrier kind,
+role, instant and signer certificate DER. [JCA](../xades/testdata/AdESAuthorities.java)
+checks the same authority certificate, validity, CRL and role signatures.
+Each foreign-holder case keeps a valid outer XML signature.
+This control complements the Bouncy Castle RFC 5755 fixture. Other formats
+still require a caller-supplied verifier with its own authority policy.
+
+## Signing-certificate references
+
+Historical validation now rejects an additional signed certificate digest
+when the matching certificate lies outside the accepted signer path. A
+trusted TSA certificate is one such example. Setting
+`HistoricalConfig.RequireCertificatePathReferences` also requires the
+signer to reference every path member, including the trust anchor. These
+checks use the selected current or recovered past path. A candidate in
+`BaselineVerifyOptions.CertificateValues` supplies DER for digest matching
+and grants no trust. The [JDK path comparison](../xades/testdata/AdESCertificates.java)
+authenticates all three XML inputs and checks the signed references against
+an independently validated signer path.
+
+The extended claim comparison uses the same fixed instant, direct issuing
+CA, leaf and CRL on both sides. JCA checks the signer and CRL signatures,
+validity interval and revocation entry. Separate signed cases isolate a
+one-nanosecond time mismatch, a wrong MIME type, a different country and
+an omitted place. The combined case requires all three constraint failures
+in the native report. Unconstrained validation exposes the original claims.
+These controls cover clauses 5.2.8.4.2.2 through 5.2.8.4.2.4 for inputs
+accepted by the baseline parser. The strict acceptance policy rejects
+malformed properties at the format boundary. It cannot discard an invalid
+property and retry the signature with a reduced set of claims.
+
+## Optional controls on enveloped signatures
+
+The default enveloped profile requires one signing certificate digest.
+For additional references set the same ordered SHA-256 digests of DER
+certificates in `SignOptions.AdditionalCertificateDigests` and
+`VerifyOptions.AdditionalCertificateDigests`. Duplicate values and more
+than 16 extra digests are rejected. Basic verification authenticates the
+configured digests. Both current-time and with-time PKI validation also
+require them to identify actual members of the selected signer path.
+`RequireCertificatePathReferences` requires complete coverage including
+the trust anchor. The [JDK path comparison](../xades/testdata/AdESCertificates.java)
+checks the same three cases as in historical validation.
+
+`WithTimeConfig.TimestampDelay` applies the strict deadline in clause 5.5.
+The claimed signing time plus the configured duration must be later than
+the earliest verified upper bound including TSA accuracy. Equality fails.
+A nil value leaves the policy disabled. The report retains the proof time
+even when the deadline check fails.
+
+## Current and with-time status freshness
+
+Set `Freshness` to `&xades.RevocationFreshness{}` to require clause
+5.2.5 in addition to PKI checks. With no explicit duration for a role, the
+limit is the interval from thisUpdate to nextUpdate. An absent nextUpdate
+fails that check. The `Signer` and `TSA` duration pointers override each
+limit independently. A nil `Freshness` retains the configured PKI controls.
+
+The comparison uses issuance time (thisUpdate for CRLs and producedAt for
+OCSP) and the actual validation instant for the assertion. Equality fails.
+In the [independent comparison](../xades/testdata/AdESFreshness.java),
+one authenticated CRL is 60 seconds old for the current-time signer and
+TSA. Its age is 50 seconds for the signer at the verified B-T proof time.
+OpenSSL verifies that token and the OCSP sample without nextUpdate.
+
+## Timestamp diagnostics
+
+`HistoricalReport.Timestamps()` exposes the RFC 3161 message imprint
+algorithm and hexadecimal digest only for passed timestamps. The DSS
+comparison checks these fields separately from the token's own digest.
+Current and with-time verification retain the token identity, kind,
+indication and underlying cause in `TimestampValidationError`. A token
+whose signed bytes were altered and a token over different input have
+distinct component failures. An unspecified revocation target retains
+`pki.ErrRevoked` without guessing whether the target was a CA or the TSA.
+
+## Choosing a validation process
+
+`ValidationProcesses.Validate` chooses the highest configured process at
+or below the supplied maximum. An empty maximum uses the highest configured
+process. Configure Current first, WithTime next and Historical last.
+WithTime must enable `AllowEmbeddedValidationData` to consume B-LT
+certificates and status data. They are untrusted candidates. External
+anchors still decide trust. Archive properties require a different profile.
+
+The selector runs before XML inspection and never retries a failed process
+in a weaker mode. The report retains the selected process, the cause, any
+nested report, the explicit verification time and whether signer revocation
+checking was disabled. `TotalIndication()` maps the selected outcome to
+TOTAL-PASSED, TOTAL-FAILED or INDETERMINATE. A successful call returns just
+the selected validator's result. The individual validation processes still
+have distinct scopes and limits.
+
+The [selection controls](../xades/process_selection_test.go) cover the
+process combinations and a valid current signature lacking a required
+timestamp. JCA verifies the same embedded CRL for both roles at current
+and proof times, and OpenSSL verifies the token. The DSS comparison runs
+through the selector with all three profiles enabled.
+
+## Proof of existence through hash references
+
+When the archive or sealing group covers SignedInfo, the proof graph
+records each authenticated Reference digest and its exact digest input.
+It also records references from directly contained signed Manifests,
+certificate references and untransformed policy documents. A transformed
+policy digest cannot establish the existence of the original policy bytes.
+
+The [cutoff test](../xades/historical_reference_proof_test.go) uses a
+detached policy with a SHA-384 digest. The digest can be proven at the
+timestamp even when the policy bytes cannot. Establishing earlier existence
+of those bytes requires an independent observation while the hash is still
+acceptable. The JDK control computes all six digest identities and the
+policy identity independently. Every corresponding proof must identify the
+exact issuing token and its upper time bound.
+
+### Historical validation context
+
+[HistoricalPolicies](../xades/historical_policy.go) maps the complete creation
+policy identifier and qualifier to a preconfigured local validator. Absent and
+implied policies use the default. Using the default for an unmapped explicit
+identifier requires opting in. The lookup hint is untrusted, so each configured
+validator must be suitable for untrusted input. The validator checks the
+signature and the supplied policy document before reporting its authenticated
+identifier. No URI is fetched. The application supplies the policy rules and
+documents. [The JDK check](../xades/testdata/AdESPolicy.java) repeats the
+selection and checks the signed properties, policy digest and site constraint.
+
+### Base format
+
+[CheckSignatureFormat](../xmldsig/format.go) checks the selected XMLDSig
+structure before signer validation. A damaged reference, method or signature
+field is a format failure. A structurally valid but modified invoice passes
+this step and fails later during digest verification. No URI is resolved
+during format checking. [The independent JDK check](../xades/testdata/AdESFormat.java)
+unmarshals the valid signature and rejects the eight altered structures.
+
+### Production place in current and with-time verification
+
+Set `SignOptions.ProductionPlace` and `BasicClaimConstraints.ProductionPlace`
+to the same nonempty value to require an exact signed place. Omitting both
+retains the original closed profile. The claim describes what the signer
+declared. It does not independently establish a physical location. The
+[JDK control](../xades/testdata/AdESTimed.java) compares the city and
+country, checks the absent case and modifies the country after signing.
+
+[ValidationPolicies](../xades/process_policy.go) applies the same local
+selection rules to a configured set of processes. Each mapping must offer
+the same process hierarchy. In the closed current-time and with-time
+profiles, `AllowSignaturePolicy` enables an implied policy or an explicit
+SHA-256 digest over untransformed offline bytes. The local validator
+snapshots the supplied document. A missing document and a mismatched
+digest yield separate indications. [The test](../xades/process_policy_test.go)
+checks each mode, including rejection of an attempted weaker mapping.
+
+### Signing certificate identification
+
+[ValidateIdentified](../xades/process_certificate.go) pins a supplied
+certificate or, only for a nil argument, looks for a candidate in the
+selected signature. A match in a later reference is a candidate for
+validation. It cannot replace the first signer binding required by the
+XAdES profile. Without an identifier the standalone identification block
+requires authenticated coverage of the KeyInfo copy. The closed XAdES
+profile continues to require SigningCertificateV2 at acceptance.
+[Tests](../xades/process_certificate_test.go) cover missing candidates,
+unrelated trust stores, a changed issuer serial and covered vs uncovered
+KeyInfo. The [JDK comparison](../xades/testdata/AdESIdentification.java)
+independently checks the digest positions and modifies the certificate
+copy. The DSS pair runs identification before historical validation.
+
+### Validation presentation
+
+[ProcessReport.Presentation](../xades/process_presentation.go) distinguishes
+the application-supplied validation policy label from a signer's creation
+policy. The view retains component failures and recovery guidance. Accepted
+content is available through the exact verified reference streams. Discard
+output if replay returns an error. The [JDK control](../xades/testdata/AdESSelection.java)
+independently removes the enveloped signature and compares canonical invoice
+bytes and attribute groups. The DSS suite checks presentation for all three
+outcomes and compares the underlying component reports.
+
+### Creation with consent
+
+[BasicCreation.Create](../xades/creation.go) is a separate, opt-in workflow
+for unsigned XML documents. The driving application supplies the signing
+device, a review callback and the authentication mechanism. Review receives
+the two canonical inputs, signer certificate, method and implications of
+signing. The application must present those inputs faithfully. The workflow
+checks certificate validity and status before review and after authentication.
+It uses the application clock for the signing-time claim and verifies the
+result against the approved reference digests before returning OK.
+[Negative tests](../xades/creation_test.go) cover consent, expiry during
+review, missing status, authentication denial, cancellation and device
+failure. The JDK independently checks the status and both approved byte
+streams. The library cannot attest to a third-party device's user interface.
+
+### Long-term validation material and preservation
+
+[WithTimeValidator.EmbedValidationMaterial](../xades/with_time_material.go)
+validates before augmentation and returns the input validation report.
+It revalidates the augmented document with embedded evidence only. A
+non-nil error means the augmentation failed, including when input validation
+succeeded. The [expired signer case](../xades/testdata/AdESLongTerm.java)
+uses two CRLs. The signer's CRL is current at the proof instant only, and the
+TSA's CRL is current at verification only. OpenSSL checks the timestamp and
+generation time. [Archive renewal](../xades/archive_parallel_test.go) and
+[sealing](../xades/archived_seal_test.go) independently check protection of
+earlier evidence and reject omitted or cross-generation inputs.
+
+### Policy-constrained commitments
+
+[CommitmentPolicy.SignBaseline](../xades/creation_commitment.go) checks the
+application's list of allowed commitment types against the selected values.
+It requires the exact policy identifier and SHA-256 pin of the original
+document before any signing operation. The application interprets the policy
+syntax. [An independent JDK reader](../xades/testdata/AdESCommitments.java)
+parses the test URI list in the unsigned policy store and verifies its
+signed digest. It rejects a cryptographically valid signature containing an
+unlisted type, and detects an altered signed commitment.
+
+### Explicit Baseline validation scope
+
+[ValidateProcess](../xades/historical_scope.go) permits Baseline attributes
+under a current-time or with-time scope. The former fixes signer validation
+at the supplied instant. The latter uses an authenticated signature timestamp
+when available. Both require current TSA trust, prohibit archive recovery
+and time sliding, and propagate the selected scope to every nested
+countersignature. The original validator remains unchanged. This API is
+separate from the closed enveloped profile. [Boundary tests](../xades/historical_scope_test.go)
+exercise an expired signer and an archive requiring historical recovery.
+The JDK counter, content-time and authority comparisons run in all scopes.
+
+## Certificate status and validation reports
+
+`HistoricalPolicies.ValidateProcess` requires a local policy identifier and
+an explicit mode. The supplied identifier names the application's frozen
+constraints. The identifier in the signature can only choose among the
+configured mappings. A nil certificate enables candidate discovery, and a
+supplied certificate pins the candidate. A matching digest grants no trust.
+
+`ProcessReport.Presentation` returns the accepted signer path and selected
+status evidence together with the transformed input handles. A failed
+verification has no accepted signer or input. In the Baseline process the
+detailed `Historical` field includes `SignerCertificateAssessment` and
+`TimestampCertificateAssessment`. These record separate role-specific
+checks before past recovery. Their paths and evidence on failure are
+diagnostic only. The retry time comes from the relevant nextUpdate.
+
+The [JDK status control](../xades/testdata/AdESStatus.java) verifies the
+issuing key, update interval, hold or compromise reason and revocation date
+on the same issuer lists. Signed retention covering expiry is required
+to distinguish a known non-revoked expired signer from missing proof.
+A later ordinary CRL without the retention extension cannot do that.
+The scoped proof-time validator requires direct signer CRLs when moving
+the control time back. It refuses to infer authorization from a stale list
+when the issuer has since reported a revocation. Full historical recovery
+remains separate.
+
+
+## Historical decision trace
+
+[The recovery test](../xades/process_recovery_trace_test.go) checks the
+order and identity of the objects in `HistoricalReport.Steps()`. After
+verifying the archive, the validator extracts proofs, checks the older
+timestamp token and only then uses that token to evaluate the signer.
+An attempt records the current failure and the available proof bound.
+The subsequent decision records success or rejection for the same object.
+Absent object and source identifiers are empty. The proof bound and the
+certificate validation time can differ.
+
+Removing the covering archive leaves no timely proof for the expired TSA.
+With all timestamps required, validation stops at that token and returns
+no trusted result. The current and with-time modes never enable this
+recovery implicitly.
+
+## Named policy checks for Basic and with-time signatures
+
+For local signatures select `VerifyLocalDigestsFirst` on each mapped
+validator. The order of XML authentication keeps untrusted embedded
+material out of the evidence engine. A bad signature or reference still
+takes precedence over missing signer status. A verified timestamp in
+signed content supplies a lower bound. If that bound is strictly after
+revocation or expiry, the result is `TOTAL-FAILED`. Equality cannot prove
+that the signer was already invalid. [JCA and OpenSSL](../xades/historical_counter_interop_test.go)
+check the issuer list, token generation and signed input independently.
+
+Use `HistoricalPolicies.ValidateProcess` with `ProcessWithTime` for the
+current-status comparison. The input policy name labels the entire set
+of mappings. When the best signature time is earlier than the observation
+time, `InitialCertificateAssessment` retains the current path, status
+and retry information. The verifier requires evidence for the same path
+at proof time and applies the current issuer and algorithm constraints.
+Expired signer recovery requires checked signed retention. A hold or
+revocation can be resolved only if the verified upper bound is strictly
+earlier than the effective event. [The direct CRL control](../xades/testdata/AdESWithTime.java)
+checks both sides and equality, with an independent OpenSSL timestamp
+check. An earlier invalidity date or unsupported entry extension prevents
+this recovery. The direct `WithTimeValidator` continues to reject recovery
+of a chain named in a supplied authenticated CRL.

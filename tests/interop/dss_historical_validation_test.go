@@ -108,6 +108,22 @@ func TestDSSHistoricalValidation(t *testing.T) {
 						t.Fatal("DSS archive workflow:", err)
 					}
 
+					if manifest.Policy == "" && pair.Name == "expired TSA archive recovery with distinct canonicalization" {
+						dssComparePKI(t, directory, item.raw, &report, manifest, item.want)
+						if item.name == "sufficient" {
+							for reason, in := range dssFailureInputs(t, item.raw) {
+								changed := dssPostValidation(t, client, base, dssValidationRequest{SignedDocument: dssRemoteDocument{Bytes: in, Name: pair.Name + ".xml"}, ValidationTime: manifest.ValidationTime})
+								dssSaveReport(t, in, changed)
+								dssCompareFailure(t, directory, in, changed, manifest, reason)
+							}
+							for _, days := range []string{"1", "3"} {
+								policy := dssFreshnessPolicy(t, runtimeJar, days)
+								response := dssPostValidation(t, client, base, dssValidationRequest{SignedDocument: dssRemoteDocument{Bytes: item.raw, Name: pair.Name + ".xml"}, Policy: &dssRemoteDocument{Bytes: policy, Name: "policy.xml"}, ValidationTime: manifest.ValidationTime})
+								dssSaveReport(t, append([]byte(days), item.raw...), response)
+								dssCompareFreshness(t, directory, item.raw, response, manifest, days, item.want)
+							}
+						}
+					}
 					t.Logf("DSS %s %s/%s input-sha256=%x best-signature-time=%s", manifest.Version, item.want.Indication, item.want.SubIndication, sha256.Sum256(item.raw), item.want.BestSignatureTime.Format(time.RFC3339Nano))
 				})
 			}
@@ -296,8 +312,12 @@ type dssBasicSignature struct {
 }
 
 type dssDigestMatcher struct {
-	Found  *bool `json:"DataFound"`
-	Intact *bool `json:"DataIntact"`
+	Type         string `json:"type"`
+	DigestMethod string
+	DigestValue  []byte
+	URI          string `json:"uri"`
+	Found        *bool  `json:"DataFound"`
+	Intact       *bool  `json:"DataIntact"`
 }
 
 type dssProcess struct {
@@ -320,6 +340,8 @@ type dssDetailedSignature struct {
 
 type dssReports struct {
 	DiagnosticData struct {
+		Revocation []dssRevocation
+
 		ValidationDate time.Time `json:"ValidationDate"`
 		Signatures     []struct {
 			ID                   string `json:"Id"`
@@ -330,23 +352,31 @@ type dssReports struct {
 			DigestMatchers []dssDigestMatcher `json:"DigestMatcher"`
 		} `json:"Signature"`
 		Timestamps []struct {
-			ID             string             `json:"Id"`
-			Type           string             `json:"Type"`
-			BasicSignature dssBasicSignature  `json:"BasicSignature"`
-			DigestMatchers []dssDigestMatcher `json:"DigestMatcher"`
+			ProductionTime     time.Time
+			DigestAlgoAndValue struct {
+				DigestMethod string
+				DigestValue  []byte
+			}
+			SigningCertificate struct{ Certificate string }
+			ID                 string             `json:"Id"`
+			Type               string             `json:"Type"`
+			BasicSignature     dssBasicSignature  `json:"BasicSignature"`
+			DigestMatchers     []dssDigestMatcher `json:"DigestMatcher"`
 		} `json:"Timestamp"`
 	} `json:"DiagnosticData"`
 	SimpleReport struct {
-		ValidationTime time.Time `json:"ValidationTime"`
-		Count          int       `json:"SignaturesCount"`
-		ValidCount     int       `json:"ValidSignaturesCount"`
-		Tokens         []struct {
+		ValidationPolicy struct{ PolicyName string }
+		ValidationTime   time.Time `json:"ValidationTime"`
+		Count            int       `json:"SignaturesCount"`
+		ValidCount       int       `json:"ValidSignaturesCount"`
+		Tokens           []struct {
 			Signature *dssSignatureSummary `json:"Signature"`
 		} `json:"signatureOrTimestampOrEvidenceRecord"`
 	} `json:"SimpleReport"`
 	DetailedReport *struct {
-		ValidationTime time.Time `json:"ValidationTime"`
-		Tokens         []struct {
+		BasicBuildingBlocks []dssPKIBlock
+		ValidationTime      time.Time `json:"ValidationTime"`
+		Tokens              []struct {
 			Signature *dssDetailedSignature `json:"Signature"`
 		} `json:"signatureOrTimestampOrEvidenceRecord"`
 	} `json:"DetailedReport"`
