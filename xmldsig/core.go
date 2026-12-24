@@ -397,6 +397,10 @@ func signatureParts(sig *tree.Node) (si, sv *tree.Node, err error) {
 }
 
 func prepareCore(ctx context.Context, doc *document.Document, selected document.Element, opt SignatureOptions, template bool, report *VerificationReport) (*corePlan, error) {
+	return prepareCoreWithKey(ctx, doc, selected, opt, template, report, nil)
+}
+
+func prepareCoreWithKey(ctx context.Context, doc *document.Document, selected document.Element, opt SignatureOptions, template bool, report *VerificationReport, xmss *xmssKey) (*corePlan, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("%w: nil context", ErrPolicy)
 	}
@@ -457,7 +461,7 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 		return nil, fmt.Errorf("%w: SignedInfo canonicalization", ErrPolicy)
 	}
 
-	plan.spec, err = parseSignatureMethod(sm, p)
+	plan.spec, err = xmss.parseMethod(sm, p)
 	if err != nil {
 		return nil, err
 	}
@@ -468,7 +472,7 @@ func prepareCore(ctx context.Context, doc *document.Document, selected document.
 	if template {
 		err = emptyValue(sv, lexicon.DSigElementSignatureValue, lexicon.SecurityAttrID)
 	} else {
-		plan.value, err = base64Value(ctx, sv, lexicon.DSigElementSignatureValue, maximumSignatureBytes, lexicon.SecurityAttrID)
+		plan.value, err = base64Value(ctx, sv, lexicon.DSigElementSignatureValue, xmss.signatureLimit(), lexicon.SecurityAttrID)
 	}
 
 	if err != nil {
@@ -523,7 +527,9 @@ func verifySignatureDetailed(ctx context.Context, doc *document.Document, select
 		}
 	}
 
-	plan, err := prepareCore(ctx, doc, selected, opt, false, report)
+	xmss, _ := credential.public.(*xmssKey)
+
+	plan, err := prepareCoreWithKey(ctx, doc, selected, opt, false, report, xmss)
 	if err != nil {
 		return nil, report, err
 	}
@@ -594,6 +600,12 @@ func verifySignatureDetailed(ctx context.Context, doc *document.Document, select
 	if credential.mac {
 		return result, report, nil
 	} // no fingerprint of a shared secret
+
+	if xmss != nil {
+		result.fingerprint = xmss.fingerprint()
+
+		return result, report, nil
+	}
 
 	spki, err := signature.MarshalPublicKey(credential.public)
 	if err != nil {

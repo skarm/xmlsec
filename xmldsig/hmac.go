@@ -229,6 +229,14 @@ type signatureCredential struct {
 }
 
 func (c signatureCredential) validate(s signatureSpec, p Policy) error {
+	if key, ok := c.public.(*xmssKey); ok {
+		if key == nil || key.method != s.algorithm {
+			return ErrKey
+		}
+
+		return nil
+	}
+
 	if c.oneTime {
 		if !c.mac || s.algorithm != Poly1305 || len(c.secret) != 32 {
 			return ErrKey
@@ -271,6 +279,15 @@ func (c signatureCredential) validateSigner(s signatureSpec, p Policy) error {
 func (c signatureCredential) prepareInput(ctx context.Context, s signatureSpec, emit func(io.Writer) error) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	if _, ok := c.public.(*xmssKey); ok {
+		var message bytes.Buffer
+		if err := emit(&message); err != nil {
+			return nil, err
+		}
+
+		return message.Bytes(), ctx.Err()
 	}
 
 	if c.oneTime {
@@ -344,6 +361,10 @@ func (c signatureCredential) readInput(ctx context.Context, s signatureSpec, src
 }
 
 func (c signatureCredential) verifyPrepared(s signatureSpec, digest, value []byte, p Policy) error {
+	if key, ok := c.public.(*xmssKey); ok {
+		return key.verify(digest, value)
+	}
+
 	if c.mac {
 		if !hmac.Equal(digest, value) {
 			if c.oneTime {

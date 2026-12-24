@@ -5,9 +5,9 @@ rows of the [register](conformance.json). It lists the local and independent
 checks and the scope of each result. A test shared by several requirements
 runs once per configuration. An exclusion test establishes rejection only.
 
-268 of 269 checklist rows have implementation and test evidence in the
-selected profile. Together with 35 prior rows this covers 303 of 304 applicable
-requirements. Another 19 rows address other roles. Of the 304 rows, 302
+269 of 269 checklist rows have implementation and test evidence in the
+selected profile. Together with 35 prior rows this covers 304 of 304 applicable
+requirements. Another 19 rows address other roles. Of the 304 rows, 303
 have peer checks or independent vectors. The error disclosure recommendation
 is an application boundary with an executable example and no peer wire
 format. These figures describe the register, not certification.
@@ -15,7 +15,7 @@ format. These figures describe the register, not certification.
 ## Optional methods and archive interchange
 
 The additional methods cover optional algorithms and historical encodings.
-Their additional operations work on octets. Callers must pin the method
+For octet-level operations callers must pin the method
 and key independently, canonicalize SignedInfo, check XML structure and
 validate references separately. Never use an archive result to establish
 trust in a document. These operations are unavailable in FIPS mode.
@@ -28,7 +28,12 @@ Ordinary XML signing and verification policies are unchanged.
 - 183, 186 and 188 compare MD5, Whirlpool and HMAC-MD5 with OpenSSL. The
   historical MAC diagnostic supports 80 through 128 bits.
 - 192 compares a SipHash-2-4 tag with OpenSSL.
-- 193 remains open by design. XMSS and XMSSMT are unsupported.
+- 193 provides explicit XMSS and XMSSMT verification outside FIPS mode.
+  `VerifyXMSSSignature` checks the selected XML signature and its references.
+  `VerifyXMSSMessage` checks exact octets. Both require an independently
+  trusted method and public key. [C reference fixtures](../xmldsig/testdata/xmss/README.md)
+  cover four signatures and the encodings of all 77 parameter sets.
+  The package provides no stateful signing operation for these families.
 - 194 and 198 check RSA-MD5 and RSA-RIPEMD160. 199 extends ECDSA checks
   to SHA-1, RIPEMD160 and Whirlpool. Go verifies Bouncy Castle fixtures.
 - 200 exercises all five ESIGN methods with Crypto++ as the external provider
