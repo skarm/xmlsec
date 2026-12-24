@@ -81,6 +81,18 @@ func confirmationNode(s Response) (*tree.Node, error) {
 		xmlutil.Set(data, nameNotOnOrAfter, profile.Time(s.Assertion.NotOnOrAfter))
 	}
 
+	if s.Assertion.Attester != nil {
+		if s.Encryption != nil && s.Encryption.Targets&EncryptNameID != 0 && s.Encryption.Targets&EncryptAssertion == 0 {
+			return nil, ErrEncryption
+		}
+
+		id, err := nameIDNode(*s.Assertion.Attester)
+		if err != nil {
+			return nil, err
+		}
+
+		xmlutil.Add(conf, id)
+	}
 	xmlutil.Add(conf, data)
 
 	return conf, nil
@@ -119,12 +131,10 @@ func parseHoKConfirmation(c document.Element, o ResponseOptions, l Limits, r *Ve
 		return ErrConditions
 	}
 
-	cs, err := xmlutil.Children(c)
-	if err != nil || len(cs) != 1 || cs[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameSubjectConfirmationData) {
-		return ErrProfile
+	data, err := confirmationData(c, o, r)
+	if err != nil {
+		return err
 	}
-
-	data := cs[0]
 	// HoK timestamps are optional and have certificate-specific semantics. Our
 	// producer omits them and the assertion Conditions supply the validity bound.
 	if err := confirmationAttributes(data); err != nil {
@@ -336,4 +346,41 @@ func (r *VerifiedAssertion) HolderOfKeyCertificate() []byte {
 	}
 
 	return bytes.Clone(r.hokCertificate)
+}
+
+// Attester returns the authenticated secondary identifier of the selected
+// confirmation, or the zero value if this is a direct presentation.
+func (r *VerifiedAssertion) Attester() NameIdentifier {
+	if r == nil {
+		return NameIdentifier{}
+	}
+
+	return r.attester
+}
+
+func confirmationData(c document.Element, o ResponseOptions, r *VerifiedAssertion) (document.Element, error) {
+	children, err := xmlutil.Children(c)
+	if err != nil {
+		return document.Element{}, ErrProfile
+	}
+
+	if o.ExpectedAttester != nil {
+		if len(children) != 2 {
+			return document.Element{}, ErrConditions
+		}
+
+		id, err := readNameID(children[0])
+		if err != nil || id != *o.ExpectedAttester {
+			return document.Element{}, ErrConditions
+		}
+
+		r.attester = id
+		children = children[1:]
+	}
+
+	if len(children) != 1 || children[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameSubjectConfirmationData) {
+		return document.Element{}, ErrProfile
+	}
+
+	return children[0], nil
 }

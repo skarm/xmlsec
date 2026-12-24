@@ -32,6 +32,13 @@ const (
 
 func TestWebSSOProxy(t *testing.T) {
 	t.Parallel()
+	exerciseProxy(t, nil)
+}
+
+type wireCheck func(t *testing.T, fx proxyFixture, forms ...[]byte)
+
+func exerciseProxy(t *testing.T, check wireCheck) {
+	t.Helper()
 
 	for _, tc := range []struct {
 		name         string
@@ -67,6 +74,7 @@ func TestWebSSOProxy(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			first := bytes.Clone(form.Bytes())
 			original, err := fx.identity.AcceptPOST(ctx, form.Bytes(), consumerID, proxySSO, fx.at)
 			if err != nil {
 				t.Fatal(err)
@@ -108,6 +116,7 @@ func TestWebSSOProxy(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			second := bytes.Clone(form.Bytes())
 			message, err := binding.DecodePOST(ctx, form.Bytes(), binding.Request, binding.POSTLimits{})
 			if err != nil {
 				t.Fatal(err)
@@ -146,6 +155,7 @@ func TestWebSSOProxy(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			third := bytes.Clone(form.Bytes())
 			consume := sp.ConsumeOptions{At: fx.at, BrowserBinding: browser}
 			wrong := consume
 			wrong.ExpectedRequestID = old.RequestID()
@@ -181,6 +191,9 @@ func TestWebSSOProxy(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			if check != nil {
+				check(t, fx, first, second, third, form.Bytes())
+			}
 			got, err := fx.consumer.ConsumePOST(ctx, form.Bytes(), consume)
 			if err != nil || got.NameID() != "local-alice" || got.AuthnContext() != contextPassword || got.InResponseTo() != old.RequestID() ||
 				!reflect.DeepEqual(got.AuthenticatingAuthorities(), []string{upstreamID}) || got.NotOnOrAfter().After(verified.Assertion().NotOnOrAfter()) {
@@ -200,6 +213,7 @@ type proxyFixture struct {
 	consumer, service  *sp.ServiceProvider
 	identity, upstream *idp.IdentityProvider
 	proxyKey           crypto.Signer
+	certificates       [][]byte
 }
 
 func newProxyFixture(t *testing.T) proxyFixture {
@@ -258,7 +272,8 @@ func newProxyFixture(t *testing.T) proxyFixture {
 		return identity
 	}
 	return proxyFixture{
-		at: at, consumer: newSP(consumerID, consumerKey), service: newSP(proxyID, proxyKey),
+		certificates: [][]byte{chain.Leaf.Raw, chain.TSA.Raw, chain.Responder.Raw},
+		at:           at, consumer: newSP(consumerID, consumerKey), service: newSP(proxyID, proxyKey),
 		identity: newIDP(proxyID, proxyKey, []string{upstreamID}), upstream: newIDP(upstreamID, upstreamKey, nil), proxyKey: proxyKey.Key,
 	}
 }

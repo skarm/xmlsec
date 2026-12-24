@@ -191,3 +191,17 @@ func TestMappingLegacyEncryptionNeedsVerifiedEnvelope(t *testing.T) {
 		t.Fatal("CBC accepted without explicit legacy policy")
 	}
 }
+
+func TestTransientMappingPolicy(t *testing.T) {
+	t.Parallel()
+	c := testcert.New(t)
+	q := protocol.NameIDMappingRequest{ID: "_transient", Issuer: sp, Destination: sso, IssueInstant: testcert.Now(), NameID: protocol.NameIdentifier{Value: "source"}, Policy: protocol.NameIDPolicy{Format: protocol.NameIDTransient, AllowCreate: true}}
+	d, err := protocol.SignNameIDMappingRequest(t.Context(), q, protocol.SigningKey{Key: c.LeafKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := protocol.VerifyNameIDMappingRequest(t.Context(), d, []crypto.PublicKey{c.LeafKey.Public()}, protocol.ExchangeOptions{Issuer: sp, Destination: sso, At: testcert.Now(), Binding: metadata.SOAP})
+	if err != nil || v.Request().Policy.AllowCreate || v.Request().Policy.Format != protocol.NameIDTransient {
+		t.Fatal("transient mapping policy", err)
+	}
+}

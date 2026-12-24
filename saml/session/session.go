@@ -365,7 +365,9 @@ func (s Service) freshLogout(r protocol.LogoutRequest, at time.Time) bool {
 }
 
 // MemoryStore is a bounded, concurrency-safe reference session/relationship
-// store. Zero values are not usable. Expired records are removed on mutations.
+// store. Zero values are not usable. Persistent identifier reservations
+// are never evicted. Production stores must persist them across restarts.
+// Other expired records are removed on mutations.
 type MemoryStore struct {
 	// mu serializes all state transitions and index updates.
 	mu sync.Mutex
@@ -375,6 +377,8 @@ type MemoryStore struct {
 	entityID string
 	// role fixes local IdP or SP identifier-management semantics.
 	role metadata.RoleType
+	// owners retains all persistent assignments for this store's lifetime.
+	owners map[persistentKey]string
 	// relationships retains current and terminated principal-to-peer bindings.
 	relationships map[string]Relationship
 	// sessions indexes application sessions by local session ID.
@@ -404,6 +408,35 @@ const (
 type recordKey struct {
 	kind recordKind
 	id   string
+}
+
+type persistentKey struct{ issuer, value string }
+
+// reservePersistent runs under the store lock. Never reclaim these entries
+// on expiry or termination. An outgoing change may have reached the peer
+// even if no response is ever received (Approved Errata 05 E78).
+func (s *MemoryStore) reservePersistent(peer, principal string, n protocol.NameIdentifier) bool {
+	if n.Format != protocol.NameIDPersistent {
+		return true
+	}
+
+	issuer := s.entityID
+	if s.role == metadata.ServiceProvider {
+		issuer = peer
+	}
+
+	key := persistentKey{issuer, n.Value}
+	if owner, found := s.owners[key]; found {
+		return owner == principal
+	}
+
+	if len(s.owners) >= s.capacity {
+		return false
+	}
+
+	s.owners[key] = principal
+
+	return true
 }
 
 type nameKey struct {
@@ -463,7 +496,7 @@ func NewMemoryStore(c Config) (*MemoryStore, error) {
 		return nil, ErrState
 	}
 
-	return &MemoryStore{capacity: capacity, entityID: c.EntityID, role: c.Role, relationships: map[string]Relationship{}, sessions: map[string]Session{}, seen: map[string]time.Time{}, pending: map[string]Pending{}, logoutMarks: map[string]logoutMark{}, names: map[nameKey]string{}}, nil
+	return &MemoryStore{capacity: capacity, entityID: c.EntityID, role: c.Role, relationships: map[string]Relationship{}, sessions: map[string]Session{}, seen: map[string]time.Time{}, pending: map[string]Pending{}, logoutMarks: map[string]logoutMark{}, names: map[nameKey]string{}, owners: map[persistentKey]string{}}, nil
 }
 
 // Provider returns the immutable local provider context.
@@ -512,6 +545,9 @@ func (s *MemoryStore) Register(ctx context.Context, r Relationship, at time.Time
 		return ErrState
 	}
 
+	if !s.reservePersistent(r.Peer, r.Principal, r.NameID) {
+		return ErrState
+	}
 	s.setRelationship(k, r)
 
 	return nil
@@ -768,7 +804,8 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 		return ErrState
 	}
 
-	if _, ok := s.find(p.Peer, p.NameID); !ok {
+	principal, found := s.find(p.Peer, p.NameID)
+	if !found {
 		return ErrState
 	}
 
@@ -789,6 +826,14 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 		}
 	}
 
+	if p.Kind == protocol.ManageNameIDResponse && !p.Terminate && p.LocalIsIDP {
+		replacement := p.NameID
+
+		replacement.Value = p.NewID
+		if !validName(replacement) || !s.reservePersistent(p.Peer, principal, replacement) {
+			return ErrState
+		}
+	}
 	p.SessionIndexes = slices.Clone(p.SessionIndexes)
 
 	s.pending[p.ID] = p
@@ -798,7 +843,6 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 		// Sending termination is unilateral: after the message is released,
 		// neither a missing reply nor pending-state expiry permits a later
 		// LogoutRequest or new assertion under this identifier (E8/E55).
-		principal, _ := s.find(p.Peer, p.NameID)
 		k := relationshipKey(principal, p.Peer)
 		r := s.relationships[k]
 		r.terminated = true
@@ -810,7 +854,6 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 		s.logoutMarks[markKey] = logoutMark{peer: p.Peer, name: p.NameID, indices: slices.Clone(p.SessionIndexes), until: deadline}
 		s.expiry.Set(recordKey{logoutRecord, markKey}, deadline)
 
-		principal, _ := s.find(p.Peer, p.NameID)
 		for id, e := range s.sessions {
 			if e.Peer == p.Peer && e.Principal == principal && sameName(e.NameID, p.NameID) && (len(p.SessionIndexes) == 0 || slices.Contains(p.SessionIndexes, e.Index)) {
 				s.remove(recordKey{sessionRecord, id})
@@ -989,6 +1032,9 @@ func (s *MemoryStore) change(peer string, old protocol.NameIdentifier, value str
 			return protocol.Status{Code: protocol.Requester}
 		}
 
+		if !s.reservePersistent(peer, principal, r.NameID) {
+			return protocol.Status{Code: protocol.Requester}
+		}
 		s.setRelationship(k, r)
 
 		for id, e := range s.sessions {

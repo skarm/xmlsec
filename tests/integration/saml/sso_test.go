@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/testutil/testcert"
 	"github.com/skarm/xmlsec/saml/binding"
 	"github.com/skarm/xmlsec/saml/idp"
 	"github.com/skarm/xmlsec/saml/metadata"
 	"github.com/skarm/xmlsec/saml/protocol"
 	"github.com/skarm/xmlsec/saml/replay"
+	"github.com/skarm/xmlsec/saml/schema"
 	"github.com/skarm/xmlsec/saml/sp"
 	"github.com/skarm/xmlsec/saml/state"
 	"github.com/skarm/xmlsec/xmldsig"
@@ -313,6 +315,11 @@ type system struct {
 
 func setup(t testing.TB) system {
 	t.Helper()
+	return setupWithSchemas(t, nil)
+}
+
+func setupWithSchemas(t testing.TB, schemas *schema.Set) system {
+	t.Helper()
 
 	ctx := t.Context()
 	c := testcert.New(t)
@@ -322,18 +329,18 @@ func setup(t testing.TB) system {
 		{ID: "_idpmeta", EntityID: idpID, ValidUntil: testcert.Now().Add(time.Hour), IDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: c.TSA.Raw}}, Endpoints: map[string][]metadata.Endpoint{"SingleSignOnService": {{Binding: metadata.HTTPRedirect, Location: ssoRedirect}, {Binding: metadata.HTTPPost, Location: ssoPost}}}, NameIDFormats: []string{protocol.NameIDPersistent}, WantAuthnRequestsSigned: true}},
 	}
 
-	mv, e := metadata.NewVerifier(metadata.Config{TrustedKeys: []crypto.PublicKey{c.RootKey.Public()}, Options: metadata.Options{}})
+	mv, e := metadata.NewVerifier(metadata.Config{TrustedKeys: []crypto.PublicKey{c.RootKey.Public()}, Options: metadata.Options{Schemas: schemas}})
 	if e != nil {
 		t.Fatal(e)
 	}
 
 	for _, spec := range specs {
-		d, e := metadata.Build(ctx, spec, testcert.Now(), metadata.Options{})
+		d, e := metadata.Build(ctx, spec, testcert.Now(), metadata.Options{Schemas: schemas})
 		if e != nil {
 			t.Fatal(e)
 		}
 
-		d, e = metadata.Sign(ctx, d, c.RootKey, c.Root.Raw, xmldsig.ECDSASHA256, testcert.Now(), metadata.Options{})
+		d, e = metadata.Sign(ctx, d, c.RootKey, c.Root.Raw, xmldsig.ECDSASHA256, testcert.Now(), metadata.Options{Schemas: schemas})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -366,12 +373,12 @@ func setup(t testing.TB) system {
 		t.Fatal(e)
 	}
 
-	service, e := sp.NewServiceProvider(sp.Config{EntityID: spID, Metadata: reg, Signing: protocol.SigningKey{Key: c.LeafKey, CertificateDER: c.Leaf.Raw}, Requests: requests, Replay: sr})
+	service, e := sp.NewServiceProvider(sp.Config{Schemas: schemas, EntityID: spID, Metadata: reg, Signing: protocol.SigningKey{Key: c.LeafKey, CertificateDER: c.Leaf.Raw}, Requests: requests, Replay: sr})
 	if e != nil {
 		t.Fatal(e)
 	}
 
-	ic := idp.Config{EntityID: idpID, Metadata: reg, Signing: protocol.SigningKey{Key: c.TSAKey, CertificateDER: c.TSA.Raw}, Replay: ir, AssertionLifetime: 3 * time.Minute}
+	ic := idp.Config{Schemas: schemas, EntityID: idpID, Metadata: reg, Signing: protocol.SigningKey{Key: c.TSAKey, CertificateDER: c.TSA.Raw}, Replay: ir, AssertionLifetime: 3 * time.Minute}
 
 	identity, e := idp.NewIdentityProvider(ic)
 	if e != nil {
@@ -437,4 +444,81 @@ type countReplayStore struct {
 func (s *countReplayStore) Consume(ctx context.Context, entries []replay.Entry, at time.Time) error {
 	s.calls++
 	return s.Store.Consume(ctx, entries, at)
+}
+
+func TestRequestedSubject(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		success       bool
+	}{
+		{"exact", `<a:NameID Format="` + protocol.NameIDPersistent + `">alice</a:NameID>`, true},
+		{"different", `<a:NameID Format="` + protocol.NameIDPersistent + `">bob</a:NameID>`, false},
+		{"confirmation", `<a:SubjectConfirmation Method="` + protocol.Bearer + `"/>`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setup(t)
+			s.idpConfig.AllowSubject = true
+			provider, err := idp.NewIdentityProvider(s.idpConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := testcert.Now()
+			subject, err := document.Parse(t.Context(), []byte(`<a:Subject xmlns:a="`+protocol.AssertionNamespace+`">`+tc.content+`</a:Subject>`), document.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := protocol.SignAuthnRequest(t.Context(), protocol.AuthnRequest{ID: "_subject", Issuer: spID, Destination: ssoPost, ACS: acs, IssueInstant: at, Subject: subject, AllowCreateNameID: true}, protocol.SigningKey{Key: s.cert.LeafKey})
+			if err != nil {
+				t.Fatal(err)
+			}
+			form, err := binding.EncodePOST(t.Context(), d, binding.Request, nil, binding.POSTLimits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.idp.AcceptPOST(t.Context(), form, spID, ssoPost, at); err == nil {
+				t.Fatal("unconfigured subject")
+			}
+			req, err := provider.AcceptPOST(t.Context(), form, spID, ssoPost, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at = at.Add(2 * time.Second)
+			issued, err := provider.Issue(t.Context(), req, auth(), at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := protocol.VerifyResponse(t.Context(), issued.Document(), []crypto.PublicKey{s.cert.TSA.PublicKey}, protocol.ResponseOptions{Issuer: idpID, Destination: acs, Audience: spID, ExpectedRequestID: "_subject", At: at})
+			var status *protocol.StatusError
+			if tc.success {
+				if err != nil || got.NameID() != "alice" {
+					t.Fatal(err)
+				}
+			} else if got != nil || !errors.As(err, &status) || status.Code != protocol.Responder || status.VerifiedResponseID(issued.Document()) == "" {
+				t.Fatal("missing authenticated refusal", err)
+			}
+			if _, err := provider.Issue(t.Context(), req, auth(), at); err == nil {
+				t.Fatal("replayed subject request")
+			}
+		})
+	}
+}
+
+func TestNoMatchingContext(t *testing.T) {
+	s := setup(t)
+	_, req, browser := begin(t, s, metadata.HTTPRedirect)
+	a := auth()
+	a.AuthnContext = "urn:test:other"
+	at := testcert.Now().Add(2 * time.Second)
+	issued, err := s.idp.Issue(t.Context(), req, a, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.sp.ConsumePOST(t.Context(), postBody(t, issued), sp.ConsumeOptions{At: at, BrowserBinding: browser})
+	var status *protocol.StatusError
+	if result != nil || !errors.As(err, &status) || status.Code != protocol.Responder || len(status.Subcodes) != 1 || status.Subcodes[0] != protocol.NoAuthnContext {
+		t.Fatal(err)
+	}
+	if _, err = s.idp.Issue(t.Context(), req, auth(), at); !errors.Is(err, replay.ErrReplay) {
+		t.Fatal(err)
+	}
 }

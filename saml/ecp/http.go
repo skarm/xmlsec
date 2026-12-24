@@ -43,7 +43,9 @@ func WriteChallenge(ctx context.Context, w http.ResponseWriter, r *http.Request,
 	}
 
 	w.Header().Set(lexicon.HeaderContentType, MediaType+charsetUTF8Parameter)
-	w.Header().Set(lexicon.HeaderCacheControl, cacheControlNoStore)
+	w.Header().Del(lexicon.HeaderETag)
+	w.Header().Del(lexicon.HeaderLastModified)
+	w.Header().Set(lexicon.HeaderCacheControl, cacheControlNoStore+", must-revalidate, private")
 	w.Header().Set(lexicon.HeaderPragma, lexicon.CacheDirectiveNoCache)
 	w.WriteHeader(http.StatusOK)
 
@@ -68,7 +70,7 @@ func ReadResponse(ctx context.Context, r *http.Request, expectedMessageID string
 	}
 
 	media, _, err := mime.ParseMediaType(r.Header.Get(lexicon.HeaderContentType))
-	if err != nil || media != MediaType {
+	if err != nil || media != MediaType || len(r.Header.Values(lexicon.HeaderContentType)) != 1 {
 		return nil, nil, ErrECP
 	}
 

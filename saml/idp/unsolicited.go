@@ -117,10 +117,11 @@ func (i *IdentityProvider) responseSpec(authentication Authentication, audience,
 	}
 
 	return protocol.Response{
-		Limits: i.c.Limits, ID: responseID, Issuer: i.c.EntityID, Audience: audience, BaseIDs: i.c.BaseIDs,
+		Schemas: i.c.Schemas,
+		Consent: authentication.Consent, Limits: i.c.Limits, ID: responseID, Issuer: i.c.EntityID, Audience: audience, BaseIDs: i.c.BaseIDs,
 		Destination: destination, IssueInstant: at,
 		Assertion: protocol.AssertionData{
-			ID: assertionID, NameID: authentication.NameID, NameIDFormat: authentication.NameIDFormat, BaseID: authentication.BaseID,
+			Locality: authentication.Locality, Declaration: authentication.Declaration, OneTimeUse: authentication.OneTimeUse, Advice: authentication.Advice, ID: assertionID, NameID: authentication.NameID, NameIDFormat: authentication.NameIDFormat, BaseID: authentication.BaseID,
 			NameQualifier: authentication.NameQualifier, SPNameQualifier: authentication.SPNameQualifier, SPProvidedID: authentication.SPProvidedID,
 			NotBefore: at, NotOnOrAfter: expires, AuthnInstant: authentication.AuthnInstant, AuthnContext: authentication.AuthnContext,
 			SessionIndex: authentication.SessionIndex, SessionNotOnOrAfter: authentication.SessionNotOnOrAfter, Attributes: authentication.Attributes,

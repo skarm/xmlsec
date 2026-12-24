@@ -98,10 +98,6 @@ func appendChannelContainer(parent *tree.Node, local string, values []ChannelBin
 }
 
 func readChannelContainer(e document.Element, allowEmpty bool) ([]ChannelBinding, error) {
-	const (
-		maximumEncodedChannelDataBytes = 8192
-	)
-
 	if xmlutil.Attrs(e, nil, nil) != nil {
 		return nil, ErrProfile
 	}
@@ -111,9 +107,21 @@ func readChannelContainer(e document.Element, allowEmpty bool) ([]ChannelBinding
 		return nil, ErrProfile
 	}
 
-	var out []ChannelBinding
+	return readChannelValues(children, allowEmpty, false)
+}
 
+func readChannelValues(children []document.Element, allowEmpty, advice bool) ([]ChannelBinding, error) {
+	const maximumEncodedChannelDataBytes = 8192
+
+	var out []ChannelBinding
 	for _, c := range children {
+		if advice && c.Name().Space != ChannelBindingNamespace {
+			continue
+		}
+
+		if len(out) >= channelbinding.MaxBindings {
+			return nil, ErrProfile
+		}
 		if c.Name() != xmlutil.Name(ChannelBindingNamespace, xmlNameChannelBindings) || xmlutil.Attrs(c, nil, []string{channelTypeAttribute}) != nil {
 			return nil, ErrProfile
 		}

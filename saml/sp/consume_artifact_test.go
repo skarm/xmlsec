@@ -154,6 +154,14 @@ func TestArtifactWebSSOBothRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A valid artifact must not authenticate another pending request's RelayState.
+	other, err := service.Begin(t.Context(), sp.BeginOptions{IDP: idpID, Binding: metadata.HTTPArtifact, ResponseBinding: metadata.HTTPArtifact, BrowserBinding: browser, At: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if crossed, err := service.ConsumeArtifact(t.Context(), responseDoc, other.RelayState(), sp.ConsumeOptions{At: at, BrowserBinding: browser}); err == nil || crossed != nil {
+		t.Fatal("crossed artifact relay accepted")
+	}
 	assertion, err := service.ConsumeArtifact(t.Context(), responseDoc, relay, sp.ConsumeOptions{At: at, BrowserBinding: browser})
 	if err != nil || assertion.NameID() != "alice" {
 		t.Fatalf("artifact SSO: %v", err)

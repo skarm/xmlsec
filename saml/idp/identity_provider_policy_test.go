@@ -275,6 +275,7 @@ func TestAuthenticationPolicyIndependentConditions(t *testing.T) {
 		{"fresh passive without interaction", freshPassive, func(a *Authentication) { a.FreshAuthentication = true }, true},
 		{"fresh passive needs freshness", freshPassive, func(*Authentication) {}, false},
 		{"fresh passive forbids interaction", freshPassive, func(a *Authentication) { a.FreshAuthentication = true; a.InteractionUsed = true }, false},
+		{"transient needs no association", normal, func(a *Authentication) { a.CreatedNameID = true; a.NameIDFormat = protocol.NameIDTransient }, true},
 		{"creation forbidden", normal, func(a *Authentication) { a.CreatedNameID = true }, false},
 		{"passive and creation allowed", passive, func(a *Authentication) { a.CreatedNameID = true }, true},
 		{"force and creation allowed", creation, func(a *Authentication) { a.FreshAuthentication = true; a.CreatedNameID = true }, true},

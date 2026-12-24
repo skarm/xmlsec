@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/skarm/xmlsec/saml/schema"
+
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
@@ -38,6 +40,16 @@ const (
 // RequestOptions supplies trusted issuer, destination, endpoint and time expectations
 // for request validation.
 type RequestOptions struct {
+	// AllowSubject enables authenticated subject constraints. The issuer must
+	// enforce the complete constraint or return a signed failure.
+	AllowSubject bool
+	// SubjectDecryption authorizes decryption only after request authentication.
+	SubjectDecryption *DecryptionOptions
+	// AllowedExtensions lists accepted text-only application extension names.
+	// Empty rejects custom extensions. PAOS uses its own channel binding rules.
+	AllowedExtensions []document.Name
+	// Schemas optionally checks Web SSO XML against the pinned OASIS schemas.
+	Schemas *schema.Set
 	// Issuer is the expected requesting service provider's entity identifier.
 	Issuer string
 	// Destination is the trusted identity provider endpoint expected in the request.
@@ -68,6 +80,9 @@ type RequestOptions struct {
 // VerifiedRequest retains an immutable AuthnRequest authenticated and accepted under
 // RequestOptions.
 type VerifiedRequest struct {
+	subject         document.Element
+	extensions      document.Element
+	consent         Consent
 	instant         time.Time
 	doc             *document.Document
 	id              string
@@ -216,6 +231,17 @@ func (r *VerifiedRequest) RelayState() (string, bool) {
 // AuthnRequest supplies identifiers, endpoints and authentication conditions for a
 // solicited request.
 type AuthnRequest struct {
+	// Subject optionally requests an exact subject, independently of NameIDPolicy.
+	Subject *document.Document
+	// SubjectEncryption encrypts all subject NameIDs for an explicitly trusted recipient.
+	SubjectEncryption *EncryptionOptions
+	// Extensions optionally supplies a samlp:Extensions container of unique,
+	// foreign-namespace text elements. Not available on PAOS.
+	Extensions *document.Document
+	// Schemas optionally checks Web SSO XML against the pinned OASIS schemas.
+	Schemas *schema.Set
+	// Consent is the issuer’s own statement. Empty omits the attribute.
+	Consent Consent
 	// IssueInstant is the required request issuance time.
 	IssueInstant time.Time
 	// ID is the required request XML ID.
@@ -241,7 +267,8 @@ type AuthnRequest struct {
 	ForceAuthn bool
 	// IsPassive forbids interaction with the subject when true.
 	IsPassive bool
-	// AllowCreateNameID permits creation of a new subject identifier when true.
+	// AllowCreateNameID permits creation or association of a persistent identity.
+	// Transient requests omit this attribute as required by E14.
 	AllowCreateNameID bool
 	// SOAPContext signs in the SOAP namespace context for artifact resolution.
 	SOAPContext bool
@@ -285,14 +312,36 @@ func BuildAuthnRequest(ctx context.Context, s AuthnRequest) (*document.Document,
 		xmlutil.Set(n, a[0], a[1])
 	}
 
+	if err := setConsent(n, s.Consent); err != nil {
+		return nil, err
+	}
+
 	iss := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameIssuer)
 	xmlutil.Text(iss, s.Issuer)
 	xmlutil.Add(n, iss)
 
+	if s.Extensions != nil {
+		if s.ResponseBinding == metadata.PAOS {
+			return nil, ErrProfile
+		}
+
+		if _, err := extensionNames(s.Extensions.Root()); err != nil {
+			return nil, err
+		}
+
+		appendDocument(n, s.Extensions)
+	}
 	if err := appendChannelContainer(n, xmlNameExtensions, s.ChannelBindings, false); err != nil {
 		return nil, err
 	}
 
+	if s.Subject != nil {
+		if err := validateQuerySubject(s.Subject); err != nil {
+			return nil, err
+		}
+
+		appendDocument(n, s.Subject)
+	}
 	if s.NameIDFormat != "" || s.AllowCreateNameID {
 		if s.NameIDFormat != "" && !profile.URI(s.NameIDFormat) {
 			return nil, ErrProfile
@@ -303,7 +352,9 @@ func BuildAuthnRequest(ctx context.Context, s AuthnRequest) (*document.Document,
 			xmlutil.Set(p, nameFormat, s.NameIDFormat)
 		}
 
-		xmlutil.Set(p, xmlNameAllowCreate, strconv.FormatBool(s.AllowCreateNameID))
+		if s.NameIDFormat != NameIDTransient {
+			xmlutil.Set(p, xmlNameAllowCreate, strconv.FormatBool(s.AllowCreateNameID))
+		}
 		xmlutil.Add(n, p)
 	}
 
@@ -332,7 +383,25 @@ func BuildAuthnRequest(ctx context.Context, s AuthnRequest) (*document.Document,
 		return nil, err
 	}
 
-	return xmlutil.Document(ctx, n)
+	doc, err := xmlutil.Document(ctx, n)
+	if err == nil && s.SubjectEncryption != nil {
+		enc, e := CloneEncryption(s.SubjectEncryption)
+		if e != nil || enc.Targets != EncryptNameID || enc.Recipient == nil || s.Subject == nil {
+			return nil, ErrEncryption
+		}
+
+		doc, err = encryptSubjectIdentifiers(ctx, doc, enc)
+	}
+
+	if err == nil && s.Schemas != nil {
+		_, err = s.Schemas.Validate(ctx, doc)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return doc, nil
 }
 
 // SignAuthnRequest builds and signs an AuthnRequest using the explicitly configured key.
@@ -352,12 +421,32 @@ func SignAuthnRequest(ctx context.Context, s AuthnRequest, key SigningKey) (*doc
 		return nil, e
 	}
 
+	// The producer validates the clear subject before encryption. It has
+	// only the recipient public key and cannot decrypt its own output.
+	if s.SubjectEncryption != nil {
+		if err := targetSignature(ctx, out, out.Root(), []crypto.PublicKey{verificationKey(key)}, key.Policy); err != nil {
+			return nil, err
+		}
+
+		if s.Schemas != nil {
+			if _, err := s.Schemas.Validate(ctx, out); err != nil {
+				return nil, err
+			}
+		}
+
+		return out, nil
+	}
 	responseBinding := s.ResponseBinding
 	if responseBinding == "" {
 		responseBinding = metadata.HTTPPost
 	}
 
-	_, e = VerifyAuthnRequest(ctx, out, []crypto.PublicKey{verificationKey(key)}, RequestOptions{Issuer: s.Issuer, Destination: s.Destination, At: s.IssueInstant, ACS: []metadata.Endpoint{{Binding: responseBinding, Location: s.ACS}}, Policy: key.Policy, AllowScoping: s.Scoping != nil})
+	var extensions []document.Name
+	if s.Extensions != nil {
+		extensions, _ = extensionNames(s.Extensions.Root())
+	}
+
+	_, e = VerifyAuthnRequest(ctx, out, []crypto.PublicKey{verificationKey(key)}, RequestOptions{AllowSubject: s.Subject != nil, AllowedExtensions: extensions, Schemas: s.Schemas, Issuer: s.Issuer, Destination: s.Destination, At: s.IssueInstant, ACS: []metadata.Endpoint{{Binding: responseBinding, Location: s.ACS}}, Policy: key.Policy, AllowScoping: s.Scoping != nil})
 	if e != nil {
 		return nil, e
 	}
@@ -377,6 +466,11 @@ func verifyRequest(ctx context.Context, d *document.Document, keys []crypto.Publ
 
 	root := d.Root()
 
+	if o.Schemas != nil {
+		if _, err := o.Schemas.Validate(ctx, d); err != nil {
+			return nil, err
+		}
+	}
 	id, instant, children, err := readAuthnRequestHeader(root, o, limits)
 	if err != nil {
 		return nil, err
@@ -392,12 +486,17 @@ func verifyRequest(ctx context.Context, d *document.Document, keys []crypto.Publ
 		return nil, err
 	}
 
-	request := &VerifiedRequest{doc: d, id: id, instant: instant, issuer: o.Issuer, destination: o.Destination, acs: acs.Location, responseBinding: acs.TransportBinding(), format: NameIDUnspecified}
+	consent, err := readConsent(root)
+	if err != nil {
+		return nil, err
+	}
+
+	request := &VerifiedRequest{consent: consent, doc: d, id: id, instant: instant, issuer: o.Issuer, destination: o.Destination, acs: acs.Location, responseBinding: acs.TransportBinding(), format: NameIDUnspecified}
 	if err := readAuthnRequestFlags(root, request); err != nil {
 		return nil, err
 	}
 
-	if err := readAuthnRequestChildren(children, position, o, request); err != nil {
+	if err := readAuthnRequestChildren(ctx, children, position, o, request); err != nil {
 		return nil, err
 	}
 
@@ -427,7 +526,7 @@ func validateRequestInputs(ctx context.Context, d *document.Document, options Re
 func readAuthnRequestHeader(root document.Element, options RequestOptions, limits Limits) (string, time.Time, []document.Element, error) {
 	required := []string{lexicon.SAMLAttrID, nameVersion, nameIssueInstant}
 
-	optional := []string{nameACS, xmlNameAssertionConsumerServiceIndex, nameProtocolBinding, xmlNameForceAuthn, xmlNameIsPassive}
+	optional := []string{xmlNameConsent, nameACS, xmlNameAssertionConsumerServiceIndex, nameProtocolBinding, xmlNameForceAuthn, xmlNameIsPassive}
 	if options.TransportBinding == metadata.SOAP || options.TransportBinding == metadata.HTTPArtifact {
 		optional = append(optional, nameDestination)
 	} else {
@@ -589,22 +688,39 @@ func readAuthnRequestFlags(root document.Element, request *VerifiedRequest) erro
 	return nil
 }
 
-func readAuthnRequestChildren(children []document.Element, position int, options RequestOptions, request *VerifiedRequest) error {
+func readAuthnRequestChildren(ctx context.Context, children []document.Element, position int, options RequestOptions, request *VerifiedRequest) error {
 	if position < len(children) && children[position].Name() == xmlutil.Name(ProtocolNamespace, xmlNameExtensions) {
-		if request.ResponseBinding() != metadata.PAOS {
-			return ErrProfile
-		}
+		if request.ResponseBinding() == metadata.PAOS {
+			var err error
 
-		var err error
+			request.channels, err = readChannelContainer(children[position], false)
+			if err != nil {
+				return err
+			}
+		} else {
+			if err := checkWebExtensions(children[position], options.AllowedExtensions); err != nil {
+				return err
+			}
 
-		request.channels, err = readChannelContainer(children[position], false)
-		if err != nil {
-			return err
+			request.extensions = children[position]
 		}
 
 		position++
 	}
 
+	if options.AllowSubject && position < len(children) && children[position].Name() == xmlutil.Name(AssertionNamespace, xmlNameSubject) {
+		_, subject, err := readQuerySubject(ctx, request.doc, children[position:], options.SubjectDecryption)
+		if err != nil {
+			return err
+		}
+
+		if validateQuerySubject(subject) != nil {
+			return ErrProfile
+		}
+
+		request.subject = subject.Root()
+		position++
+	}
 	if position < len(children) && children[position].Name() == xmlutil.Name(ProtocolNamespace, xmlNameNameIDPolicy) {
 		if err := readRequestNameIDPolicy(children[position], options.Issuer, request); err != nil {
 			return err
@@ -656,9 +772,8 @@ func readRequestNameIDPolicy(policy document.Element, expectedIssuer string, req
 		return ErrProfile
 	}
 
-	var err error
-
-	request.allowCreate, err = xmlutil.BoolAttr(policy, xmlNameAllowCreate)
+	allow, err := xmlutil.BoolAttr(policy, xmlNameAllowCreate)
+	request.allowCreate = allow && request.format != NameIDTransient
 
 	return err
 }
@@ -691,4 +806,47 @@ func appendRequestContexts(contexts []document.Element, request *VerifiedRequest
 	}
 
 	return nil
+}
+
+// Subject returns the authenticated Subject constraint. It is not evidence
+// that the principal was authenticated or that the requester may act for it.
+func (r *VerifiedRequest) Subject() document.Element {
+	if r == nil {
+		return document.Element{}
+	}
+
+	return r.subject
+}
+
+// MatchesSubject uses exact named-subject equality. A confirmation in the
+// request needs an independently established strong match. Without such
+// evidence this profile refuses it, even when the methods are identical.
+func (r *VerifiedRequest) MatchesSubject(actual NameIdentifier) bool {
+	if r == nil {
+		return false
+	}
+
+	if !r.subject.Valid() {
+		return true
+	}
+
+	children := r.subject.Children()
+	if len(children) != 1 {
+		return false
+	}
+
+	id, err := readNameID(children[0])
+	if err != nil {
+		return false
+	}
+
+	if id.Format == "" {
+		id.Format = NameIDUnspecified
+	}
+
+	if actual.Format == "" {
+		actual.Format = NameIDUnspecified
+	}
+
+	return actual == id
 }

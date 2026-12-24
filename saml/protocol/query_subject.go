@@ -3,11 +3,9 @@ package protocol
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
-	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/saml/internal/profile"
 	"github.com/skarm/xmlsec/saml/internal/xmlutil"
 )
@@ -77,7 +75,7 @@ func attributeAttributes(e document.Element) error {
 	return nil
 }
 
-func attributeValueType(e document.Element) error {
+func attributeValueNil(e document.Element) error {
 	const (
 		xsiNilAttribute = "nil"
 	)
@@ -94,27 +92,13 @@ func attributeValueType(e document.Element) error {
 		}
 	}
 
-	if value, ok := e.Attribute(document.Name{Space: xsi, Local: lexicon.AttrType}); ok {
-		value = strings.Trim(value, lexicon.XMLWhitespace)
+	return nil
+}
 
-		prefix, local, qualified := strings.Cut(value, ":")
-		if !qualified {
-			if !xmlchar.IsValidNCName(prefix) {
-				return ErrProfile
-			}
-
-			return nil
-		}
-
-		if !xmlchar.IsValidNCName(prefix) || !xmlchar.IsValidNCName(local) {
-			return ErrProfile
-		}
-
-		if uri, ok := e.Namespace(prefix); !ok || uri == "" {
-			return ErrProfile
-		}
+func consistentValueTypes(values []document.Element) error {
+	if !xmlutil.ConsistentAttributeTypes(values) {
+		return ErrProfile
 	}
-
 	return nil
 }
 

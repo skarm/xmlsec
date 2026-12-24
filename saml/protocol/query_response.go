@@ -96,13 +96,14 @@ type QueryMatchOptions struct {
 // or authorization grant. OneTimeUse requires atomic consumption by the relying
 // application; saml/authority's client performs it before returning the result.
 type VerifiedAuthorityAssertion struct {
-	document   *document.Document
-	signed     *document.Document
-	id, issuer string
-	subject    document.Element
-	statements []document.Element
-	oneTime    bool
-	expires    time.Time
+	document              *document.Document
+	signed                *document.Document
+	id, issuer            string
+	subject               document.Element
+	statements            []document.Element
+	oneTime               bool
+	expires               time.Time
+	validFrom, validUntil time.Time
 }
 
 // Document returns the immutable authenticated, decrypted assertion.
@@ -688,19 +689,6 @@ func sameAttributes(a, b document.Element) bool {
 	return true
 }
 
-func actionEqual(a, b Action) bool {
-	const defaultNamespace = "urn:oasis:names:tc:SAML:1.0:action:rwedc-negation"
-	if a.Namespace == "" {
-		a.Namespace = defaultNamespace
-	}
-
-	if b.Namespace == "" {
-		b.Namespace = defaultNamespace
-	}
-
-	return a == b
-}
-
 func matchContext(ctx context.Context, st document.Element, w RequestedContext, o QueryMatchOptions) (bool, error) {
 	ac, err := xmlutil.Direct(st, xmlutil.Name(AssertionNamespace, xmlNameAuthnContext))
 	if err != nil {
@@ -923,6 +911,8 @@ func authorityTimeWindow(e document.Element, issueInstant time.Time, o Assertion
 		return ErrConditions
 	}
 
+	a.validFrom, a.validUntil = start, end
+
 	if hasEnd {
 		a.expires = end
 	}
@@ -1129,7 +1119,7 @@ func matchAuthorization(st document.Element, q Query) error {
 
 		matched := false
 		for _, want := range q.Actions {
-			matched = matched || actionEqual(a, want)
+			matched = matched || a == want
 		}
 
 		if !matched {

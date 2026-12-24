@@ -144,3 +144,84 @@ func TestAcceptanceWindowReturnsNormalizedLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestBasicAttributeProfile(t *testing.T) {
+	t.Parallel()
+	chain := testcert.New(t)
+	spec := responseSpec()
+	first := protocol.Attribute{Name: "user:FirstName", NameFormat: protocol.AttributeBasic, FriendlyName: "label", Values: []string{"By-Tor", "  Å  "}}
+	second := first
+	second.Name = "user:firstName"
+	spec.Assertion.Attributes = []protocol.Attribute{first, second}
+	key := protocol.SigningKey{Key: chain.LeafKey}
+	d, err := protocol.SignResponse(t.Context(), spec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := protocol.VerifyResponse(t.Context(), d, []crypto.PublicKey{chain.LeafKey.Public()}, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := got.Attributes()
+	if len(attrs) != 2 || attrs[0].Name != first.Name || attrs[1].Name != second.Name || len(attrs[0].Values) != 2 || attrs[0].Values[1] != "  Å  " {
+		t.Fatalf("attributes: %+v", attrs)
+	}
+	for _, name := range []string{"bad name", "1bad", first.Name} {
+		spec.Assertion.Attributes[1].Name = name
+		spec.Assertion.Attributes[1].FriendlyName = "different"
+		if bad, err := protocol.SignResponse(t.Context(), spec, key); bad != nil || !errors.Is(err, protocol.ErrProfile) {
+			t.Fatalf("name %q: %v, %v", name, bad, err)
+		}
+	}
+}
+
+func TestStandaloneAttributeTypes(t *testing.T) {
+	t.Parallel()
+	chain := testcert.New(t)
+	key := protocol.SigningKey{Key: chain.LeafKey}
+	spec := responseSpec()
+	for _, tc := range []struct {
+		typ, raw string
+		valid    bool
+	}{
+		{"decimal", "  +123.450 ", true},
+		{"boolean", "0", true},
+		{"unsignedByte", "255", true},
+		{"date", "2024-02-29", true},
+		{"hexBinary", "00AB", true},
+		{"NMTOKENS", "a b", true},
+		{"integer", "-42", true},
+		{"integer", "1.2", false},
+		{"unsignedByte", "256", false},
+		{"date", "2023-02-29", false},
+		{"dateTimeStamp", "2024-01-01T00:00:00Z", false},
+		{"Custom", "x", false},
+		{"xs:string", "x", false},
+		{"boolean", "TRUE", false},
+		{"base64Binary", "?", false},
+	} {
+		attrs := []protocol.Attribute{{Name: "Count", NameFormat: protocol.AttributeBasic}, {Name: "urn:uuid:003c6cc1-9ff8-10f9-990f-004005b13a2b", NameFormat: protocol.AttributeURI}}
+		for _, a := range attrs {
+			a.ValueType = tc.typ
+			a.Values = []string{tc.raw}
+			spec.Assertion.Attributes = []protocol.Attribute{a}
+			d, err := protocol.SignResponse(t.Context(), spec, key)
+			if !tc.valid {
+				if d != nil || !errors.Is(err, protocol.ErrProfile) {
+					t.Fatalf("invalid %+v: %v", a, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("sign %+v: %v", a, err)
+			}
+			got, err := protocol.VerifyResponse(t.Context(), d, []crypto.PublicKey{chain.LeafKey.Public()}, options())
+			if err != nil {
+				t.Fatalf("verify %+v: %v", a, err)
+			}
+			if v := got.Attributes()[0]; v.ValueType != tc.typ || v.Values[0] != tc.raw {
+				t.Fatalf("got %+v for %+v", v, a)
+			}
+		}
+	}
+}

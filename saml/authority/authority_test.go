@@ -211,7 +211,7 @@ func TestAuthoritySOAPAndURI(t *testing.T) {
 		q = protocol.Query{Kind: test.kind, Subject: sub}
 		if test.kind == protocol.AuthorizationQuery {
 			q.Resource = "urn:test:resource"
-			q.Actions = []protocol.Action{{Value: "Read"}}
+			q.Actions = []protocol.Action{{Value: "Read", Namespace: "urn:example:actions"}}
 		}
 		if r, err = client.Query(t.Context(), q, at); err != nil || len(r.Assertions()) != 0 || r.Status().Code != protocol.Success {
 			t.Fatalf("empty %s: %v", test.kind, err)

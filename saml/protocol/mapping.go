@@ -422,7 +422,7 @@ func mappingPolicyNode(p NameIDPolicy) (*tree.Node, error) {
 		xmlutil.Set(n, nameSPNameQualifier, p.SPNameQualifier)
 	}
 
-	if p.AllowCreate {
+	if p.AllowCreate && p.Format != NameIDTransient {
 		xmlutil.Set(n, xmlNameAllowCreate, lexicon.ValueTrue)
 	}
 
@@ -440,7 +440,7 @@ func readMappingPolicy(e document.Element) (NameIDPolicy, error) {
 		return p, err
 	}
 
-	p.AllowCreate = v
+	p.AllowCreate = v && p.Format != NameIDTransient
 	_, err = mappingPolicyNode(p)
 
 	return p, err

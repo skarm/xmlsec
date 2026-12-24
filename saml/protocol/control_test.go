@@ -310,3 +310,17 @@ func TestSOAPInheritedContextWithEncryptedNames(t *testing.T) {
 		t.Fatal("scoping hid a duplicate ID in the SOAP header")
 	}
 }
+
+func TestTransientNameID(t *testing.T) {
+	a, err := protocol.NewTransientNameID(idp, sp)
+	if err != nil || a.Validate() != nil || a.NameQualifier != idp || a.SPNameQualifier != sp || a.Format != protocol.NameIDTransient {
+		t.Fatal(a, err)
+	}
+	b, err := protocol.NewTransientNameID(idp, sp)
+	if err != nil || a.Value == b.Value {
+		t.Fatal(b, err)
+	}
+	if _, err := protocol.NewTransientNameID("", sp); err == nil {
+		t.Fatal("missing issuer")
+	}
+}

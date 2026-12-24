@@ -55,11 +55,9 @@ type RequestedContext struct {
 	Comparison string
 }
 
-// Action is a Core 2.7.4.2 action. An omitted Namespace has the SAML default
-// rwedc-negation semantics; it is not an arbitrary application namespace.
+// Action is a Core 2.7.4.2 action with an explicit vocabulary (Errata 05 E36).
 type Action struct {
-	// Namespace identifies the action vocabulary. Empty selects the SAML
-	// rwedc-negation vocabulary.
+	// Namespace is the required URI reference identifying the action vocabulary.
 	Namespace string
 	// Value is the action text interpreted according to Namespace.
 	Value string
@@ -435,14 +433,12 @@ func readRequestedContext(e document.Element) (*RequestedContext, error) {
 }
 
 func actionNode(a Action) (*tree.Node, error) {
-	if !uriReference(a.Namespace) || a.Value == "" || len(a.Value) > maximumActionValueBytes {
+	if a.Namespace == "" || !uriReference(a.Namespace) || a.Value == "" || len(a.Value) > maximumActionValueBytes {
 		return nil, ErrProfile
 	}
 
 	n := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAction)
-	if a.Namespace != "" {
-		xmlutil.Set(n, xmlNameNamespace, a.Namespace)
-	}
+	xmlutil.Set(n, xmlNameNamespace, a.Namespace)
 
 	xmlutil.Text(n, a.Value)
 
@@ -451,7 +447,7 @@ func actionNode(a Action) (*tree.Node, error) {
 
 func readAction(e document.Element) (Action, error) {
 	a := Action{Namespace: xmlutil.Attr(e, xmlNameNamespace)}
-	if e.Name() != xmlutil.Name(AssertionNamespace, xmlNameAction) || xmlutil.Attrs(e, nil, []string{xmlNameNamespace}) != nil {
+	if e.Name() != xmlutil.Name(AssertionNamespace, xmlNameAction) || xmlutil.Attrs(e, []string{xmlNameNamespace}, nil) != nil {
 		return a, ErrProfile
 	}
 
@@ -491,12 +487,12 @@ func queryAttribute(e document.Element) ([2]string, error) {
 			return k, ErrProfile
 		}
 
-		if err := attributeValueType(v); err != nil {
+		if err := attributeValueNil(v); err != nil {
 			return k, err
 		}
 	}
 
-	return k, nil
+	return k, consistentValueTypes(cs)
 }
 
 func validateEvidence(e document.Element) error {

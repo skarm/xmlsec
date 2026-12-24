@@ -91,6 +91,8 @@ func TestWriteChallengeNegotiatesActualCharset(t *testing.T) {
 			request.Header.Set("Accept", tc.generic)
 			request.Header.Add("Accept", tc.specific)
 			writer := httptest.NewRecorder()
+			writer.Header().Set("ETag", "prior")
+			writer.Header().Set("Last-Modified", "prior")
 			err := ecp.WriteChallenge(t.Context(), writer, request, envelope)
 			if !tc.wantSuccess {
 				if !errors.Is(err, ecp.ErrECP) || writer.Body.Len() != 0 || writer.Header().Get("Content-Type") != "" {
@@ -99,6 +101,9 @@ func TestWriteChallengeNegotiatesActualCharset(t *testing.T) {
 				return
 			}
 
+			if writer.Header().Get("Cache-Control") != "no-cache, no-store, must-revalidate, private" || writer.Header().Get("Pragma") != "no-cache" || writer.Header().Get("ETag") != "" || writer.Header().Get("Last-Modified") != "" {
+				t.Fatal(writer.Header())
+			}
 			contentType := writer.Header().Get("Content-Type")
 			if err != nil || writer.Code != http.StatusOK || contentType != ecp.MediaType+"; charset=utf-8" || writer.Body.Len() == 0 {
 				t.Fatalf("negotiated challenge status %d with %q, %d bytes, error %v", writer.Code, contentType, writer.Body.Len(), err)
@@ -112,10 +117,14 @@ func TestECPRoutingAndSignedBodies(t *testing.T) {
 	at := testcert.Now()
 	const spID = "https://sp.test/entity"
 	const idpID = "https://idp.test/entity"
-	const acs = "https://sp.test/acs"
+
 	const sso = "https://idp.test/soap"
 	for _, algorithm := range []string{c14n.Exclusive, c14n.Canonical10} {
 		t.Run(algorithm, func(t *testing.T) {
+			mux := http.NewServeMux()
+			server := httptest.NewTLSServer(mux)
+			defer server.Close()
+			acs := server.URL + "/acs"
 			spKey := protocol.SigningKey{Key: cert.LeafKey, CertificateDER: cert.Leaf.Raw, Canonicalization: algorithm}
 			idpKey := protocol.SigningKey{Key: cert.TSAKey, CertificateDER: cert.TSA.Raw, Canonicalization: algorithm}
 			relay := "state from SP"
@@ -124,7 +133,7 @@ func TestECPRoutingAndSignedBodies(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw, _ := challenge.XML(t.Context())
-			exchange, err := ecp.ParseChallenge(t.Context(), raw, "https://sp.test/resource", binding.SOAPOptions{})
+			exchange, err := ecp.ParseChallenge(t.Context(), raw, server.URL+"/resource", binding.SOAPOptions{})
 			if err != nil || exchange.Endpoint() != acs || exchange.IsPassive() {
 				t.Fatalf("challenge: %v", err)
 			}
@@ -170,7 +179,7 @@ func TestECPRoutingAndSignedBodies(t *testing.T) {
 			if err != nil || assertion.NameID() != "alice" {
 				t.Fatalf("SP assertion verification: %v", err)
 			}
-			checkPAOSDelivery(t, exchange, idpRaw, relay)
+			checkPAOSDelivery(t, exchange, idpRaw, relay, server, mux)
 
 			// Replace only the unsigned header, not signed Destination/Recipient.
 			mismatch := bytes.Replace(idpRaw, []byte(`AssertionConsumerServiceURL="`+acs+`"`), []byte(`AssertionConsumerServiceURL="https://attacker.test/collect"`), 1)
@@ -208,18 +217,18 @@ func TestECPRoutingAndSignedBodies(t *testing.T) {
 			}
 			// Relative consumer URL is allowed; resolve against the originating SP.
 			relative := bytes.Replace(raw, []byte(`responseConsumerURL="`+acs+`"`), []byte(`responseConsumerURL="/acs"`), 1)
-			if x, err := ecp.ParseChallenge(t.Context(), relative, "https://sp.test/resource", binding.SOAPOptions{}); err != nil || x.Endpoint() != acs {
+			if x, err := ecp.ParseChallenge(t.Context(), relative, server.URL+"/resource", binding.SOAPOptions{}); err != nil || x.Endpoint() != acs {
 				t.Fatalf("relative URL: %v", err)
 			}
 		})
 	}
 }
 
-func checkPAOSDelivery(t *testing.T, exchange *ecp.Exchange, raw []byte, relay string) {
+func checkPAOSDelivery(t *testing.T, exchange *ecp.Exchange, raw []byte, relay string, server *httptest.Server, mux *http.ServeMux) {
 	t.Helper()
 
 	var requests atomic.Int32
-	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.URL.Path != "/acs" {
 			t.Errorf("unexpected PAOS destination %q", r.URL.Path)
@@ -241,7 +250,7 @@ func checkPAOSDelivery(t *testing.T, exchange *ecp.Exchange, raw []byte, relay s
 		}
 
 		http.Redirect(w, r, "/after-login", http.StatusTemporaryRedirect)
-	}))
+	})
 
 	response, err := exchange.Deliver(t.Context(), raw, server.Client(), binding.SOAPOptions{})
 	if err != nil {

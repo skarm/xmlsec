@@ -82,3 +82,35 @@ func TestStoreConcurrentPopulationAndExpiry(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistentOwnershipSurvivesExpiry(t *testing.T) {
+	t.Parallel()
+	at := testcert.Now()
+	store, err := session.NewMemoryStore(session.Config{EntityID: idpID, Role: metadata.IdentityProvider, Capacity: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := session.Relationship{Principal: "alice", Peer: spID, NameID: name(spID), ExpiresAt: at.Add(time.Minute)}
+	if err := store.Register(t.Context(), r, at); err != nil {
+		t.Fatal(err)
+	}
+	pending := session.Pending{ID: "_rename", Peer: spID, Kind: protocol.ManageNameIDResponse, NameID: r.NameID, NewID: "replacement", LocalIsIDP: true, ExpiresAt: at.Add(time.Minute)}
+	if err := store.Start(t.Context(), pending, at); err != nil {
+		t.Fatal(err)
+	}
+	at = r.ExpiresAt
+	r.ExpiresAt = at.Add(time.Hour)
+	r.NameID.SPProvidedID = "changed-alias"
+	r.Principal = "bob"
+	for _, value := range []string{"alice", "replacement", "over-capacity"} {
+		r.NameID.Value = value
+		if err := store.Register(t.Context(), r, at); err == nil {
+			t.Error("allowed persistent assignment", value)
+		}
+	}
+	r.NameID.Value = "alice"
+	r.Principal = "alice"
+	if err := store.Register(t.Context(), r, at); err != nil {
+		t.Fatal("same owner", err)
+	}
+}

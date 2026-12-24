@@ -523,3 +523,95 @@ func removeSignatures(t *testing.T, d *document.Document, all bool) *document.Do
 
 	return out
 }
+
+func TestEncryptedRequestedSubject(t *testing.T) {
+	c := testcert.New(t)
+	recipient := encryptionKey(t)
+	name := protocol.NameIdentifier{Value: "requested-principal", Format: protocol.NameIDPersistent}
+	subject, err := protocol.NewSubject(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := protocol.AuthnRequest{ID: nameRequest, Issuer: sp, Destination: sso, ACS: acs, IssueInstant: testcert.Now(), Subject: subject, SubjectEncryption: &protocol.EncryptionOptions{Targets: protocol.EncryptNameID, Recipient: &recipient.PublicKey}}
+	d, err := protocol.SignAuthnRequest(t.Context(), spec, protocol.SigningKey{Key: c.LeafKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := d.XML(t.Context())
+	if err != nil || bytes.Contains(raw, []byte(name.Value)) || !bytes.Contains(raw, []byte("EncryptedID")) {
+		t.Fatal("unencrypted subject", err)
+	}
+	o := protocol.RequestOptions{Issuer: sp, Destination: sso, ACS: []metadata.Endpoint{{Binding: metadata.HTTPPost, Location: acs}}, At: testcert.Now(), AllowSubject: true}
+	keys := []crypto.PublicKey{c.LeafKey.Public()}
+	if _, err := protocol.VerifyAuthnRequest(t.Context(), d, keys, o); !errors.Is(err, protocol.ErrEncryption) {
+		t.Fatal(err)
+	}
+	counter := &decryptCounter{PrivateKey: recipient}
+	o.SubjectDecryption = &protocol.DecryptionOptions{Keys: []crypto.Decrypter{counter}}
+	if _, err := protocol.VerifyAuthnRequest(t.Context(), d, []crypto.PublicKey{c.TSAKey.Public()}, o); err == nil || counter.calls != 0 {
+		t.Fatal("untrusted request reached recipient")
+	}
+	got, err := protocol.VerifyAuthnRequest(t.Context(), d, keys, o)
+	if err != nil || !got.MatchesSubject(name) || counter.calls != 1 {
+		t.Fatal("requested name", err)
+	}
+}
+
+func TestWebAssertionSet(t *testing.T) {
+	c := testcert.New(t)
+	keys := []crypto.PublicKey{c.LeafKey.Public()}
+	d, err := protocol.SignResponse(t.Context(), responseSpec(), protocol.SigningKey{Key: c.LeafKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := removeSignatures(t, d, true)
+	signed := signedPair(t, bare, c.LeafKey, "")
+	o := options()
+	if _, err := protocol.VerifyResponseSet(t.Context(), signed, keys, o); !errors.Is(err, protocol.ErrSignature) {
+		t.Fatal(err)
+	}
+	o.AllowUnsignedAssertion = true
+	if _, err := protocol.VerifyResponse(t.Context(), signed, keys, o); err == nil {
+		t.Fatal("ambiguous login")
+	}
+	results, err := protocol.VerifyResponseSet(t.Context(), signed, keys, o)
+	if err != nil || len(results) != 2 || results[1].AssertionID() != "_other" || !results[0].ResponseAuthenticated() {
+		t.Fatal(err)
+	}
+	other := signedPair(t, bare, c.LeafKey, "other-account")
+	if got, err := protocol.VerifyResponseSet(t.Context(), other, keys, o); !errors.Is(err, protocol.ErrProfile) || got != nil {
+		t.Fatal("mismatched SPProvidedID", err)
+	}
+	o.Limits.MaxAttributes = 3
+	if got, err := protocol.VerifyResponseSet(t.Context(), signed, keys, o); err == nil || got != nil {
+		t.Fatal("split attribute limit")
+	}
+}
+
+func signedPair(t *testing.T, bare *document.Document, key crypto.Signer, alias string) *document.Document {
+	t.Helper()
+	snapshot, err := tree.Clone(t.Context(), bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := tree.Root(snapshot)
+	extra := tree.ImportSubtree(find(tree.Root(bare), "Assertion"))
+	extra.Attrs = append([]tree.Attribute(nil), extra.Attrs...)
+	set(extra, "ID", "_other")
+	if alias != "" {
+		name := find(extra, "NameID")
+		name.Attrs = append([]tree.Attribute(nil), name.Attrs...)
+		set(name, "SPProvidedID", alias)
+	}
+	extra.Parent = root
+	root.Children = append(root.Children, extra)
+	snapshot, err = tree.Reparse(t.Context(), snapshot, document.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := xmlsig.Sign(t.Context(), snapshot, snapshot.Root(), xmlsig.SigningKey{Key: key, Method: xmldsig.ECDSASHA256}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}

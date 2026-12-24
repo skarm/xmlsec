@@ -41,7 +41,7 @@ type ProxyRequest struct {
 // The result keeps the original authentication requirements and attenuates
 // Scoping. Application HTTP and selection of the upstream IdP stay explicit.
 func (i *IdentityProvider) PlanProxy(ctx context.Context, request *Request, upstream string, at time.Time) (*ProxyRequest, error) {
-	if !i.acceptsIssueRequest(ctx, request, at) || !contains(i.c.ProxyIDPs, upstream) ||
+	if !i.acceptsIssueRequest(ctx, request, at) || request.verified.Subject().Valid() || !contains(i.c.ProxyIDPs, upstream) ||
 		upstream == i.c.EntityID || upstream == request.SP() || request.proof != nil || len(request.channels) != 0 || request.channelErr != nil {
 		return nil, ErrPolicy
 	}
@@ -117,7 +117,7 @@ func (i *IdentityProvider) issueProxied(ctx context.Context, plan *ProxyRequest,
 	if i == nil || plan == nil || plan.owner != i || upstream == nil || !profile.ID(upstreamRequestID) ||
 		!at.Before(upstream.NotOnOrAfter()) || upstream.Issuer() != plan.upstream || upstream.Audience() != i.c.EntityID ||
 		upstream.InResponseTo() != upstreamRequestID || upstream.SubjectConfirmationMethod() != protocol.Bearer ||
-		identity.ProxyRestriction != nil || len(identity.HolderOfKeyCertificate) != 0 {
+		identity.ProxyRestriction != nil || identity.Declaration.Inline.Valid() || identity.Declaration.Reference != "" || identity.Locality != nil || len(identity.HolderOfKeyCertificate) != 0 {
 		return nil, ErrPolicy
 	}
 

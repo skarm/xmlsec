@@ -18,6 +18,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/skarm/xmlsec/saml/schema"
+
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/signature"
@@ -44,6 +46,12 @@ var (
 // Config supplies trusted metadata, signing keys, request and replay stores, and
 // response validation policy.
 type Config struct {
+	// AllowContextDeclaration accepts inline and referenced declarations. A requested class still has to match.
+	AllowContextDeclaration bool
+	// AllowUUIDXML permits opaque structured values on UUID-named attributes.
+	AllowUUIDXML bool
+	// Schemas optionally checks Web SSO XML against the pinned OASIS schemas.
+	Schemas *schema.Set
 	// EntityID is the local entity identifier used for issuer and audience checks.
 	EntityID string
 	// Metadata supplies authenticated or explicitly trusted metadata and must honor
@@ -95,6 +103,8 @@ type Config struct {
 // BeginOptions selects an IdP, binding and authentication conditions and supplies the
 // browser correlation secret.
 type BeginOptions struct {
+	// Consent is the issuer’s own statement. Empty omits the attribute.
+	Consent protocol.Consent
 	// At is the explicit trusted time used by this operation.
 	At time.Time
 	// ACSIndex selects an exact metadata endpoint index. Nil uses the default endpoint;
@@ -304,7 +314,7 @@ func (s *ServiceProvider) Begin(ctx context.Context, o BeginOptions) (*Outbound,
 		expires = other.ExpiresAt()
 	}
 
-	spec := protocol.AuthnRequest{ID: requestID, Issuer: s.c.EntityID, Destination: destination, ACS: acs.Location, ResponseBinding: o.ResponseBinding, IssueInstant: o.At, NameIDFormat: o.NameIDFormat, RequestedContexts: append([]string(nil), o.RequestedContexts...), ForceAuthn: o.ForceAuthn, IsPassive: o.IsPassive, AllowCreateNameID: o.AllowCreateNameID}
+	spec := protocol.AuthnRequest{Schemas: s.c.Schemas, Consent: o.Consent, ID: requestID, Issuer: s.c.EntityID, Destination: destination, ACS: acs.Location, ResponseBinding: o.ResponseBinding, IssueInstant: o.At, NameIDFormat: o.NameIDFormat, RequestedContexts: append([]string(nil), o.RequestedContexts...), ForceAuthn: o.ForceAuthn, IsPassive: o.IsPassive, AllowCreateNameID: o.AllowCreateNameID}
 	spec.SOAPContext = o.Binding == metadata.HTTPArtifact
 	spec.Scoping = o.Scoping
 
@@ -575,8 +585,10 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 		return nil, ErrPolicy
 	}
 
-	opt := protocol.ResponseOptions{Issuer: pending.IDP, Audience: s.c.EntityID, Destination: pending.ACS, ExpectedRequestID: pending.RequestID, At: o.At, RequestIssueInstant: pending.IssuedAt, ForceAuthn: pending.ForceAuthn, ExpectedAuthnContexts: append([]string(nil), pending.RequestedContexts...), ExpectedAddress: o.ClientAddress, Limits: s.c.Limits, Policy: s.c.VerificationPolicy, AllowUnsignedResponse: s.c.AllowUnsignedResponse}
+	opt := protocol.ResponseOptions{Schemas: s.c.Schemas, Issuer: pending.IDP, Audience: s.c.EntityID, Destination: pending.ACS, ExpectedRequestID: pending.RequestID, At: o.At, RequestIssueInstant: pending.IssuedAt, ForceAuthn: pending.ForceAuthn, ExpectedAuthnContexts: append([]string(nil), pending.RequestedContexts...), ExpectedAddress: o.ClientAddress, Limits: s.c.Limits, Policy: s.c.VerificationPolicy, AllowUnsignedResponse: s.c.AllowUnsignedResponse}
 	opt.AllowUnsignedAssertion = s.c.AllowUnsignedAssertion
+	opt.AllowContextDeclaration = s.c.AllowContextDeclaration
+	opt.AllowUUIDXML = s.c.AllowUUIDXML
 	opt.AllowProxyRestriction = s.c.AllowProxyRestriction
 	opt.BaseIDs = s.c.BaseIDs
 	opt.ExpectedChannelBindings = protocol.CloneChannelBindings(pending.ChannelBindings)
@@ -594,6 +606,13 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 
 	result, e := protocol.VerifyResponse(ctx, message, other.SigningKeys(), opt)
 	if e != nil {
+		if status, ok := errors.AsType[*protocol.StatusError](e); ok {
+			if id := status.VerifiedResponseID(message); id != "" {
+				if err := s.consumeRefusal(ctx, pending, id, o.At); err != nil {
+					return nil, err
+				}
+			}
+		}
 		return nil, e
 	}
 
@@ -606,6 +625,20 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 	}
 
 	return result, nil
+}
+
+// A signed refusal is terminal for this browser-bound request. Consume the
+// same request and response scopes as a grant in a single transaction.
+func (s *ServiceProvider) consumeRefusal(ctx context.Context, pending state.Pending, id string, at time.Time) error {
+	expires, err := s.replayExpiry(at, pending.ExpiresAt, time.Time{})
+	if err != nil {
+		return err
+	}
+
+	return s.c.Replay.Consume(ctx, []replay.Entry{
+		{Scope: scope("request", s.c.EntityID, pending.IDP), ID: pending.RequestID, ExpiresAt: expires},
+		{Scope: scope("response", s.c.EntityID, pending.IDP), ID: id, ExpiresAt: expires},
+	}, at)
 }
 
 func (s *ServiceProvider) roles(ctx context.Context, idp string, at time.Time) (*metadata.Role, *metadata.Role, error) {

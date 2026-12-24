@@ -94,7 +94,9 @@ func (s *ServiceProvider) consumeUnsolicited(ctx context.Context, message *docum
 	}
 
 	verify := protocol.ResponseOptions{
-		Issuer: options.Issuer, Audience: s.c.EntityID, Destination: options.Destination,
+		AllowContextDeclaration: s.c.AllowContextDeclaration, AllowUUIDXML: s.c.AllowUUIDXML,
+		Schemas: s.c.Schemas,
+		Issuer:  options.Issuer, Audience: s.c.EntityID, Destination: options.Destination,
 		At: options.At, ExpectedAddress: options.ClientAddress, Limits: s.c.Limits, Policy: s.c.VerificationPolicy,
 		AllowUnsignedResponse: s.c.AllowUnsignedResponse, AllowUnsignedAssertion: s.c.AllowUnsignedAssertion, Decryption: decryption,
 		RequireEncryption: s.c.RequireEncryption, AllowedNameIDFormats: own.NameIDFormats(),
@@ -125,21 +127,9 @@ func (s *ServiceProvider) consumeUnsolicited(ctx context.Context, message *docum
 }
 
 func (s *ServiceProvider) consumeReplay(ctx context.Context, result *protocol.VerifiedAssertion, issuer string, at time.Time, requestID string, requestExpiry time.Time) error {
-	age, _, skew, err := protocol.AcceptanceWindow(s.c.Limits)
+	expires, err := s.replayExpiry(at, requestExpiry, result.NotOnOrAfter())
 	if err != nil {
 		return err
-	}
-
-	// Retain the identifiers through every configured acceptance window.
-	expires := result.NotOnOrAfter().Add(skew)
-	if requestExpiry.After(expires) {
-		expires = requestExpiry
-	}
-
-	// The message can first be accepted with IssueInstant at at+skew.
-	// Keep the replay entry through its inclusive assertion age boundary.
-	if window := at.Add(age + 2*skew + time.Nanosecond); window.After(expires) {
-		expires = window
 	}
 
 	entries := make([]replay.Entry, 0, 3)
@@ -154,4 +144,25 @@ func (s *ServiceProvider) consumeReplay(ctx context.Context, result *protocol.Ve
 	}
 
 	return s.c.Replay.Consume(ctx, entries, at)
+}
+
+func (s *ServiceProvider) replayExpiry(at, requestExpiry, assertionExpiry time.Time) (time.Time, error) {
+	age, _, skew, err := protocol.AcceptanceWindow(s.c.Limits)
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	// Retain the identifiers through every configured acceptance window.
+	expires := assertionExpiry.Add(skew)
+	if requestExpiry.After(expires) {
+		expires = requestExpiry
+	}
+
+	// The message can first be accepted with IssueInstant at at+skew.
+	// Keep the replay entry through its inclusive assertion age boundary.
+	if window := at.Add(age + 2*skew + time.Nanosecond); window.After(expires) {
+		expires = window
+	}
+
+	return expires, nil
 }

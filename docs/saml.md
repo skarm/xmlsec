@@ -13,6 +13,25 @@ binding defaults to POST; `ResponseBinding` can select Artifact. PAOS initiation
 selects a PAOS ACS and a SOAP IdP SSO endpoint. Solicited responses require
 browser/session binding on every transport. RelayState is opaque binding data.
 
+### Common-domain discovery
+
+The optional [Profiles 4.3](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=31)
+helpers operate on a common-domain HTTPS handler supplied by the deployment.
+`binding.DiscoveryProfile` identifies this profile under E32. For E63,
+use the same session-cookie policy across providers. A cookie records past
+provider choices and says nothing about an active login.
+After login, call `binding.WriteDiscoveryCookie` with the configured DNS
+domain (without the leading period) and the authenticated provider's entity
+ID. Choose a domain controlled by the deployment, never a public suffix or a
+value supplied by a browser. The helper adds a Secure, HttpOnly session cookie
+with path `/` and a leading period on the Domain field. A cookie exceeding
+4096 bytes fails before a header is added.
+
+`binding.ReadDiscoveryCookie` returns the identifiers in presentation order.
+The most recently appended provider is last. These are untrusted hints.
+Match the choice against your configured trusted partners. Never use a cookie
+value as a redirect URL, a metadata location or proof of a user's identity.
+
 ### IdP-initiated Web SSO
 
 Configure the exact partners in `idp.Config.UnsolicitedSPs` and
@@ -37,6 +56,77 @@ The Response and all bearer confirmations omit
 response ID. A separate `Authorize` callback can enforce browser or account policy
 and inspect opaque RelayState before consumption. Establish the application
 session and choose a local destination only after consumption succeeds.
+
+### Basic attributes in Web SSO
+
+Set `protocol.Attribute.NameFormat` to `protocol.AttributeBasic` for the
+[Basic Attribute Profile, section 8.1](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=50).
+The profile identifier `protocol.BasicAttributeProfile` differs from the wire
+name format. Names follow XML Name syntax, including colons, and compare
+case-sensitively. Changing FriendlyName does not create a distinct attribute.
+
+This tightens handling of the Basic format. Previously accepted untyped Basic
+values now fail verification. Issuance defaults to `xsi:type="xs:string"`.
+Set `ValueType` to an XML Schema 1.0 local type name such as `decimal`,
+`integer`, `boolean`, `date` or `base64Binary` to choose another standalone
+type under [E51](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html).
+Verification checks the expanded type and lexical constraints after the type's
+whitespace normalization. `Values` retains the XML character data. QName,
+NOTATION, entity and document identity types require additional context
+and are rejected.
+
+### UUID and DCE PAC attributes in Web SSO
+
+For the [UUID and DCE profiles, sections 8.3 and 8.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=53),
+use `protocol.AttributeURI` as NameFormat. UUID names compare without regard
+to ASCII case. A value beginning with `urn:uuid:` must use the hyphenated
+8-4-4-4-12 hexadecimal form. The UUID profile requires `xs:anyURI` for these
+values. [E70](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html)
+selects RFC 4122 URN comparison. For other values a UUID-named attribute
+can carry text with an optional standalone `ValueType`, or complete structured
+`AttributeValue` elements in `XMLValues`. Consumers must opt into structured
+values with `AllowUUIDXML`. The two representations cannot be mixed. Each
+structured value must contain child elements and fit the value byte limit.
+Validate extension semantics before use, including namespace bindings in
+QName text that a peer's exclusive canonicalization may omit.
+
+The five DCE attribute names are `protocol.DCERealm`, `DCEPrincipal`,
+`DCEPrimaryGroup`, `DCEGroups` and `DCEForeignGroups`. Supply UUID URNs in
+`Values`. If present, `Attribute.DCE` supplies one qualifier per value, with
+a separate label and optional realm. The first three attributes take one
+value each. Local realm hints must agree with the subject's cell. Each foreign
+group must identify its own cell. Issuance declares `dce:DCEValueType`.
+Verification accepts an omitted type or its correct expanded name.
+
+### Directory and XACML attributes
+
+[Erratum E53](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html)
+deprecates the original X.500 profile. The Web SSO API follows
+[X.500/LDAP CS 01](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-attribute-x500.html).
+Use `protocol.AttributeURI` with an OID URN and select `LDAPType` using the
+directory schema. `protocol.LDAPString` preserves UTF-8 text. For
+`protocol.LDAPBinary` supply base64 of the value octets without the ASN.1
+wrapper. The namespace-qualified Encoding belongs on Attribute and is rejected
+on AttributeValue. Bind a configured attribute OID to `LDAPRule.Type` and the directory's
+`Equal` function. `LDAPRule.Encode` accepts unwrapped LDAP value octets and
+`LDAPRule.Match` checks the OID, decodes the wire form and invokes that
+matching rule. Missing matching rules fail. The E39 and E48 examples
+predate E53. Both the local and JDK schema tests reject the superseded
+value-level Encoding on typed values.
+
+For [XACML attributes, section 8.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=59),
+set `XACMLDataType` to an XML Schema datatype URI. Supported local names
+are string, boolean, integer, double, time, date, dateTime, anyURI, hexBinary
+and base64Binary. [XACML 2.0 Appendix A.2](https://docs.oasis-open.org/xacml/2.0/access_control-xacml-2.0-core-spec-os.pdf#page=105)
+also defines the non-schema types `XACMLX500Name`, `XACMLRFC822Name`,
+`XACMLDayTimeDuration`, `XACMLYearMonthDuration`, `XACMLIP` and
+`XACMLDNS`. These values carry their DataType on the attribute and omit
+`xsi:type`. Address masks use full IP addresses, with brackets around each
+IPv6 address. Ports are checked as ordered 16-bit ranges. The SAML layer
+checks the lexical form. The application
+maps the value to its policy engine. `EffectiveXACMLDataType()` supplies the
+string default when the application chooses XACML mapping and DataType was
+absent. A combined LDAP and XACML attribute must use a consistent type.
 
 ### Proxying through an IdP
 
@@ -199,7 +289,127 @@ document with the same XML ID. Never construct synthetic TLS state from a proxy
 header. Optional non-X.509 keys and SKI/DN/issuer-serial confirmation forms are
 not selected by these APIs.
 
+## Metadata publication and retrieval
+
+[OASIS Metadata §4.1](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf#page=29)
+uses the HTTPS entity ID as a publication URL. Serve a signed, matching
+EntityDescriptor with `Verifier.WriteWellKnown`. Configure a
+`metadata.WellKnownResolver` with that exact URL, pinned publisher keys in
+`Verifier` and any permitted HTTPS redirect targets in `Redirects`. A lookup
+performs a fresh GET and accepts up to five approved 301, 302 or 307 hops.
+It checks server authentication, the metadata media type, the single root
+signature and the entity ID. It does not discover URLs through DNS records.
+Supply the retrieval time to `Lookup`. The earliest applicable validUntil,
+cacheDuration or local lifetime bounds how long a result can be used.
+
+For DNS-based provider discovery, `metadata.NAPTRResolver` takes a fixed
+entity ID, an optional role, an allowlist of HTTPS locations and the same
+publisher trust policy. Its `NAPTRSource` must query a trusted resolver,
+validate DNSSEC per [RFC 4035](https://www.rfc-editor.org/rfc/rfc4035)
+and enforce DNS TTLs. The library rejects unauthenticated answers. It does
+not validate DNS signatures itself. Each lookup starts with a fresh RRset
+and follows up to eight DNS names. PID2U supports signed entity and aggregate
+metadata over HTTPS. Set `NAPTRResolver.NameID` to an email-form principal
+for NID2U. DNS sees the domain only. The authorized publication URL can
+include the local part, so review that disclosure before enabling NID2U.
+The fetched signed metadata must still match the configured provider ID.
+`ServiceLocation` can select an explicit service such as `si:foo:endpoint`,
+or locate a UDDI WSDL document. Only approved HTTPS URLs are returned.
+Applications handle WSDL and SOAP separately. Applications enabling both
+discovery mechanisms should try DNS first and keep authentication failures
+distinct from absence.
+
+For the optional `TestNAPTRDNSSEC` interop test, set
+`SAML_DNSJAVA_CLASSPATH` to a Java classpath containing dnsjava 3.6.3 and
+slf4j-api 2.0.13. The test serves signed DNSKEY and NAPTR answers over local
+UDP, pins an ephemeral test-zone trust anchor and requires the independent
+validator to reject tampered and expired RRsets. No public DNS is queried.
+
+For indexed endpoints, the first explicit true default wins in document
+order, including when several endpoints are marked true. If none are true,
+the first unspecified endpoint wins, followed by the first endpoint.
+`Role.TLSKeys()` returns candidate keys marked for signing or unrestricted
+use. `Role.MatchesTLSKey` compares a TLS peer leaf with these pins after a
+handshake. Applications configure transport trust separately.
+
+For the [Metadata Interoperability Profile](https://docs.oasis-open.org/security/saml/Post2.0/sstc-metadata-iop-os.html),
+provide one `metadata.KeyDescriptor` for each current role key. Supply
+`KeyValue`, one DER certificate in `CertificateDER`, or both. The two
+representations must identify the same public key. KeyName is a hint.
+Certificates in trusted metadata carry public keys. Certificate lifetimes
+and revocation status do not change these role pins.
+
+For planned rotation, publish both keys before switching and remove the old
+one after the overlap. For compromise, remove the affected key immediately
+from every role, rebuild and sign the replacement under the trusted publisher
+key and replace the published document. `WellKnownResolver.Lookup` retrieves
+the current document each time. Replacing a publication does not invalidate
+previously returned snapshots. Operators must discard stale copies and handle
+any emergency distributor or publisher trust changes.
+
+## Descriptive metadata and requested attributes
+
+[OASIS Metadata sections 2.3.2 and 2.4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf#page=12)
+are exposed through `Entity.Details()`, `Role.Details()`, and
+`Entity.AdditionalLocations()`. The returned slices are independent copies.
+Use `metadata.LocalizedText` with a language tag for names and URLs. Supply
+contact email addresses as mailto URIs and at least one child field for each
+published contact. The parser tolerates an empty contact under E82.
+`AdditionalMetadataLocation.Matches` only checks the namespace of an
+independently obtained document. The library never follows these locations.
+
+Set `RoleDescriptor.AttributeServices` on an SP to publish localized service
+names and requested attributes. `Role.AttributeService(nil)` selects the first
+explicit true default, then the first unspecified service, then the first
+service. Pass an index for exact selection. An omitted NameFormat means
+unspecified. Use `RequestedAttribute.Values` for plain strings or `XMLValues`
+for an ordered sequence of immutable SAML AttributeValue elements. The
+parser returns the entire sequence in XMLValues if any value is structured.
+`Extensions` carries foreign attributes by expanded name. The IdP must
+separately authorize each release, including attributes marked required.
+
+An IdP or attribute authority can publish `RoleDescriptor.AttributeProfiles`
+and `AdvertisedAttributes`. These declarations describe possible attributes.
+Treat XML values and extensions as opaque until their profile, schema and
+namespace context have been validated. Exclusive canonicalization alone does
+not bind prefixes used only in QName values.
+
+Use `EntityDescriptor.Affiliation` in place of provider roles for an
+affiliation. Read current membership with `Entity.Affiliation(at)` and
+`Affiliation.Contains`. The owner is a member only if explicitly listed.
+Shared keys belong to the affiliation and grant no authority to member roles.
+
+## Browser HTTP delivery
+
+After `IdentityProvider.Issue` or `IdentityProvider.Reject`, send the
+signed form with `Issued.WritePOSTResponse`. An authenticated refusal
+ends the pending browser exchange. On first receipt the SP returns
+`*protocol.StatusError` and atomically records the request and response IDs.
+A second delivery returns `replay.ErrReplay`. A malformed signature or a
+different browser secret cannot consume that request.
+
+Use `binding.WriteRedirect` to sign a message and return a 303 redirect.
+For HTTP POST, sign the XML as required by the profile before passing it to
+`binding.WritePOSTResponse`. Both check the message kind and Destination
+against a trusted HTTPS endpoint and reject conflicting SAML parameters.
+A protocol refusal travels as a SAML status using the same HTTP response
+as a successful exchange. Both helpers prevent caching. Treat RelayState
+as opaque correlation data and check it against stored request state.
+
 ## Artifact and SOAP
+
+For browser delivery use `binding.WriteArtifactRedirect` (HTTP 303) or
+`binding.WriteArtifactPOST` (HTTP 200). Both set Cache-Control and Pragma,
+validate the target and reject pre-existing SAML binding fields. The lower-level
+URL and HTML helpers leave HTTP headers to the application. Resolve the handle
+with a trusted indexed endpoint, and check the nested message under its own
+protocol and browser-correlation policy. RelayState is not signed by the
+artifact resolution exchange.
+
+The portable `TestArtifactResolutionJava` test uses a JDK HTTPS client and HTML
+parser for both delivery methods. It generates signed SOAP requests and checks
+the response and nested XML signatures, correlation, source mismatch and
+single-use behavior with both issuer roles.
 
 `artifact.Issuer` binds a random type 0x0004 artifact to the intended recipient,
 endpoint index and an immutable message. `artifact.MemoryStore` implements atomic
@@ -308,3 +518,21 @@ The reference store retains one current identifier binding per local account/pee
 Queries, assertion retrieval and SOAP NameID Mapping use the separate
 [authority APIs](saml-authority.md). Full role conformance remains outside the
 selected SAML profiles.
+
+### Requests missing a promised signature
+
+When a configured SP advertises `AuthnRequestsSigned`, apply
+[erratum E7](https://docs.oasis-open.org/security/saml/v2.0/errata05/os/saml-v2.0-errata05-os.html)
+by passing an unsigned POST form or original Redirect query to
+`IdentityProvider.RejectUnsigned` after authentication fails. Deliver the
+returned signed `RequestDenied` through the selected POST or Artifact binding.
+The handler requires the expected SP, actual IdP endpoint and transport.
+A present but invalid signature, an unregistered ACS or an inconsistent issuer
+does not qualify for this path. Rate-limit the refusal endpoint. RelayState and
+the copied request ID remain untrusted. No authentication or issuance replay
+entry is created.
+
+For metadata that also describes non-SAML protocols, list the additional
+URIs in `RoleDescriptor.AdditionalProtocols`. `Role.Protocols()` returns the
+published list in order. Only roles that explicitly include the SAML 2.0
+protocol are selected for SAML processing.

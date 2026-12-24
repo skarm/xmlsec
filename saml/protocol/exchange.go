@@ -159,6 +159,16 @@ func (id NameIdentifier) Validate() error {
 // association with the application's account and the two providers; never derive
 // a persistent-format identifier from a public username (Core 8.3.7).
 func NewPersistentNameID(idp, sp string) (NameIdentifier, error) {
+	return opaqueIdentifier(idp, sp, NameIDPersistent)
+}
+
+// NewTransientNameID generates a fresh opaque XML ID for this exchange.
+// The issuer must expire the association when the temporary session ends.
+func NewTransientNameID(idp, sp string) (NameIdentifier, error) {
+	return opaqueIdentifier(idp, sp, NameIDTransient)
+}
+
+func opaqueIdentifier(idp, sp, format string) (NameIdentifier, error) {
 	if !profile.URI(idp) || !profile.URI(sp) {
 		return NameIdentifier{}, ErrProfile
 	}
@@ -168,12 +178,17 @@ func NewPersistentNameID(idp, sp string) (NameIdentifier, error) {
 		return NameIdentifier{}, err
 	}
 
-	return NameIdentifier{Value: value, Format: NameIDPersistent, NameQualifier: idp, SPNameQualifier: sp}, nil
+	return NameIdentifier{Value: value, Format: format, NameQualifier: idp, SPNameQualifier: sp}, nil
 }
 
 // Status describes an authenticated SAML status. Subcodes are ordered outermost
 // first. Success with PartialLogout is a partial outcome, not complete logout.
 type Status struct {
+	// Detail is the complete optional samlp:StatusDetail, including an empty
+	// container. Its contents are diagnostic XML and grant no authority.
+	Detail document.Element
+	// MessagePresent preserves an explicitly empty StatusMessage.
+	MessagePresent bool
 	// Code is the top-level SAML status code URI.
 	Code string
 	// Subcodes contains subordinate status code URIs, ordered outermost first.
@@ -368,12 +383,8 @@ func messageRoot(h MessageHeader, kind string, soap bool) (*tree.Node, error) {
 		xmlutil.Set(n, nameDestination, h.Destination)
 	}
 
-	if h.Consent != "" {
-		if !profile.URI(h.Consent) {
-			return nil, ErrProfile
-		}
-
-		xmlutil.Set(n, xmlNameConsent, h.Consent)
+	if err := setConsent(n, Consent(h.Consent)); err != nil {
+		return nil, err
 	}
 
 	i := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameIssuer)
@@ -488,7 +499,7 @@ func verifyExchange(ctx context.Context, d *document.Document, kind string, keys
 	}
 
 	consent := xmlutil.Attr(root, xmlNameConsent)
-	if consent != "" && !profile.URI(consent) {
+	if _, err := readConsent(root); err != nil {
 		return zero, nil, ErrProfile
 	}
 
@@ -597,16 +608,36 @@ func readNameID(e document.Element) (NameIdentifier, error) {
 	return id, err
 }
 
-func statusNode(s Status) (*tree.Node, error) {
-	const (
-		statusVersionMismatch = "urn:oasis:names:tc:SAML:2.0:status:VersionMismatch"
-	)
+const xmlNameStatusDetail = "StatusDetail"
 
+// VersionMismatch denotes a request using an unsupported SAML version.
+const VersionMismatch = "urn:oasis:names:tc:SAML:2.0:status:VersionMismatch"
+
+func validStatusCode(code string) bool {
+	switch code {
+	case Success, Requester, Responder, VersionMismatch:
+		return true
+	}
+
+	return false
+}
+
+func validDetail(e document.Element) bool {
+	if e.Name() != xmlutil.Name(ProtocolNamespace, xmlNameStatusDetail) || xmlutil.Attrs(e, nil, nil) != nil {
+		return false
+	}
+
+	_, err := xmlutil.Children(e)
+
+	return err == nil
+}
+
+func statusNode(s Status) (*tree.Node, error) {
 	if s.Code == "" {
 		s.Code = Success
 	}
 
-	if !slices.Contains([]string{Success, Requester, Responder, statusVersionMismatch}, s.Code) || len(s.Subcodes) > maximumStatusSubcodes || len(s.Message) > maximumStatusMessageBytes {
+	if !validStatusCode(s.Code) || !validResponderStatus(s) || len(s.Subcodes) > maximumStatusSubcodes || len(s.Message) > maximumStatusMessageBytes {
 		return nil, ErrProfile
 	}
 
@@ -624,19 +655,26 @@ func statusNode(s Status) (*tree.Node, error) {
 		parent = c
 	}
 
-	if s.Message != "" {
+	if s.Message != "" || s.MessagePresent {
 		m := xmlutil.Node(prefixProtocol, ProtocolNamespace, xmlNameStatusMessage)
 		xmlutil.Text(m, s.Message)
 		xmlutil.Add(n, m)
 	}
 
+	if s.Detail.Valid() {
+		if !validDetail(s.Detail) {
+			return nil, ErrProfile
+		}
+
+		_, detail := tree.Unwrap(s.Detail)
+		xmlutil.Add(n, tree.ImportSubtree(detail))
+	}
 	return n, nil
 }
 
 func readStatus(e document.Element) (Status, error) {
 	const (
 		maximumStatusChildren = 3
-		xmlNameStatusDetail   = "StatusDetail"
 	)
 
 	var s Status
@@ -656,7 +694,7 @@ func readStatus(e document.Element) (Status, error) {
 		}
 
 		v := xmlutil.Attr(c, xmlNameValue)
-		if v == "" {
+		if !profile.URI(v) || depth == 0 && !validStatusCode(v) {
 			return s, ErrProfile
 		}
 
@@ -678,8 +716,13 @@ func readStatus(e document.Element) (Status, error) {
 		c = cc[0]
 	}
 
+	if !validResponderStatus(s) {
+		return s, ErrProfile
+	}
+
 	i := 1
 	if i < len(cs) && cs[i].Name() == xmlutil.Name(ProtocolNamespace, xmlNameStatusMessage) {
+		s.MessagePresent = true
 		s.Message, err = xmlutil.Simple(cs[i], maximumStatusMessageBytes)
 		if err != nil {
 			return s, ErrProfile
@@ -689,18 +732,14 @@ func readStatus(e document.Element) (Status, error) {
 	}
 
 	if i < len(cs) {
-		if i != len(cs)-1 || cs[i].Name() != xmlutil.Name(ProtocolNamespace, xmlNameStatusDetail) || xmlutil.Attrs(cs[i], nil, nil) != nil {
+		if i != len(cs)-1 || !validDetail(cs[i]) {
 			return s, ErrProfile
 		}
 
-		if _, err := xmlutil.Children(cs[i]); err != nil {
-			return s, ErrProfile
-		}
+		s.Detail = cs[i]
 	}
 
-	_, err = statusNode(s)
-
-	return s, err
+	return s, nil
 }
 
 func exchangeExtensions(d *document.Document, cs []document.Element, position int) (*document.Document, int, error) {
@@ -715,4 +754,19 @@ func exchangeExtensions(d *document.Document, cs []document.Element, position in
 	extension, err := tree.ScopeDocument(d, cs[position])
 
 	return extension, position + 1, err
+}
+
+// E65 permits omission of the second level. These two conditions, if
+// specified at that level, are errors at the responder.
+func validResponderStatus(s Status) bool {
+	if len(s.Subcodes) == 0 {
+		return true
+	}
+
+	switch s.Subcodes[0] {
+	case NoAuthnContext, "urn:oasis:names:tc:SAML:2.0:status:ProxyCountExceeded":
+		return s.Code == Responder
+	}
+
+	return true
 }

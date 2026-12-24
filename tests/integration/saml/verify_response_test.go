@@ -33,6 +33,7 @@ func TestIndependentSignedSAMLFixtures(t *testing.T) {
 		Certificate string
 		At          string
 		Valid       bool
+		DefaultACS  string
 	}
 	if e := json.Unmarshal(read(t, "manifest.json"), &cases); e != nil {
 		t.Fatal(e)
@@ -68,7 +69,19 @@ func TestIndependentSignedSAMLFixtures(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				_, e = v.Verify(ctx, read(t, c.Name+".xml"), at)
+				var snapshot *metadata.Snapshot
+				snapshot, e = v.Verify(ctx, read(t, c.Name+".xml"), at)
+				// SAML Metadata §2.2.3 and E37 select the first true ACS in document order.
+				if e == nil && c.DefaultACS != "" {
+					role, err := snapshot.Entities()[0].Role(metadata.ServiceProvider, at)
+					if err != nil {
+						t.Fatal(err)
+					}
+					endpoint, err := role.ACS(metadata.HTTPPost, nil)
+					if err != nil || endpoint.Index != 0 || endpoint.Location != c.DefaultACS {
+						t.Fatal(endpoint, err)
+					}
+				}
 			case "request":
 				_, e = protocol.VerifyAuthnRequest(ctx, d, keys, protocol.RequestOptions{Issuer: "https://sp.example/metadata", Destination: "https://idp.example/sso", ACS: []metadata.Endpoint{{Binding: metadata.HTTPPost, Location: "https://sp.example/acs", Index: 0, Indexed: true}}, At: at})
 			case "response":

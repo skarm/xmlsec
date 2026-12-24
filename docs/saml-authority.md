@@ -161,3 +161,35 @@ OpenAM Mapping requires a test-runtime serializer patch; GSA returns unsigned
 XML that the Go verifier rejects. These tests have different acceptance boundaries.
 See [SAML interoperability tests](testing.md#saml-interoperability) for setup and
 peer limitations.
+
+## Independent HTTP URI retrieval
+
+The portable `TestSAMLAssertionURIJava` test starts the Go URI handler over
+loopback TLS. A JDK client reads the AssertionIDRequestService location from
+metadata and uses the test server's certificate as its only trust anchor.
+It checks malformed queries, forbidden and missing IDs, MIME and cache headers,
+and retrieves identical bytes twice before JSR 105 verifies the assertion.
+Metadata rejects a pre-existing endpoint query. The handler accepts one ID
+field and rejects additional separators. Applications remain responsible for
+peer authentication, authorization, proxy configuration and preserving the
+ID-to-assertion association across restarts.
+
+## Confirming an assertion presenter
+
+After verifying the authority assertion, call
+`VerifiedAuthorityAssertion.ConfirmSubject` when a presentation profile
+requires holder-of-key or sender-vouches confirmation. Set the current time
+and any expected recipient, request ID, client address and attester from the
+trusted exchange. The check applies both the assertion lifetime and the
+selected confirmation's narrower restrictions.
+
+For `protocol.HolderOfKey`, provide the actual authenticated presenter key
+from an independently verified proof of possession bound to the exchange.
+Each KeyInfo identifies a single key. A KeyValue, X509Data or a local
+`NamedKeys` mapping can identify the key. Remote retrieval is disabled.
+For `protocol.SenderVouches`, the `Vouch` callback must authenticate the
+sender and authorize it to vouch for the exact assertion in this exchange.
+The portable test uses a separate JDK presenter signature over the assertion
+bytes to exercise that boundary. Production deployments also need a fresh
+channel or challenge and replay controls. The authority helper grants no
+session, and Web SSO and ECP continue to enforce their own confirmation rules.

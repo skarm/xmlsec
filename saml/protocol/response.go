@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto"
 	"net"
+	"strings"
 	"time"
+
+	"github.com/skarm/xmlsec/saml/schema"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -19,6 +22,24 @@ import (
 // audience and issuer from trusted configuration and pending state. Values from
 // the received response cannot replace those expectations.
 type ResponseOptions struct {
+	// ExpectedAttester requires the exact secondary NameID in the selected
+	// confirmation. Nil accepts only confirmations without a secondary identifier.
+	// Callers establish the presenter independently of the signed assertion.
+	ExpectedAttester *NameIdentifier
+	// AllowedExtensions lists text-only extension names accepted on a signed
+	// response. Empty rejects custom extensions.
+	AllowedExtensions []document.Name
+	// AdviceKeys authorizes signatures on assertions directly inside Advice.
+	// Nil rejects extra signatures. The callback receives a lookup hint only.
+	// Return locally trusted keys without fetching message-controlled URIs.
+	// These statements never affect the principal or authorization decision.
+	AdviceKeys func(context.Context, document.Element) ([]crypto.PublicKey, error) `json:"-"`
+	// AllowContextDeclaration accepts inline and referenced declarations. A requested class still has to match.
+	AllowContextDeclaration bool
+	// AllowUUIDXML permits opaque structured values on UUID-named attributes.
+	AllowUUIDXML bool
+	// Schemas optionally checks Web SSO XML against the pinned OASIS schemas.
+	Schemas *schema.Set
 	// Issuer is the expected identity provider's entity identifier from trusted
 	// configuration.
 	Issuer string
@@ -88,6 +109,18 @@ type Attribute struct {
 	FriendlyName string
 	// Values contains the attribute's string values.
 	Values []string
+	// ValueType is the local XML Schema type for Basic and UUID-named attributes.
+	// Empty selects string for Basic and automatic typing of UUID URNs.
+	ValueType string
+	// XMLValues contains complete structured AttributeValue elements for a UUID name.
+	// Mutually exclusive with Values. Applications own extension semantics.
+	XMLValues []document.Element
+	// DCE optionally supplies one qualifier per DCE PAC value.
+	DCE []DCEQualifier
+	// LDAPType selects LDAPString or LDAPBinary for a directory attribute.
+	LDAPType string
+	// XACMLDataType is the explicit XACML DataType URI, empty if absent.
+	XACMLDataType string
 }
 
 // VerifiedAssertion exposes values from the verified Assertion snapshot.
@@ -95,6 +128,14 @@ type Attribute struct {
 // saml/sp atomically consumes request, assertion and response identifiers after
 // protocol and browser-correlation checks.
 type VerifiedAssertion struct {
+	attester                  NameIdentifier
+	extensions                document.Element
+	locality                  *SubjectLocality
+	declaration               ContextDeclaration
+	advice                    document.Element
+	oneTime                   bool
+	status                    Status
+	consent                   Consent
 	assertion                 document.Element
 	responseID                string
 	assertionID               string
@@ -125,6 +166,26 @@ type VerifiedAssertion struct {
 // VerifyResponse authenticates and validates a solicited response and its signed assertion
 // under explicit expectations.
 func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ResponseOptions) (*VerifiedAssertion, error) {
+	set, err := verifyResponseSet(ctx, d, keys, o, false)
+	if err != nil {
+		return nil, err
+	}
+
+	return set[0], nil
+}
+
+// VerifyResponseSet checks a solicited response without merging identities.
+// Multiple payloads require a signed envelope and complete plaintext login
+// assertions with identical effective NameID values, formats and qualifiers.
+// Each must independently pass the same expectations. No results
+// are returned on any failure. The caller must enforce subject and session
+// selection policy and atomically consume all assertion, request and response
+// IDs before use. The normal SP login API requires exactly one assertion.
+func VerifyResponseSet(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ResponseOptions) ([]*VerifiedAssertion, error) {
+	return verifyResponseSet(ctx, d, keys, o, true)
+}
+
+func verifyResponseSet(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ResponseOptions, multiple bool) ([]*VerifiedAssertion, error) {
 	if o.Proof != nil && !o.Proof.Covers(d) {
 		return nil, ErrConditions
 	}
@@ -151,10 +212,15 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 		return nil, e
 	}
 
+	if o.Schemas != nil {
+		if _, err := o.Schemas.Validate(ctx, d); err != nil {
+			return nil, err
+		}
+	}
 	root := d.Root()
 	required := []string{lexicon.SAMLAttrID, nameVersion, nameIssueInstant}
 
-	var optional []string
+	optional := []string{xmlNameConsent}
 
 	if o.unsolicited && o.AllowUnsignedResponse {
 		optional = append(optional, nameDestination)
@@ -181,10 +247,10 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 		return nil, ErrProfile
 	}
 
-	return verifyWebResponseChildren(ctx, d, children, keys, o, l, decryption, responseID, hasDestination)
+	return verifyWebResponseChildren(ctx, d, children, keys, o, l, decryption, responseID, hasDestination, multiple)
 }
 
-func verifyWebResponseChildren(ctx context.Context, d *document.Document, children []document.Element, keys []crypto.PublicKey, o ResponseOptions, l Limits, decryption *decryptionState, responseID string, hasDestination bool) (*VerifiedAssertion, error) {
+func verifyWebResponseChildren(ctx context.Context, d *document.Document, children []document.Element, keys []crypto.PublicKey, o ResponseOptions, l Limits, decryption *decryptionState, responseID string, hasDestination, multiple bool) ([]*VerifiedAssertion, error) {
 	pos := 0
 
 	hasIssuer := children[0].Name() == xmlutil.Name(AssertionNamespace, xmlNameIssuer)
@@ -215,12 +281,27 @@ func verifyWebResponseChildren(ctx context.Context, d *document.Document, childr
 		return nil, ErrSignature
 	}
 
+	var extensions document.Element
+
+	if pos < len(children) && children[pos].Name() == xmlutil.Name(ProtocolNamespace, xmlNameExtensions) {
+		if !responseSigned || checkWebExtensions(children[pos], o.AllowedExtensions) != nil {
+			return nil, ErrProfile
+		}
+
+		extensions = children[pos]
+		pos++
+	}
 	if pos >= len(children) || children[pos].Name() != xmlutil.Name(ProtocolNamespace, xmlNameStatus) {
 		return nil, ErrProfile
 	}
 
 	status := children[pos]
 	pos++
+
+	consent, e := readConsent(d.Root())
+	if e != nil || !responseSigned && consent != ConsentUnspecified {
+		return nil, ErrProfile
+	}
 
 	parsedStatus, e := readStatus(status)
 	if e != nil {
@@ -232,14 +313,108 @@ func verifyWebResponseChildren(ctx context.Context, d *document.Document, childr
 			return nil, ErrProfile
 		}
 
-		return nil, &StatusError{Code: parsedStatus.Code, Subcodes: parsedStatus.Subcodes, Message: parsedStatus.Message}
+		return nil, &StatusError{Extensions: extensions, response: d.Root(), Detail: parsedStatus.Detail, MessagePresent: parsedStatus.MessagePresent, Consent: consent, Code: parsedStatus.Code, Subcodes: parsedStatus.Subcodes, Message: parsedStatus.Message}
 	}
 
-	if pos+1 != len(children) || !hasIssuer && children[pos].Name() == xmlutil.Name(AssertionNamespace, xmlNameEncryptedAssertion) {
+	results, err := verifyWebPayloads(ctx, d, children[pos:], keys, o, l, decryption, responseID, hasIssuer, responseSigned, multiple)
+	if err != nil {
+		return nil, err
+	}
+
+	if !responseSigned {
+		return results, nil
+	}
+
+	for _, result := range results {
+		result.extensions = extensions
+		result.consent = consent
+		result.status = parsedStatus
+	}
+
+	return results, nil
+}
+
+func verifyWebPayloads(ctx context.Context, d *document.Document, payloads []document.Element, keys []crypto.PublicKey, o ResponseOptions, l Limits, decryption *decryptionState, responseID string, hasIssuer, responseSigned, multiple bool) ([]*VerifiedAssertion, error) {
+	switch len(payloads) {
+	case 0:
+		return nil, ErrProfile
+	case 1:
+		if !hasIssuer && payloads[0].Name() == xmlutil.Name(AssertionNamespace, xmlNameEncryptedAssertion) {
+			return nil, ErrProfile
+		}
+
+		result, err := verifyAssertionPayload(ctx, d, payloads[0], keys, o, l, decryption, responseID, responseSigned)
+		if err != nil {
+			return nil, err
+		}
+
+		return []*VerifiedAssertion{result}, nil
+	default:
+		if !multiple || !responseSigned {
+			return nil, ErrProfile
+		}
+
+		return verifyWebAssertionSet(ctx, d, payloads, keys, o, l, responseID)
+	}
+}
+
+func verifyWebAssertionSet(ctx context.Context, d *document.Document, payloads []document.Element, keys []crypto.PublicKey, o ResponseOptions, l Limits, responseID string) ([]*VerifiedAssertion, error) {
+	const maxWebAssertions = 8
+	if len(payloads) > maxWebAssertions || o.BaseIDs != nil || o.RequireEncryption != 0 {
 		return nil, ErrProfile
 	}
 
-	return verifyAssertionPayload(ctx, d, children[pos], keys, o, l, decryption, responseID, responseSigned)
+	seen := map[string]bool{responseID: true}
+	signed := 1
+
+	results := make([]*VerifiedAssertion, 0, len(payloads))
+	for _, a := range payloads {
+		if a.Name() != xmlutil.Name(AssertionNamespace, nameAssertion) {
+			return nil, ErrProfile
+		}
+
+		id := xmlutil.Attr(a, lexicon.SAMLAttrID)
+		if seen[id] {
+			return nil, ErrProfile
+		}
+
+		seen[id] = true
+
+		children := a.Children()
+		if len(children) > 1 && children[1].Name() == xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignature) {
+			if err := targetSignature(ctx, d, a, keys, o.Policy); err != nil {
+				return nil, err
+			}
+
+			signed++
+		} else if !o.AllowUnsignedAssertion {
+			return nil, ErrSignature
+		}
+
+		result, err := parseAssertion(ctx, a, o, l)
+		if err != nil {
+			return nil, err
+		}
+
+		if len(results) > 0 && results[0].identifier != result.identifier {
+			return nil, ErrProfile
+		}
+
+		l.MaxAttributes -= len(result.attributes)
+		result.responseID = responseID
+		result.responseSigned = true
+		results = append(results, result)
+	}
+
+	if err := signingCount(d, signed); err != nil {
+		return nil, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return results, nil
 }
 
 func verifyAssertionPayload(ctx context.Context, d *document.Document, payload document.Element, keys []crypto.PublicKey, o ResponseOptions, l Limits, decryption *decryptionState, responseID string, responseSigned bool) (*VerifiedAssertion, error) {
@@ -290,8 +465,8 @@ func verifyAssertionPayload(ctx context.Context, d *document.Document, payload d
 		expectedCount++
 	}
 
-	if signingCount(d, expectedCount) != nil {
-		return nil, ErrProfile
+	if err := checkWebSignatures(ctx, d, assertion, expectedCount, o); err != nil {
+		return nil, err
 	}
 
 	signedAssertion := assertion
@@ -489,6 +664,18 @@ func (r *VerifiedAssertion) Attributes() []Attribute {
 	return copyAttributes(r.attributes)
 }
 
+// ResponseStatus returns diagnostics only from an authenticated envelope.
+func (r *VerifiedAssertion) ResponseStatus() (Status, bool) {
+	if !r.ResponseAuthenticated() {
+		return Status{}, false
+	}
+
+	s := r.status
+	s.Subcodes = append([]string(nil), s.Subcodes...)
+
+	return s, true
+}
+
 // ResponseAuthenticated returns whether the response envelope itself was authenticated.
 func (r *VerifiedAssertion) ResponseAuthenticated() bool { return r != nil && r.responseSigned }
 
@@ -496,12 +683,32 @@ func (r *VerifiedAssertion) ResponseAuthenticated() bool { return r != nil && r.
 // login success. Remote StatusMessage and StatusDetail are not exposed as trusted
 // text.
 type StatusError struct {
+	// Extensions retains the authenticated protocol extension container.
+	Extensions document.Element
+	response   document.Element
+	// Detail retains the signed diagnostic container, if present.
+	Detail document.Element
+	// MessagePresent distinguishes empty and absent messages.
+	MessagePresent bool
+	// Consent is the issuer’s own statement. Empty omits the attribute.
+	Consent Consent
 	// Subcodes are authenticated nested status codes, outermost first.
 	Subcodes []string
 	// Message is bounded authenticated remote diagnostic text, not a trust decision.
 	Message string
 	// Code is the authenticated non-success SAML status code URI.
 	Code string
+}
+
+// VerifiedResponseID returns the signed Web SSO response ID only for the
+// exact document authenticated by VerifyResponse. Other errors and manually
+// constructed status values do not carry this proof.
+func (e *StatusError) VerifiedResponseID(d *document.Document) string {
+	if e == nil || d == nil || !e.response.Valid() || !e.response.Same(d.Root()) {
+		return ""
+	}
+
+	return xmlutil.Attr(e.response, lexicon.SAMLAttrID)
 }
 
 // Error returns the diagnostic error message.
@@ -579,7 +786,12 @@ func parseAssertion(ctx context.Context, a document.Element, o ResponseOptions, 
 
 	pos += 2
 	if cs[pos].Name() == xmlutil.Name(AssertionNamespace, xmlNameAdvice) {
-		r.channels, e = readChannelContainer(cs[pos], true)
+		r.advice = cs[pos]
+		if err := validateAdvice(r.advice); err != nil {
+			return nil, err
+		}
+
+		r.channels, e = readChannelValues(r.advice.Children(), true, true)
 		if e != nil {
 			return nil, e
 		}
@@ -605,7 +817,7 @@ func parseAssertion(ctx context.Context, a document.Element, o ResponseOptions, 
 			return nil, ErrProfile
 		}
 
-		r.attributes, e = parseAttributes(cs[pos], l)
+		r.attributes, e = parseAttributes(ctx, cs[pos], l, o.AllowUUIDXML)
 		if e != nil {
 			return nil, e
 		}
@@ -712,12 +924,10 @@ func parseBearerConfirmation(c document.Element, o ResponseOptions, l Limits, r 
 		return ErrProfile
 	}
 
-	ds, e := xmlutil.Children(c)
-	if e != nil || len(ds) != 1 || ds[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameSubjectConfirmationData) {
-		return ErrProfile
+	data, e := confirmationData(c, o, r)
+	if e != nil {
+		return e
 	}
-
-	data := ds[0]
 	// Web Browser SSO bearer confirmation MUST NOT contain NotBefore.
 	if responseCorrelationAttrs(data, o.unsolicited, []string{nameRecipient, nameNotOnOrAfter}, []string{nameAddress}) != nil || !xmlutil.EmptyContent(data) {
 		return ErrProfile
@@ -791,6 +1001,7 @@ func parseConditions(c document.Element, o ResponseOptions, l Limits, r *Verifie
 			}
 
 			once = true
+			r.oneTime = true
 		case xmlutil.Name(AssertionNamespace, nameWebProxyRestriction):
 			if !o.AllowProxyRestriction || r.proxyRestriction != nil {
 				return time.Time{}, ErrProfile
@@ -848,8 +1059,7 @@ func validateAudienceRestriction(child document.Element, expected string) error 
 
 func parseAuthn(a document.Element, o ResponseOptions, l Limits, r *VerifiedAssertion) error {
 	const (
-		maximumAuthnSessionIndexBytes  = 1024
-		maximumWebAuthnContextChildren = 9
+		maximumAuthnSessionIndexBytes = 1024
 	)
 
 	if xmlutil.Attrs(a, []string{xmlNameAuthnInstant}, []string{xmlNameSessionIndex, nameSessionNotOnOrAfter}) != nil {
@@ -882,40 +1092,10 @@ func parseAuthn(a document.Element, o ResponseOptions, l Limits, r *VerifiedAsse
 		r.expires = minTime(r.expires, end)
 	}
 
-	cs, e := xmlutil.Children(a)
-	if e != nil || len(cs) != 1 || cs[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameAuthnContext) || xmlutil.Attrs(cs[0], nil, nil) != nil {
-		return ErrProfile
-	}
-
-	ac, e := xmlutil.Children(cs[0])
-	if e != nil || len(ac) < 1 || len(ac) > maximumWebAuthnContextChildren || ac[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameAuthnContextClassRef) {
-		return ErrProfile
-	}
-
-	class, e := xmlutil.Simple(ac[0], maximumURITextBytes)
-	if e != nil || !profile.URI(class) || len(o.ExpectedAuthnContexts) > 0 && !allowed(class, o.ExpectedAuthnContexts) {
-		return ErrConditions
-	}
-
-	r.contextClass = class
-
-	for _, x := range ac[1:] {
-		if x.Name() != xmlutil.Name(AssertionNamespace, xmlNameAuthenticatingAuthority) {
-			return ErrProfile
-		}
-
-		s, e := xmlutil.Simple(x, maximumURITextBytes)
-		if e != nil || !profile.URI(s) {
-			return ErrProfile
-		}
-
-		r.authenticatingAuthorities = append(r.authenticatingAuthorities, s)
-	}
-
-	return nil
+	return parseWebContext(a, o, r)
 }
 
-func parseAttributes(a document.Element, l Limits) ([]Attribute, error) {
+func parseAttributes(ctx context.Context, a document.Element, l Limits, allowUUIDXML bool) ([]Attribute, error) {
 	if xmlutil.Attrs(a, nil, nil) != nil {
 		return nil, ErrProfile
 	}
@@ -929,7 +1109,7 @@ func parseAttributes(a document.Element, l Limits) ([]Attribute, error) {
 
 	out := make([]Attribute, 0, len(cs))
 	for _, c := range cs {
-		v, e := parseAttribute(c, l, seen)
+		v, e := parseAttribute(ctx, c, l, seen, allowUUIDXML)
 		if e != nil {
 			return nil, e
 		}
@@ -937,11 +1117,14 @@ func parseAttributes(a document.Element, l Limits) ([]Attribute, error) {
 		out = append(out, v)
 	}
 
+	if err := checkDCE(out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
-func parseAttribute(c document.Element, l Limits, seen map[[2]string]struct{}) (Attribute, error) {
-	if c.Name() != xmlutil.Name(AssertionNamespace, xmlNameAttribute) || xmlutil.Attrs(c, []string{nameAttributeName}, []string{xmlNameNameFormat, xmlNameFriendlyName}) != nil {
+func parseAttribute(ctx context.Context, c document.Element, l Limits, seen map[[2]string]struct{}, allowUUIDXML bool) (Attribute, error) {
+	if c.Name() != xmlutil.Name(AssertionNamespace, xmlNameAttribute) {
 		return Attribute{}, ErrProfile
 	}
 
@@ -953,23 +1136,86 @@ func parseAttribute(c document.Element, l Limits, seen map[[2]string]struct{}) (
 	}
 
 	friendly := xmlutil.Attr(c, xmlNameFriendlyName)
-	if _, exists := seen[[2]string{name, format}]; len(name) == 0 || len(name) > maximumAttributeNameBytes || !profile.URI(format) || len(friendly) > maximumFriendlyNameBytes || exists {
+	if len(name) == 0 || len(name) > maximumAttributeNameBytes || !profile.URI(format) || !validAttributeName(name, format) || len(friendly) > maximumFriendlyNameBytes {
 		return Attribute{}, ErrProfile
 	}
 
-	seen[[2]string{name, format}] = struct{}{}
-
 	values, e := xmlutil.Children(c)
-	if e != nil || len(values) < 1 || len(values) > l.MaxValuesPerAttribute {
+	if e != nil || len(values) < 1 || len(values) > l.MaxValuesPerAttribute || consistentValueTypes(values) != nil {
 		return Attribute{}, ErrProfile
 	}
 
 	v := Attribute{Name: name, NameFormat: format, FriendlyName: friendly}
 
+	ldap, err := readProfileAttributes(c, &v)
+	if err != nil {
+		return Attribute{}, err
+	}
+
+	binaryName := v.XACMLDataType != "" && !ldap
+
+	key := attributeKey(name, format, binaryName)
+	if _, exists := seen[key]; exists || !binaryName && format == AttributeURI && uuidName(name) && !validUUID(name) {
+		return Attribute{}, ErrProfile
+	}
+
+	seen[key] = struct{}{}
+
+	if allowUUIDXML && !binaryName && format == AttributeURI && validUUID(name) && len(values[0].Children()) != 0 {
+		if err := attributeBudget(ctx, c, l); err != nil {
+			return Attribute{}, err
+		}
+
+		for _, x := range values {
+			if !structuredUUIDValue(x) {
+				return Attribute{}, ErrProfile
+			}
+		}
+
+		v.XMLValues = values
+
+		return v, nil
+	}
+
+	return readTextValues(v, values, ldap, l)
+}
+
+func readTextValues(v Attribute, values []document.Element, ldap bool, l Limits) (Attribute, error) {
 	for _, x := range values {
+		if dceName(v.Name) {
+			id, q, err := parseDCEValue(x, l)
+			if err != nil {
+				return Attribute{}, err
+			}
+
+			v.Values = append(v.Values, id)
+			v.DCE = append(v.DCE, q)
+
+			continue
+		}
+
 		s, e := parseAttributeValue(x, l)
 		if e != nil {
 			return Attribute{}, e
+		}
+
+		if ldap || v.XACMLDataType != "" {
+			if err := readProfileValue(&v, x, s, ldap); err != nil {
+				return Attribute{}, err
+			}
+		} else if v.NameFormat == AttributeBasic || v.NameFormat == AttributeURI && uuidName(v.Name) {
+			if err := readStandaloneType(&v, x, s); err != nil {
+				return Attribute{}, err
+			}
+		}
+
+		trimmed := strings.Trim(s, lexicon.XMLWhitespace)
+		if !ldap && v.XACMLDataType == "" && v.NameFormat == AttributeURI && uuidName(trimmed) {
+			if !validUUID(trimmed) || !hasValueType(x, lexicon.NamespaceXSD, lexicon.TypeAnyURI) {
+				return Attribute{}, ErrProfile
+			}
+
+			s = trimmed
 		}
 
 		v.Values = append(v.Values, s)
@@ -978,11 +1224,9 @@ func parseAttribute(c document.Element, l Limits, seen map[[2]string]struct{}) (
 	return v, nil
 }
 
-func parseAttributeValue(x document.Element, l Limits) (string, error) {
-	const (
-		maximumAttributeTypeNameBytes = 256
-	)
+const maximumAttributeTypeNameBytes = 256
 
+func parseAttributeValue(x document.Element, l Limits) (string, error) {
 	if x.Name() != xmlutil.Name(AssertionNamespace, xmlNameAttributeValue) || len(x.Children()) != 0 {
 		return "", ErrProfile
 	}
@@ -1006,6 +1250,8 @@ func copyAttributes(a []Attribute) []Attribute {
 	for i, x := range a {
 		out[i] = x
 		out[i].Values = append([]string(nil), x.Values...)
+		out[i].XMLValues = append([]document.Element(nil), x.XMLValues...)
+		out[i].DCE = append([]DCEQualifier(nil), x.DCE...)
 	}
 
 	return out

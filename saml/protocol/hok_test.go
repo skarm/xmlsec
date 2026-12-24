@@ -194,3 +194,38 @@ func TestHoKConfirmationConditions(t *testing.T) {
 		t.Fatal("bearer downgrade accepted")
 	}
 }
+
+func TestConfirmationAttester(t *testing.T) {
+	t.Parallel()
+	c := testcert.New(t)
+	key := protocol.SigningKey{Key: c.LeafKey}
+	keys := []crypto.PublicKey{key.Key.Public()}
+	presenter := protocol.NameIdentifier{Value: "delegate", Format: protocol.NameIDUnspecified}
+	spec := responseSpec()
+	spec.Assertion.Attester = &presenter
+	d, err := protocol.SignResponse(t.Context(), spec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := options()
+	if _, err := protocol.VerifyResponse(t.Context(), d, keys, o); err == nil {
+		t.Fatal("unconfigured delegate")
+	}
+	o.ExpectedAttester = &presenter
+	result, err := protocol.VerifyResponse(t.Context(), d, keys, o)
+	if err != nil || result.Attester() != presenter || result.NameID() != spec.Assertion.NameID {
+		t.Fatal("wrong delegated subject", err)
+	}
+	presenter.Value = "different"
+	if _, err := protocol.VerifyResponse(t.Context(), d, keys, o); err == nil || result.Attester().Value != "delegate" {
+		t.Fatal("mismatched or mutable attester")
+	}
+	spec.Assertion.Attester = nil
+	d, err = protocol.SignResponse(t.Context(), spec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := protocol.VerifyResponse(t.Context(), d, keys, o); err == nil {
+		t.Fatal("missing attester")
+	}
+}

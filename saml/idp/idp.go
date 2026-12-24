@@ -13,6 +13,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/skarm/xmlsec/saml/schema"
+
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
@@ -35,6 +37,13 @@ var ErrPolicy = errors.New("SAML IdP policy rejected")
 // Config supplies trusted metadata, signing keys, replay storage and assertion
 // lifetime policy.
 type Config struct {
+	// AllowSubject accepts signed subject constraints. Issue responds with a
+	// signed Responder status if it cannot establish a strong match.
+	AllowSubject bool
+	// SubjectDecryption supplies keys for encrypted AuthnRequest subject identifiers.
+	SubjectDecryption *protocol.DecryptionOptions
+	// Schemas optionally checks Web SSO XML against the pinned OASIS schemas.
+	Schemas *schema.Set
 	// EntityID is the local entity identifier used for issuer and audience checks.
 	EntityID string
 	// Metadata supplies authenticated or explicitly trusted metadata and must honor
@@ -122,6 +131,11 @@ func NewIdentityProvider(c Config) (*IdentityProvider, error) {
 		return nil, ErrPolicy
 	}
 
+	c.SubjectDecryption, e = protocol.CloneDecryption(c.SubjectDecryption)
+	if e != nil || c.SubjectDecryption != nil && !c.AllowSubject {
+		return nil, ErrPolicy
+	}
+
 	c.Encryption, e = protocol.CloneEncryption(c.Encryption)
 	if e != nil {
 		return nil, ErrPolicy
@@ -183,7 +197,9 @@ func (i *IdentityProvider) AcceptRedirect(ctx context.Context, rawQuery, sp, des
 	return i.wrap(r, relay, present, at)
 }
 
-// Issue signs and self-verifies a response, then atomically consumes the
+// Issue signs and self-verifies a response. A requested class mismatch or a
+// subject mismatch with AllowSubject
+// yields a signed error response without any assertion. Issue atomically consumes the
 // AuthnRequest before releasing it. A Request from another IdP instance cannot
 // be substituted, even if it was validated under a weaker/different trust policy.
 func (i *IdentityProvider) Issue(ctx context.Context, request *Request, a Authentication, at time.Time) (*Issued, error) {
@@ -232,7 +248,7 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 	}
 
 	if len(r.RequestedContexts()) > 0 && !contains(r.RequestedContexts(), a.AuthnContext) {
-		return nil, ErrPolicy
+		return i.Reject(ctx, request, protocol.Status{Code: protocol.Responder, Subcodes: []string{protocol.NoAuthnContext}}, at)
 	}
 
 	if !i.issueIdentifierAllowed(&a, r.NameIDFormat(), own, other) {
@@ -249,6 +265,9 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 		return nil, e
 	}
 
+	if !r.MatchesSubject(protocol.NameIdentifier{Value: a.NameID, Format: a.NameIDFormat, NameQualifier: a.NameQualifier, SPNameQualifier: a.SPNameQualifier, SPProvidedID: a.SPProvidedID}) {
+		return i.Reject(ctx, request, protocol.Status{Code: protocol.Responder}, at)
+	}
 	spec.InResponseTo = r.ID()
 	spec.SOAPContext = r.ResponseBinding() == metadata.PAOS || r.ResponseBinding() == metadata.HTTPArtifact
 	spec.Assertion.ChannelBindings = protocol.CloneChannelBindings(request.channels)
@@ -324,7 +343,7 @@ func (i *IdentityProvider) finishIssue(ctx context.Context, request *Request, d 
 // POST, Artifact and ECP delivery as a successful Issue operation and requires
 // that the request's selected ACS is still authorized by the SP's metadata.
 func (i *IdentityProvider) Reject(ctx context.Context, request *Request, status protocol.Status, at time.Time) (*Issued, error) {
-	if !i.acceptsIssueRequest(ctx, request, at) || status.Code != protocol.Requester && status.Code != protocol.Responder {
+	if !i.acceptsIssueRequest(ctx, request, at) || status.Code != protocol.Requester && status.Code != protocol.Responder && status.Code != protocol.VersionMismatch {
 		return nil, ErrPolicy
 	}
 
@@ -408,7 +427,7 @@ func (i *IdentityProvider) requestPolicyWithProof(ctx context.Context, sp, desti
 		return protocol.RequestOptions{}, nil, ErrPolicy
 	}
 
-	opt := protocol.RequestOptions{Issuer: sp, Destination: destination, ACS: other.Endpoints(metadata.AssertionConsumerService), At: at, Limits: i.c.Limits, Policy: i.c.VerificationPolicy, AllowScoping: i.c.AllowScoping || len(i.c.ProxyIDPs) != 0}
+	opt := protocol.RequestOptions{AllowSubject: i.c.AllowSubject, SubjectDecryption: i.c.SubjectDecryption, Schemas: i.c.Schemas, Issuer: sp, Destination: destination, ACS: other.Endpoints(metadata.AssertionConsumerService), At: at, Limits: i.c.Limits, Policy: i.c.VerificationPolicy, AllowScoping: i.c.AllowScoping || len(i.c.ProxyIDPs) != 0}
 
 	opt.TransportBinding = bindingURI
 
@@ -674,6 +693,16 @@ func (r *Request) ExpiresAt() time.Time {
 // Authentication supplies the identity and authentication conditions established by
 // the application for response issuance.
 type Authentication struct {
+	// Locality is advisory and does not replace the recipient address.
+	Locality *protocol.SubjectLocality
+	// Declaration carries authentication context details.
+	Declaration protocol.ContextDeclaration
+	// OneTimeUse requires one-time use of the issued assertion.
+	OneTimeUse bool
+	// Advice carries informational XML, never channel binding instructions.
+	Advice *document.Document
+	// Consent is the issuer’s own statement. Empty omits the attribute.
+	Consent protocol.Consent
 	// HolderOfKeyCertificate is the certificate the application has independently
 	// associated with this principal. For HoK it must match the request's proof.
 	HolderOfKeyCertificate []byte
@@ -707,7 +736,8 @@ type Authentication struct {
 	// InteractionUsed reports application interaction. A passive request rejects this value
 	// when true.
 	InteractionUsed bool
-	// CreatedNameID reports creation of a new identifier. The request must permit it.
+	// CreatedNameID reports creation or association of a stored identifier.
+	// A transient identifier creates no persistent association (E14).
 	CreatedNameID bool
 }
 
@@ -825,7 +855,11 @@ func contains(a []string, s string) bool {
 }
 
 func authenticationAllowed(a Authentication, at time.Time, skew time.Duration, r *protocol.VerifiedRequest) bool {
-	return !(a.AuthnInstant.IsZero() || a.AuthnInstant.After(at.Add(skew)) || !profile.URI(a.AuthnContext) || r.ForceAuthn() && (!a.FreshAuthentication || a.AuthnInstant.Before(r.IssueInstant().Add(-skew))) || r.IsPassive() && a.InteractionUsed || !r.AllowCreateNameID() && a.CreatedNameID)
+	if a.CreatedNameID && a.NameIDFormat != protocol.NameIDTransient && !r.AllowCreateNameID() {
+		return false
+	}
+
+	return !(a.AuthnInstant.IsZero() || a.AuthnInstant.After(at.Add(skew)) || (a.AuthnContext != "" && !profile.URI(a.AuthnContext) || a.AuthnContext == "" && !a.Declaration.Inline.Valid() && a.Declaration.Reference == "") || r.ForceAuthn() && (!a.FreshAuthentication || a.AuthnInstant.Before(r.IssueInstant().Add(-skew))) || r.IsPassive() && a.InteractionUsed)
 }
 
 func (i *IdentityProvider) encryptionFor(role *metadata.Role, requireNameID bool) (*protocol.EncryptionOptions, error) {
@@ -884,3 +918,7 @@ func (i *IdentityProvider) assertionExpiry(own, other *metadata.Role, at time.Ti
 
 	return end
 }
+
+// Consent returns the SP's authenticated statement. It is never copied
+// automatically into a response issued by this IdP.
+func (r *Request) Consent() protocol.Consent { return r.verified.Consent() }

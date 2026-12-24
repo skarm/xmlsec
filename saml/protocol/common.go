@@ -29,6 +29,14 @@ const (
 	Bearer = "urn:oasis:names:tc:SAML:2.0:cm:bearer" // #nosec G101 -- This standard namespace URI is not a credential.
 	// NameIDUnspecified is the unspecified SAML NameID format URI.
 	NameIDUnspecified = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified"
+	// NameIDX509 identifies an X.509 distinguished name.
+	NameIDX509 = "urn:oasis:names:tc:SAML:1.1:nameid-format:X509SubjectName"
+	// NameIDWindows identifies a Windows domain-qualified account.
+	NameIDWindows = "urn:oasis:names:tc:SAML:1.1:nameid-format:WindowsDomainQualifiedName"
+	// NameIDKerberos identifies a Kerberos principal.
+	NameIDKerberos = "urn:oasis:names:tc:SAML:2.0:nameid-format:kerberos"
+	// NameIDEntity identifies a SAML system entity.
+	NameIDEntity = lexicon.SAMLNameIDFormatEntity
 	// NameIDPersistent is the persistent SAML NameID format URI.
 	NameIDPersistent = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"
 	// NameIDTransient is the transient SAML NameID format URI.

@@ -408,19 +408,29 @@ func TestAuthorizationQueryRequiresResourceAttribute(t *testing.T) {
 	t.Parallel()
 	key := testcert.Key(t)
 	at := testcert.Now()
-	const wire = `<p:AuthzDecisionQuery xmlns:p="` + protocol.ProtocolNamespace + `" xmlns:a="` + protocol.AssertionNamespace + `" ID="_authz" Version="2.0" IssueInstant="%s"%s><a:Issuer>` + sp + `</a:Issuer><a:Subject><a:NameID>alice</a:NameID></a:Subject><a:Action>Read</a:Action></p:AuthzDecisionQuery>`
+	const wire = `<p:AuthzDecisionQuery xmlns:p="` + protocol.ProtocolNamespace + `" xmlns:a="` + protocol.AssertionNamespace + `" ID="_authz" Version="2.0" IssueInstant="%s"%s><a:Issuer>` + sp + `</a:Issuer><a:Subject><a:NameID>alice</a:NameID></a:Subject><a:Action Namespace="urn:example:actions">Read</a:Action></p:AuthzDecisionQuery>`
+	bad := queryRequest(t, protocol.AuthorizationQuery)
+	bad.Actions[0].Namespace = ""
+	if _, err := protocol.SignQuery(t.Context(), bad, protocol.SigningKey{Key: key}); !errors.Is(err, protocol.ErrProfile) {
+		t.Fatalf("missing action namespace: %v", err)
+	}
 	o := protocol.ExchangeOptions{Issuer: sp, At: at, Binding: metadata.SOAP}
 	for _, tc := range []struct {
 		name, attribute, resource string
 		wantErr                   error
 	}{
 		{name: "absent", wantErr: protocol.ErrProfile},
+		{name: "missing namespace", attribute: ` Resource="urn:test:resource"`, wantErr: protocol.ErrProfile},
 		{name: "empty", attribute: ` Resource=""`},
 		{name: "ordinary URI", attribute: ` Resource="urn:example:resource"`, resource: "urn:example:resource"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := queryXML(t, fmt.Sprintf(wire, at.Format(time.RFC3339Nano), tc.attribute))
+			raw := fmt.Sprintf(wire, at.Format(time.RFC3339Nano), tc.attribute)
+			if tc.name == "missing namespace" {
+				raw = strings.Replace(raw, ` Namespace="urn:example:actions"`, "", 1)
+			}
+			d := queryXML(t, raw)
 			signed, err := xmlsig.Sign(t.Context(), d, d.Root(), xmlsig.SigningKey{Key: key, Method: xmldsig.ECDSASHA256}, true)
 			if err != nil {
 				t.Fatal(err)
@@ -601,5 +611,19 @@ func TestQueryResponseSignatureBudget(t *testing.T) {
 	spec.Assertions = assertions
 	if response, err = protocol.SignQueryResponse(t.Context(), spec, signing); response != nil || !errors.Is(err, protocol.ErrProfile) {
 		t.Fatalf("64 assertions exceed shared signature budget: result=%v err=%v", response != nil, err)
+	}
+}
+
+func TestAttributeValueTypeConsistency(t *testing.T) {
+	t.Parallel()
+	q := queryRequest(t, protocol.AttributeQuery)
+	key := protocol.SigningKey{Key: testcert.Key(t)}
+	const attr = `<a:Attribute xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" Name="role" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:x="urn:test:type" xmlns:y="urn:test:type"><a:AttributeValue xsi:type="x:Role">a</a:AttributeValue><a:AttributeValue xsi:type="y:Role">b</a:AttributeValue></a:Attribute>`
+	for _, raw := range []string{attr, strings.Replace(attr, "y:Role", "y:Other", 1), strings.Replace(attr, ` xsi:type="y:Role"`, "", 1), strings.Replace(attr, ` xsi:type="x:Role"`, "", 1), strings.Replace(attr, `xmlns:x="urn:test:type"`, `xmlns:x="urn:test:other"`, 1)} {
+		q.Attributes = []*document.Document{queryXML(t, raw)}
+		_, err := protocol.SignQuery(t.Context(), q, key)
+		if (err == nil) != (raw == attr) {
+			t.Errorf("type consistency %s: %v", raw, err)
+		}
 	}
 }
