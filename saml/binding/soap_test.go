@@ -218,8 +218,8 @@ func TestSOAPHTTPStatusAndRedirects(t *testing.T) {
 			http.Error(w, "unexpected redirect", http.StatusForbidden)
 			return
 		}
-		if r.Header.Get("SoapAction") == "" {
-			t.Error("SOAP request has an empty SOAPAction header")
+		if r.Header.Get("SoapAction") != `"http://www.oasis-open.org/committees/security"` || r.Header.Get("Cache-Control") != "no-cache, no-store" || r.Header.Get("Pragma") != "no-cache" || r.Header.Get("Content-Type") != "text/xml; charset=utf-8" {
+			t.Errorf("wrong SOAP request headers: %v", r.Header)
 		}
 		if _, err := binding.ReadSOAPRequest(r.Context(), r, binding.SOAPOptions{}); err != nil {
 			t.Error(err)
@@ -360,5 +360,37 @@ func TestWriteAssertionRejectsTypedNilWriter(t *testing.T) {
 	var writer *httptest.ResponseRecorder
 	if err := binding.WriteAssertion(t.Context(), writer, d); !errors.Is(err, binding.ErrBinding) {
 		t.Fatalf("typed-nil writer returned %v; want ErrBinding", err)
+	}
+}
+
+func TestBindingPeerIdentity(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	request, err := document.Parse(t.Context(), []byte(soapPrefix+`<s:Body><p:LogoutRequest/></s:Body></s:Envelope>`), document.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"different.test", ""} {
+		transport := server.Client().Transport.(*http.Transport).Clone()
+		transport.TLSClientConfig.ServerName = name
+		transport.TLSClientConfig.InsecureSkipVerify = name == ""
+		client := &http.Client{Transport: transport}
+		if _, err := (binding.SOAPClient{Client: client}).RoundTrip(t.Context(), server.URL, request); !errors.Is(err, binding.ErrBinding) {
+			t.Fatal(err)
+		}
+		if _, err := (binding.URIClient{Client: client}).Resolve(t.Context(), server.URL, "_held"); !errors.Is(err, binding.ErrBinding) {
+			t.Fatal(err)
+		}
+		transport.CloseIdleConnections()
+	}
+	if hits.Load() != 0 {
+		t.Fatal("request sent before authenticating endpoint")
+	}
+	if _, err := (binding.SOAPClient{Client: server.Client()}).RoundTrip(t.Context(), server.URL, request); !errors.Is(err, binding.ErrBinding) || hits.Load() != 1 {
+		t.Fatal("trusted server did not receive request", err)
 	}
 }

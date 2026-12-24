@@ -23,7 +23,7 @@ func TestAssertionURIBinding(t *testing.T) {
 	if got, err := binding.AssertionURL("https://authority.test/assertion%23archive", "_held", false); err != nil || got != "https://authority.test/assertion%23archive?ID=_held" {
 		t.Errorf("AssertionURL with escaped hash in path = %q, %v", got, err)
 	}
-	for _, query := range []string{"ID=_held&ID=_other", "ID=_held&extra=value", "id=_held", "ID=*", "ID=%ZZ"} {
+	for _, query := range []string{"ID=_held&", "&ID=_held", "ID=_held&ID=_other", "ID=_held&extra=value", "id=_held", "ID=*", "ID=%ZZ"} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://authority.test/assertion?"+query, nil)
 		if _, err := binding.ReadAssertionID(r); err == nil {
 			t.Fatalf("invalid query accepted: %s", query)
@@ -40,7 +40,7 @@ func TestAssertionURIBinding(t *testing.T) {
 	if response.Header().Get("Content-Type") != binding.AssertionMediaType || response.Header().Get("Cache-Control") != "no-cache, no-store" || response.Header().Get("Pragma") != "no-cache" {
 		t.Fatal("URI media/cache contract")
 	}
-	for _, mode := range []string{"good", "wrong-id", "redirect", "oversize"} {
+	for _, mode := range []string{"good", "wrong-media", "wrong-id", "redirect", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			var requests, targetHits atomic.Int32
 			server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +60,9 @@ func TestAssertionURIBinding(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", binding.AssertionMediaType)
+				if mode == "wrong-media" {
+					w.Header().Set("Content-Type", "text/plain")
+				}
 				id := "_held"
 				if mode == "wrong-id" {
 					id = "_other"

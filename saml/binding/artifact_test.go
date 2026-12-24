@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -94,6 +96,38 @@ func TestArtifactFormRejectsUnstableRelayState(t *testing.T) {
 	for _, value := range []string{`opaque +/&"' <é>`, strings.Repeat("x", 80)} {
 		if _, err := binding.ArtifactForm("https://sp.test/acs", a, &value); err != nil {
 			t.Fatal("printable RelayState rejected", err)
+		}
+	}
+}
+
+func TestArtifactHTTPDelivery(t *testing.T) {
+	t.Parallel()
+	const endpoint = "https://sp.test/acs"
+	a := binding.Artifact{EndpointIndex: 258, MessageHandle: [20]byte{1}}
+	state := `<state>&"`
+	for _, tc := range []struct {
+		write  func(http.ResponseWriter, string, binding.Artifact, *string) error
+		status int
+	}{{binding.WriteArtifactRedirect, http.StatusSeeOther}, {binding.WriteArtifactPOST, http.StatusOK}} {
+		w := httptest.NewRecorder()
+		if err := tc.write(w, endpoint, a, &state); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-cache, no-store" || w.Header().Get("Pragma") != "no-cache" {
+			t.Fatalf("HTTP %d: %v", w.Code, w.Header())
+		}
+		if tc.status == http.StatusOK {
+			if strings.Contains(w.Body.String(), state) || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+				t.Fatal("unsafe HTML response")
+			}
+		} else if !strings.HasPrefix(w.Header().Get("Location"), endpoint+"?") {
+			t.Fatal("missing redirect")
+		}
+		for _, bad := range []string{"http://sp.test/acs", endpoint + "?SAMLart=old", endpoint + "?RelayState=old"} {
+			denied := httptest.NewRecorder()
+			if err := tc.write(denied, bad, a, &state); !errors.Is(err, binding.ErrBinding) || len(denied.Header()) != 0 || denied.Body.Len() != 0 {
+				t.Fatalf("invalid endpoint %s: %v", bad, err)
+			}
 		}
 	}
 }

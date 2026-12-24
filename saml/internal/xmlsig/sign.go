@@ -150,6 +150,13 @@ func Verify(ctx context.Context, d *document.Document, target document.Element, 
 		return nil, e
 	}
 
+	// Approved Errata 05 E91 applies to protocol and metadata signatures.
+	for _, child := range sig.Children() {
+		if child.Name() == xmlutil.Name(xmlutil.DS, lexicon.DSigElementObject) {
+			return nil, ErrSignature
+		}
+	}
+
 	si, e := xmlutil.Direct(sig, xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignedInfo))
 	if e != nil {
 		return nil, e

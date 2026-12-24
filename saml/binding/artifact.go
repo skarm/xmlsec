@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"html"
+	"net/http"
 	"net/url"
 	"unicode/utf8"
 
+	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/saml/internal/profile"
 )
 
@@ -150,24 +152,9 @@ func DecodeArtifact(form string) (Artifact, *string, error) {
 
 // ArtifactURL constructs a GET delivery URL at an application-trusted endpoint.
 func ArtifactURL(endpoint string, a Artifact, relay *string) (string, error) {
-	if !profile.Endpoint(endpoint, false) {
-		return "", ErrBinding
-	}
-
-	u, err := url.Parse(endpoint)
+	u, err := deliveryURL(endpoint)
 	if err != nil {
-		return "", ErrBinding
-	}
-
-	v, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		return "", ErrBinding
-	}
-
-	for _, name := range []string{fieldArtifact, fieldRelayState, string(Request), string(Response), fieldSignatureAlgorithm, nameSignature} {
-		if _, ok := v[name]; ok {
-			return "", ErrBinding
-		}
+		return "", err
 	}
 
 	query, err := EncodeArtifact(a, relay)
@@ -195,7 +182,7 @@ func ArtifactForm(endpoint string, a Artifact, relay *string) ([]byte, error) {
 		return nil, ErrBinding
 	}
 
-	if _, err := EncodeArtifact(a, relay); err != nil {
+	if _, err := ArtifactURL(endpoint, a, relay); err != nil {
 		return nil, err
 	}
 
@@ -205,4 +192,28 @@ func ArtifactForm(endpoint string, a Artifact, relay *string) ([]byte, error) {
 	}
 
 	return []byte(form + htmlFormSuffix), nil
+}
+
+// WriteArtifactRedirect sends a non-cacheable 303 redirect for HTTP Artifact
+// delivery. The endpoint must come from trusted metadata or local policy.
+func WriteArtifactRedirect(w http.ResponseWriter, endpoint string, a Artifact, relay *string) error {
+	location, err := ArtifactURL(endpoint, a, relay)
+	if err != nil || nilcheck.IsNil(w) {
+		return ErrBinding
+	}
+
+	writeLocation(w, location)
+
+	return nil
+}
+
+// WriteArtifactPOST sends a non-cacheable HTML form for HTTP Artifact delivery.
+// A writer error after commitment may leave a partial response.
+func WriteArtifactPOST(w http.ResponseWriter, endpoint string, a Artifact, relay *string) error {
+	page, err := ArtifactForm(endpoint, a, relay)
+	if err != nil || nilcheck.IsNil(w) {
+		return ErrBinding
+	}
+
+	return writeHTML(w, page)
 }

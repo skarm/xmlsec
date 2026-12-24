@@ -52,7 +52,7 @@ func AssertionURL(endpoint, id string, allowHTTP bool) (string, error) {
 // ReadAssertionID validates the URI binding's GET and single ID parameter.
 // HTTP peer authentication and authorization remain the handler's responsibility.
 func ReadAssertionID(r *http.Request) (string, error) {
-	if r == nil || r.URL == nil || r.Method != http.MethodGet {
+	if r == nil || r.URL == nil || r.Method != http.MethodGet || strings.ContainsRune(r.URL.RawQuery, '&') {
 		return "", ErrBinding
 	}
 

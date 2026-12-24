@@ -130,3 +130,37 @@ func TestSigningCertificateEncodingConsistency(t *testing.T) {
 		})
 	}
 }
+
+func TestSAMLSignatureObjectPolicy(t *testing.T) {
+	t.Parallel()
+	key := testcert.Key(t)
+	keys := []crypto.PublicKey{key.Public()}
+	for _, name := range []string{"EntityDescriptor", "AuthnRequest", "Response", "Assertion"} {
+		doc, err := document.Parse(t.Context(), []byte("<"+name+` ID="_source"/>`), document.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := xmlsig.Sign(t.Context(), doc, doc.Root(), xmlsig.SigningKey{Key: key, Method: xmldsig.ECDSASHA256}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := xmlsig.Verify(t.Context(), signed, signed.Root(), keys, xmldsig.Policy{}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := signed.XML(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := bytes.Replace(raw, []byte("</ds:Signature>"), []byte(`<x:Object xmlns:x="http://www.w3.org/2000/09/xmldsig#"/></ds:Signature>`), 1)
+		if bytes.Equal(raw, changed) {
+			t.Fatal("missing signature")
+		}
+		other, err := document.Parse(t.Context(), changed, document.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := xmlsig.Verify(t.Context(), other, other.Root(), keys, xmldsig.Policy{}); got != nil || !errors.Is(err, xmlsig.ErrSignature) {
+			t.Fatal(name, err)
+		}
+	}
+}

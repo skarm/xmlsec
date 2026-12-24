@@ -4,6 +4,7 @@ package httpclient
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/skarm/xmlsec/internal/nilcheck"
@@ -38,6 +39,10 @@ type responseTransport struct {
 }
 
 func (t responseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !checkPeer(req, t.base) {
+		return nil, t.invalid
+	}
+
 	response, err := t.base.RoundTrip(req)
 	if response == nil || response.Body == nil {
 		return response, err
@@ -58,4 +63,18 @@ func (t responseTransport) CancelRequest(req *http.Request) {
 	if legacy, ok := t.base.(interface{ CancelRequest(*http.Request) }); ok {
 		legacy.CancelRequest(req)
 	}
+}
+
+// checkPeer prevents an application-supplied standard transport from sending
+// an HTTPS request under a different peer identity. A custom RoundTripper
+// is a trust boundary and must authenticate the endpoint itself.
+func checkPeer(req *http.Request, base http.RoundTripper) bool {
+	transport, ok := base.(*http.Transport)
+	if !ok || req.URL.Scheme != "https" {
+		return true
+	}
+
+	cfg := transport.TLSClientConfig
+
+	return cfg == nil || (!cfg.InsecureSkipVerify && (cfg.ServerName == "" || strings.EqualFold(cfg.ServerName, req.URL.Hostname())))
 }

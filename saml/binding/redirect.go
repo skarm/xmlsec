@@ -205,6 +205,66 @@ func VerifyRedirect(ctx context.Context, rawQuery string, key crypto.PublicKey, 
 		return nil, err
 	}
 
+	d, err := inflateRedirect(ctx, msg, kind, opt)
+	if err != nil {
+		return nil, err
+	}
+
+	return &RedirectResult{doc: d, kind: kind, relay: relay.value, hasRelay: hasRelay, method: sm.value}, nil
+}
+
+// UnsignedRedirectRequest decodes a signature-free request for an E7
+// refusal only. The message and relay state are entirely unauthenticated.
+// Do not use this function to process authentication or select trust.
+func UnsignedRedirectRequest(ctx context.Context, query []byte, limits Options) (*document.Document, *string, error) {
+	if ctx == nil {
+		return nil, nil, ErrPolicy
+	}
+
+	opt, err := normalize(limits)
+	if err != nil || len(query) > opt.MaxQueryBytes {
+		return nil, nil, ErrPolicy
+	}
+
+	params, err := parseQuery(ctx, string(query))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	request, ok := params[string(Request)]
+	if !ok {
+		return nil, nil, ErrEncoding
+	}
+
+	for _, name := range []string{nameSignature, fieldSignatureAlgorithm, string(Response)} {
+		if _, present := params[name]; present {
+			return nil, nil, ErrEncoding
+		}
+	}
+
+	if encoding, present := params[fieldSAMLEncoding]; present && encoding.value != DeflateEncoding {
+		return nil, nil, ErrPolicy
+	}
+
+	var state *string
+
+	if relay, present := params[fieldRelayState]; present {
+		if len(relay.value) > profile.HTTPRelayStateMaxBytes {
+			return nil, nil, ErrPolicy
+		}
+
+		state = &relay.value
+	}
+
+	d, err := inflateRedirect(ctx, request, Request, opt)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return d, state, nil
+}
+
+func inflateRedirect(ctx context.Context, msg queryPart, kind Kind, opt Options) (*document.Document, error) {
 	if msg.size > base64.StdEncoding.EncodedLen(opt.MaxCompressedBytes) {
 		return nil, ErrEncoding
 	}
@@ -244,7 +304,7 @@ func VerifyRedirect(ctx context.Context, rawQuery string, key crypto.PublicKey, 
 		return nil, err
 	}
 
-	return &RedirectResult{doc: d, kind: kind, relay: relay.value, hasRelay: hasRelay, method: sm.value}, nil
+	return d, nil
 }
 
 // Document returns the immutable document snapshot.
