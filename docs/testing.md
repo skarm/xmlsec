@@ -249,7 +249,17 @@ ETSI validation.
 `TestDERRecordBouncyCastleFixture` verifies independently generated DER ERS
 with a reduced hash tree and both renewal kinds. `TestXMLERSNativeRenewals`
 uses libxml2 and OpenSSL to verify canonicalized XMLERS inputs and timestamp
-imprints. The XAdES tests also cover local Manifest inputs, historical recovery
+imprints. `TestERSGroupBindings` checks three-object groups, both DER digest
+orders, SHA-512 hash renewal and timestamp renewal after DER hash renewal.
+OpenSSL verifies each reconstructed input and rejects a one-bit change.
+Both record verifiers reject an incomplete group.
+
+```sh
+go test -count=1 ./evidence/ers
+go test -count=1 -tags interop ./tests/interop -run '^Test(ERSGroupBindings|XMLERSNativeRenewals)$' -args -suite portable
+```
+
+The XAdES tests also cover local Manifest inputs, historical recovery
 of a serial predecessor and composition with nested countersignatures.
 
 Interop command failures save stdout/stderr in `t.ArtifactDir()`. Retain artifacts
