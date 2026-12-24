@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - name: Restore pinned interop inputs
         id: interop-inputs
-        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306  # v5.0.3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: /tmp/xmlsec-interop-inputs
           key: ${{ runner.os }}-${{ matrix.cache }}-${{ hashFiles(matrix.manifest) }}
@@ -70,7 +70,7 @@ jobs:
         run: sh build/prepare-interop.sh /tmp/xmlsec-interop-inputs "$INTEROP_DOCKER_TARGET"
       - name: Save verified interop inputs
         if: steps.interop-inputs.outputs.cache-hit != 'true' && (matrix.target == 'native' || matrix.part == 1)
-        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306  # v5.0.3
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: /tmp/xmlsec-interop-inputs
           key: ${{ steps.interop-inputs.outputs.cache-primary-key }}

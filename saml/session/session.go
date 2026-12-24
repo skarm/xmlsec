@@ -548,6 +548,7 @@ func (s *MemoryStore) Register(ctx context.Context, r Relationship, at time.Time
 	if !s.reservePersistent(r.Peer, r.Principal, r.NameID) {
 		return ErrState
 	}
+
 	s.setRelationship(k, r)
 
 	return nil
@@ -809,21 +810,8 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 		return ErrState
 	}
 
-	if p.Kind == protocol.LogoutResponse {
-		if len(s.logoutMarks) >= s.capacity {
-			return ErrState
-		}
-
-		markKey := "outgoing" + scopeSeparator + p.Peer + scopeSeparator + p.ID
-		if _, exists := s.logoutMarks[markKey]; exists {
-			return ErrState
-		}
-
-		for _, existing := range s.pending {
-			if existing.Peer == p.Peer && sameName(existing.NameID, p.NameID) && existing.Terminate {
-				return ErrState
-			}
-		}
+	if p.Kind == protocol.LogoutResponse && !s.canStartLogout(p) {
+		return ErrState
 	}
 
 	if p.Kind == protocol.ManageNameIDResponse && !p.Terminate && p.LocalIsIDP {
@@ -834,6 +822,7 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 			return ErrState
 		}
 	}
+
 	p.SessionIndexes = slices.Clone(p.SessionIndexes)
 
 	s.pending[p.ID] = p
@@ -862,6 +851,26 @@ func (s *MemoryStore) Start(ctx context.Context, p Pending, at time.Time) error 
 	}
 
 	return nil
+}
+
+// canStartLogout runs with the store locked after expired records are pruned.
+func (s *MemoryStore) canStartLogout(p Pending) bool {
+	if len(s.logoutMarks) >= s.capacity {
+		return false
+	}
+
+	markKey := "outgoing" + scopeSeparator + p.Peer + scopeSeparator + p.ID
+	if _, exists := s.logoutMarks[markKey]; exists {
+		return false
+	}
+
+	for _, existing := range s.pending {
+		if existing.Peer == p.Peer && sameName(existing.NameID, p.NameID) && existing.Terminate {
+			return false
+		}
+	}
+
+	return true
 }
 
 // Finish atomically correlates, consumes and applies a successful outgoing
@@ -1035,6 +1044,7 @@ func (s *MemoryStore) change(peer string, old protocol.NameIdentifier, value str
 		if !s.reservePersistent(peer, principal, r.NameID) {
 			return protocol.Status{Code: protocol.Requester}
 		}
+
 		s.setRelationship(k, r)
 
 		for id, e := range s.sessions {

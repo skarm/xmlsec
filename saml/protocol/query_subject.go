@@ -99,6 +99,7 @@ func consistentValueTypes(values []document.Element) error {
 	if !xmlutil.ConsistentAttributeTypes(values) {
 		return ErrProfile
 	}
+
 	return nil
 }
 

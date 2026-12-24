@@ -573,14 +573,9 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 		return nil, e
 	}
 
-	allowedACS := false
-
-	for _, ep := range own.Endpoints(metadata.AssertionConsumerService) {
-		if ep.AcceptsTransport(responseBinding, pending.RequireHolderOfKey) && ep.Location == pending.ACS {
-			allowedACS = true
-		}
-	}
-
+	allowedACS := slices.ContainsFunc(own.Endpoints(metadata.AssertionConsumerService), func(ep metadata.Endpoint) bool {
+		return ep.AcceptsTransport(responseBinding, pending.RequireHolderOfKey) && ep.Location == pending.ACS
+	})
 	if !allowedACS {
 		return nil, ErrPolicy
 	}
@@ -613,6 +608,7 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 				}
 			}
 		}
+
 		return nil, e
 	}
 

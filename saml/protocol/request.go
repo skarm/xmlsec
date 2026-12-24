@@ -320,63 +320,8 @@ func BuildAuthnRequest(ctx context.Context, s AuthnRequest) (*document.Document,
 	xmlutil.Text(iss, s.Issuer)
 	xmlutil.Add(n, iss)
 
-	if s.Extensions != nil {
-		if s.ResponseBinding == metadata.PAOS {
-			return nil, ErrProfile
-		}
-
-		if _, err := extensionNames(s.Extensions.Root()); err != nil {
-			return nil, err
-		}
-
-		appendDocument(n, s.Extensions)
-	}
-	if err := appendChannelContainer(n, xmlNameExtensions, s.ChannelBindings, false); err != nil {
+	if err := appendAuthnRequestDetails(n, s); err != nil {
 		return nil, err
-	}
-
-	if s.Subject != nil {
-		if err := validateQuerySubject(s.Subject); err != nil {
-			return nil, err
-		}
-
-		appendDocument(n, s.Subject)
-	}
-	if s.NameIDFormat != "" || s.AllowCreateNameID {
-		if s.NameIDFormat != "" && !profile.URI(s.NameIDFormat) {
-			return nil, ErrProfile
-		}
-
-		p := xmlutil.Node(prefixProtocol, ProtocolNamespace, xmlNameNameIDPolicy)
-		if s.NameIDFormat != "" {
-			xmlutil.Set(p, nameFormat, s.NameIDFormat)
-		}
-
-		if s.NameIDFormat != NameIDTransient {
-			xmlutil.Set(p, xmlNameAllowCreate, strconv.FormatBool(s.AllowCreateNameID))
-		}
-		xmlutil.Add(n, p)
-	}
-
-	if len(s.RequestedContexts) > 0 {
-		if len(s.RequestedContexts) > maximumRequestedWebContexts {
-			return nil, ErrProfile
-		}
-
-		p := xmlutil.Node(prefixProtocol, ProtocolNamespace, xmlNameRequestedAuthnContext)
-		xmlutil.Set(p, xmlNameComparison, contextExact)
-
-		for _, s := range s.RequestedContexts {
-			if !profile.URI(s) {
-				return nil, ErrProfile
-			}
-
-			c := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAuthnContextClassRef)
-			xmlutil.Text(c, s)
-			xmlutil.Add(p, c)
-		}
-
-		xmlutil.Add(n, p)
 	}
 
 	if err := appendScoping(n, s.Scoping); err != nil {
@@ -402,6 +347,72 @@ func BuildAuthnRequest(ctx context.Context, s AuthnRequest) (*document.Document,
 	}
 
 	return doc, nil
+}
+
+func appendAuthnRequestDetails(n *tree.Node, s AuthnRequest) error {
+	if s.Extensions != nil {
+		if s.ResponseBinding == metadata.PAOS {
+			return ErrProfile
+		}
+
+		if _, err := extensionNames(s.Extensions.Root()); err != nil {
+			return err
+		}
+
+		appendDocument(n, s.Extensions)
+	}
+
+	if err := appendChannelContainer(n, xmlNameExtensions, s.ChannelBindings, false); err != nil {
+		return err
+	}
+
+	if s.Subject != nil {
+		if err := validateQuerySubject(s.Subject); err != nil {
+			return err
+		}
+
+		appendDocument(n, s.Subject)
+	}
+
+	if s.NameIDFormat != "" || s.AllowCreateNameID {
+		if s.NameIDFormat != "" && !profile.URI(s.NameIDFormat) {
+			return ErrProfile
+		}
+
+		p := xmlutil.Node(prefixProtocol, ProtocolNamespace, xmlNameNameIDPolicy)
+		if s.NameIDFormat != "" {
+			xmlutil.Set(p, nameFormat, s.NameIDFormat)
+		}
+
+		if s.NameIDFormat != NameIDTransient {
+			xmlutil.Set(p, xmlNameAllowCreate, strconv.FormatBool(s.AllowCreateNameID))
+		}
+
+		xmlutil.Add(n, p)
+	}
+
+	if len(s.RequestedContexts) > 0 {
+		if len(s.RequestedContexts) > maximumRequestedWebContexts {
+			return ErrProfile
+		}
+
+		p := xmlutil.Node(prefixProtocol, ProtocolNamespace, xmlNameRequestedAuthnContext)
+		xmlutil.Set(p, xmlNameComparison, contextExact)
+
+		for _, s := range s.RequestedContexts {
+			if !profile.URI(s) {
+				return ErrProfile
+			}
+
+			c := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAuthnContextClassRef)
+			xmlutil.Text(c, s)
+			xmlutil.Add(p, c)
+		}
+
+		xmlutil.Add(n, p)
+	}
+
+	return nil
 }
 
 // SignAuthnRequest builds and signs an AuthnRequest using the explicitly configured key.
@@ -436,6 +447,7 @@ func SignAuthnRequest(ctx context.Context, s AuthnRequest, key SigningKey) (*doc
 
 		return out, nil
 	}
+
 	responseBinding := s.ResponseBinding
 	if responseBinding == "" {
 		responseBinding = metadata.HTTPPost
@@ -471,6 +483,7 @@ func verifyRequest(ctx context.Context, d *document.Document, keys []crypto.Publ
 			return nil, err
 		}
 	}
+
 	id, instant, children, err := readAuthnRequestHeader(root, o, limits)
 	if err != nil {
 		return nil, err
@@ -721,6 +734,7 @@ func readAuthnRequestChildren(ctx context.Context, children []document.Element, 
 		request.subject = subject.Root()
 		position++
 	}
+
 	if position < len(children) && children[position].Name() == xmlutil.Name(ProtocolNamespace, xmlNameNameIDPolicy) {
 		if err := readRequestNameIDPolicy(children[position], options.Issuer, request); err != nil {
 			return err

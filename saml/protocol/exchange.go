@@ -669,6 +669,7 @@ func statusNode(s Status) (*tree.Node, error) {
 		_, detail := tree.Unwrap(s.Detail)
 		xmlutil.Add(n, tree.ImportSubtree(detail))
 	}
+
 	return n, nil
 }
 
@@ -723,6 +724,7 @@ func readStatus(e document.Element) (Status, error) {
 	i := 1
 	if i < len(cs) && cs[i].Name() == xmlutil.Name(ProtocolNamespace, xmlNameStatusMessage) {
 		s.MessagePresent = true
+
 		s.Message, err = xmlutil.Simple(cs[i], maximumStatusMessageBytes)
 		if err != nil {
 			return s, ErrProfile

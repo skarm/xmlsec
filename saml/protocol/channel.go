@@ -114,6 +114,7 @@ func readChannelValues(children []document.Element, allowEmpty, advice bool) ([]
 	const maximumEncodedChannelDataBytes = 8192
 
 	var out []ChannelBinding
+
 	for _, c := range children {
 		if advice && c.Name().Space != ChannelBindingNamespace {
 			continue
@@ -122,6 +123,7 @@ func readChannelValues(children []document.Element, allowEmpty, advice bool) ([]
 		if len(out) >= channelbinding.MaxBindings {
 			return nil, ErrProfile
 		}
+
 		if c.Name() != xmlutil.Name(ChannelBindingNamespace, xmlNameChannelBindings) || xmlutil.Attrs(c, nil, []string{channelTypeAttribute}) != nil {
 			return nil, ErrProfile
 		}

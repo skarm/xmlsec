@@ -4,8 +4,8 @@ github.com/OneOfOne/xxhash v1.2.2 h1:KMrpdQIwFcEqXDklaen+P1axHaj9BSKzvpUUfnHldSE
 github.com/OneOfOne/xxhash v1.2.2/go.mod h1:HSdplMjZKSmBqAxg5vPj2TmRDmfkzw+cTzAElWljhcU=
 github.com/bwesterb/byteswriter v1.0.0 h1:xY3MWW1N1jiJ2qlw6/U3YjqyuqNIYu3W7KOCiBbtZp8=
 github.com/bwesterb/byteswriter v1.0.0/go.mod h1:Gm9TBFNK7ypbrMrWZXBYqX2S1N8mc8DdoHW+Rl002Pc=
-github.com/bwesterb/go-and v0.4.1 h1:s9X+EkXQM2PelJxvrOYEWApBjnnFxYcjI+D3ZppKhR8=
-github.com/bwesterb/go-and v0.4.1/go.mod h1:cRdxdl7AAAqjsz0oIoQUezTCZHvbyJvRny1jg+JtK3c=
+github.com/bwesterb/go-and v0.4.3 h1:3nAM/FfK5gWn48+W8DLgnlTvhYXEBezzXSd8cNPcZ58=
+github.com/bwesterb/go-and v0.4.3/go.mod h1:UEzsl4T4nQuCfECO/KYhCBA9QQJbAHfxy/15hf3b2Vc=
 github.com/bwesterb/go-xmssmt v1.6.2 h1:bknWH1GJKdoylcO6H3giJ2rRA8IePouzCJ1QAJc2K9A=
 github.com/bwesterb/go-xmssmt v1.6.2/go.mod h1:QLH0pSV5zIQE1o/QtNoGMovBP3BFMPXQz1BioUCXEqc=
 github.com/cespare/xxhash v1.1.0 h1:a6HrQnmkObjyL+Gs60czilIUGqrzKutQD6XZog3p+ko=

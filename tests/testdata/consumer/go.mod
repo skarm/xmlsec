@@ -10,7 +10,7 @@ require (
 require (
 	filippo.io/bigmod v0.1.0 // indirect
 	github.com/bwesterb/byteswriter v1.0.0 // indirect
-	github.com/bwesterb/go-and v0.4.1 // indirect
+	github.com/bwesterb/go-and v0.4.3 // indirect
 	github.com/bwesterb/go-xmssmt v1.6.2 // indirect
 	github.com/cespare/xxhash v1.1.0 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect

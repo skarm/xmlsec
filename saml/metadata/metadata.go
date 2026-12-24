@@ -647,6 +647,7 @@ func parse(ctx context.Context, d *document.Document, at time.Time, o Options) (
 			return nil, err
 		}
 	}
+
 	snapshot := &Snapshot{entities: map[string]*Entity{}, expires: at.Add(o.MaxLifetime)}
 
 	expires, err := expiry(d.Root(), at, snapshot.expires)
@@ -790,6 +791,7 @@ func (p *metadataParser) visitEntity(element document.Element, expires time.Time
 
 func (p *metadataParser) readEntityRoles(entity *Entity, children []document.Element) error {
 	hasRole, finished := false, false
+
 	for _, child := range children {
 		switch child.Name() {
 		case xmlutil.Name(Namespace, string(ServiceProvider)), xmlutil.Name(Namespace, string(IdentityProvider)), xmlutil.Name(Namespace, string(AuthenticationAuthority)), xmlutil.Name(Namespace, string(AttributeAuthority)), xmlutil.Name(Namespace, string(PolicyDecisionPoint)):
@@ -798,6 +800,7 @@ func (p *metadataParser) readEntityRoles(entity *Entity, children []document.Ele
 			}
 
 			hasRole = true
+
 			kind := RoleType(child.Name().Local)
 			if entity.roles[kind] != nil {
 				return ErrMetadata
@@ -979,6 +982,7 @@ func readRoleContent(ctx context.Context, role *Role, children []document.Elemen
 			}
 
 			role.advertised = append(role.advertised, child)
+
 			continue
 		}
 
@@ -986,45 +990,47 @@ func readRoleContent(ctx context.Context, role *Role, children []document.Elemen
 			return ErrMetadata
 		}
 
-		switch child.Name().Local {
+		var err error
+
+		switch name.Local {
 		case xmlNameKeyDescriptor:
-			if err := appendRoleKeys(ctx, role, child, o.MaxKeysPerRole); err != nil {
-				return err
-			}
+			err = appendRoleKeys(ctx, role, child, o.MaxKeysPerRole)
 		case nameNameIDFormat:
-			if err := appendRoleNameIDFormat(role, child); err != nil {
-				return err
-			}
+			err = appendRoleNameIDFormat(role, child)
 		case SingleSignOnService, SingleLogoutService, AssertionConsumerService, ArtifactResolutionService, ManageNameIDService, NameIDMappingService, AuthnQueryService, AttributeService, AuthzService, AssertionIDRequestService:
 			endpointCount++
 			if endpointCount > o.MaxEndpointsPerRole {
 				return ErrMetadata
 			}
 
-			if err := appendRoleEndpoint(role, child, o); err != nil {
-				return err
-			}
+			err = appendRoleEndpoint(role, child, o)
 		case xmlNameOrganization, xmlNameContactPerson:
-			if err := role.details.read(child); err != nil {
-				return err
-			}
+			err = role.details.read(child)
 		case attributeServiceElement:
-			if err := role.readService(child); err != nil {
-				return err
-			}
+			err = role.readService(child)
 		case xmlNameAttributeProfile:
-			value, err := xmlutil.Simple(child, maxDetailBytes)
-			if err != nil || !allowsAttributeMetadata(role.kind) || !profile.URI(value) || len(role.profiles) >= maxDetails || len(role.advertised) > 0 {
-				return ErrMetadata
-			}
-
-			role.profiles = append(role.profiles, value)
+			err = appendRoleAttributeProfile(role, child)
 		case xmlNameExtensions:
 			// Protected role content is not interpreted.
 		default:
 			return ErrMetadata
 		}
+
+		if err != nil {
+			return err
+		}
 	}
+
+	return nil
+}
+
+func appendRoleAttributeProfile(role *Role, child document.Element) error {
+	value, err := xmlutil.Simple(child, maxDetailBytes)
+	if err != nil || !allowsAttributeMetadata(role.kind) || !profile.URI(value) || len(role.profiles) >= maxDetails || len(role.advertised) > 0 {
+		return ErrMetadata
+	}
+
+	role.profiles = append(role.profiles, value)
 
 	return nil
 }
@@ -1114,6 +1120,7 @@ func parseEndpoint(c document.Element, o Options) (Endpoint, error) {
 	if c.Name().Local == AssertionIDRequestService && e.Binding == URI && strings.Contains(e.Location, "?") {
 		return Endpoint{}, ErrMetadata
 	}
+
 	if indexed {
 		n, err := profile.Index(xmlutil.Attr(c, xmlNameIndex))
 		if err != nil {

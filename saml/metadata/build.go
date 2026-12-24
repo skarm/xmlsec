@@ -159,6 +159,7 @@ func Build(ctx context.Context, s EntityDescriptor, at time.Time, o Options) (*d
 	if err := appendLocations(root, s.AdditionalLocations); err != nil {
 		return nil, err
 	}
+
 	d, e := xmlutil.Document(ctx, root)
 	if e != nil {
 		return nil, e
@@ -286,6 +287,7 @@ func appendCacheDuration(duration time.Duration, root *tree.Node) error {
 
 func appendRoles(ctx context.Context, s *EntityDescriptor, root *tree.Node, o Options) error {
 	remaining := o.MaxBytes
+
 	for _, r := range []struct {
 		kind RoleType
 		spec *RoleDescriptor
@@ -385,5 +387,6 @@ func (r *RoleDescriptor) appendRole(ctx context.Context, root *tree.Node, kind R
 	}
 
 	xmlutil.Add(root, n)
+
 	return nil
 }

@@ -217,6 +217,7 @@ func verifyResponseSet(ctx context.Context, d *document.Document, keys []crypto.
 			return nil, err
 		}
 	}
+
 	root := d.Root()
 	required := []string{lexicon.SAMLAttrID, nameVersion, nameIssueInstant}
 
@@ -291,6 +292,7 @@ func verifyWebResponseChildren(ctx context.Context, d *document.Document, childr
 		extensions = children[pos]
 		pos++
 	}
+
 	if pos >= len(children) || children[pos].Name() != xmlutil.Name(ProtocolNamespace, xmlNameStatus) {
 		return nil, ErrProfile
 	}
@@ -1120,6 +1122,7 @@ func parseAttributes(ctx context.Context, a document.Element, l Limits, allowUUI
 	if err := checkDCE(out); err != nil {
 		return nil, err
 	}
+
 	return out, nil
 }
 

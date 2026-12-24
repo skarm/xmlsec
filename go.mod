@@ -12,7 +12,7 @@ require (
 
 require (
 	github.com/bwesterb/byteswriter v1.0.0 // indirect
-	github.com/bwesterb/go-and v0.4.1 // indirect
+	github.com/bwesterb/go-and v0.4.3 // indirect
 	github.com/cespare/xxhash v1.1.0 // indirect
 	github.com/edsrzf/mmap-go v1.2.0 // indirect
 	github.com/nightlyone/lockfile v1.0.0 // indirect

@@ -118,51 +118,25 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 		return nil, e
 	}
 
-	if ctx == nil || !profile.ID(s.ID) || !profile.ID(s.Assertion.ID) || s.ID == s.Assertion.ID || !validResponseCorrelation(s.InResponseTo, s.unsolicited) || !profile.URI(s.Issuer) || !profile.URI(s.Audience) || !profile.Endpoint(s.Destination, true) || s.IssueInstant.IsZero() {
+	if ctx == nil {
 		return nil, ErrProfile
 	}
 
-	root := xmlutil.Node(prefixProtocol, ProtocolNamespace, lexicon.SAMLElementResponse)
-
-	root.NS = []tree.Namespace{{Prefix: prefixProtocol, URI: ProtocolNamespace}, {Prefix: prefixAssertion, URI: AssertionNamespace}, {Prefix: lexicon.PrefixDSig, URI: xmlutil.DS}}
-	if s.SOAPContext {
-		root.NS = append(root.NS, tree.Namespace{Prefix: prefixSOAP, URI: binding.SOAPNamespace})
+	root, e := responseHeader(s)
+	if e != nil {
+		return nil, e
 	}
 
-	for _, v := range [][2]string{{lexicon.SAMLAttrID, s.ID}, {nameVersion, version20}, {nameIssueInstant, profile.Time(s.IssueInstant)}, {nameDestination, s.Destination}} {
-		xmlutil.Set(root, v[0], v[1])
-	}
-
-	if err := setConsent(root, s.Consent); err != nil {
-		return nil, err
-	}
-
-	if !s.unsolicited {
-		xmlutil.Set(root, nameInResponseTo, s.InResponseTo)
-	}
-
-	issue := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameIssuer)
-	xmlutil.Text(issue, s.Issuer)
-	xmlutil.Add(root, issue)
-
-	if s.Status.Code != "" && s.Status.Code != Success {
-		return nil, ErrProfile
-	}
-
-	var extensions []document.Name
-	if s.Extensions != nil {
-		extensions, e = extensionNames(s.Extensions.Root())
-		if e != nil {
-			return nil, e
-		}
-
-		appendDocument(root, s.Extensions)
+	extensions, e := appendResponseExtensions(root, s.Extensions)
+	if e != nil {
+		return nil, e
 	}
 
 	status, e := statusNode(s.Status)
 	if e != nil {
 		return nil, e
 	}
+
 	xmlutil.Add(root, status)
 
 	a, e := assertionNode(ctx, s)
@@ -215,6 +189,7 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 			return nil, err
 		}
 	}
+
 	if encryption == nil {
 		_, e = VerifyResponse(ctx, d, []crypto.PublicKey{verificationKey(key)}, ResponseOptions{ExpectedAttester: s.Assertion.Attester, AllowedExtensions: extensions, AdviceKeys: key.PreserveKeys, AllowContextDeclaration: true, AllowUUIDXML: true, Issuer: s.Issuer, Audience: s.Audience, Destination: s.Destination, ExpectedRequestID: s.InResponseTo, At: s.IssueInstant, Limits: s.Limits, Policy: key.Policy, producedCertificate: s.Assertion.HolderOfKeyCertificate, unsolicited: s.unsolicited, AllowProxyRestriction: s.Assertion.ProxyRestriction != nil, BaseIDs: s.BaseIDs})
 		if e != nil {
@@ -223,6 +198,56 @@ func SignResponse(ctx context.Context, s Response, key SigningKey) (*document.Do
 	}
 
 	return d, nil
+}
+
+func responseHeader(s Response) (*tree.Node, error) {
+	if !profile.ID(s.ID) || !profile.ID(s.Assertion.ID) || s.ID == s.Assertion.ID || !validResponseCorrelation(s.InResponseTo, s.unsolicited) || !profile.URI(s.Issuer) || !profile.URI(s.Audience) || !profile.Endpoint(s.Destination, true) || s.IssueInstant.IsZero() {
+		return nil, ErrProfile
+	}
+
+	root := xmlutil.Node(prefixProtocol, ProtocolNamespace, lexicon.SAMLElementResponse)
+
+	root.NS = []tree.Namespace{{Prefix: prefixProtocol, URI: ProtocolNamespace}, {Prefix: prefixAssertion, URI: AssertionNamespace}, {Prefix: lexicon.PrefixDSig, URI: xmlutil.DS}}
+	if s.SOAPContext {
+		root.NS = append(root.NS, tree.Namespace{Prefix: prefixSOAP, URI: binding.SOAPNamespace})
+	}
+
+	for _, v := range [][2]string{{lexicon.SAMLAttrID, s.ID}, {nameVersion, version20}, {nameIssueInstant, profile.Time(s.IssueInstant)}, {nameDestination, s.Destination}} {
+		xmlutil.Set(root, v[0], v[1])
+	}
+
+	if err := setConsent(root, s.Consent); err != nil {
+		return nil, err
+	}
+
+	if !s.unsolicited {
+		xmlutil.Set(root, nameInResponseTo, s.InResponseTo)
+	}
+
+	issue := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameIssuer)
+	xmlutil.Text(issue, s.Issuer)
+	xmlutil.Add(root, issue)
+
+	if s.Status.Code != "" && s.Status.Code != Success {
+		return nil, ErrProfile
+	}
+
+	return root, nil
+}
+
+func appendResponseExtensions(root *tree.Node, extensions *document.Document) ([]document.Name, error) {
+	if extensions == nil {
+		return nil, nil
+	}
+
+	names, err := extensionNames(extensions.Root())
+	if err != nil {
+		return nil, err
+	}
+
+	appendDocument(root, extensions)
+
+	return names, nil
 }
 
 func signResponseAssertion(ctx context.Context, d *document.Document, k xmlsig.SigningKey, key SigningKey, protectNamespaces bool, encryption *EncryptionOptions) (*document.Document, error) {
@@ -330,62 +355,73 @@ func assertionNode(ctx context.Context, s Response) (*tree.Node, error) {
 	if err := appendWebContext(auth, a); err != nil {
 		return nil, err
 	}
+
 	xmlutil.Add(node, auth)
 
 	if len(a.Attributes) > 0 {
-		statement := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAttributeStatement)
-		seen := map[[2]string]struct{}{}
-
-		for _, v := range a.Attributes {
-			format := v.NameFormat
-			if format == "" {
-				format = AttributeUnspecified
-			}
-
-			key := attributeKey(v.Name, format, v.XACMLDataType != "" && v.LDAPType == "")
-			if _, exists := seen[key]; v.Name == "" || len(v.Name) > maximumAttributeNameBytes || !profile.URI(format) || !validAttributeName(v.Name, format) || len(v.FriendlyName) > maximumFriendlyNameBytes || len(v.Values)+len(v.XMLValues) < 1 || len(v.Values)+len(v.XMLValues) > l.MaxValuesPerAttribute || exists {
-				return nil, ErrProfile
-			}
-
-			seen[key] = struct{}{}
-			attr := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAttribute)
-			xmlutil.Set(attr, nameAttributeName, v.Name)
-			xmlutil.Set(attr, xmlNameNameFormat, format)
-
-			if v.FriendlyName != "" {
-				xmlutil.Set(attr, xmlNameFriendlyName, v.FriendlyName)
-			}
-
-			if err := writeProfileAttributes(attr, v); err != nil {
-				return nil, err
-			}
-
-			if len(v.XMLValues) > 0 {
-				if err := appendUUIDXML(ctx, attr, v, l); err != nil {
-					return nil, err
-				}
-			}
-
-			for i, s := range v.Values {
-				if len(s) > l.MaxValueBytes {
-					return nil, ErrProfile
-				}
-
-				value := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAttributeValue)
-				if err := writeValueType(value, v, i); err != nil {
-					return nil, err
-				}
-				xmlutil.Text(value, s)
-				xmlutil.Add(attr, value)
-			}
-
-			xmlutil.Add(statement, attr)
+		statement, err := attributeStatementNode(ctx, a.Attributes, l)
+		if err != nil {
+			return nil, err
 		}
 
 		xmlutil.Add(node, statement)
 	}
 
 	return node, nil
+}
+
+func attributeStatementNode(ctx context.Context, attributes []Attribute, l Limits) (*tree.Node, error) {
+	statement := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAttributeStatement)
+	seen := map[[2]string]struct{}{}
+
+	for _, v := range attributes {
+		format := v.NameFormat
+		if format == "" {
+			format = AttributeUnspecified
+		}
+
+		key := attributeKey(v.Name, format, v.XACMLDataType != "" && v.LDAPType == "")
+		if _, exists := seen[key]; v.Name == "" || len(v.Name) > maximumAttributeNameBytes || !profile.URI(format) || !validAttributeName(v.Name, format) || len(v.FriendlyName) > maximumFriendlyNameBytes || len(v.Values)+len(v.XMLValues) < 1 || len(v.Values)+len(v.XMLValues) > l.MaxValuesPerAttribute || exists {
+			return nil, ErrProfile
+		}
+
+		seen[key] = struct{}{}
+		attr := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAttribute)
+		xmlutil.Set(attr, nameAttributeName, v.Name)
+		xmlutil.Set(attr, xmlNameNameFormat, format)
+
+		if v.FriendlyName != "" {
+			xmlutil.Set(attr, xmlNameFriendlyName, v.FriendlyName)
+		}
+
+		if err := writeProfileAttributes(attr, v); err != nil {
+			return nil, err
+		}
+
+		if len(v.XMLValues) > 0 {
+			if err := appendUUIDXML(ctx, attr, v, l); err != nil {
+				return nil, err
+			}
+		}
+
+		for i, s := range v.Values {
+			if len(s) > l.MaxValueBytes {
+				return nil, ErrProfile
+			}
+
+			value := xmlutil.Node(prefixAssertion, AssertionNamespace, xmlNameAttributeValue)
+			if err := writeValueType(value, v, i); err != nil {
+				return nil, err
+			}
+
+			xmlutil.Text(value, s)
+			xmlutil.Add(attr, value)
+		}
+
+		xmlutil.Add(statement, attr)
+	}
+
+	return statement, nil
 }
 
 func validateProducedAssertion(ctx context.Context, d *document.Document, s Response) error {

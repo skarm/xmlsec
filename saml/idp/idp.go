@@ -268,6 +268,7 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 	if !r.MatchesSubject(protocol.NameIdentifier{Value: a.NameID, Format: a.NameIDFormat, NameQualifier: a.NameQualifier, SPNameQualifier: a.SPNameQualifier, SPProvidedID: a.SPProvidedID}) {
 		return i.Reject(ctx, request, protocol.Status{Code: protocol.Responder}, at)
 	}
+
 	spec.InResponseTo = r.ID()
 	spec.SOAPContext = r.ResponseBinding() == metadata.PAOS || r.ResponseBinding() == metadata.HTTPArtifact
 	spec.Assertion.ChannelBindings = protocol.CloneChannelBindings(request.channels)

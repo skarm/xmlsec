@@ -93,6 +93,7 @@ func confirmationNode(s Response) (*tree.Node, error) {
 
 		xmlutil.Add(conf, id)
 	}
+
 	xmlutil.Add(conf, data)
 
 	return conf, nil
