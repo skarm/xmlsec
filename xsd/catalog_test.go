@@ -153,3 +153,37 @@ func TestImportedNotationSources(t *testing.T) {
 		}
 	}
 }
+
+// XSD 1.1 simple092 and simple093 prohibit a bare NOTATION item or
+// member. particlesZ007 expects the opposite for the union. Test the
+// edition boundary and a usable enumerated restriction independently.
+func TestNotationCarriersByEdition(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:notation name="jpeg" public="image/jpeg"/>
+		<xs:notation name="png" public="image/png"/>
+		<xs:simpleType name="image"><xs:restriction base="xs:NOTATION">
+			<xs:enumeration value="jpeg"/>
+		</xs:restriction></xs:simpleType><xs:simpleType name="carrier">`
+	const tail = `</xs:simpleType><xs:element name="doc" type="carrier"/></xs:schema>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		opts := xsd.CompileOptions{Version: v}
+		for _, kind := range []string{`<xs:list itemType="image"/>`, `<xs:union memberTypes="image"/>`} {
+			bare := strings.Replace(kind, `"image"`, `"xs:NOTATION"`, 1)
+			_, err := xsd.Compile(t.Context(), xml(t, head+bare+tail), opts)
+			if v == xsd.Version10 && err != nil || v == xsd.Version11 && !errors.Is(err, xsd.ErrSchema) {
+				t.Fatal(v, bare, err)
+			}
+			s := schema(t, head+kind+tail, opts)
+			for _, literal := range []string{"jpeg", "png", "undeclared"} {
+				_, err := s.Validate(t.Context(), xml(t, "<doc>"+literal+"</doc>"))
+				if literal == "jpeg" && err != nil || literal != "jpeg" && !errors.Is(err, xsd.ErrValidation) {
+					t.Fatal(v, kind, literal, err)
+				}
+			}
+			bad := strings.Replace(head, `value="jpeg"`, `value="missing"`, 1)
+			if _, err := xsd.Compile(t.Context(), xml(t, bad+kind+tail), opts); !errors.Is(err, xsd.ErrSchema) {
+				t.Fatal(v, kind, err)
+			}
+		}
+	}
+}

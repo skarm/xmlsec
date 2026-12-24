@@ -191,5 +191,5 @@ order	requirement	local_tests	peer_tests	JAXP_difference	scope_status
 190	N-XML-ORDINARY-ERROR	3	document:TestXMLContractsJAXP	reject/reject	covered
 191	N-XML11-INPUT-XML11	7	tests/interop:TestXML11JAXP		covered
 192	N-XML11-INPUT-NSXML11	7	tests/interop:TestXML11JAXP		covered
-193	N-XML-SCHEMA-VALIDATION-XSD10-STRUCTURES	29	xsd:TestIdentityConstraintsAgainstLibxml		open
-194	N-XML-SCHEMA-VALIDATION-XSD11-STRUCTURES	33	xsd:TestIdentityConstraintsAgainstLibxml		open
+193	N-XML-SCHEMA-VALIDATION-XSD10-STRUCTURES	35	xsd:TestIdentityConstraintsAgainstLibxml, tests/cmd/xmlprofile:TestXSDDeclaredAttributesXerces		covered
+194	N-XML-SCHEMA-VALIDATION-XSD11-STRUCTURES	39	xsd:TestIdentityConstraintsAgainstLibxml, tests/cmd/xmlprofile:TestXSDDeclaredAttributesXerces		covered

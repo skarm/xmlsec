@@ -56,7 +56,7 @@ func main() {
 	case "xml":
 		err = s.xmlCatalog(context.Background())
 	case "xsd":
-		err = s.schemas(context.Background())
+		err = s.schemas(context.Background(), printObservation)
 	default:
 		panic("unknown catalog")
 	}

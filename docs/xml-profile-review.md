@@ -2,9 +2,11 @@
 
 The [ordered checklist](xml-profile-checks.tsv) follows the 190 XML Security,
 two XML 1.1 input and two XML Schema validation entries selected from the
-[normative register](conformance.json) on 2026-12-19. All 84 distinct mapped test functions passed,
-including eight referenced as independent checks. The first 192 have
-evidence for the stated profiles. Both XSD structures entries remain open.
+[normative register](conformance.json) on 2026-12-19. The initial review passed all 84 mapped test functions,
+including eight referenced as independent checks. The two XSD structures
+entries now have a separate classification and a declared-root replay for
+the previously unassessed configurations. This completes the evidence for
+all 194 selected requirements.
 The counts are for selected contracts, not certification of an entire standard.
 
 ## XML and Namespaces
@@ -55,6 +57,15 @@ publisher files or expectations were edited.
   177 rows outside the binary comparison. The [open cases](xsd-open-cases.tsv)
   and [remaining exclusions](xsd-skipped.tsv) retain the edition, test set,
   file and reason. A binary match only compares acceptance or rejection.
+
+[TestXSDCatalogReview](../tests/cmd/xmlprofile/catalog_review_test.go)
+replays all 81,226 observations from the pinned suite. It checks each
+edition’s counts and the status, edition, set, name, expectation, path and
+multiplicity of every one of the 243 observations outside the matches.
+A newly failing case or a missing reviewed case fails the test even when the
+totals stay constant. The separate controls below classify those observations
+and exercise the missing configurations. A successful review leaves the 46
+publisher disagreements and 197 non-binary assessments in the raw results.
 
 ### Changes since the 80,914-match run
 
@@ -131,7 +142,14 @@ no exception for a repeated identical hint after namespace use in
 addB163.v. The corresponding 1.1 rules allow ignoring later hints.
 The particlesZ007 union uses bare NOTATION. Its expected result conflicts
 with the interpretation in simple093. The implementation retains the
-stricter check. Both structures requirements remain open.
+stricter check. [TestNotationCarriersByEdition](../xsd/catalog_test.go)
+checks both bare list and union declarations in both editions. The 1.0
+profile permits these declarations. The 1.1 profile follows simple092 and
+simple093 and rejects both at compilation. Both editions accept an
+enumerated member, reject an undeclared name in its enumeration and reject
+a declared but non-enumerated value at validation. This is a profile choice
+about when to reject bare use. The conflicting publisher results remain
+visible.
 
 ### Rechecking the 46 remaining differences
 
@@ -205,6 +223,17 @@ and a copy stripped of the disputed attributes for lack of a declaration
 for doc. With an explicit `xsi:type="xs:anyType"` both copies pass. These
 88 checks per processor isolate the missing root declaration. They give
 no evidence that the disputed attributes caused a rejection.
+
+[TestXSDDeclaredAttributes](../tests/cmd/xmlprofile/declared_test.go)
+and the [Xerces comparison](../tests/cmd/xmlprofile/testdata/DeclaredAttributes.java)
+repeat these cases with an explicit mixed-content declaration for doc and
+its optional child e, with no attribute wildcard. Go and Xerces agree on
+all 54 controls across the two editions. Both reject the 22 originals for
+disallowed attributes and accept the 22 copies without them. Another ten
+controls isolate the individual attributes on attMd010 and attMd011,
+including the misspelled schemaLocation on e. All ten fail specifically for
+a disallowed attribute. These controls supply a declaration absent from the
+publisher inputs, which keep their original unassessed status.
 
 #### Blocked by the principal schema (16)
 
@@ -350,7 +379,9 @@ the catalogs offline. Its larger XML limits apply only to diagnostics.
 (cd "$D/xmlconf" && xmllint --nonet --noent --dtdattr xmlconf.xml > ../catalog.xml)
 go run ./tests/cmd/xmlprofile xml "$D" > "$D/xml.tsv"
 go run ./tests/cmd/xmlprofile xsd "$D" > "$D/xsd.tsv"
-XMLSEC_XMLPROFILE_DIR="$D" go test -count=1 -run '^TestXSD(ResidualCauses|IncompleteAssessments|Unscored)$' ./tests/cmd/xmlprofile
+# Put the three Xerces replay jars listed above in D/peer and use a JDK with source-file launch.
+XMLSEC_XMLPROFILE_DIR="$D" XMLSEC_XERCES_CLASSPATH="$D/peer/*" \
+  go test -count=1 -v -run '^TestXSD(CatalogReview|ResidualCauses|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?)$' ./tests/cmd/xmlprofile
 go test -count=1 -tags interop ./document -run 'TestXMLContracts|TestXMLListTypesLibxml'
 go test -count=1 -tags interop ./tests/interop -run TestXML11JAXP -suite portable,xmlsec
 go test -count=1 ./xsd

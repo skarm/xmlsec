@@ -55,7 +55,7 @@ func (s suite) readXML(file string, out any) error {
 	return xml.NewDecoder(f).Decode(out)
 }
 
-func (s suite) schemas(ctx context.Context) error {
+func (s suite) schemas(ctx context.Context, emit func(observation)) error {
 	var catalog struct {
 		Refs []link `xml:"testSetRef"`
 	}
@@ -72,7 +72,7 @@ func (s suite) schemas(ctx context.Context) error {
 		for _, g := range tests.Groups {
 			for _, v := range []string{"1.0", edition11} {
 				if tests.includes(g, v) {
-					s.runGroup(ctx, r.Href, g, v, printObservation)
+					s.runGroup(ctx, r.Href, g, v, emit)
 				}
 			}
 		}
