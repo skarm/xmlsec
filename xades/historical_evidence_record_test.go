@@ -291,27 +291,8 @@ func checkHistoricalSealingManifestGroup(t *testing.T, transforms []reference.Tr
 
 	f := newSealingFixture(t)
 	ctx := t.Context()
-	const object = `<payload ID="leaf">authenticated manifest data</payload>`
-	source, err := document.Parse(ctx, []byte(`<r xmlns:unused="urn:manifest-context">`+object+`</r>`), document.DefaultLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	f.cfg.Baseline = BaselineVerifyOptions{Signature: xmldsig.SignatureOptions{Manifests: xmldsig.ManifestPolicy{Mode: xmldsig.ManifestRecursive}}}
-	doc, baseline, err := SignBaseline(ctx, source, source.Root(), f.chain.LeafKey, f.chain.Leaf.Raw, BaselineSignOptions{
-		Template: xmldsig.SignatureTemplate{
-			SignatureMethod: xmldsig.ECDSASHA256, Canonicalization: reference.Transform{Algorithm: c14n.Exclusive},
-			References: []xmldsig.ReferenceTemplate{{ID: "top-ref", URI: "#top", Type: xmldsig.ManifestType}},
-			Objects: []xmldsig.ObjectTemplate{
-				{Manifest: &xmldsig.ManifestTemplate{ID: "top", References: []xmldsig.ReferenceTemplate{{ID: "nested-ref", URI: "#nested", Type: xmldsig.ManifestType}}}},
-				{Manifest: &xmldsig.ManifestTemplate{ID: "nested", References: []xmldsig.ReferenceTemplate{{ID: "leaf-ref", URI: "#leaf", Transforms: transforms}}}},
-			},
-		},
-		Properties: BaselineProperties{SigningTime: f.at.Add(-time.Hour)}, Validation: f.cfg.Baseline,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	doc, baseline := f.manifestGroup(t, transforms)
+	source := doc
 
 	// Build the ETSI group independently of the sealing adapter: two SignedInfo
 	// references, SignedInfo and SignatureValue, both manifest-bearing Objects,
@@ -554,4 +535,59 @@ func sealingFixtureWire(t *testing.T, f sealingFixture, serial int64, format Sea
 	}
 
 	return buffer.String(), body, *id
+}
+
+func (f *sealingFixture) manifestGroup(t *testing.T, transforms []reference.Transform) (*document.Document, *BaselineResult) {
+	t.Helper()
+	ctx := t.Context()
+	const object = `<payload ID="leaf">authenticated manifest data</payload>`
+	source, err := document.Parse(ctx, []byte(`<r ID="manifest-source" xmlns:unused="urn:manifest-context">`+object+`</r>`), document.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.cfg.Baseline = BaselineVerifyOptions{PolicyDocument: []byte("manifest policy"), Signature: xmldsig.SignatureOptions{Manifests: xmldsig.ManifestPolicy{Mode: xmldsig.ManifestRecursive}}}
+	doc, baseline, err := SignBaseline(ctx, source, source.Root(), f.chain.LeafKey, f.chain.Leaf.Raw, BaselineSignOptions{
+		Template: xmldsig.SignatureTemplate{
+			SignatureMethod: xmldsig.ECDSASHA256, Canonicalization: reference.Transform{Algorithm: c14n.Exclusive},
+			References: []xmldsig.ReferenceTemplate{{ID: "top-ref", URI: "#top", Type: xmldsig.ManifestType}},
+			Objects: []xmldsig.ObjectTemplate{
+				{Manifest: &xmldsig.ManifestTemplate{ID: "top", References: []xmldsig.ReferenceTemplate{{ID: "nested-ref", URI: "#nested", Type: xmldsig.ManifestType}}}},
+				{Manifest: &xmldsig.ManifestTemplate{ID: "nested", References: []xmldsig.ReferenceTemplate{{ID: "leaf-ref", URI: "#leaf", Transforms: transforms}}}},
+			},
+		},
+		Properties: BaselineProperties{SigningTime: f.at.Add(-time.Hour), Policy: &SignaturePolicy{Identifier: ObjectIdentifier{Identifier: "urn:manifest-policy"}, DigestMethod: xmldsig.SHA384}}, Validation: f.cfg.Baseline,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return doc, baseline
+}
+
+func TestHistoricalLocalDigestManifest(t *testing.T) {
+	t.Parallel()
+	f := newSealingFixture(t)
+	doc, _ := f.manifestGroup(t, nil)
+	options := f.cfg.Baseline
+	options.Signature.Manifests = xmldsig.ManifestPolicy{}
+	options.Signature.VerifyLocalDigestsFirst = true
+	accepted, err := VerifyBaseline(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, options)
+	if err != nil || len(accepted.Basic().Signature().Manifests()) != 2 {
+		t.Fatal("missing recursive verification", err)
+	}
+	raw, err := doc.XML(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered := bytes.Replace(raw, []byte("authenticated manifest data"), []byte("other manifest data"), 1)
+	changed, err := document.Parse(t.Context(), altered, document.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := VerifyBaseline(t.Context(), changed, xmldsig.Signatures(changed)[0], f.chain.Leaf.Raw, options)
+	failure, ok := errors.AsType[*xmldsig.ManifestReferenceError](err)
+	if result != nil || !errors.Is(err, xmldsig.ErrDigest) || !ok || failure.Reference.URI != "#leaf" {
+		t.Fatal("nested reference", err)
+	}
 }

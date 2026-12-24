@@ -226,9 +226,13 @@ func directHistoricalSignatureNode(t *testing.T, parent *tree.Node, namespace, l
 
 func rejectHistoricalConstraint(t *testing.T, validator *xades.HistoricalValidator, doc *document.Document, chain testcert.Chain, material xades.ValidationEvidence) *xades.HistoricalReport {
 	t.Helper()
-	result, report, err := validator.Validate(t.Context(), doc, xmldsig.Signatures(doc)[0], chain.Leaf.Raw, testcert.Now(), material)
-	if result != nil || !errors.Is(err, xades.ErrHistoricalConstraint) || !errors.Is(err, xades.ErrHistorical) || report.Indication() != xades.Indeterminate || report.SubIndication() != "SIG_CONSTRAINTS_FAILURE" {
-		t.Fatalf("constraint accepted or misclassified: result=%v, report=%v %s, error=%v", result, report.Indication(), report.SubIndication(), err)
+	var last *xades.HistoricalReport
+	for _, mode := range baselineScopes() {
+		result, report, err := validator.ValidateProcess(t.Context(), mode, doc, xmldsig.Signatures(doc)[0], chain.Leaf.Raw, testcert.Now(), material)
+		if result != nil || !errors.Is(err, xades.ErrHistoricalConstraint) || !errors.Is(err, xades.ErrHistorical) || report.Indication() != xades.Indeterminate || report.SubIndication() != "SIG_CONSTRAINTS_FAILURE" {
+			t.Fatalf("constraint accepted or misclassified: result=%v, report=%v %s, error=%v", result, report.Indication(), report.SubIndication(), err)
+		}
+		last = report
 	}
-	return report
+	return last
 }

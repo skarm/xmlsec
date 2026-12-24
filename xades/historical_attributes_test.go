@@ -82,20 +82,22 @@ func TestHistoricalSignerAttributeAuthorities(t *testing.T) {
 		doc := historicalCounterBase(t, chain, xades.BaselineProperties{
 			ClaimedRoles: []xades.PropertyValue{{Text: "claimed only"}}, CertifiedRoles: []xades.PropertyValue{historicalRoleProperty(t, ac)}, SignedAssertions: []xades.PropertyValue{{Text: signedRole}},
 		})
-		result, report, err := validator.Validate(t.Context(), doc, xmldsig.Signatures(doc)[0], chain.Leaf.Raw, testcert.Now(), xades.ValidationEvidence{Signer: material})
-		if err != nil {
-			t.Fatal(err, report.SubIndication())
-		}
-		roles := result.SignerAttributes()
-		if len(roles) != 2 || roles[0].Kind != xades.HistoricalX509AttributeCertificate || roles[1].Kind != xades.HistoricalSignedAssertion || roles[0].AuthoritySHA256 != sha256.Sum256(authority.Raw) || !roles[0].ValidationTime.Equal(testcert.Now()) || len(result.Baseline().ClaimedRoles()) != 1 {
-			t.Fatalf("verified and claimed roles: %+v", roles)
-		}
-		roles[0].Kind = "modified"
-		if result.SignerAttributes()[0].Kind != xades.HistoricalX509AttributeCertificate {
-			t.Fatal("returned role list aliases authenticated result")
+		for _, mode := range baselineScopes() {
+			result, report, err := validator.ValidateProcess(t.Context(), mode, doc, xmldsig.Signatures(doc)[0], chain.Leaf.Raw, testcert.Now(), xades.ValidationEvidence{Signer: material})
+			if err != nil {
+				t.Fatal(err, report.SubIndication())
+			}
+			roles := result.SignerAttributes()
+			if len(roles) != 2 || roles[0].Kind != xades.HistoricalX509AttributeCertificate || roles[1].Kind != xades.HistoricalSignedAssertion || roles[0].AuthoritySHA256 != sha256.Sum256(authority.Raw) || !roles[0].ValidationTime.Equal(testcert.Now()) || len(result.Baseline().ClaimedRoles()) != 1 {
+				t.Fatalf("verified and claimed roles: %+v", roles)
+			}
+			roles[0].Kind = "modified"
+			if result.SignerAttributes()[0].Kind != xades.HistoricalX509AttributeCertificate {
+				t.Fatal("returned role list aliases authenticated result")
+			}
 		}
 	}
-	if roleChecks != 2 || signedChecks != 2 {
+	if roleChecks != 2*len(baselineScopes()) || signedChecks != 2*len(baselineScopes()) {
 		t.Fatalf("authority policy calls = %d, %d", roleChecks, signedChecks)
 	}
 }
@@ -274,13 +276,15 @@ func TestHistoricalSignerAttributeBouncyCastle(t *testing.T) {
 	}}}
 	validator := newHistoricalValidator(t, xades.HistoricalConfig{SignerPKI: pki.HistoricalConfig{PKI: trust}, TSA: mustTSA(t, testcert.New(t)), SignerAttributes: &policy})
 	doc := parse(t, fixture.XML)
-	result, report, err := validator.Validate(t.Context(), doc, xmldsig.Signatures(doc)[0], fixture.Signer, testcert.Now(), xades.ValidationEvidence{Signer: material})
-	if err != nil {
-		t.Fatal(err, report.SubIndication())
-	}
-	roles := result.SignerAttributes()
-	if len(roles) != 1 || roles[0].AuthoritySHA256 != sha256.Sum256(fixture.Authority) {
-		t.Fatalf("Bouncy Castle role was not accepted: %+v", roles)
+	for _, mode := range baselineScopes() {
+		result, report, err := validator.ValidateProcess(t.Context(), mode, doc, xmldsig.Signatures(doc)[0], fixture.Signer, testcert.Now(), xades.ValidationEvidence{Signer: material})
+		if err != nil {
+			t.Fatal(err, report.SubIndication())
+		}
+		roles := result.SignerAttributes()
+		if len(roles) != 1 || roles[0].AuthoritySHA256 != sha256.Sum256(fixture.Authority) {
+			t.Fatalf("Bouncy Castle role was not accepted: %+v", roles)
+		}
 	}
 }
 
