@@ -28,9 +28,10 @@
 // and expiration rules. [Options] bounds parsing and supported metadata collections.
 //
 // [Resolver] supplies already-authenticated or explicitly trusted entities to SP/IdP
-// flows. A network implementation must authenticate, bound and cache its input and
-// honor cancellation. Entity IDs and endpoint URIs do not trigger retrieval in
-// this package. Artifact/SOAP, SLO, NameID and PAOS declarations are used by the
+// flows. [WellKnownResolver] explicitly retrieves a single configured HTTPS
+// entity URL with pinned XML signing keys and an allowlist for redirects.
+// Parsing a document alone never triggers remote resource retrieval.
+// Artifact/SOAP, SLO, NameID and PAOS declarations are used by the
 // corresponding protocol, artifact, session and ECP packages. Authentication,
 // attribute and authorization authorities also publish query and assertion-ID/URI
 // services used by saml/authority; parsing metadata

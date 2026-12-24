@@ -19,10 +19,6 @@ func requiredRoleEndpoint(kind RoleType) string {
 	}
 }
 
-func isAuthorityRole(kind RoleType) bool {
-	return kind == AuthenticationAuthority || kind == AttributeAuthority || kind == PolicyDecisionPoint
-}
-
 func validRoleEndpoint(kind RoleType, endpoint string) bool {
 	return slices.Contains(roleEndpointOrder(kind), endpoint)
 }

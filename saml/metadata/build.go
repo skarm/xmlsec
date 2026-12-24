@@ -24,10 +24,12 @@ const (
 	prefixMetadata = "md"
 )
 
-// KeyDescriptor advertises a DER certificate for signing, encryption or both uses.
+// KeyDescriptor advertises one key for signing, encryption or both uses.
 type KeyDescriptor struct {
 	// Use is signing, encryption or empty for both uses.
 	Use string
+	// KeyValue emits a ds:KeyValue. When both forms are present their keys must match.
+	KeyValue crypto.PublicKey
 	// CertificateDER is the DER certificate advertised for this key. It does not establish
 	// trust.
 	CertificateDER []byte
@@ -36,6 +38,22 @@ type KeyDescriptor struct {
 // RoleDescriptor supplies keys, endpoints and signature requirements for a supported
 // SAML role.
 type RoleDescriptor struct {
+	// AdditionalProtocols advertises other protocol URIs alongside SAML 2.0.
+	AdditionalProtocols []string
+	// ID is the optional XML identifier of the role.
+	ID string
+	// ErrorURL identifies operator support information, never a delivery endpoint.
+	ErrorURL string
+	// CacheDuration optionally narrows the enclosing metadata cache duration.
+	CacheDuration time.Duration
+	// AttributeProfiles lists attribute profile URIs for IdP or attribute authority roles.
+	AttributeProfiles []string
+	// AdvertisedAttributes declares possible SAML Attribute elements for these roles.
+	AdvertisedAttributes []document.Element
+	// AttributeServices lists the SP services requesting attributes.
+	AttributeServices []AttributeConsumingService
+	// Details supplies optional role-specific descriptive metadata.
+	Details Details
 	// Keys lists certificates advertised for this role and their intended uses.
 	Keys []KeyDescriptor
 	// Endpoints maps metadata element local names, such as [AssertionConsumerService],
@@ -47,7 +65,7 @@ type RoleDescriptor struct {
 	ValidUntil time.Time
 	// AuthnRequestsSigned declares that this SP signs its authentication requests.
 	AuthnRequestsSigned bool
-	// WantAuthnRequestsSigned declares that this IdP requires signed authentication
+	// WantAuthnRequestsSigned declares that this IdP requests signed authentication
 	// requests.
 	WantAuthnRequestsSigned bool
 	// WantAssertionsSigned declares that this SP requires signed assertions.
@@ -57,6 +75,12 @@ type RoleDescriptor struct {
 // EntityDescriptor supplies an entity identifier, expiration and optional SSO
 // provider and authority roles.
 type EntityDescriptor struct {
+	// Affiliation describes a federation of members in place of entity roles.
+	Affiliation *AffiliationDescriptor
+	// Details supplies optional descriptive metadata.
+	Details Details
+	// AdditionalLocations advertises supplementary metadata without fetching it.
+	AdditionalLocations []AdditionalMetadataLocation
 	// ID is the entity descriptor XML ID. Empty generates an unpredictable ID.
 	ID string
 	// EntityID is the required SAML entity identifier URI.
@@ -87,11 +111,12 @@ func Build(ctx context.Context, s EntityDescriptor, at time.Time, o Options) (*d
 		return nil, err
 	}
 
-	if ctx == nil || at.IsZero() || !s.ValidUntil.After(at) || s.ValidUntil.IsZero() || !profile.URI(s.EntityID) {
+	if ctx == nil || at.IsZero() || !s.ValidUntil.After(at) || s.ValidUntil.IsZero() || !validEntityID(s.EntityID) {
 		return nil, ErrMetadata
 	}
 
-	if s.SP == nil && s.IDP == nil && s.AuthnAuthority == nil && s.AttributeAuthority == nil && s.PDP == nil {
+	hasRoles := s.SP != nil || s.IDP != nil || s.AuthnAuthority != nil || s.AttributeAuthority != nil || s.PDP != nil
+	if hasRoles == (s.Affiliation != nil) {
 		return nil, ErrMetadata
 	}
 
@@ -119,10 +144,21 @@ func Build(ctx context.Context, s EntityDescriptor, at time.Time, o Options) (*d
 		return nil, err
 	}
 
-	if err := appendRoles(ctx, &s, root, o.MaxKeysPerRole); err != nil {
+	if s.Affiliation != nil {
+		if err := s.Affiliation.appendTo(ctx, root, o); err != nil {
+			return nil, err
+		}
+	} else if err := appendRoles(ctx, &s, root, o); err != nil {
 		return nil, err
 	}
 
+	if err := s.Details.appendTo(root); err != nil {
+		return nil, err
+	}
+
+	if err := appendLocations(root, s.AdditionalLocations); err != nil {
+		return nil, err
+	}
 	d, e := xmlutil.Document(ctx, root)
 	if e != nil {
 		return nil, e
@@ -248,7 +284,8 @@ func appendCacheDuration(duration time.Duration, root *tree.Node) error {
 	return nil
 }
 
-func appendRoles(ctx context.Context, s *EntityDescriptor, root *tree.Node, maxKeys int) error {
+func appendRoles(ctx context.Context, s *EntityDescriptor, root *tree.Node, o Options) error {
+	remaining := o.MaxBytes
 	for _, r := range []struct {
 		kind RoleType
 		spec *RoleDescriptor
@@ -257,68 +294,96 @@ func appendRoles(ctx context.Context, s *EntityDescriptor, root *tree.Node, maxK
 			continue
 		}
 
-		if len(r.spec.Keys) > maxKeys || validateEndpointExtensionValues(r.spec.Endpoints) != nil {
-			return ErrMetadata
+		if err := r.spec.appendRole(ctx, root, r.kind, o, &remaining); err != nil {
+			return err
 		}
-
-		if isAuthorityRole(r.kind) && (r.spec.AuthnRequestsSigned || r.spec.WantAuthnRequestsSigned || r.spec.WantAssertionsSigned) {
-			return ErrMetadata
-		}
-
-		n := md(string(r.kind))
-		xmlutil.Set(n, xmlNameProtocolSupportEnumeration, Protocol)
-
-		if !r.spec.ValidUntil.IsZero() {
-			xmlutil.Set(n, nameValidUntil, profile.Time(r.spec.ValidUntil))
-		}
-
-		switch r.kind {
-		case IdentityProvider:
-			xmlutil.Set(n, xmlNameWantAuthnRequestsSigned, strconv.FormatBool(r.spec.WantAuthnRequestsSigned))
-		case ServiceProvider:
-			xmlutil.Set(n, xmlNameAuthnRequestsSigned, strconv.FormatBool(r.spec.AuthnRequestsSigned))
-			xmlutil.Set(n, xmlNameWantAssertionsSigned, strconv.FormatBool(r.spec.WantAssertionsSigned))
-		}
-
-		for _, k := range r.spec.Keys {
-			if len(k.CertificateDER) > maximumCertificateBytes {
-				return ErrMetadata
-			}
-
-			encoded, err := tree.EncodeBase64(ctx, k.CertificateDER)
-			if err != nil {
-				return err
-			}
-
-			kd := md(xmlNameKeyDescriptor)
-			if k.Use != "" {
-				xmlutil.Set(kd, lexicon.AttrUse, k.Use)
-			}
-
-			ki := xmlutil.Node(lexicon.PrefixDSig, xmlutil.DS, lexicon.DSigElementKeyInfo)
-			xd := xmlutil.Node(lexicon.PrefixDSig, xmlutil.DS, lexicon.DSigElementX509Data)
-			xc := xmlutil.Node(lexicon.PrefixDSig, xmlutil.DS, lexicon.DSigElementX509Certificate)
-			xmlutil.Text(xc, encoded)
-			xmlutil.Add(xd, xc)
-			xmlutil.Add(ki, xd)
-			xmlutil.Add(kd, ki)
-			xmlutil.Add(n, kd)
-		}
-
-		order := roleEndpointOrder(r.kind)
-
-		used := map[string]struct{}{}
-
-		appendRoleEndpoints(order, r.spec, n, used)
-
-		for kind := range r.spec.Endpoints {
-			if _, exists := used[kind]; !exists {
-				return ErrMetadata
-			}
-		}
-
-		xmlutil.Add(root, n)
 	}
 
+	return nil
+}
+
+func (r *RoleDescriptor) appendRole(ctx context.Context, root *tree.Node, kind RoleType, o Options, remaining *int) error {
+	if len(r.Keys) > o.MaxKeysPerRole || validateEndpointExtensionValues(r.Endpoints) != nil {
+		return ErrMetadata
+	}
+
+	if (kind != ServiceProvider && (r.AuthnRequestsSigned || r.WantAssertionsSigned)) || (kind != IdentityProvider && r.WantAuthnRequestsSigned) {
+		return ErrMetadata
+	}
+
+	n := md(string(kind))
+	if r.ID != "" {
+		xmlutil.Set(n, lexicon.SAMLAttrID, r.ID)
+	}
+
+	if r.ErrorURL != "" {
+		xmlutil.Set(n, xmlNameErrorURL, r.ErrorURL)
+	}
+
+	if err := appendCacheDuration(r.CacheDuration, n); err != nil {
+		return err
+	}
+
+	if len(r.AdditionalProtocols) >= maxDetails {
+		return ErrMetadata
+	}
+
+	for _, uri := range r.AdditionalProtocols {
+		if !profile.URI(uri) || len(uri) > maxDetailBytes {
+			return ErrMetadata
+		}
+	}
+
+	xmlutil.Set(n, xmlNameProtocolSupportEnumeration, strings.Join(append([]string{Protocol}, r.AdditionalProtocols...), " "))
+
+	if !r.ValidUntil.IsZero() {
+		xmlutil.Set(n, nameValidUntil, profile.Time(r.ValidUntil))
+	}
+
+	switch kind {
+	case IdentityProvider:
+		xmlutil.Set(n, xmlNameWantAuthnRequestsSigned, strconv.FormatBool(r.WantAuthnRequestsSigned))
+	case ServiceProvider:
+		xmlutil.Set(n, xmlNameAuthnRequestsSigned, strconv.FormatBool(r.AuthnRequestsSigned))
+		xmlutil.Set(n, xmlNameWantAssertionsSigned, strconv.FormatBool(r.WantAssertionsSigned))
+	}
+
+	for _, k := range r.Keys {
+		if err := k.appendTo(ctx, n); err != nil {
+			return err
+		}
+	}
+
+	if err := r.Details.appendTo(n); err != nil {
+		return err
+	}
+
+	order := roleEndpointOrder(kind)
+
+	used := map[string]struct{}{}
+
+	appendRoleEndpoints(order, r, n, used)
+
+	if err := r.appendAttributes(ctx, n, kind, remaining); err != nil {
+		return err
+	}
+
+	if len(r.AttributeServices) > maxDetails || kind != ServiceProvider && len(r.AttributeServices) != 0 {
+		return ErrMetadata
+	}
+
+	for _, service := range r.AttributeServices {
+		if err := service.appendTo(ctx, n, remaining); err != nil {
+			return err
+		}
+	}
+
+	for kind := range r.Endpoints {
+		if _, exists := used[kind]; !exists {
+			return ErrMetadata
+		}
+	}
+
+	xmlutil.Add(root, n)
 	return nil
 }

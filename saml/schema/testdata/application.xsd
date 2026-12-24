@@ -1,0 +1,23 @@
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion"
+    xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol"
+    targetNamespace="urn:test:accounts" xmlns:c="urn:test:accounts">
+  <xs:import namespace="urn:oasis:names:tc:SAML:2.0:assertion" schemaLocation="saml-schema-assertion-2.0.xsd"/>
+  <xs:import namespace="urn:oasis:names:tc:SAML:2.0:protocol" schemaLocation="saml-schema-protocol-2.0.xsd"/>
+  <xs:complexType name="Account">
+    <xs:complexContent>
+      <xs:extension base="a:BaseIDAbstractType">
+        <xs:sequence><xs:element ref="c:Key"/></xs:sequence>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="Key" type="xs:NCName"/>
+  <xs:complexType name="LookupType">
+    <xs:complexContent>
+      <xs:extension base="p:SubjectQueryAbstractType">
+        <xs:sequence><xs:element ref="c:Key"/></xs:sequence>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+  <xs:element name="Lookup" type="c:LookupType"/>
+</xs:schema>

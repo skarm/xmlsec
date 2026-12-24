@@ -6,7 +6,7 @@ import (
 )
 
 // Resolver returns already-authenticated or explicitly trusted metadata. A
-// network implementation must authenticate, bound and cache metadata itself;
+// network implementation must authenticate and bound metadata and any caching;
 // Lookup must not infer trust from the entityID merely being an HTTPS URL.
 type Resolver interface {
 	// Lookup returns trusted metadata for an entity ID that is valid at the supplied time.

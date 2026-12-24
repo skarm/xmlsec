@@ -10,12 +10,13 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/skarm/xmlsec/saml/schema"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
-	"github.com/skarm/xmlsec/internal/tree"
-	"github.com/skarm/xmlsec/internal/x509cert"
 	"github.com/skarm/xmlsec/internal/xmlchar"
 	"github.com/skarm/xmlsec/saml/internal/profile"
 	"github.com/skarm/xmlsec/saml/internal/xmlsig"
@@ -175,6 +176,12 @@ func selectACS(endpoints []Endpoint, index *uint16, accepts func(Endpoint) bool)
 
 // Role retains immutable role metadata and its effective expiration time.
 type Role struct {
+	protocols            []string
+	errorURL             string
+	profiles             []string
+	advertised           []document.Element
+	services             []AttributeConsumingService
+	details              Details
 	kind                 RoleType
 	keys                 []key
 	endpoints            map[string][]Endpoint
@@ -183,6 +190,16 @@ type Role struct {
 	authnSigned          bool
 	wantAuthnSigned      bool
 	wantAssertionsSigned bool
+}
+
+// Protocols returns the XML list in published order, including opaque
+// protocol identifiers. Other protocols never authorize SAML exchanges.
+func (r *Role) Protocols() []string {
+	if r == nil {
+		return nil
+	}
+
+	return append([]string(nil), r.protocols...)
 }
 
 // Type returns the metadata role type.
@@ -242,7 +259,7 @@ func (r *Role) Certificates(use string) [][]byte {
 	var out [][]byte
 
 	for _, k := range r.keys {
-		if k.use == "" || k.use == use {
+		if len(k.der) > 0 && (k.use == "" || k.use == use) {
 			out = append(out, bytes.Clone(k.der))
 		}
 	}
@@ -255,6 +272,11 @@ func (r *Role) Certificates(use string) [][]byte {
 func (r *Role) SigningKeys() []crypto.PublicKey {
 	return r.keysForUse(keyUseSigning)
 }
+
+// TLSKeys returns candidate TLS keys under the authenticated role's signing
+// and unspecified descriptors (SAML Metadata erratum E62). It does not configure
+// a TLS client or establish hostname, certificate or transport trust.
+func (r *Role) TLSKeys() []crypto.PublicKey { return r.keysForUse(keyUseSigning) }
 
 // EncryptionKeys returns owned, deduplicated keys from encryption or unspecified
 // KeyDescriptors. Signing-only descriptors cannot authorize encryption.
@@ -309,9 +331,12 @@ func (r *Role) BrowserACS(binding string, index *uint16) (Endpoint, error) {
 // Entity retains immutable metadata for one entity, its supported roles and effective
 // expiration.
 type Entity struct {
-	id      string
-	expires time.Time
-	roles   map[RoleType]*Role
+	affiliation *Affiliation
+	details     Details
+	locations   []AdditionalMetadataLocation
+	id          string
+	expires     time.Time
+	roles       map[RoleType]*Role
 }
 
 // ID returns the metadata entity identifier.
@@ -446,6 +471,8 @@ func (s *Snapshot) Entities() []*Entity {
 // Options sets metadata parsing budgets, endpoint restrictions and signature
 // algorithms.
 type Options struct {
+	// Schemas optionally checks metadata against the pinned OASIS schemas.
+	Schemas *schema.Set
 	// MaxBytes bounds metadata XML; zero selects 2 MiB, with a 16 MiB maximum.
 	MaxBytes int
 	// MaxEntities bounds entity descriptors; zero selects 128, with a maximum of 4096.
@@ -615,6 +642,11 @@ func expiry(e document.Element, at, parent time.Time) (time.Time, error) {
 }
 
 func parse(ctx context.Context, d *document.Document, at time.Time, o Options) (*Snapshot, error) {
+	if o.Schemas != nil {
+		if _, err := o.Schemas.Validate(ctx, d); err != nil {
+			return nil, err
+		}
+	}
 	snapshot := &Snapshot{entities: map[string]*Entity{}, expires: at.Add(o.MaxLifetime)}
 
 	expires, err := expiry(d.Root(), at, snapshot.expires)
@@ -673,7 +705,7 @@ func (p *metadataParser) visitGroup(element document.Element, expires time.Time,
 		return ErrMetadata
 	}
 
-	if id := xmlutil.Attr(element, lexicon.SAMLAttrID); id != "" && !profile.ID(id) {
+	if id, present := element.Attribute(document.Name{Local: lexicon.SAMLAttrID}); present && !profile.ID(id) {
 		return ErrMetadata
 	}
 
@@ -683,8 +715,9 @@ func (p *metadataParser) visitGroup(element document.Element, expires time.Time,
 	}
 
 	count := 0
+	seenExtension := false
 
-	for _, child := range children {
+	for i, child := range children {
 		switch child.Name() {
 		case xmlutil.Name(Namespace, xmlNameEntityDescriptor), xmlutil.Name(Namespace, xmlNameEntitiesDescriptor):
 			if err := p.visit(child, expires, depth+1); err != nil {
@@ -692,8 +725,16 @@ func (p *metadataParser) visitGroup(element document.Element, expires time.Time,
 			}
 
 			count++
-		case xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignature), xmlutil.Name(Namespace, xmlNameExtensions):
-			// Protected metadata content is not interpreted or fetched.
+		case xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignature):
+			if i != 0 {
+				return ErrMetadata
+			}
+		case xmlutil.Name(Namespace, xmlNameExtensions):
+			if count != 0 || seenExtension {
+				return ErrMetadata
+			}
+
+			seenExtension = true
 		default:
 			return ErrMetadata
 		}
@@ -706,17 +747,23 @@ func (p *metadataParser) visitGroup(element document.Element, expires time.Time,
 	return nil
 }
 
+// entityIDType limits the number of characters, independently of the URI byte budget.
+func validEntityID(id string) bool {
+	const maximumEntityIDCharacters = 1024
+	return profile.URI(id) && utf8.ValidString(id) && utf8.RuneCountInString(id) <= maximumEntityIDCharacters
+}
+
 func (p *metadataParser) visitEntity(element document.Element, expires time.Time) error {
 	if element.Name() != xmlutil.Name(Namespace, xmlNameEntityDescriptor) || xmlutil.Attrs(element, []string{xmlNameEntityID}, []string{lexicon.SAMLAttrID, nameValidUntil, nameCacheDuration}) != nil {
 		return ErrMetadata
 	}
 
 	id := xmlutil.Attr(element, xmlNameEntityID)
-	if !profile.URI(id) || p.snapshot.entities[id] != nil || len(p.snapshot.entities) >= p.options.MaxEntities {
+	if !validEntityID(id) || p.snapshot.entities[id] != nil || len(p.snapshot.entities) >= p.options.MaxEntities {
 		return ErrMetadata
 	}
 
-	if xmlID := xmlutil.Attr(element, lexicon.SAMLAttrID); xmlID != "" && !profile.ID(xmlID) {
+	if xmlID, present := element.Attribute(document.Name{Local: lexicon.SAMLAttrID}); present && !profile.ID(xmlID) {
 		return ErrMetadata
 	}
 
@@ -731,7 +778,7 @@ func (p *metadataParser) visitEntity(element document.Element, expires time.Time
 		return err
 	}
 
-	if len(entity.roles) == 0 {
+	if len(entity.roles) == 0 && entity.affiliation == nil {
 		return ErrMetadata
 	}
 
@@ -742,13 +789,15 @@ func (p *metadataParser) visitEntity(element document.Element, expires time.Time
 }
 
 func (p *metadataParser) readEntityRoles(entity *Entity, children []document.Element) error {
-	const (
-		xmlNameAdditionalMetadataLocation = "AdditionalMetadataLocation"
-	)
-
+	hasRole, finished := false, false
 	for _, child := range children {
 		switch child.Name() {
 		case xmlutil.Name(Namespace, string(ServiceProvider)), xmlutil.Name(Namespace, string(IdentityProvider)), xmlutil.Name(Namespace, string(AuthenticationAuthority)), xmlutil.Name(Namespace, string(AttributeAuthority)), xmlutil.Name(Namespace, string(PolicyDecisionPoint)):
+			if finished || entity.affiliation != nil {
+				return ErrMetadata
+			}
+
+			hasRole = true
 			kind := RoleType(child.Name().Local)
 			if entity.roles[kind] != nil {
 				return ErrMetadata
@@ -762,7 +811,30 @@ func (p *metadataParser) readEntityRoles(entity *Entity, children []document.Ele
 			if role != nil {
 				entity.roles[kind] = role
 			}
-		case xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignature), xmlutil.Name(Namespace, xmlNameExtensions), xmlutil.Name(Namespace, xmlNameOrganization), xmlutil.Name(Namespace, xmlNameContactPerson), xmlutil.Name(Namespace, xmlNameAdditionalMetadataLocation):
+		case xmlutil.Name(Namespace, affiliationElement):
+			if finished || hasRole || entity.affiliation != nil {
+				return ErrMetadata
+			}
+
+			affiliation, err := p.readAffiliation(child, entity.expires)
+			if err != nil {
+				return err
+			}
+
+			entity.affiliation = affiliation
+		case xmlutil.Name(Namespace, xmlNameOrganization), xmlutil.Name(Namespace, xmlNameContactPerson):
+			finished = true
+
+			if len(entity.locations) != 0 || entity.details.read(child) != nil {
+				return ErrMetadata
+			}
+		case xmlutil.Name(Namespace, additionalLocation):
+			finished = true
+
+			if err := entity.readLocation(child); err != nil {
+				return err
+			}
+		case xmlutil.Name(xmlutil.DS, lexicon.DSigElementSignature), xmlutil.Name(Namespace, xmlNameExtensions):
 			// Protected metadata content is not interpreted or fetched.
 		default:
 			return fmt.Errorf("%w: unsupported role/content %s", ErrMetadata, child.Name().Local)
@@ -772,24 +844,52 @@ func (p *metadataParser) readEntityRoles(entity *Entity, children []document.Ele
 	return nil
 }
 
-func parseRole(ctx context.Context, element document.Element, at, parent time.Time, o Options) (*Role, error) {
-	const (
-		xmlNameErrorURL = "errorURL"
-	)
+const xmlNameErrorURL = "errorURL"
 
+// ErrorURL returns advertised support information. It is never followed.
+func (r *Role) ErrorURL() string {
+	if r == nil {
+		return ""
+	}
+
+	return r.errorURL
+}
+
+func parseRole(ctx context.Context, element document.Element, at, parent time.Time, o Options) (*Role, error) {
 	if xmlutil.Attrs(element, []string{xmlNameProtocolSupportEnumeration}, []string{lexicon.SAMLAttrID, nameValidUntil, nameCacheDuration, xmlNameErrorURL, xmlNameAuthnRequestsSigned, xmlNameWantAuthnRequestsSigned, xmlNameWantAssertionsSigned}) != nil {
 		return nil, ErrMetadata
 	}
 
-	if isAuthorityRole(RoleType(element.Name().Local)) {
-		for _, name := range []string{xmlNameAuthnRequestsSigned, xmlNameWantAuthnRequestsSigned, xmlNameWantAssertionsSigned} {
-			if _, ok := element.Attribute(document.Name{Local: name}); ok {
+	if id, present := element.Attribute(document.Name{Local: lexicon.SAMLAttrID}); present && !profile.ID(id) {
+		return nil, ErrMetadata
+	}
+
+	errorURL, hasErrorURL := element.Attribute(document.Name{Local: xmlNameErrorURL})
+	if hasErrorURL && !profile.URI(errorURL) {
+		return nil, ErrMetadata
+	}
+
+	kind := RoleType(element.Name().Local)
+	if kind != IdentityProvider {
+		if _, present := element.Attribute(document.Name{Local: xmlNameWantAuthnRequestsSigned}); present {
+			return nil, ErrMetadata
+		}
+	}
+
+	if kind != ServiceProvider {
+		for _, name := range []string{xmlNameAuthnRequestsSigned, xmlNameWantAssertionsSigned} {
+			if _, present := element.Attribute(document.Name{Local: name}); present {
 				return nil, ErrMetadata
 			}
 		}
 	}
 
-	if !roleSupportsProtocol(element) {
+	protocols, supported, err := roleProtocols(element)
+	if err != nil {
+		return nil, err
+	}
+
+	if !supported {
 		return nil, nil
 	}
 
@@ -798,7 +898,7 @@ func parseRole(ctx context.Context, element document.Element, at, parent time.Ti
 		return nil, err
 	}
 
-	role := &Role{kind: RoleType(element.Name().Local), expires: expires, endpoints: map[string][]Endpoint{}}
+	role := &Role{protocols: protocols, errorURL: errorURL, kind: kind, expires: expires, endpoints: map[string][]Endpoint{}}
 	if err := readRoleSigningFlags(element, role); err != nil {
 		return nil, err
 	}
@@ -823,14 +923,23 @@ func parseRole(ctx context.Context, element document.Element, at, parent time.Ti
 	return role, nil
 }
 
-func roleSupportsProtocol(element document.Element) bool {
-	for protocol := range strings.FieldsFuncSeq(xmlutil.Attr(element, xmlNameProtocolSupportEnumeration), xmlchar.IsSpace) {
-		if protocol == Protocol {
-			return true
+func roleProtocols(element document.Element) ([]string, bool, error) {
+	var protocols []string
+
+	supported := false
+
+	for uri := range strings.FieldsFuncSeq(xmlutil.Attr(element, xmlNameProtocolSupportEnumeration), xmlchar.IsSpace) {
+		if len(protocols) >= maxDetails || len(uri) > maxDetailBytes {
+			return nil, false, ErrMetadata
+		}
+
+		protocols = append(protocols, uri)
+		if uri == Protocol {
+			supported = true
 		}
 	}
 
-	return false
+	return protocols, supported, nil
 }
 
 func readRoleSigningFlags(element document.Element, role *Role) error {
@@ -852,12 +961,6 @@ func readRoleSigningFlags(element document.Element, role *Role) error {
 }
 
 func readRoleContent(ctx context.Context, role *Role, children []document.Element, o Options) error {
-	const (
-		xmlNameAttribute                 = "Attribute"
-		xmlNameAttributeConsumingService = "AttributeConsumingService"
-		xmlNameAttributeProfile          = "AttributeProfile"
-	)
-
 	endpointCount := 0
 
 	for _, child := range children {
@@ -870,7 +973,12 @@ func readRoleContent(ctx context.Context, role *Role, children []document.Elemen
 			continue
 		}
 
-		if name == xmlutil.Name(xmlutil.Assertion, xmlNameAttribute) && (role.kind == IdentityProvider || role.kind == AttributeAuthority) {
+		if name == xmlutil.Name(xmlutil.Assertion, xmlNameAttribute) {
+			if !allowsAttributeMetadata(role.kind) || len(role.advertised) >= maxDetails || !validAdvertisedAttribute(child) {
+				return ErrMetadata
+			}
+
+			role.advertised = append(role.advertised, child)
 			continue
 		}
 
@@ -896,7 +1004,22 @@ func readRoleContent(ctx context.Context, role *Role, children []document.Elemen
 			if err := appendRoleEndpoint(role, child, o); err != nil {
 				return err
 			}
-		case xmlNameExtensions, xmlNameOrganization, xmlNameContactPerson, xmlNameAttributeConsumingService, xmlNameAttributeProfile:
+		case xmlNameOrganization, xmlNameContactPerson:
+			if err := role.details.read(child); err != nil {
+				return err
+			}
+		case attributeServiceElement:
+			if err := role.readService(child); err != nil {
+				return err
+			}
+		case xmlNameAttributeProfile:
+			value, err := xmlutil.Simple(child, maxDetailBytes)
+			if err != nil || !allowsAttributeMetadata(role.kind) || !profile.URI(value) || len(role.profiles) >= maxDetails || len(role.advertised) > 0 {
+				return ErrMetadata
+			}
+
+			role.profiles = append(role.profiles, value)
+		case xmlNameExtensions:
 			// Protected role content is not interpreted.
 		default:
 			return ErrMetadata
@@ -987,6 +1110,10 @@ func parseEndpoint(c document.Element, o Options) (Endpoint, error) {
 		return Endpoint{}, ErrMetadata
 	}
 
+	// Only the ID query may be added when dereferencing a URI binding.
+	if c.Name().Local == AssertionIDRequestService && e.Binding == URI && strings.Contains(e.Location, "?") {
+		return Endpoint{}, ErrMetadata
+	}
 	if indexed {
 		n, err := profile.Index(xmlutil.Attr(c, xmlNameIndex))
 		if err != nil {
@@ -1007,8 +1134,7 @@ func parseEndpoint(c document.Element, o Options) (Endpoint, error) {
 
 func parseKey(ctx context.Context, c document.Element) ([]key, error) {
 	const (
-		maximumEncodedCertificateBytes = 48 << 10
-		xmlNameEncryptionMethod        = "EncryptionMethod"
+		xmlNameEncryptionMethod = "EncryptionMethod"
 	)
 
 	if xmlutil.Attrs(c, nil, []string{lexicon.AttrUse}) != nil {
@@ -1035,60 +1161,19 @@ func parseKey(ctx context.Context, c document.Element) ([]key, error) {
 		return nil, ErrMetadata
 	}
 
-	ks := cs[0].Children()
-	if len(ks) != 1 || ks[0].Name() != xmlutil.Name(xmlutil.DS, lexicon.DSigElementX509Data) {
-		return nil, ErrMetadata
+	k, err := descriptorKey(ctx, cs[0])
+	if err != nil {
+		return nil, err
 	}
 
-	var out []key
+	k.use = use
 
-	// This profile requires one certificate per descriptor. It must not silently
-	// authorize every CA key from a supplied certificate-chain bag.
-	data, err := xmlutil.Children(ks[0])
-	if err != nil || len(data) != 1 {
-		return nil, ErrMetadata
-	}
-
-	for _, x := range data {
-		if x.Name() != xmlutil.Name(xmlutil.DS, lexicon.DSigElementX509Certificate) {
-			return nil, ErrMetadata
-		}
-
-		if len(x.Attributes()) != 0 {
-			return nil, ErrMetadata
-		}
-
-		_, node := tree.Unwrap(x)
-
-		b, e := tree.DecodeBase64(ctx, node, maximumEncodedCertificateBytes, maximumCertificateBytes)
-		if e != nil {
-			return nil, errors.Join(ErrMetadata, e)
-		}
-
-		cert, e := x509cert.ParseWithMaxBytes(b, len(b))
-		if e != nil {
-			return nil, ErrMetadata
-		}
-
-		pub, e := x509.MarshalPKIXPublicKey(cert.PublicKey)
-		if e != nil {
-			return nil, e
-		}
-
-		out = append(out, key{use: use, der: b, spki: pub})
-	}
-
-	if len(out) == 0 {
-		return nil, ErrMetadata
-	}
-
-	return out, nil
+	return []key{k}, nil
 }
 
 func validateRoleEndpoints(role *Role) error {
 	for _, endpoints := range role.endpoints {
 		seen := map[uint16]struct{}{}
-		defaults := 0
 
 		for _, endpoint := range endpoints {
 			if endpoint.Indexed {
@@ -1098,14 +1183,6 @@ func validateRoleEndpoints(role *Role) error {
 
 				seen[endpoint.Index] = struct{}{}
 			}
-
-			if endpoint.Default {
-				defaults++
-			}
-		}
-
-		if defaults > 1 {
-			return ErrMetadata
 		}
 	}
 

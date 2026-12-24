@@ -194,7 +194,21 @@ func TestAggregateDuplicatesEndpointsAndLimits(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	for _, v := range []string{strings.Replace(aggregate, `</md:EntitiesDescriptor>`, string(raw)+`</md:EntitiesDescriptor>`, 1), strings.ReplaceAll(string(raw), `index="2"`, `index="1"`), strings.ReplaceAll(string(raw), `isDefault="false"`, `isDefault="true"`), strings.ReplaceAll(string(raw), `https://sp.example.test/two`, `http://sp.example.test/two`)} {
+	// SAML Metadata §2.2.3 and E37 select the first explicit true in document order.
+	multiple := strings.ReplaceAll(string(raw), `isDefault="false"`, `isDefault="true"`)
+	snapshot, err := metadata.ParseTrusted(t.Context(), []byte(multiple), testcert.Now(), metadata.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := snapshot.Entities()[0].Role(metadata.ServiceProvider, testcert.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.ACS(metadata.HTTPPost, nil); err != nil || got.Index != 1 {
+		t.Fatal(got, err)
+	}
+
+	for _, v := range []string{strings.Replace(aggregate, `</md:EntitiesDescriptor>`, string(raw)+`</md:EntitiesDescriptor>`, 1), strings.ReplaceAll(string(raw), `index="2"`, `index="1"`), strings.ReplaceAll(string(raw), `https://sp.example.test/two`, `http://sp.example.test/two`)} {
 		if _, e := metadata.ParseTrusted(t.Context(), []byte(v), testcert.Now(), metadata.Options{}); e == nil {
 			t.Fatal("accepted", v)
 		}
