@@ -151,7 +151,7 @@ func AddSignatureTimestamp(ctx context.Context, doc *document.Document, selected
 		method = c14n.Exclusive
 	}
 
-	imprint, e := canonicalImprint(ctx, selected, method, maximumSignatureCanonicalBytes, o.Request.Hash)
+	imprint, e := canonicalImprint(ctx, selected, method, o.Request.Hash)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -209,7 +209,7 @@ func AttachSignatureTimestamp(ctx context.Context, doc *document.Document, selec
 		return nil, nil, e
 	}
 
-	imprint, e := canonicalImprint(ctx, selected, method, maximumSignatureCanonicalBytes, token.UnverifiedInfo().Imprint().Hash)
+	imprint, e := canonicalImprint(ctx, selected, method, token.UnverifiedInfo().Imprint().Hash)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -331,8 +331,10 @@ func timestampImprint(h crypto.Hash, write func(io.Writer) error) (timestamp.Imp
 	return timestamp.Imprint{Hash: h, Digest: digest.Sum(nil)}, nil
 }
 
-func canonicalImprint(ctx context.Context, sig document.Element, method string, maximum int, h crypto.Hash) (timestamp.Imprint, error) {
-	return timestampImprint(h, func(dst io.Writer) error { return writeCanonicalValue(ctx, dst, sig, method, maximum) })
+func canonicalImprint(ctx context.Context, sig document.Element, method string, h crypto.Hash) (timestamp.Imprint, error) {
+	return timestampImprint(h, func(dst io.Writer) error {
+		return writeCanonicalValue(ctx, dst, sig, method, maximumSignatureCanonicalBytes)
+	})
 }
 
 // parseTimeStamp supports the implicit mechanism and only explicitly named C14N
@@ -545,14 +547,14 @@ func verifySignatureTimestampsModeProps(ctx context.Context, props []tree.Elemen
 				return e, true
 			}
 
-			imprint, e := canonicalImprint(ctx, *sig, method, maximumSignatureCanonicalBytes, token.UnverifiedInfo().Imprint().Hash)
+			imprint, e := canonicalImprint(ctx, *sig, method, token.UnverifiedInfo().Imprint().Hash)
 			if e != nil {
 				return e, true
 			}
 
 			r, e := o.TSA.Verify(ctx, token, timestamp.Expectation{Imprint: imprint}, o.At, o.Evidence)
 			if e != nil {
-				return fmt.Errorf("%w: %w", ErrTimestamp, e), true
+				return timestampFailure(raw, token, imprint, false, e), true
 			}
 
 			*out = append(*out, r)

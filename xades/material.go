@@ -15,6 +15,7 @@ import (
 	"github.com/skarm/xmlsec/internal/x509cert"
 	"github.com/skarm/xmlsec/internal/x509crl"
 	"github.com/skarm/xmlsec/pki"
+	"github.com/skarm/xmlsec/timestamp"
 	"github.com/skarm/xmlsec/xmldsig"
 )
 
@@ -73,67 +74,7 @@ func (v *Validator) EmbedValidationMaterial(ctx context.Context, doc *document.D
 		return nil, nil, e
 	}
 
-	signerCerts := subtractDER(before.trust.ChainDER(), certificate)
-	// This implementation uses certificate-based trust anchors; include their
-	// certificates as the format requires, without trusting them from the XML.
-	if len(signerCerts) == 0 {
-		return nil, nil, ErrProfile
-	}
-
-	sm := ValidationMaterial{Certificates: signerCerts, CRLs: evidence.Signer.CRLs, OCSPResponses: evidence.Signer.OCSPResponses}
-	if e = checkRawMaterial(ctx, sm); e != nil {
-		return nil, nil, e
-	}
-
-	if len(sm.CRLs)+len(sm.OCSPResponses) == 0 {
-		return nil, nil, ErrLevel
-	}
-
-	draft, un, e := unsignedDraft(ctx, doc, selected)
-	if e != nil {
-		return nil, nil, e
-	}
-
-	// Retain every existing text/comment node; insert TS validation containers
-	// without changing SignedInfo, SignatureValue, KeyInfo, or SignedProperties.
-	original := un.Children
-	un.Children = nil
-	cursor := timestampMaterialCursor{result: before, signerCerts: signerCerts, certificate: certificate}
-
-	for _, n := range original {
-		un.Children = append(un.Children, n)
-
-		if n.Kind != tree.ElementNode || n.Name != name(nameSignatureTimeStamp) {
-			continue
-		}
-
-		tsaCerts, err := cursor.certificates(ctx, tree.Wrap(doc, n).Children())
-		if err != nil {
-			return nil, nil, err
-		}
-
-		tm := ValidationMaterial{Certificates: tsaCerts, CRLs: evidence.TSA.CRLs, OCSPResponses: evidence.TSA.OCSPResponses}
-		if e = checkRawMaterial(ctx, tm); e != nil {
-			return nil, nil, e
-		}
-
-		if len(tm.CRLs)+len(tm.OCSPResponses) == 0 {
-			return nil, nil, ErrLevel
-		}
-
-		td := node141(nameTimeStampValidationData)
-		if err := appendValidationMaterial(ctx, td, tm); err != nil {
-			return nil, nil, err
-		}
-
-		add(un, td)
-	}
-
-	if err := appendValidationMaterial(ctx, un, sm); err != nil {
-		return nil, nil, err
-	}
-
-	resultDoc, e := publishDraft(ctx, draft)
+	resultDoc, e := embedValidatedMaterial(ctx, doc, selected, certificate, evidence, before.trust, before.timestamps)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -147,6 +88,74 @@ func (v *Validator) EmbedValidationMaterial(ctx context.Context, doc *document.D
 	}
 
 	return resultDoc, r, nil
+}
+
+func embedValidatedMaterial(ctx context.Context, doc *document.Document, selected document.Element, certificate []byte, evidence ValidationEvidence, trust *pki.Result, tokens []*timestamp.Result) (*document.Document, error) {
+	signerCerts := subtractDER(trust.ChainDER(), certificate)
+	// This implementation uses certificate-based trust anchors; include their
+	// certificates as the format requires, without trusting them from the XML.
+	if len(signerCerts) == 0 {
+		return nil, ErrProfile
+	}
+
+	sm := ValidationMaterial{Certificates: signerCerts, CRLs: evidence.Signer.CRLs, OCSPResponses: evidence.Signer.OCSPResponses}
+	if e := checkRawMaterial(ctx, sm); e != nil {
+		return nil, e
+	}
+
+	if len(sm.CRLs)+len(sm.OCSPResponses) == 0 {
+		return nil, ErrLevel
+	}
+
+	draft, un, e := unsignedDraft(ctx, doc, selected)
+	if e != nil {
+		return nil, e
+	}
+
+	// Retain every existing text/comment node; insert TS validation containers
+	// without changing SignedInfo, SignatureValue, KeyInfo, or SignedProperties.
+	original := un.Children
+	un.Children = nil
+	cursor := timestampMaterialCursor{timestamps: tokens, signerCerts: signerCerts, certificate: certificate}
+
+	for _, n := range original {
+		un.Children = append(un.Children, n)
+
+		if n.Kind != tree.ElementNode || n.Name != name(nameSignatureTimeStamp) {
+			continue
+		}
+
+		tsaCerts, err := cursor.certificates(ctx, tree.Wrap(doc, n).Children())
+		if err != nil {
+			return nil, err
+		}
+
+		tm := ValidationMaterial{Certificates: tsaCerts, CRLs: evidence.TSA.CRLs, OCSPResponses: evidence.TSA.OCSPResponses}
+		if e := checkRawMaterial(ctx, tm); e != nil {
+			return nil, e
+		}
+
+		if len(tm.CRLs)+len(tm.OCSPResponses) == 0 {
+			return nil, ErrLevel
+		}
+
+		td := node141(nameTimeStampValidationData)
+		if err := appendValidationMaterial(ctx, td, tm); err != nil {
+			return nil, err
+		}
+
+		add(un, td)
+	}
+
+	if err := appendValidationMaterial(ctx, un, sm); err != nil {
+		return nil, err
+	}
+
+	if cursor.next != len(tokens) {
+		return nil, ErrProfile
+	}
+
+	return publishDraft(ctx, draft)
 }
 
 func (v *Validator) canEmbedMaterial(ctx context.Context) bool {
@@ -563,7 +572,15 @@ func encapsulatedBytes(ctx context.Context, e document.Element) ([]byte, error) 
 }
 
 func parseCertificateValues(ctx context.Context, e document.Element) ([][]byte, error) {
-	if elementContent(e) != nil || e.Name() != name(nameCertificateValues) || optionalID(e) != nil || len(e.Children()) < 1 || len(e.Children()) > maximumMaterialCertificates {
+	if e.Name() != name(nameCertificateValues) {
+		return nil, ErrProfile
+	}
+
+	return parseCertificateValueChildren(ctx, e)
+}
+
+func parseCertificateValueChildren(ctx context.Context, e document.Element) ([][]byte, error) {
+	if elementContent(e) != nil || optionalID(e) != nil || len(e.Children()) < 1 || len(e.Children()) > maximumMaterialCertificates {
 		return nil, ErrProfile
 	}
 
@@ -586,7 +603,15 @@ func parseCertificateValues(ctx context.Context, e document.Element) ([][]byte, 
 }
 
 func parseRevocationValues(ctx context.Context, e document.Element) ([][]byte, [][]byte, error) {
-	if elementContent(e) != nil || e.Name() != name(nameRevocationValues) || optionalID(e) != nil {
+	if e.Name() != name(nameRevocationValues) {
+		return nil, nil, ErrProfile
+	}
+
+	return parseRevocationValueChildren(ctx, e)
+}
+
+func parseRevocationValueChildren(ctx context.Context, e document.Element) ([][]byte, [][]byte, error) {
+	if elementContent(e) != nil || optionalID(e) != nil {
 		return nil, nil, ErrProfile
 	}
 
@@ -649,6 +674,12 @@ func parseTSVD(ctx context.Context, e document.Element) (ValidationMaterial, err
 		return m, ErrProfile
 	}
 
+	return parseValidationValues(ctx, e)
+}
+
+func parseValidationValues(ctx context.Context, e document.Element) (ValidationMaterial, error) {
+	var m ValidationMaterial
+
 	last := -1
 
 	for _, c := range e.Children() {
@@ -704,7 +735,7 @@ func elementContent(e document.Element) error {
 }
 
 type timestampMaterialCursor struct {
-	result      *ValidationResult
+	timestamps  []*timestamp.Result
 	next        int
 	signerCerts [][]byte
 	certificate []byte
@@ -718,11 +749,11 @@ func (c *timestampMaterialCursor) certificates(ctx context.Context, children []d
 			continue
 		}
 
-		if c.next >= len(c.result.timestamps) {
+		if c.next >= len(c.timestamps) {
 			return nil, ErrProfile
 		}
 
-		tok := c.result.timestamps[c.next]
+		tok := c.timestamps[c.next]
 		c.next++
 
 		if err := ctx.Err(); err != nil {

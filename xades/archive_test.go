@@ -264,7 +264,7 @@ func TestArchiveRejectsMalformedLatestWithoutFallback(t *testing.T) {
 		mutate func(*tree.Node)
 		want   error
 	}{
-		{"two tokens in one archive", func(n *tree.Node) {
+		{"duplicate token in one archive", func(n *tree.Node) {
 			duplicate := tree.ImportSubtree(n.Children[1])
 			duplicate.Parent = n
 			n.Children = append(n.Children, duplicate)

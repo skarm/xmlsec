@@ -2,10 +2,12 @@ package xades
 
 import (
 	"context"
+	"strings"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/xmldsig"
 )
 
@@ -85,7 +87,7 @@ func VerifyCounterSignature(ctx context.Context, enclosing *BasicResult, counter
 		return err
 	}
 
-	if err := checkBaselineCounterReferences(counter); err != nil {
+	if err := checkBaselineCounterReferences(ctx, counter, nil); err != nil {
 		return err
 	}
 
@@ -108,9 +110,25 @@ func checkCounterContainer(element document.Element) error {
 	return err
 }
 
-func checkBaselineCounterReferences(signature *xmldsig.SignatureResult) error {
+func checkBaselineCounterReferences(ctx context.Context, signature *xmldsig.SignatureResult, pinned map[string]*xmldsig.SignatureResult) error {
+	seen := make(map[string]bool)
+
 	for _, ref := range signature.References() {
 		if ref.Type() != countersignedSignatureType {
+			continue
+		}
+
+		if uri := ref.ResourceURI(); uri != "" {
+			if seen[uri] || pinned[uri] == nil {
+				return ErrProfile
+			}
+
+			if err := checkDetachedCounterTarget(ctx, pinned[uri], ref); err != nil {
+				return err
+			}
+
+			seen[uri] = true
+
 			continue
 		}
 
@@ -122,5 +140,35 @@ func checkBaselineCounterReferences(signature *xmldsig.SignatureResult) error {
 		}
 	}
 
+	if len(seen) != len(pinned) {
+		return ErrProfile
+	}
+
 	return nil
+}
+
+func checkDetachedCounterTarget(ctx context.Context, parent *xmldsig.SignatureResult, ref xmldsig.ReferenceResult) error {
+	base, id, ok := strings.Cut(ref.ResourceURI(), "#")
+	if !ok || base == "" || !tree.NCName(id) || !baselineURI(ref.ResourceURI()) {
+		return ErrProfile
+	}
+
+	value, err := childNamed(parent.Signature(), ds(lexicon.DSigElementSignatureValue))
+	if err != nil || localAttribute(value, lexicon.SecurityAttrID) != id {
+		return ErrProfile
+	}
+
+	owner, _ := tree.Unwrap(value)
+
+	resolver, err := reference.NewSameDocumentResolverWithRules(ctx, owner, []reference.IDAttributeRule{{Attribute: document.Name{Local: lexicon.SecurityAttrID}}})
+	if err != nil {
+		return err
+	}
+
+	target, _, err := resolver.Target(ctx, "#"+id)
+	if err != nil || !target.Same(value) {
+		return ErrProfile
+	}
+
+	return checkExternalElement(ctx, ref, value, maximumSignatureCanonicalBytes)
 }

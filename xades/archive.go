@@ -84,55 +84,58 @@ func (v *Validator) AddArchiveTimestamp(ctx context.Context, doc *document.Docum
 // AttachArchiveTimestamp authenticates a previously obtained token against the
 // archive input. With no original request, it makes no nonce-correlation claim.
 func (v *Validator) AttachArchiveTimestamp(ctx context.Context, doc *document.Document, selected document.Element, certificate []byte, at time.Time, tokenDER []byte, method string) (*document.Document, *ValidationResult, error) {
-	if v == nil || ctx == nil {
+	return v.AttachArchiveTimestamps(ctx, doc, selected, certificate, at, [][]byte{tokenDER}, method)
+}
+
+// AttachArchiveTimestamps verifies all supplied RFC 3161 tokens against one
+// non-distributed archive input and appends a single v1.4.1 ArchiveTimeStamp.
+// Distinct TSA signing certificates are required for parallel tokens. The
+// configured archive count limits tokens across all containers. No request
+// nonce correlation or legal independence of the authorities is inferred.
+func (v *Validator) AttachArchiveTimestamps(ctx context.Context, doc *document.Document, selected document.Element, certificate []byte, at time.Time, tokensDER [][]byte, method string) (*document.Document, *ValidationResult, error) {
+	if v == nil || ctx == nil || len(tokensDER) == 0 {
 		return nil, nil, ErrProfile
 	}
 
-	base := *v
-	base.minimum = LevelLT
-
-	verified, e := base.ValidateEnveloped(ctx, doc, selected, certificate, at, ValidationEvidence{})
-	if e != nil {
-		return nil, nil, e
-	}
-
-	if len(verified.archives) >= v.maxArchives {
+	if len(tokensDER) > v.maxArchives {
 		return nil, nil, ErrLevel
-	}
-
-	material, e := parsePreservation(ctx, selected, v.maxArchives)
-	if e != nil {
-		return nil, nil, e
 	}
 
 	if method == "" {
 		method = c14n.Exclusive
 	}
 
-	if len(tokenDER) > v.maxTokenBytes {
+	if !timestampCanonicalization(method) {
 		return nil, nil, ErrTimestamp
 	}
 
-	token, e := timestamp.ParseToken(ctx, tokenDER)
-	if e != nil {
-		return nil, nil, e
+	base := *v
+	base.minimum = LevelLT
+
+	verified, err := base.ValidateEnveloped(ctx, doc, selected, certificate, at, ValidationEvidence{})
+	if err != nil {
+		return nil, nil, err
 	}
 
-	want, e := archiveImprint(ctx, verified.basic, material.unsigned, document.Element{}, method, v.maxArchiveBytes, token.UnverifiedInfo().Imprint().Hash)
-	if e != nil {
-		return nil, nil, e
+	if len(verified.archives) > v.maxArchives-len(tokensDER) {
+		return nil, nil, ErrLevel
 	}
 
-	tsa, e := v.tsa.WithEvidenceCertificates(appendUnique(append([][]byte(nil), verified.material.Certificates...), certificate))
-	if e != nil {
-		return nil, nil, e
-	}
+	tokens := make([]*timestamp.Token, 0, len(tokensDER))
+	for _, raw := range tokensDER {
+		if len(raw) > v.maxTokenBytes {
+			return nil, nil, ErrTimestamp
+		}
 
-	if _, e = tsa.Verify(ctx, token, timestamp.Expectation{Imprint: want}, at, verified.material.evidence()); e != nil {
-		return nil, nil, e
-	}
+		token, err := timestamp.ParseToken(ctx, raw)
+		if err != nil {
+			return nil, nil, err
+		}
 
-	return v.appendArchive(ctx, doc, selected, certificate, at, method, token)
+		tokens = append(tokens, token)
+	}
+	// The new snapshot must pass full validation before it can escape.
+	return v.appendArchive(ctx, doc, selected, certificate, at, method, tokens...)
 }
 
 func (v *Validator) validatePreserved(ctx context.Context, doc *document.Document, sig document.Element, certificate []byte, at time.Time) (*ValidationResult, error) {
@@ -234,14 +237,10 @@ func (v *Validator) validatePreserved(ctx context.Context, doc *document.Documen
 	return result, nil
 }
 
-func (v *Validator) appendArchive(ctx context.Context, doc *document.Document, selected document.Element, certificate []byte, at time.Time, method string, token *timestamp.Token) (*document.Document, *ValidationResult, error) {
+func (v *Validator) appendArchive(ctx context.Context, doc *document.Document, selected document.Element, certificate []byte, at time.Time, method string, tokens ...*timestamp.Token) (*document.Document, *ValidationResult, error) {
 	limit := v.maxTokenBytes
 	if limit == 0 {
 		limit = defaultTimestampTokenBytes
-	}
-
-	if token.Size() > limit {
-		return nil, nil, ErrTimestamp
 	}
 
 	draft, un, e := unsignedDraft(ctx, doc, selected)
@@ -255,16 +254,23 @@ func (v *Validator) appendArchive(ctx context.Context, doc *document.Document, s
 	attr(cm, lexicon.SecurityAttrAlgorithm, method)
 	add(archive, cm)
 
-	enc := xnode(nameEncapsulatedTimeStamp)
-	attr(enc, lexicon.SecurityAttrEncoding, encodingDER)
+	for _, token := range tokens {
+		if token.Size() > limit {
+			return nil, nil, ErrTimestamp
+		}
 
-	encoded, e := encodeBase64(ctx, token.Size(), token.WriterTo(ctx))
-	if e != nil {
-		return nil, nil, e
+		enc := xnode(nameEncapsulatedTimeStamp)
+		attr(enc, lexicon.SecurityAttrEncoding, encodingDER)
+
+		encoded, e := encodeBase64(ctx, token.Size(), token.WriterTo(ctx))
+		if e != nil {
+			return nil, nil, e
+		}
+
+		text(enc, encoded)
+		add(archive, enc)
 	}
 
-	text(enc, encoded)
-	add(archive, enc)
 	add(un, archive)
 
 	parsed, e := publishDraft(ctx, draft)
@@ -305,38 +311,63 @@ func validatePreservedArchives(ctx context.Context, material *preservation, time
 			return e
 		}
 
-		if len(tokens) != 1 {
-			return fmt.Errorf("%w: one token per archive required by this profile", ErrProfile)
+		if len(tokens) > v.maxArchives-len(result.archives) {
+			return ErrLevel
 		}
 
-		token, e := timestamp.ParseToken(ctx, tokens[0])
-		if e != nil {
-			return e
+		latest := *previous
+
+		var authorities [][]byte
+
+		for _, raw := range tokens {
+			stamp, e := v.verifyArchiveToken(ctx, basic, material.unsigned, archive, method, raw, tsa, at, tsaProof, previous, certs)
+			if e != nil {
+				return e
+			}
+
+			if containsDER(authorities, stamp.TSACertificateDER()) {
+				return fmt.Errorf("%w: repeated archive TSA", ErrProfile)
+			}
+
+			authorities = append(authorities, stamp.TSACertificateDER())
+			if stamp.Info().GenTime().After(latest) {
+				latest = stamp.Info().GenTime()
+			}
+
+			result.archives = append(result.archives, stamp)
 		}
 
-		imprint, e := archiveImprint(ctx, basic, material.unsigned, archive, method, v.maxArchiveBytes, token.UnverifiedInfo().Imprint().Hash)
-		if e != nil {
-			return e
-		}
-
-		stamp, e := tsa.Verify(ctx, token, timestamp.Expectation{Imprint: imprint}, *at, *tsaProof)
-		if e != nil {
-			return fmt.Errorf("%w: archive: %w", ErrTimestamp, e)
-		}
-
-		if stamp.Trust().RevocationStatus() != pki.Valid || stamp.Info().GenTime().Before(*previous) {
-			return fmt.Errorf("%w: archive trust/chronology", ErrTimestamp)
-		}
-
-		if e := completeTSAChain(ctx, stamp, certs); e != nil {
-			return e
-		}
-
-		*previous = stamp.Info().GenTime()
-		result.archives = append(result.archives, stamp)
+		*previous = latest
 	}
 
 	return nil
+}
+
+func (v *Validator) verifyArchiveToken(ctx context.Context, basic *BasicResult, unsigned, archive document.Element, method string, raw []byte, tsa *timestamp.Verifier, at *time.Time, tsaProof *pki.Evidence, previous *time.Time, certs [][]byte) (*timestamp.Result, error) {
+	token, e := timestamp.ParseToken(ctx, raw)
+	if e != nil {
+		return nil, e
+	}
+
+	imprint, e := archiveImprint(ctx, basic, unsigned, archive, method, v.maxArchiveBytes, token.UnverifiedInfo().Imprint().Hash)
+	if e != nil {
+		return nil, e
+	}
+
+	stamp, e := tsa.Verify(ctx, token, timestamp.Expectation{Imprint: imprint}, *at, *tsaProof)
+	if e != nil {
+		return nil, timestampFailure(raw, token, imprint, true, e)
+	}
+
+	if stamp.Trust().RevocationStatus() != pki.Valid || stamp.Info().GenTime().Before(*previous) {
+		return nil, fmt.Errorf("%w: archive trust/chronology", ErrTimestamp)
+	}
+
+	if e := completeTSAChain(ctx, stamp, certs); e != nil {
+		return nil, e
+	}
+
+	return stamp, nil
 }
 
 // writeArchiveInput implements EN 319 132-1 5.5.2.3's non-distributed input for this

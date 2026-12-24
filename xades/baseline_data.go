@@ -238,11 +238,11 @@ func parseDataObjectFormat(element document.Element) (DataObjectFormat, error) {
 }
 
 func checkDataObjectFormat(value DataObjectFormat) error {
-	if !baselineURI(value.ObjectReference) || value.ObjectReference == "" || value.Description == "" && value.ObjectIdentifier == nil && value.MIMEType == "" {
+	if !baselineURI(value.ObjectReference) || value.ObjectReference == "" || value.MIMEType == "" {
 		return ErrProfile
 	}
 
-	if value.MIMEType != "" && !validMime(value.MIMEType) {
+	if !validMime(value.MIMEType) {
 		return ErrProfile
 	}
 

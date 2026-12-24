@@ -50,7 +50,7 @@ func parseBaselineRoles(ctx context.Context, element document.Element, result *B
 		previous = index
 
 		values, err := baselineContent(group)
-		if err != nil || len(values) == 0 {
+		if err != nil || len(values) == 0 || len(values) > maximumRoleValues {
 			return ErrProfile
 		}
 

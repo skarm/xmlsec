@@ -2,6 +2,7 @@ package xades
 
 import (
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,10 +11,8 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/evidence/ers"
 	"github.com/skarm/xmlsec/internal/historical"
-	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/pki"
 	"github.com/skarm/xmlsec/timestamp"
-	"github.com/skarm/xmlsec/xmldsig"
 )
 
 const (
@@ -38,6 +37,8 @@ type HistoricalConfig struct {
 	TSAHistory pki.HistoricalOptions
 	// Baseline sets signature coverage, external resources and baseline property checks.
 	Baseline BaselineVerifyOptions
+	// Claims optionally constrains the authenticated signing time, data format and country.
+	Claims HistoricalClaimConstraints
 	// CounterSignatures optionally requires validation of enclosed countersignatures.
 	CounterSignatures *HistoricalCounterSignaturePolicy
 	// SignerAttributes optionally verifies authenticated certified roles and signed assertions.
@@ -51,6 +52,13 @@ type HistoricalConfig struct {
 	// TimestampDelay optionally constrains the interval after claimed SigningTime.
 	// It does not turn that signer claim into a proof of existence.
 	TimestampDelay *time.Duration
+	// RequireCertificatePathReferences demands a signed certificate digest for
+	// every certificate on the accepted signer path, including its trust anchor.
+	// Even when false, any extra references must belong to that path.
+	RequireCertificatePathReferences bool
+	// RequireDataTimestamp requires one or more signed data-object timestamps
+	// and acceptance of every such token. It does not require full data coverage.
+	RequireDataTimestamp bool
 	// RequireAllTimestamps rejects the operation if any present timestamp fails validation.
 	RequireAllTimestamps bool
 	// MaxObjects bounds exact objects in the evidence graph. Zero selects 512. The maximum
@@ -69,16 +77,25 @@ type HistoricalConfig struct {
 // HistoricalValidator retains immutable offline trust, coverage and time policy.
 // Concurrent operations use separate bounded evidence graphs.
 type HistoricalValidator struct {
-	workflow          historical.Config
-	baseline          BaselineVerifyOptions
-	counterSignatures *HistoricalCounterSignaturePolicy
-	signerAttributes  *historicalSignerAttributes
-	evidenceRecords   *HistoricalEvidenceRecordPolicy
+	// sealingIssuance requires embedded evidence for ordinary timestamps.
+	sealingIssuance                  bool
+	requireCertificatePathReferences bool
+	requireDataTimestamp             bool
+	claims                           HistoricalClaimConstraints
+	workflow                         historical.Config
+	baseline                         BaselineVerifyOptions
+	counterSignatures                *HistoricalCounterSignaturePolicy
+	signerAttributes                 *historicalSignerAttributes
+	evidenceRecords                  *HistoricalEvidenceRecordPolicy
 }
 
 // NewHistoricalValidator snapshots explicit policy; no system roots or network
 // collection are used. Signer and timestamp policies must require revocation checking.
 func NewHistoricalValidator(config HistoricalConfig) (*HistoricalValidator, error) {
+	if err := config.Claims.checkConfig(); err != nil {
+		return nil, err
+	}
+
 	signer, err := pki.NewVerifier(config.SignerPKI.PKI)
 	if err != nil {
 		return nil, err
@@ -115,7 +132,7 @@ func NewHistoricalValidator(config HistoricalConfig) (*HistoricalValidator, erro
 		return nil, err
 	}
 
-	return &HistoricalValidator{workflow: workflow, baseline: baseline, counterSignatures: counters, signerAttributes: attributes, evidenceRecords: sealing}, nil
+	return &HistoricalValidator{requireCertificatePathReferences: config.RequireCertificatePathReferences, requireDataTimestamp: config.RequireDataTimestamp, claims: config.Claims, workflow: workflow, baseline: baseline, counterSignatures: counters, signerAttributes: attributes, evidenceRecords: sealing}, nil
 }
 
 // Validate first authenticates the selected baseline XML signature and every
@@ -147,17 +164,21 @@ func (v *HistoricalValidator) validateSignature(ctx context.Context, doc *docume
 		return nil, report, err
 	}
 
-	baseline, err := VerifyBaseline(ctx, doc, selected, certificateDER, v.baseline)
-	if err != nil {
-		report.state.Cause = err
-
-		report.state.SubIndication = codeFormatFailure
-		if errors.Is(err, xmldsig.ErrDigest) || errors.Is(err, xmldsig.ErrSignature) {
-			report.state.Indication = historical.Failed
-			report.state.SubIndication = lexicon.HistoricalCodeSigCryptoFailure
-		}
+	if err := checkBaseFormat(ctx, doc, selected); err != nil {
+		report.signatureFailure(err)
 
 		return nil, report, err
+	}
+
+	baseline, err := VerifyBaseline(ctx, doc, selected, certificateDER, v.baseline)
+	if err != nil {
+		report.signatureFailure(err)
+
+		return nil, report, err
+	}
+
+	if policy := baseline.SignaturePolicy(); policy != nil && !policy.Implied {
+		report.creationPolicy = CreationPolicyID{Identifier: policy.Identifier.Identifier, Qualifier: policy.Identifier.Qualifier}
 	}
 
 	if enclosing != nil {
@@ -194,11 +215,27 @@ func (v *HistoricalValidator) validateSignature(ctx context.Context, doc *docume
 		return nil, report, err
 	}
 
-	state, err := historical.Validate(ctx, v.workflow, model, at, evidence.Signer, evidence.TSA)
+	workflow := v.workflow
+	if v.sealingIssuance && len(model.Timestamps) > 0 {
+		// Existing ERS tokens have been checked with their separate policy.
+		// Ordinary timestamps must also verify without detached status data.
+		workflow.RequireAllTimestamps = true
+
+		evidence.TSA, err = embeddedTimestampEvidence(ctx, baseline, evidence.TSA)
+		if err != nil {
+			return nil, report, err
+		}
+	}
+
+	state, err := historical.Validate(ctx, workflow, model, at, evidence.Signer, evidence.TSA)
 
 	report.state = state
-	if err != nil || state.Indication != historical.Passed {
-		return nil, report, errors.Join(ErrHistorical, err)
+	if err := report.checkScopedStatus(ctx, workflow.Scope, evidence.Signer, err == nil); err != nil {
+		return nil, report, err
+	}
+
+	if err := v.acceptSignature(ctx, baseline, report, err); err != nil {
+		return nil, report, err
 	}
 
 	result := &HistoricalResult{basic: baseline.Basic(), baseline: baseline, report: report}
@@ -221,6 +258,30 @@ func (v *HistoricalValidator) validateSignature(ctx context.Context, doc *docume
 	return result, report, nil
 }
 
+// Both XAdES and plain countersignatures use this gate. A nil baseline
+// indicates a plain signature without signed XAdES properties.
+func (v *HistoricalValidator) acceptSignature(ctx context.Context, baseline *BaselineResult, report *HistoricalReport, cause error) error {
+	if cause != nil && (!v.workflow.RequireAllTimestamps || ctx.Err() != nil || errors.Is(cause, pki.ErrLimit) || errors.Is(cause, historical.ErrLimit)) {
+		return errors.Join(ErrHistorical, cause)
+	}
+
+	if v.requireDataTimestamp {
+		if err := report.requireContentTimestamp(cause); err != nil {
+			return err
+		}
+	}
+
+	if cause != nil || report.state.Indication != historical.Passed {
+		return errors.Join(ErrHistorical, cause)
+	}
+
+	if err := v.checkCertificatePathReferences(baseline, report); err != nil {
+		return err
+	}
+
+	return v.claims.check(baseline, report)
+}
+
 func (v *HistoricalValidator) checkEvidenceLimits(ctx context.Context, input ValidationEvidence) error {
 	if err := v.workflow.Signer.CheckEvidenceLimits(ctx, input.Signer); err != nil {
 		return err
@@ -232,6 +293,7 @@ func (v *HistoricalValidator) checkEvidenceLimits(ctx context.Context, input Val
 // HistoricalReport records workflow diagnostics without granting acceptance.
 // After Validate returns, accessors copy their values and support concurrent use.
 type HistoricalReport struct {
+	creationPolicy    CreationPolicyID
 	state             *historical.Report
 	counterSignatures []HistoricalCounterSignatureReport
 }
@@ -322,10 +384,18 @@ func (r *HistoricalReport) Steps() []HistoricalStep {
 
 	out := make([]HistoricalStep, 0, len(r.state.Steps))
 	for _, step := range r.state.Steps {
-		out = append(out, HistoricalStep{Clause: step.Clause, Action: step.Action, SubIndication: step.SubIndication, ObjectSHA256: hex.EncodeToString(step.Object[:]), SourceSHA256: hex.EncodeToString(step.Source[:]), Before: step.Before, After: step.After})
+		out = append(out, HistoricalStep{Clause: step.Clause, Action: step.Action, SubIndication: step.SubIndication, ObjectSHA256: stepDigest(step.Object), SourceSHA256: stepDigest(step.Source), Before: step.Before, After: step.After})
 	}
 
 	return out
+}
+
+func stepDigest(d [sha256.Size]byte) string {
+	if d == ([sha256.Size]byte{}) {
+		return ""
+	}
+
+	return hex.EncodeToString(d[:])
 }
 
 // Timestamps returns owned outcomes, including unusable optional attributes.
@@ -336,7 +406,15 @@ func (r *HistoricalReport) Timestamps() []HistoricalTimestamp {
 
 	out := make([]HistoricalTimestamp, 0, len(r.state.Stamps))
 	for _, stamp := range r.state.Stamps {
-		out = append(out, HistoricalTimestamp{TokenSHA256: hex.EncodeToString(stamp.Token[:]), CertificateSHA256: hex.EncodeToString(stamp.Certificate[:]), SubIndication: stamp.SubIndication, Generation: stamp.Generation, Upper: stamp.Upper, BestSignatureTime: stamp.Best, ValidationTime: stamp.Validation, Indication: Indication(stamp.Indication), Archive: stamp.Archive, Content: stamp.Content, Ordering: stamp.Ordering})
+		var hash crypto.Hash
+
+		var digest string
+
+		if stamp.Indication == historical.Passed {
+			hash, digest = stamp.ImprintHash, stamp.ImprintHex
+		}
+
+		out = append(out, HistoricalTimestamp{ImprintHash: hash, ImprintHex: digest, TokenSHA256: hex.EncodeToString(stamp.Token[:]), CertificateSHA256: hex.EncodeToString(stamp.Certificate[:]), SubIndication: stamp.SubIndication, Generation: stamp.Generation, Upper: stamp.Upper, BestSignatureTime: stamp.Best, ValidationTime: stamp.Validation, Indication: Indication(stamp.Indication), Archive: stamp.Archive, Content: stamp.Content, Ordering: stamp.Ordering})
 	}
 
 	return out
@@ -380,6 +458,11 @@ type HistoricalStep struct {
 // HistoricalTimestamp records a timestamp token's exact identity, time bounds and
 // validation outcome.
 type HistoricalTimestamp struct {
+	// ImprintHash identifies the accepted RFC 3161 message imprint algorithm.
+	ImprintHash crypto.Hash
+	// ImprintHex is the verified message imprint in hexadecimal. No value
+	// is returned for rejected or indeterminate timestamps.
+	ImprintHex string
 	// TokenSHA256 identifies the exact timestamp token by its hexadecimal SHA-256 digest.
 	TokenSHA256 string
 	// CertificateSHA256 identifies the timestamp signing certificate, when available.
@@ -434,7 +517,8 @@ func (r *HistoricalResult) Report() *HistoricalReport {
 	return r.report
 }
 
-// CurrentSignerTrust is nonnil only when the current-time PKI path passed.
+// CurrentSignerTrust reports a successful single-instant PKI check.
+// For ProcessWithTime, VerificationTime may be an earlier verified upper bound.
 func (r *HistoricalResult) CurrentSignerTrust() *pki.Result {
 	if r == nil || r.report == nil || r.report.state == nil {
 		return nil

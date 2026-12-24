@@ -21,6 +21,10 @@ import (
 // one issued after the proof. Indirect/delta/scoped historical evaluation belongs
 // to a separate evidence engine. Run after PKI has bounded the supplied input.
 func refuseCRLRecovery(ctx context.Context, trust *pki.Result, raw [][]byte, at time.Time) error {
+	return checkRecoveryCRLs(ctx, trust, raw, at, time.Time{})
+}
+
+func checkRecoveryCRLs(ctx context.Context, trust *pki.Result, raw [][]byte, at, proof time.Time) error {
 	lists, err := recoveryCRLs(ctx, raw)
 	if err != nil {
 		return err
@@ -38,7 +42,7 @@ func refuseCRLRecovery(ctx context.Context, trust *pki.Result, raw [][]byte, at 
 			return err
 		}
 
-		if err := refuseCRLRecoveryLists(ctx, lists, issuer, cert, at); err != nil {
+		if err := refuseCRLRecoveryLists(ctx, lists, issuer, cert, at, proof); err != nil {
 			return err
 		}
 	}
@@ -91,7 +95,7 @@ func recoveryCRLScope(ctx context.Context, list *x509.RevocationList) error {
 	return nil
 }
 
-func refuseCRLRecoveryLists(ctx context.Context, lists []*x509.RevocationList, issuer, cert *x509.Certificate, at time.Time) error {
+func refuseCRLRecoveryLists(ctx context.Context, lists []*x509.RevocationList, issuer, cert *x509.Certificate, at, proof time.Time) error {
 	for _, list := range lists {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -121,7 +125,7 @@ func refuseCRLRecoveryLists(ctx context.Context, lists []*x509.RevocationList, i
 		}
 
 		for _, entry := range list.RevokedCertificateEntries {
-			if entry.SerialNumber.Cmp(cert.SerialNumber) == 0 {
+			if entry.SerialNumber.Cmp(cert.SerialNumber) == 0 && !laterRevocation(entry, proof) {
 				return fmt.Errorf("%w: recovery of a revoked chain is outside the with-time profile", ErrLevel)
 			}
 		}
@@ -136,4 +140,21 @@ func recoveryEvidenceError(err error) error {
 	}
 
 	return errors.Join(pki.ErrEvidence, err)
+}
+
+// Only the named policy workflow supplies proof after assessing the latest
+// issuer status at the current instant. Any additional entry semantics
+// (including an earlier invalidity date) preclude this narrow recovery.
+func laterRevocation(entry x509.RevocationListEntry, proof time.Time) bool {
+	if proof.IsZero() || !proof.Before(entry.RevocationTime) {
+		return false
+	}
+
+	for _, ext := range entry.Extensions {
+		if ext.Id.String() != "2.5.29.21" {
+			return false
+		}
+	}
+
+	return true
 }

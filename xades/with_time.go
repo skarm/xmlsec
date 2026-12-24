@@ -11,12 +11,15 @@ import (
 	"github.com/skarm/xmlsec/internal/x509cert"
 	"github.com/skarm/xmlsec/pki"
 	"github.com/skarm/xmlsec/timestamp"
-	"github.com/skarm/xmlsec/xmldsig"
 )
 
 const (
 	profileEnvelopedWithTime = "xmlsec-enveloped-with-time-v1"
 )
+
+// ErrTimestampDelay reports that the verified upper bound is at or beyond
+// the configured deadline relative to the signed time claim.
+var ErrTimestampDelay = errors.New("xades: signature timestamp delay exceeded")
 
 // WithTimeConfig selects the separate B-T profile. It checks signer PKIX and
 // revocation at the earliest proven existence of SignatureValue, with evidence
@@ -24,6 +27,15 @@ const (
 // verification time. The profile does not recover expired TSA chains, archive
 // evidence or obsolete cryptography.
 type WithTimeConfig struct {
+	// AllowEmbeddedValidationData permits direct B-LT material as untrusted
+	// candidates. Archive properties remain outside this process.
+	AllowEmbeddedValidationData bool
+	// Freshness optionally enforces EN 319 102-1 clause 5.2.5 in addition
+	// to PKI policy. Nil retains the configured PKI freshness rules alone.
+	Freshness *RevocationFreshness
+	// RequireCertificatePathReferences demands an authenticated digest
+	// for every member of the accepted path, including the trust anchor.
+	RequireCertificatePathReferences bool
 	// SignerPKI sets explicit document signer trust and offline revocation policy.
 	// Only direct complete signer CRLs are supported. Delta, scoped and indirect
 	// CRLs remain outside this B-T profile even when accepted by general PKI.
@@ -32,6 +44,9 @@ type WithTimeConfig struct {
 	TSA *timestamp.Verifier
 	// Basic sets the closed basic signature profile's ID and algorithm policy.
 	Basic VerifyOptions
+	// TimestampDelay optionally requires SigningTime plus this nonnegative
+	// duration to be strictly later than the earliest verified proof upper bound.
+	TimestampDelay *time.Duration
 	// MaxTimestamps bounds timestamp tokens; zero selects 8, with a maximum of 32.
 	MaxTimestamps int
 	// MaxTokenBytes bounds each timestamp token; zero selects 4 MiB, with a 16 MiB maximum.
@@ -41,16 +56,24 @@ type WithTimeConfig struct {
 // WithTimeValidator applies the closed XAdES B-T profile using authenticated time
 // evidence for signer validation.
 type WithTimeValidator struct {
-	signer        *pki.Verifier
-	tsa           *timestamp.Verifier
-	basic         VerifyOptions
-	maxTimestamps int
-	maxTokenBytes int
+	allowEmbedded  bool
+	freshness      *RevocationFreshness
+	requirePath    bool
+	timestampDelay *time.Duration
+	signer         *pki.Verifier
+	tsa            *timestamp.Verifier
+	basic          VerifyOptions
+	maxTimestamps  int
+	maxTokenBytes  int
 }
 
 // NewWithTimeValidator validates and snapshots the closed with-time XAdES policy and
 // trusted TSA verifier.
 func NewWithTimeValidator(c WithTimeConfig) (*WithTimeValidator, error) {
+	if err := c.Basic.Claims.validate(); err != nil {
+		return nil, err
+	}
+
 	if c.SignerPKI.Revocation == pki.NoRevocation || c.TSA == nil || c.TSA.RevocationMode() == pki.NoRevocation {
 		return nil, fmt.Errorf("%w: checked signer and TSA revocation required", ErrProfile)
 	}
@@ -65,17 +88,37 @@ func NewWithTimeValidator(c WithTimeConfig) (*WithTimeValidator, error) {
 		return nil, e
 	}
 
+	if len(c.Basic.AdditionalCertificateDigests) > maxBasicAdditionalReferences || len(c.Basic.PolicyDocument) > maximumPolicyDocumentBytes {
+		return nil, ErrProfile
+	}
+
+	c.Basic.PolicyDocument = slices.Clone(c.Basic.PolicyDocument)
+	c.Basic.AdditionalCertificateDigests = slices.Clone(c.Basic.AdditionalCertificateDigests)
 	c.Basic.Policy.AllowedSignatureMethods = slices.Clone(c.Basic.Policy.AllowedSignatureMethods)
 	c.Basic.Policy.AllowedDigestMethods = slices.Clone(c.Basic.Policy.AllowedDigestMethods)
 
-	return &WithTimeValidator{v, c.TSA, c.Basic, o.MaxTimestamps, o.MaxTokenBytes}, nil
+	if c.TimestampDelay != nil {
+		delay := *c.TimestampDelay
+		if delay < 0 {
+			return nil, ErrProfile
+		}
+
+		c.TimestampDelay = &delay
+	}
+
+	freshness, err := c.Freshness.snapshot()
+	if err != nil {
+		return nil, err
+	}
+
+	return &WithTimeValidator{allowEmbedded: c.AllowEmbeddedValidationData, freshness: freshness, requirePath: c.RequireCertificatePathReferences, timestampDelay: c.TimestampDelay, signer: v, tsa: c.TSA, basic: c.Basic, maxTimestamps: o.MaxTimestamps, maxTokenBytes: o.MaxTokenBytes}, nil
 }
 
 // ValidateEnveloped independently verifies SignatureValue, all References and
 // the basic certificate binding before considering timestamps. ALL present
 // SignatureTimeStamp tokens must verify with TSA trust at at. SigningTime is
 // never a proof. Signer trust then uses the earliest verified upper-bound time.
-// This closed B-T profile rejects preservation properties and provides no
+// This profile accepts embedded B-LT data only when enabled and provides no
 // general historical EN 319 102-1, control-time sliding or archive recovery.
 // Any error returns no result, including an Indeterminate diagnostic report.
 func (v *WithTimeValidator) ValidateEnveloped(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, evidence ValidationEvidence) (*WithTimeResult, *WithTimeReport, error) {
@@ -92,49 +135,41 @@ func (v *WithTimeValidator) ValidateEnveloped(ctx context.Context, doc *document
 
 	basic, err := verifyBasicEnveloped(ctx, doc, selected, certificateDER, v.basic, true)
 	if err != nil {
-		if errors.Is(err, xmldsig.ErrDigest) || errors.Is(err, xmldsig.ErrSignature) {
+		report.sub = signatureSubIndication(err)
+		if report.sub == subHashFailure || report.sub == subSignatureFailure || report.sub == codeFormatFailure {
 			report.indication = Failed
 		}
 
 		return reject(err)
 	}
 
-	o, err := normalizeTimed(TimedOptions{Basic: v.basic, TSA: v.tsa, At: at, Evidence: evidence.TSA, MaxTimestamps: v.maxTimestamps, MaxTokenBytes: v.maxTokenBytes})
+	local, evidence, embedded, err := v.withMaterial(ctx, selected, evidence)
 	if err != nil {
 		return reject(err)
 	}
 
-	tokens, err := verifySignatureTimestamps(ctx, selected, o, false)
+	o, err := normalizeTimed(TimedOptions{Basic: v.basic, TSA: local.tsa, At: at, Evidence: evidence.TSA, MaxTimestamps: v.maxTimestamps, MaxTokenBytes: v.maxTokenBytes})
 	if err != nil {
 		return reject(err)
 	}
 
-	var proof signatureProof
-
-	for _, token := range tokens {
-		if token.Trust().RevocationStatus() != pki.Valid {
-			return reject(ErrProfile)
-		}
-
-		info := token.Info()
-
-		upper := info.GenTime()
-		if accuracy, ok := info.Accuracy(); ok {
-			upper = upper.Add(accuracy)
-		}
-
-		if upper.After(at) {
-			return reject(fmt.Errorf("%w: proof upper bound is in the future", ErrTimestamp))
-		}
-
-		proof.add(upper)
+	tokens, err := verifySignatureTimestampsMode(ctx, selected, o, false, embedded)
+	if err != nil {
+		return reject(err)
 	}
 
-	if !proof.present {
-		return reject(ErrTimestamp)
+	proof, err := earliestVerifiedProof(tokens, at)
+	if err != nil {
+		return reject(err)
 	}
 
 	report.proof = proof.at
+
+	if v.timestampDelay != nil && !basic.ClaimedSigningTime().Add(*v.timestampDelay).After(proof.at) {
+		report.sub = codeSignatureConstraintsFailure
+
+		return reject(ErrTimestampDelay)
+	}
 
 	originalCertificate := basic.CertificateDER()
 
@@ -144,6 +179,8 @@ func (v *WithTimeValidator) ValidateEnveloped(ctx context.Context, doc *document
 	}
 
 	if proof.at.Before(certificate.NotBefore) || !proof.at.Before(certificate.NotAfter) {
+		report.sub = "OUT_OF_BOUNDS_NO_POE"
+
 		return reject(fmt.Errorf("%w: proof outside signer certificate validity", ErrLevel))
 	}
 
@@ -151,6 +188,7 @@ func (v *WithTimeValidator) ValidateEnveloped(ctx context.Context, doc *document
 	if err != nil {
 		if errors.Is(err, pki.ErrRevoked) {
 			report.indication = Failed
+			report.sub = "REVOKED"
 		}
 
 		return reject(err)
@@ -168,6 +206,18 @@ func (v *WithTimeValidator) ValidateEnveloped(ctx context.Context, doc *document
 		return reject(err)
 	}
 
+	if err := v.basic.checkPath(trust, v.requirePath); err != nil {
+		report.sub = codeSignatureConstraintsFailure
+
+		return reject(err)
+	}
+
+	if err := v.freshness.check(trust, tokens); err != nil {
+		report.sub = codeTryLater
+
+		return reject(err)
+	}
+
 	report.indication = Passed
 
 	return &WithTimeResult{basic, trust, tokens, at, proof.at}, report, nil
@@ -178,6 +228,7 @@ func (v *WithTimeValidator) ValidateEnveloped(ctx context.Context, doc *document
 // revocation at proof time. Unsupported, missing or untrusted evidence produces
 // Indeterminate.
 type WithTimeReport struct {
+	sub        string
 	indication Indication
 	at         time.Time
 	proof      time.Time
@@ -191,6 +242,16 @@ func (r *WithTimeReport) Indication() Indication {
 	}
 
 	return r.indication
+}
+
+// SubIndication returns the detailed cause of a signed-data, signature-value
+// or signed-claim failure. Other stages may leave it empty.
+func (r *WithTimeReport) SubIndication() string {
+	if r == nil {
+		return ""
+	}
+
+	return r.sub
 }
 
 // VerificationTime returns the explicit time used for verification.
@@ -292,4 +353,33 @@ func (r *WithTimeResult) Profile() string {
 	}
 
 	return profileEnvelopedWithTime
+}
+
+func earliestVerifiedProof(tokens []*timestamp.Result, at time.Time) (signatureProof, error) {
+	var proof signatureProof
+
+	for _, token := range tokens {
+		if token.Trust().RevocationStatus() != pki.Valid {
+			return proof, ErrProfile
+		}
+
+		info := token.Info()
+
+		upper := info.GenTime()
+		if accuracy, ok := info.Accuracy(); ok {
+			upper = upper.Add(accuracy)
+		}
+
+		if upper.After(at) {
+			return proof, fmt.Errorf("%w: proof upper bound is in the future", ErrTimestamp)
+		}
+
+		proof.add(upper)
+	}
+
+	if !proof.present {
+		return proof, ErrTimestamp
+	}
+
+	return proof, nil
 }

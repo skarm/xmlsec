@@ -40,7 +40,7 @@ type DataObjectFormat struct {
 	ObjectReference string
 	// Description is the optional signed description of the data object.
 	Description string
-	// MIMEType is the optional claimed media type of the data object.
+	// MIMEType is the required media type for each explicit baseline format.
 	MIMEType string
 	// Encoding is the optional claimed encoding URI of the data object.
 	Encoding string
@@ -188,6 +188,24 @@ type PolicySpecificationDigest func(ctx context.Context, specification ObjectIde
 // CertificateValues provides untrusted candidates for additional certificate
 // references. Each reference must bind actual DER before verification succeeds.
 type BaselineVerifyOptions struct {
+	// Algorithms additionally enforces an explicit algorithm schedule before
+	// signing and on the authenticated signature during verification.
+	Algorithms *AlgorithmCheck
+	// DetachedCounterTargets pins each external CountersignedSignature
+	// reference URI to the original verified signature containing its
+	// SignatureValue. The map must match the detached targets exactly.
+	DetachedCounterTargets map[string]*xmldsig.SignatureResult
+	// ValidationReferences selects exact unsigned certificate digest sets.
+	// SignBaseline emits them from this same option. Nil leaves such unsigned
+	// references unchecked. Digest equality alone establishes no trust.
+	ValidationReferences *ValidationCertificateReferences
+	// RevocationReferences requires exact, digest-bound status sets and
+	// emits the same sets in SignBaseline. Nil leaves these references unchecked.
+	RevocationReferences *ValidationRevocationReferences
+	// Schemas optionally checks the selected signature against pinned ETSI
+	// and W3C schemas before signing and during verification. XMLDSig ID and
+	// coverage checks still use the original enclosing document.
+	Schemas *PropertySchemas
 	// Signature sets XMLDSig algorithms, required coverage and authorized external
 	// resources.
 	Signature xmldsig.SignatureOptions
@@ -198,6 +216,12 @@ type BaselineVerifyOptions struct {
 	CertificateValues [][]byte
 	// PolicyDocument contains the offline document used to check an explicit policy digest.
 	PolicyDocument []byte
+	// LocalPolicyURI binds PolicyDocument to this exact local policy store URI.
+	LocalPolicyURI string
+	// UseEmbeddedPolicy allows the embedded policy bytes as the input to
+	// digest processing when PolicyDocument is nil. A signature policy digest
+	// callback must treat this input as untrusted until the digest matches.
+	UseEmbeddedPolicy bool
 	// PolicySpecificationDigest implements the explicitly selected technical specification
 	// digest operation.
 	PolicySpecificationDigest PolicySpecificationDigest
@@ -208,12 +232,35 @@ type BaselineVerifyOptions struct {
 // properties Object and its exact Reference.
 type BaselineSignOptions struct {
 	// Template supplies signature placement, algorithms, data References and Objects.
+	// Include unavailable path-building certificates in Template.Certificates,
+	// including intermediates up to the selected Trusted List CA. The caller
+	// selects the path and determines availability. The signer certificate is
+	// included automatically unless custom KeyInfo is supplied, in which case
+	// it must already be present. Default canonicalization omits comments.
 	Template xmldsig.SignatureTemplate
 	// SignedPropertiesID is the generated SignedProperties Id. Empty selects
 	// "signed-properties".
 	SignedPropertiesID string
 	// Properties supplies the signed baseline claims to generate.
 	Properties BaselineProperties
+	// UnsignedDataObjectProperties optionally supplies the complete
+	// xades:UnsignedDataObjectProperties extension container, outside
+	// SignedProperties. Its content is untrusted even after verification.
+	UnsignedDataObjectProperties document.Element
+	// PolicyStore optionally records the offline policy document or a pinned
+	// local URI alongside an explicit signed policy hash.
+	PolicyStore *PolicyStore
+	// SignerValidation supplies signer path and status candidates for
+	// CertificateValues and RevocationValues. Omit DER already in KeyInfo.
+	SignerValidation *ValidationMaterial
+	// AnyValidation adds otherwise missing untrusted evidence in an
+	// AnyValidationData property. Avoid duplicating material across roles.
+	AnyValidation *ValidationMaterial
+	// AttributeValidation supplies the authority certificates, otherwise
+	// unavailable path certificates and revocation material selected by the
+	// caller for incorporated certified roles or signed assertions. These
+	// unsigned candidates are separate from signature and timestamp evidence.
+	AttributeValidation *ValidationMaterial
 	// Validation supplies coverage, resource and property checks for signature
 	// self-verification.
 	Validation BaselineVerifyOptions
@@ -277,6 +324,10 @@ type BaselineResult struct {
 	// assertions retains signed assertion properties requiring independent
 	// validation.
 	assertions []document.Element
+	// signerValidation holds candidates from CertificateValues and RevocationValues.
+	signerValidation ValidationMaterial
+	// attributeValidation keeps third-party evidence separate from signer trust.
+	attributeValidation ValidationMaterial
 	// commitments retains signed commitment-type claims.
 	commitments []CommitmentType
 	// policy retains the signed signature-policy claim.
@@ -322,17 +373,27 @@ func (r *BaselineResult) UnsignedProperties() document.Element {
 // UnsignedSignatureProperties returns unverified evidence properties for a
 // separate timestamp/material workflow. Their order and original nodes survive.
 func (r *BaselineResult) UnsignedSignatureProperties() []document.Element {
+	return r.unsignedEntries(nameUnsignedSignatureProperties)
+}
+
+func (r *BaselineResult) unsignedEntries(container string) []document.Element {
 	if r == nil || !r.unsigned.Valid() {
 		return nil
 	}
 
 	for _, child := range r.unsigned.Children() {
-		if child.Name() == name(nameUnsignedSignatureProperties) {
+		if child.Name() == name(container) {
 			return child.Children()
 		}
 	}
 
 	return nil
+}
+
+// UnsignedDataObjectProperties returns the original ordered, unverified
+// UnsignedDataObjectProperty extensions. No domain semantics are inferred.
+func (r *BaselineResult) UnsignedDataObjectProperties() []document.Element {
+	return r.unsignedEntries(nameUnsignedDataObjectProperties)
 }
 
 // DataObjects returns authenticated format claims and their exact Reference bindings.

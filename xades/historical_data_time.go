@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"slices"
 
@@ -98,6 +99,39 @@ func linkDataTimestampCanonicalEncoding(ctx context.Context, objects *historical
 	if !slices.Contains(container.Contains, key) {
 		container.Contains = append(container.Contains, key)
 	}
+
+	return nil
+}
+
+const (
+	clauseDataTimestamp = "5.2.8.4.2.5"
+	actionDataTimestamp = "data-object-timestamp"
+)
+
+func (r *HistoricalReport) requireContentTimestamp(cause error) error {
+	found := false
+
+	for _, stamp := range r.state.Stamps {
+		if !stamp.Content {
+			continue
+		}
+
+		found = true
+
+		if stamp.Indication != historical.Passed && (cause == nil || r.state.SubIndication == stamp.SubIndication) {
+			return r.constraintFailure(clauseDataTimestamp, actionDataTimestamp, errors.Join(ErrTimestamp, cause))
+		}
+	}
+
+	if cause != nil || r.state.Indication != historical.Passed {
+		return errors.Join(ErrHistorical, cause)
+	}
+
+	if !found {
+		return r.constraintFailure(clauseDataTimestamp, actionDataTimestamp, ErrTimestamp)
+	}
+
+	r.recordConstraint(clauseDataTimestamp, actionDataTimestamp, "")
 
 	return nil
 }

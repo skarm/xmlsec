@@ -41,6 +41,12 @@ const (
 // ValidatorConfig supplies signer and TSA trust, the required validation level and
 // evidence budgets.
 type ValidatorConfig struct {
+	// Freshness optionally enforces EN 319 102-1 clause 5.2.5 in addition
+	// to PKI policy. Nil retains the configured PKI freshness rules alone.
+	Freshness *RevocationFreshness
+	// RequireCertificatePathReferences demands an authenticated digest
+	// for every member of the accepted path, including the trust anchor.
+	RequireCertificatePathReferences bool
 	// SignerPKI sets explicit document signer trust and offline revocation policy.
 	SignerPKI pki.Config
 	// TSA supplies the immutable trusted timestamp verifier and is required
@@ -57,7 +63,8 @@ type ValidatorConfig struct {
 	MaxTimestamps int
 	// MaxTokenBytes bounds each timestamp token; zero selects 4 MiB, with a 16 MiB maximum.
 	MaxTokenBytes int
-	// MaxArchiveTimestamps bounds archive timestamps; zero selects 8, with a maximum of 16.
+	// MaxArchiveTimestamps bounds the total number of archive tokens across containers.
+	// Zero selects 8, with a maximum of 16.
 	MaxArchiveTimestamps int
 	// MaxArchiveBytes bounds archive input; zero selects 16 MiB, with a 64 MiB maximum.
 	MaxArchiveBytes int
@@ -66,6 +73,8 @@ type ValidatorConfig struct {
 // Validator retains immutable policy for closed-profile XAdES signatures and offline
 // evidence validation.
 type Validator struct {
+	freshness   *RevocationFreshness
+	requirePath bool
 	// signer retains explicit signer certificate and revocation policy.
 	signer *pki.Verifier
 	// tsa retains timestamp authority verification policy.
@@ -89,6 +98,10 @@ type Validator struct {
 // NewValidator validates and snapshots the required XAdES level, explicit trust and
 // evidence budgets.
 func NewValidator(c ValidatorConfig) (*Validator, error) {
+	if err := c.Basic.Claims.validate(); err != nil {
+		return nil, err
+	}
+
 	if c.MinimumLevel != LevelBB && c.MinimumLevel != LevelBT && c.MinimumLevel != LevelLT && c.MinimumLevel != LevelLTA {
 		return nil, ErrProfile
 	}
@@ -97,10 +110,16 @@ func NewValidator(c ValidatorConfig) (*Validator, error) {
 		return nil, ErrTimestamp
 	}
 
-	if c.SignerPKI.Revocation == pki.NoRevocation && !c.AllowUncheckedSignerRevocation {
+	if c.SignerPKI.Revocation == pki.NoRevocation && (!c.AllowUncheckedSignerRevocation || c.Freshness != nil) {
 		return nil, fmt.Errorf("%w: signer revocation checking required", ErrProfile)
 	}
 
+	if len(c.Basic.AdditionalCertificateDigests) > maxBasicAdditionalReferences || len(c.Basic.PolicyDocument) > maximumPolicyDocumentBytes {
+		return nil, ErrProfile
+	}
+
+	c.Basic.PolicyDocument = slices.Clone(c.Basic.PolicyDocument)
+	c.Basic.AdditionalCertificateDigests = slices.Clone(c.Basic.AdditionalCertificateDigests)
 	c.Basic.Policy.AllowedSignatureMethods = slices.Clone(c.Basic.Policy.AllowedSignatureMethods)
 	c.Basic.Policy.AllowedDigestMethods = slices.Clone(c.Basic.Policy.AllowedDigestMethods)
 
@@ -126,7 +145,12 @@ func NewValidator(c ValidatorConfig) (*Validator, error) {
 		return nil, e
 	}
 
-	return &Validator{signer: v, tsa: c.TSA, minimum: c.MinimumLevel, unchecked: c.AllowUncheckedSignerRevocation, basic: c.Basic, maxTimestamps: limits.MaxTimestamps, maxTokenBytes: limits.MaxTokenBytes, maxArchives: c.MaxArchiveTimestamps, maxArchiveBytes: c.MaxArchiveBytes}, nil
+	freshness, err := c.Freshness.snapshot()
+	if err != nil {
+		return nil, err
+	}
+
+	return &Validator{freshness: freshness, requirePath: c.RequireCertificatePathReferences, signer: v, tsa: c.TSA, minimum: c.MinimumLevel, unchecked: c.AllowUncheckedSignerRevocation, basic: c.Basic, maxTimestamps: limits.MaxTimestamps, maxTokenBytes: limits.MaxTokenBytes, maxArchives: c.MaxArchiveTimestamps, maxArchiveBytes: c.MaxArchiveBytes}, nil
 }
 
 // ValidateEnveloped checks current-time PKIX; it never uses SigningTime to
@@ -143,7 +167,16 @@ func (v *Validator) ValidateEnveloped(ctx context.Context, doc *document.Documen
 	}
 
 	if preserved || v.minimum == LevelLT || v.minimum == LevelLTA {
-		return v.validatePreserved(ctx, doc, selected, certificateDER, at)
+		result, err := v.validatePreserved(ctx, doc, selected, certificateDER, at)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := v.basic.checkPath(result.trust, v.requirePath); err != nil {
+			return nil, err
+		}
+
+		return v.acceptFreshness(result)
 	}
 
 	basic, e := verifyBasicEnveloped(ctx, doc, selected, certificateDER, v.basic, true)
@@ -158,6 +191,10 @@ func (v *Validator) ValidateEnveloped(ctx context.Context, doc *document.Documen
 
 	if !v.unchecked && trust.RevocationStatus() != pki.Valid {
 		return nil, ErrProfile
+	}
+
+	if err := v.basic.checkPath(trust, v.requirePath); err != nil {
+		return nil, err
 	}
 
 	usp, e := unsignedProperties(selected)
@@ -178,6 +215,14 @@ func (v *Validator) ValidateEnveloped(ctx context.Context, doc *document.Documen
 		}
 
 		result.level = LevelBT
+	}
+
+	return v.acceptFreshness(result)
+}
+
+func (v *Validator) acceptFreshness(result *ValidationResult) (*ValidationResult, error) {
+	if err := v.freshness.check(result.trust, result.timestamps, result.archives); err != nil {
+		return nil, err
 	}
 
 	return result, nil
@@ -260,7 +305,7 @@ func (r *ValidationResult) VerificationTime() time.Time {
 }
 
 // ArchiveTimestamps returns an owned slice of immutable verified archive timestamp
-// results.
+// results in XML order, including parallel tokens in each container.
 func (r *ValidationResult) ArchiveTimestamps() []*timestamp.Result {
 	if r == nil {
 		return nil

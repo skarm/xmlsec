@@ -50,6 +50,7 @@ type historicalObjects struct {
 	references        [][sha256.Size]byte
 	signedInfo        [sha256.Size]byte
 	signedInfoOptions c14n.Options
+	policyReference   *historical.HashReference
 }
 
 func (b *historicalObjects) add(raw []byte, kind historicalproof.Kind, contains [][sha256.Size]byte) ([sha256.Size]byte, error) {
@@ -521,6 +522,10 @@ func (b *historicalInputBuilder) recordPolicy() error {
 		return err
 	}
 
+	if len(policy.Transforms) == 0 {
+		b.objects.policyReference = &historical.HashReference{Hash: hash, Digest: policy.Digest, Target: key}
+	}
+
 	b.result.Hashes = append(b.result.Hashes, hash)
 	b.result.Uses = append(b.result.Uses, historical.MaterialUse{Object: key, Hash: hash})
 
@@ -564,7 +569,10 @@ func (b *historicalInputBuilder) recordUnsignedMaterial() error {
 		case name(nameRevocationValues):
 			material.CRLs, material.OCSPResponses, err = parseRevocationValues(b.ctx, entry)
 		case name141(nameTimeStampValidationData):
-			material, err = parseTSVD(b.ctx, entry)
+			var data ValidationData
+
+			data, err = ReadValidationData(b.ctx, entry, ValidationDataOptions{})
+			material = data.Material
 		case name(nameSignatureTimeStamp), name141(nameArchiveTimeStamp):
 			continue
 		case sealingName(sealingProperty):
@@ -831,6 +839,10 @@ func (b *historicalArchiveBuilder) recordReference(reference xmldsig.ReferenceRe
 	}
 
 	if reference.Target().Same(b.baseline.Basic().SignedProperties()) && reference.CoversElement(b.baseline.Basic().SignedProperties()) {
+		if policy := b.objects.policyReference; policy != nil {
+			addHistoricalBinding(&b.objects.objects[b.objects.index[key]], *policy)
+		}
+
 		if err := b.linkCertificateReferences(key); err != nil {
 			return err
 		}
@@ -853,11 +865,7 @@ func (b *historicalArchiveBuilder) linkCertificateReferences(key [sha256.Size]by
 		target := sha256.Sum256(certificate.CertificateDER())
 		ref := historical.HashReference{Hash: digest, Digest: certificate.Digest(), Target: target}
 
-		if !slices.ContainsFunc(object.Refs, func(existing historical.HashReference) bool {
-			return existing.Hash == ref.Hash && existing.Target == ref.Target && bytes.Equal(existing.Digest, ref.Digest)
-		}) {
-			object.Refs = append(object.Refs, ref)
-		}
+		addHistoricalBinding(object, ref)
 	}
 
 	return nil
@@ -880,6 +888,12 @@ func (b *historicalArchiveBuilder) signatureElements() error {
 		key, raw, err := b.objects.canonical(element, options)
 		if err != nil {
 			return err
+		}
+
+		if local == historicalSignedInfoElement {
+			if err := b.linkReferenceGroup(key, b.baseline.Basic().Signature().References(), 0); err != nil {
+				return err
+			}
 		}
 
 		if local == historicalSignedInfoElement && b.objects.signedInfo != ([sha256.Size]byte{}) {
@@ -934,6 +948,10 @@ func (b *historicalArchiveBuilder) otherObjects() error {
 		}
 
 		if err := b.appendCanonical(object); err != nil {
+			return err
+		}
+
+		if err := b.linkManifestGroup(b.covered[len(b.covered)-1], object); err != nil {
 			return err
 		}
 	}

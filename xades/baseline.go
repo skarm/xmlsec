@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -55,6 +56,10 @@ type baselineLayout struct {
 // explicitly. Unsigned properties are exposed for a separate evidence workflow;
 // this operation does not assign a B-T/LT/LTA level or historical trust.
 func VerifyBaseline(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, options BaselineVerifyOptions) (*BaselineResult, error) {
+	return verifyBaseline(ctx, doc, selected, certificateDER, options, false)
+}
+
+func verifyBaseline(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, options BaselineVerifyOptions, legacy bool) (*BaselineResult, error) {
 	if ctx == nil || doc == nil || !selected.Valid() {
 		return nil, ErrProfile
 	}
@@ -83,6 +88,10 @@ func VerifyBaseline(ctx context.Context, doc *document.Document, selected docume
 		return nil, err
 	}
 
+	if err := options.Schemas.checkSignature(ctx, selected); err != nil {
+		return nil, err
+	}
+
 	opt := baselineCanonicalizationOptions(options.Signature)
 	opt.AdditionalIDRules = append(opt.AdditionalIDRules, reference.IDAttributeRule{Attribute: document.Name{Local: lexicon.SecurityAttrID}, Elements: []document.Name{name(nameSignedProperties)}})
 	opt.RequiredElements = append(opt.RequiredElements, layout.signed)
@@ -92,37 +101,64 @@ func VerifyBaseline(ctx context.Context, doc *document.Document, selected docume
 		return nil, err
 	}
 
-	if err := checkBaselineCounterReferences(verified); err != nil {
+	if err := options.Algorithms.check(ctx, selected, certificate, verified); err != nil {
 		return nil, err
 	}
 
-	found := false
-
-	for _, result := range verified.References() {
-		if result.Type() != SignedPropertiesType {
-			continue
-		}
-
-		if !result.Target().Same(layout.signed) || !result.CoversElement(layout.signed) {
-			return nil, ErrProfile
-		}
-
-		found = true
+	if err := checkBaselineCounterReferences(ctx, verified, options.DetachedCounterTargets); err != nil {
+		return nil, err
 	}
 
-	if !found {
-		return nil, ErrProfile
+	if err := checkBaselineCoverage(layout, verified); err != nil {
+		return nil, err
 	}
 
-	result, err := parseBaselineSigned(ctx, layout, certificate, options, verified)
+	store, err := readPolicyStore(ctx, layout, &options)
 	if err != nil {
 		return nil, err
+	}
+
+	parseClaims := parseBaselineSignatureClaims
+	if legacy {
+		parseClaims = parseLegacyClaims
+	} else if err := rejectDeprecated(layout); err != nil {
+		return nil, err
+	}
+
+	result, err := parseBaselineSigned(ctx, layout, certificate, options, verified, parseClaims)
+	if err != nil {
+		return nil, err
+	}
+
+	if store != nil {
+		if err := store.check(result.policy); err != nil {
+			return nil, err
+		}
 	}
 
 	result.basic.signature = verified
 	result.basic.properties = layout.signed
 	result.basic.certificate = certificate.Raw
+
 	result.unsigned = layout.unsigned
+	if err := result.readUnsignedClaims(ctx, options.Schemas != nil); err != nil {
+		return nil, err
+	}
+
+	if err := options.RevocationReferences.check(ctx, layout.unsigned, options); err != nil {
+		return nil, err
+	}
+
+	if options.ValidationReferences != nil {
+		embedded, err := baselineEmbeddedCertificates(ctx, selected, certificate.Raw)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := options.ValidationReferences.check(ctx, layout.unsigned, embedded, certificate.Raw, result.certificates, options); err != nil {
+			return nil, err
+		}
+	}
 
 	return result, nil
 }
@@ -154,6 +190,38 @@ func SignBaseline(ctx context.Context, doc *document.Document, parent document.E
 
 	layout, err := baselineLayoutFor(selected)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := verification.Algorithms.check(ctx, selected, certificate, nil); err != nil {
+		return nil, nil, err
+	}
+
+	embedded, err := baselineEmbeddedCertificates(ctx, selected, certificate.Raw)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := checkGenerationMaterial(ctx, selected, embedded, options); err != nil {
+		return nil, nil, err
+	}
+
+	if err := verification.RevocationReferences.check(ctx, layout.unsigned, verification); err != nil {
+		return nil, nil, err
+	}
+
+	if verification.ValidationReferences != nil {
+		var signedRefs []CertificateReference
+		for _, entry := range options.Properties.AdditionalCertificates {
+			signedRefs = append(signedRefs, CertificateReference{certificate: entry.DER})
+		}
+
+		if err := verification.ValidationReferences.check(ctx, layout.unsigned, embedded, certificate.Raw, signedRefs, verification); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if err := verification.Schemas.checkSignature(ctx, selected); err != nil {
 		return nil, nil, err
 	}
 
@@ -278,7 +346,7 @@ func prepareBaselineTemplate(ctx context.Context, certificate *x509.Certificate,
 		return template, options.Validation, err
 	}
 
-	properties, err := buildBaselineProperties(ctx, certificate, template.ID, options.SignedPropertiesID, options.Properties, options.Validation)
+	properties, err := buildBaselineProperties(ctx, certificate, template.ID, options.SignedPropertiesID, options)
 	if err != nil {
 		return template, options.Validation, err
 	}
@@ -412,6 +480,12 @@ func baselineAttrs(element document.Element, required []string, optional ...stri
 }
 
 func cloneBaselineOptions(options BaselineVerifyOptions) BaselineVerifyOptions {
+	if options.Algorithms != nil {
+		a := *options.Algorithms
+		options.Algorithms = &a
+	}
+
+	options.DetachedCounterTargets = maps.Clone(options.DetachedCounterTargets)
 	signature := &options.Signature
 	signature.Policy.AllowedSignatureMethods = slices.Clone(signature.Policy.AllowedSignatureMethods)
 	signature.Policy.AllowedDigestMethods = slices.Clone(signature.Policy.AllowedDigestMethods)
@@ -426,6 +500,14 @@ func cloneBaselineOptions(options BaselineVerifyOptions) BaselineVerifyOptions {
 		snapshot := *signature.External
 		snapshot.AllowedURIs = slices.Clone(snapshot.AllowedURIs)
 		signature.External = &snapshot
+	}
+
+	if refs := options.RevocationReferences; refs != nil {
+		options.RevocationReferences = &ValidationRevocationReferences{Complete: cloneMaterial(refs.Complete), Attribute: cloneMaterial(refs.Attribute)}
+	}
+
+	if refs := options.ValidationReferences; refs != nil {
+		options.ValidationReferences = &ValidationCertificateReferences{Complete: cloneDERValues(refs.Complete), Attribute: cloneDERValues(refs.Attribute)}
 	}
 
 	options.CertificateValues = cloneDERValues(options.CertificateValues)
@@ -537,6 +619,25 @@ func remapBaselineElement(from, to *document.Document, element document.Element)
 	return tree.Wrap(to, node), nil
 }
 
+func checkUnsignedDataObjectProperties(element document.Element) error {
+	if element.Name() != name(nameUnsignedDataObjectProperties) || baselineAttrs(element, nil, lexicon.SecurityAttrID) != nil {
+		return ErrProfile
+	}
+
+	entries, err := baselineContent(element)
+	if err != nil || len(entries) == 0 {
+		return ErrProfile
+	}
+
+	for _, entry := range entries {
+		if entry.Name() != name("UnsignedDataObjectProperty") {
+			return ErrProfile
+		}
+	}
+
+	return nil
+}
+
 func checkBaselineUnsigned(element document.Element) error {
 	values, err := baselineContent(element)
 	if err != nil || len(values) == 0 || len(values) > 2 {
@@ -553,16 +654,113 @@ func checkBaselineUnsigned(element document.Element) error {
 
 		previous = index
 
-		entries, err := baselineContent(child)
-		if err != nil || len(entries) == 0 {
+		if child.Name() == name(nameUnsignedDataObjectProperties) {
+			if err := checkUnsignedDataObjectProperties(child); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if err := checkUnsignedSignatureProperties(child); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkBaselineCoverage(layout baselineLayout, verified *xmldsig.SignatureResult) error {
+	found := false
+
+	for _, result := range verified.References() {
+		if result.Type() != SignedPropertiesType {
+			continue
+		}
+
+		if !result.Target().Same(layout.signed) || !result.CoversElement(layout.signed) {
 			return ErrProfile
 		}
 
-		for _, entry := range entries {
-			if entry.Name() == name(nameCounterSignature) {
-				if err := checkCounterContainer(entry); err != nil {
-					return err
-				}
+		found = true
+	}
+
+	if !found {
+		return ErrProfile
+	}
+
+	if layout.unsigned.Valid() && coversUnsigned(verified, layout.unsigned) {
+		return ErrProfile
+	}
+
+	return nil
+}
+
+func coversUnsigned(verified *xmldsig.SignatureResult, unsigned document.Element) bool {
+	if verified.CoversElement(unsigned) {
+		return true
+	}
+
+	overlaps := func(refs []xmldsig.ReferenceResult) bool {
+		for _, ref := range refs {
+			if includeWithin(ref.Target(), unsigned) {
+				return true
+			}
+		}
+
+		return false
+	}
+	if overlaps(verified.References()) {
+		return true
+	}
+
+	for _, manifest := range verified.Manifests() {
+		if overlaps(manifest.References()) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Only properties defined by the selected XAdES specifications may occupy
+// the unsigned signature extension point. Legacy names remain distinguishable.
+func unsignedSignatureName(n document.Name) bool {
+	switch n.Space {
+	case Namespace:
+		switch n.Local {
+		case nameCounterSignature, nameSignatureTimeStamp, "CompleteCertificateRefs", "CompleteRevocationRefs", "AttributeCertificateRefs", "AttributeRevocationRefs", "SigAndRefsTimeStamp", "RefsOnlyTimeStamp", nameCertificateValues, nameRevocationValues, nameAttributeAuthorities, nameAttributeRevocation, nameArchiveTimeStamp:
+			return true
+		}
+	case Namespace141:
+		switch n.Local {
+		case nameTimeStampValidationData, "AnyValidationData", namePolicyStore, "RenewedDigests", "RenewedDigestsV2", nameArchiveTimeStamp, "CompleteCertificateRefsV2", "AttributeCertificateRefsV2", "SigAndRefsTimeStampV2", "RefsOnlyTimeStampV2":
+			return true
+		}
+	case SealingEvidenceNamespace:
+		return n.Local == sealingProperty
+	}
+
+	return false
+}
+
+func checkUnsignedSignatureProperties(child document.Element) error {
+	entries, err := baselineContent(child)
+	if err != nil || len(entries) == 0 {
+		return ErrProfile
+	}
+
+	for _, entry := range entries {
+		if entry.Name() == name(nameSignatureTimeStamp) {
+			_, tokens, err := signatureTimestampHeader(entry, maximumSignatureCanonicalBytes)
+			if err != nil || len(tokens) != 1 {
+				return ErrProfile
+			}
+		}
+
+		if entry.Name() == name(nameCounterSignature) {
+			if err := checkCounterContainer(entry); err != nil {
+				return err
 			}
 		}
 	}
@@ -625,6 +823,11 @@ func findBaselineQualifying(selected document.Element) (document.Element, error)
 }
 
 func normalizeBaselineVerifyOptions(options BaselineVerifyOptions) (BaselineVerifyOptions, error) {
+	if options.Algorithms != nil {
+		a := *options.Algorithms
+		options.Algorithms = &a
+	}
+
 	if len(options.CertificateValues) > maximumCertificateValues || len(options.PolicyDocument) > maximumPolicyDocumentBytes {
 		return options, ErrProfile
 	}
@@ -635,6 +838,10 @@ func normalizeBaselineVerifyOptions(options BaselineVerifyOptions) (BaselineVeri
 		}
 	}
 
+	if len(options.DetachedCounterTargets) > maximumCoverageRequirements || !boundedValidationReferences(options) {
+		return options, ErrProfile
+	}
+
 	limits, err := normalizeDataTimestampLimits(options.DataTimestamps)
 	if err != nil {
 		return options, err
@@ -643,4 +850,38 @@ func normalizeBaselineVerifyOptions(options BaselineVerifyOptions) (BaselineVeri
 	options.DataTimestamps = limits
 
 	return cloneBaselineOptions(options), nil
+}
+
+func boundedValidationReferences(options BaselineVerifyOptions) bool {
+	var groups [][][]byte
+
+	if refs := options.RevocationReferences; refs != nil {
+		if len(refs.Complete.Certificates)+len(refs.Attribute.Certificates) != 0 {
+			return false
+		}
+
+		groups = append(groups, refs.Complete.CRLs, refs.Complete.OCSPResponses, refs.Attribute.CRLs, refs.Attribute.OCSPResponses)
+	}
+
+	if refs := options.ValidationReferences; refs != nil {
+		groups = append(groups, refs.Complete, refs.Attribute)
+	}
+
+	for _, entries := range groups {
+		if len(entries) > maximumMaterialGroupEntries {
+			return false
+		}
+
+		remaining := maximumMaterialBytes
+
+		for _, raw := range entries {
+			if len(raw) == 0 || len(raw) > maximumMaterialValueBytes || len(raw) > remaining {
+				return false
+			}
+
+			remaining -= len(raw)
+		}
+	}
+
+	return true
 }

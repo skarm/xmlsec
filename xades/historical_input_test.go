@@ -83,8 +83,17 @@ func TestHistoricalArchivesShareCertificateReference(t *testing.T) {
 	}
 	digest := sha256.Sum256(chain.Leaf.Raw)
 	count := 0
+	signedDigests := map[[sha256.Size]byte]bool{}
+
 	for _, object := range model.Objects {
 		for _, ref := range object.Refs {
+			if ref.Target != digest {
+				if ref.Hash != crypto.SHA256 || !bytes.Equal(ref.Digest, ref.Target[:]) || !bytes.Contains(object.Bytes, []byte("SignedInfo")) {
+					t.Fatal("incorrect SignedInfo reference")
+				}
+				signedDigests[ref.Target] = true
+				continue
+			}
 			if ref.Hash != crypto.SHA256 || ref.Target != digest || !bytes.Equal(ref.Digest, digest[:]) {
 				t.Fatalf("incorrect certificate reference: %+v", ref)
 			}
@@ -96,6 +105,9 @@ func TestHistoricalArchivesShareCertificateReference(t *testing.T) {
 				t.Fatal("both archives should cover the same signed properties")
 			}
 		}
+	}
+	if len(signedDigests) != 2 {
+		t.Fatal("missing SignedInfo bindings")
 	}
 	if count != 1 {
 		t.Fatalf("repeated archive changed distinct certificate reference count: got %d, want 1", count)

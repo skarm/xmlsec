@@ -44,14 +44,16 @@ const (
 	maximumTextPropertyBytes           = 8192
 )
 
-func parseBaselineSigned(ctx context.Context, layout baselineLayout, certificate *x509.Certificate, options BaselineVerifyOptions, verified *xmldsig.SignatureResult) (*BaselineResult, error) {
+type claimReader func(context.Context, document.Element, *x509.Certificate, BaselineVerifyOptions, *xmldsig.SignatureResult, *BaselineResult) error
+
+func parseBaselineSigned(ctx context.Context, layout baselineLayout, certificate *x509.Certificate, options BaselineVerifyOptions, verified *xmldsig.SignatureResult, readClaims claimReader) (*BaselineResult, error) {
 	limits, err := normalizeDataTimestampLimits(options.DataTimestamps)
 	if err != nil {
 		return nil, err
 	}
 
 	result := &BaselineResult{basic: &BasicResult{}}
-	if err := parseBaselineSignatureClaims(ctx, layout.signature, certificate, options, verified, result); err != nil {
+	if err := readClaims(ctx, layout.signature, certificate, options, verified, result); err != nil {
 		return nil, err
 	}
 
@@ -165,12 +167,14 @@ func parseBaselineDataClaim(ctx context.Context, child document.Element, verifie
 			return 0, ErrProfile
 		}
 
+		limits.MaxTimestamps -= len(result.dataTimestamps)
+
 		value, err := parseBaselineDataTimestamp(ctx, child, verified, limits, options)
 		if err != nil {
 			return 0, err
 		}
 
-		result.dataTimestamps = append(result.dataTimestamps, value)
+		result.dataTimestamps = append(result.dataTimestamps, value...)
 
 		if child.Name() == name(nameIndividualDataObjectsTimeStamp) {
 			return 3, nil
@@ -182,7 +186,9 @@ func parseBaselineDataClaim(ctx context.Context, child document.Element, verifie
 	}
 }
 
-func buildBaselineProperties(ctx context.Context, certificate *x509.Certificate, signatureID, propertiesID string, properties BaselineProperties, options BaselineVerifyOptions) (*document.Document, error) {
+func buildBaselineProperties(ctx context.Context, certificate *x509.Certificate, signatureID, propertiesID string, sign BaselineSignOptions) (*document.Document, error) {
+	properties, options := sign.Properties, sign.Validation
+	unsignedData, store := sign.UnsignedDataObjectProperties, sign.PolicyStore
 	qp := xnode(nameQualifyingProperties)
 	qp.NS = []tree.Namespace{{Prefix: prefixXAdES, URI: Namespace}, {Prefix: lexicon.PrefixDSig, URI: xmldsig.Namespace}, {Prefix: prefixXAdES141, URI: Namespace141}}
 	attr(qp, lexicon.SecurityAttrTarget, "#"+signatureID)
@@ -205,6 +211,73 @@ func buildBaselineProperties(ctx context.Context, certificate *x509.Certificate,
 
 	if len(data.Children) > 0 {
 		add(sp, data)
+	}
+
+	unsigned := xnode(nameUnsignedProperties)
+	usp := xnode(nameUnsignedSignatureProperties)
+
+	if store != nil {
+		node, err := store.build(properties.Policy, options)
+		if err != nil {
+			return nil, err
+		}
+
+		add(usp, node)
+	}
+
+	if err := options.ValidationReferences.build(ctx, usp, sign); err != nil {
+		return nil, err
+	}
+
+	if err := options.RevocationReferences.build(ctx, usp, sign); err != nil {
+		return nil, err
+	}
+
+	if sign.SignerValidation != nil {
+		if err := appendRoleValidation(ctx, usp, *sign.SignerValidation, nameCertificateValues, nameRevocationValues); err != nil {
+			return nil, err
+		}
+	}
+
+	if sign.AnyValidation != nil {
+		doc, err := BuildValidationData(ctx, *sign.AnyValidation, false, "")
+		if err != nil {
+			return nil, err
+		}
+
+		_, node := tree.Unwrap(doc.Root())
+		add(usp, tree.ImportSubtree(node))
+	}
+
+	if sign.AttributeValidation != nil {
+		if len(properties.CertifiedRoles)+len(properties.SignedAssertions) == 0 {
+			return nil, ErrProfile
+		}
+
+		if err := appendRoleValidation(ctx, usp, *sign.AttributeValidation, nameAttributeAuthorities, nameAttributeRevocation); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(usp.Children) > 0 {
+		add(unsigned, usp)
+	}
+
+	if unsignedData.Valid() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		if err := checkUnsignedDataObjectProperties(unsignedData); err != nil {
+			return nil, err
+		}
+
+		_, node := tree.Unwrap(unsignedData)
+		add(unsigned, tree.ImportSubtree(node))
+	}
+
+	if len(unsigned.Children) > 0 {
+		add(qp, unsigned)
 	}
 
 	return tree.FromNodes([]*tree.Node{qp}, document.DefaultLimits()), nil
@@ -340,8 +413,13 @@ func buildBaselineDataClaims(ctx context.Context, properties BaselineProperties,
 		return nil, err
 	}
 
-	if len(properties.DataTimestamps) > limits.MaxTimestamps {
-		return nil, ErrProfile
+	remaining := limits.MaxTimestamps
+	for _, stamp := range properties.DataTimestamps {
+		if len(stamp.AdditionalTokensDER) >= remaining {
+			return nil, ErrProfile
+		}
+
+		remaining -= 1 + len(stamp.AdditionalTokensDER)
 	}
 
 	out := xnode(nameSignedDataObjectProperties)
@@ -503,6 +581,10 @@ func parseBaselineDigest(ctx context.Context, element document.Element, options 
 		return "", nil, ErrProfile
 	}
 
+	return parseBaselineDigestChildren(ctx, element, options)
+}
+
+func parseBaselineDigestChildren(ctx context.Context, element document.Element, options BaselineVerifyOptions) (string, []byte, error) {
 	elements, err := children(element, ds(lexicon.DSigElementDigestMethod), ds(lexicon.DSigElementDigestValue))
 	if err != nil {
 		return "", nil, err

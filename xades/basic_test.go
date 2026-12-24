@@ -767,7 +767,8 @@ func TestBaselineAuthenticatedPolicySchema(t *testing.T) {
 	}
 }
 
-func TestBaselineCounterSignatureBinding(t *testing.T) {
+func baselineCounterPair(t *testing.T, withData bool) (*document.Document, *ecdsa.PrivateKey, []byte, xmldsig.SignatureRequirement) {
+	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der := certificate(t, key, 1)
 	source := input(t)
@@ -798,9 +799,19 @@ func TestBaselineCounterSignatureBinding(t *testing.T) {
 	}
 	container := baselineTestNode(tree.Root(draft), xades.Namespace, "CounterSignature")
 	preserve := xmldsig.SignatureRequirement{Signature: xmldsig.Signatures(draft)[0], PublicKey: key.Public(), Options: xmldsig.SignatureOptions{AdditionalIDRules: []reference.IDAttributeRule{{Attribute: document.Name{Local: "Id"}, Elements: []document.Name{{Space: xades.Namespace, Local: signedPropertiesLocal}}}}}}
-	signed, counter, err := xades.SignBaseline(t.Context(), draft, tree.Wrap(draft, container), key, der, xades.BaselineSignOptions{Template: xmldsig.SignatureTemplate{ID: "counter", SignatureMethod: xmldsig.ECDSASHA256, References: []xmldsig.ReferenceTemplate{{URI: "#parent-value", Type: xades.CountersignedSignatureType}}}, SignedPropertiesID: "counter-properties", Properties: xades.BaselineProperties{SigningTime: time.Now().UTC()}, Preserve: []xmldsig.SignatureRequirement{preserve}})
+	template := xmldsig.SignatureTemplate{ID: "counter", SignatureMethod: xmldsig.ECDSASHA256, References: []xmldsig.ReferenceTemplate{{URI: "#parent-value", Type: xades.CountersignedSignatureType}}}
+	if withData {
+		text := "counter payload"
+		template.Objects = []xmldsig.ObjectTemplate{{ID: "payload", Text: &text}}
+		template.References = append(template.References, xmldsig.ReferenceTemplate{ID: "extra-data", URI: "#payload"})
+	}
+	signed, counter, err := xades.SignBaseline(t.Context(), draft, tree.Wrap(draft, container), key, der, xades.BaselineSignOptions{Template: template, SignedPropertiesID: "counter-properties", Properties: xades.BaselineProperties{SigningTime: time.Now().UTC()}, Preserve: []xmldsig.SignatureRequirement{preserve}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	formats := counter.DataObjects()
+	if withData && (len(formats) != 1 || formats[0].ObjectReference != "#extra-data") || !withData && len(formats) != 0 {
+		t.Fatal("counter format binding")
 	}
 	parent, err := xades.VerifyBaseline(t.Context(), signed, xmldsig.Signatures(signed)[0], der, xades.BaselineVerifyOptions{})
 	if err != nil {
@@ -815,6 +826,12 @@ func TestBaselineCounterSignatureBinding(t *testing.T) {
 	if err := xades.VerifyCounterSignature(t.Context(), parent.Basic(), parent.Basic().Signature()); err == nil {
 		t.Fatal("parent accepted as its own counter")
 	}
+	return signed, key, der, preserve
+}
+
+func TestBaselineCounterSignatureBinding(t *testing.T) {
+	baselineCounterPair(t, true)
+	signed, key, der, preserve := baselineCounterPair(t, false)
 	// A cryptographically valid typed reference to SignedProperties is still not
 	// a countersignature of SignatureValue.
 	changed, err := tree.Clone(t.Context(), signed)
@@ -833,7 +850,7 @@ func TestBaselineCounterSignatureBinding(t *testing.T) {
 		}
 	}
 	clearSignatureValues(counterHandle)
-	raw, err = changed.XML(t.Context())
+	raw, err := changed.XML(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

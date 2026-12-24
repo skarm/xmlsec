@@ -39,6 +39,8 @@ const (
 // Otherwise, the timestamp covers direct SignedInfo data References in their
 // signed order. Token authority is checked separately.
 type DataTimestampProperty struct {
+	// ID optionally identifies this signed timestamp for later validation data.
+	ID string
 	// Individual selects IndividualDataObjectsTimeStamp. False selects
 	// AllDataObjectsTimeStamp.
 	Individual bool
@@ -49,6 +51,9 @@ type DataTimestampProperty struct {
 	Canonicalization reference.Transform
 	// TokenDER contains the complete RFC 3161 CMS timestamp token in DER.
 	TokenDER []byte
+	// AdditionalTokensDER appends RFC 3161 tokens to the same container.
+	// All tokens share the same imprint input and count toward MaxTimestamps.
+	AdditionalTokensDER [][]byte
 }
 
 // DataTimestampLimits bounds parsed content timestamp containers and replay.
@@ -117,6 +122,10 @@ func (value DataTimestamp) WriteImprintInput(ctx context.Context, dst io.Writer)
 		return 0, ErrProfile
 	}
 
+	return value.writeInput(ctx, dst)
+}
+
+func (value DataTimestamp) writeInput(ctx context.Context, dst io.Writer) (int64, error) {
 	writer := streamio.Writer{Context: ctx, Target: dst, Limit: int64(value.maximum), LimitError: ErrProfile}
 	for _, ref := range value.references {
 		if _, err := ref.WriteCanonicalizedInput(ctx, &writer, value.method); err != nil {
@@ -180,7 +189,8 @@ func (value *DataTimestamp) bindReferences(verified *xmldsig.SignatureResult, in
 	return nil
 }
 
-// DataTimestamps returns signed content claims. Their RFC3161 signatures, TSA
+// DataTimestamps returns one signed claim per token in document order.
+// Claims that share a container report the same Element. Their RFC3161 signatures, TSA
 // trust and temporal order require the separate evidence validation workflow.
 func (r *BaselineResult) DataTimestamps() []DataTimestamp {
 	if r == nil {
@@ -210,35 +220,54 @@ func normalizeDataTimestampLimits(options DataTimestampLimits) (DataTimestampLim
 	return options, nil
 }
 
-func parseBaselineDataTimestamp(ctx context.Context, element document.Element, verified *xmldsig.SignatureResult, limits DataTimestampLimits, options BaselineVerifyOptions) (DataTimestamp, error) {
+func parseBaselineDataTimestamp(ctx context.Context, element document.Element, verified *xmldsig.SignatureResult, limits DataTimestampLimits, options BaselineVerifyOptions) ([]DataTimestamp, error) {
+	out, tokens, err := bindContentTimestamp(element, verified, limits, options)
+	if err != nil {
+		return nil, err
+	}
+
+	claims := make([]DataTimestamp, 0, len(tokens))
+	for _, token := range tokens {
+		out.token, err = parseDataTimestampToken(ctx, token, limits)
+		if err != nil {
+			return nil, err
+		}
+
+		claims = append(claims, out)
+	}
+
+	return claims, nil
+}
+
+func bindContentTimestamp(element document.Element, verified *xmldsig.SignatureResult, limits DataTimestampLimits, options BaselineVerifyOptions) (DataTimestamp, []document.Element, error) {
 	out := DataTimestamp{element: element, method: reference.Transform{Algorithm: c14n.Canonical10}, maximum: limits.MaxInputBytes}
 	if baselineAttrs(element, nil, lexicon.SecurityAttrID) != nil {
-		return out, ErrProfile
+		return out, nil, ErrProfile
 	}
 
 	values, err := baselineContent(element)
 	if err != nil || len(values) == 0 {
-		return out, ErrProfile
+		return out, nil, ErrProfile
 	}
 
 	at := 0
 	for at < len(values) && values[at].Name() == name(nameInclude) {
 		include := values[at]
 		if baselineAttrs(include, []string{lexicon.SecurityAttrURI, attrReferencedData}) != nil {
-			return out, ErrProfile
+			return out, nil, ErrProfile
 		}
 
 		if _, err := children(include); err != nil {
-			return out, err
+			return out, nil, err
 		}
 
 		truth := strings.Trim(localAttribute(include, attrReferencedData), lexicon.XMLWhitespace)
 		if truth != lexicon.ValueTrue && truth != booleanTrueNumeric {
-			return out, ErrProfile
+			return out, nil, ErrProfile
 		}
 
 		if len(out.identifiers) >= maximumTimestampObjectReferences {
-			return out, ErrProfile
+			return out, nil, ErrProfile
 		}
 
 		out.identifiers = append(out.identifiers, localAttribute(include, lexicon.SecurityAttrURI))
@@ -247,7 +276,7 @@ func parseBaselineDataTimestamp(ctx context.Context, element document.Element, v
 
 	individual := element.Name() == name(nameIndividualDataObjectsTimeStamp)
 	if individual != (len(out.identifiers) > 0) {
-		return out, ErrProfile
+		return out, nil, ErrProfile
 	}
 
 	if at < len(values) && values[at].Name() == ds(lexicon.DSigElementCanonicalizationMethod) {
@@ -255,41 +284,44 @@ func parseBaselineDataTimestamp(ctx context.Context, element document.Element, v
 
 		out.method, err = transformxml.ParseCanonical(node, lexicon.DSigElementCanonicalizationMethod)
 		if err != nil {
-			return out, errors.Join(ErrProfile, err)
+			return out, nil, errors.Join(ErrProfile, err)
 		}
 
 		at++
 	}
 
-	if at != len(values)-1 {
-		return out, ErrProfile
+	if at == len(values) || len(values)-at > limits.MaxTimestamps {
+		return out, nil, ErrProfile
 	}
 
-	token := values[at]
+	if err := out.bindReferences(verified, individual, options); err != nil {
+		return out, nil, err
+	}
+
+	return out, values[at:], nil
+}
+
+func parseDataTimestampToken(ctx context.Context, token document.Element, limits DataTimestampLimits) (*timestamp.Token, error) {
 	if token.Name() != name(nameEncapsulatedTimeStamp) || baselineAttrs(token, nil, lexicon.SecurityAttrID, attributeEncoding) != nil {
-		return out, ErrProfile
+		return nil, ErrProfile
 	}
 
 	encoding := localAttribute(token, attributeEncoding)
 	if encoding != "" && encoding != encodingDER && encoding != encodingBER {
-		return out, ErrProfile
+		return nil, ErrProfile
 	}
 
 	raw, err := decodeElementBase64(ctx, token, limits.MaxTokenBytes*2, limits.MaxTokenBytes)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 
-	out.token, err = timestamp.ParseToken(ctx, raw)
+	parsed, err := timestamp.ParseToken(ctx, raw)
 	if err != nil {
-		return out, errors.Join(ErrTimestamp, err)
+		return nil, errors.Join(ErrTimestamp, err)
 	}
 
-	if err := out.bindReferences(verified, individual, options); err != nil {
-		return out, err
-	}
-
-	return out, nil
+	return parsed, nil
 }
 
 func buildBaselineDataTimestamp(ctx context.Context, value DataTimestampProperty, limits DataTimestampLimits) (*tree.Node, error) {
@@ -307,6 +339,14 @@ func buildBaselineDataTimestamp(ctx context.Context, value DataTimestampProperty
 	}
 
 	node := xnode(local)
+
+	if value.ID != "" {
+		if !tree.NCName(value.ID) {
+			return nil, ErrProfile
+		}
+
+		attr(node, lexicon.SecurityAttrID, value.ID)
+	}
 
 	for _, identifier := range value.ObjectReferences {
 		if !baselineURI(identifier) {
@@ -338,6 +378,18 @@ func buildBaselineDataTimestamp(ctx context.Context, value DataTimestampProperty
 	}
 
 	leaf(node, nameEncapsulatedTimeStamp, base64.StdEncoding.EncodeToString(value.TokenDER))
+
+	for _, raw := range value.AdditionalTokensDER {
+		if len(raw) == 0 || len(raw) > limits.MaxTokenBytes {
+			return nil, ErrProfile
+		}
+
+		if _, err := timestamp.ParseToken(ctx, raw); err != nil {
+			return nil, errors.Join(ErrTimestamp, err)
+		}
+
+		leaf(node, nameEncapsulatedTimeStamp, base64.StdEncoding.EncodeToString(raw))
+	}
 
 	return node, nil
 }

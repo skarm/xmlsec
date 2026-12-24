@@ -3,7 +3,6 @@ package xades
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"time"
 
 	"github.com/skarm/xmlsec/document"
@@ -17,13 +16,7 @@ func (v *HistoricalValidator) validatePlainCounterSignature(ctx context.Context,
 
 	basic, err := v.verifyPlainCounterSignature(ctx, doc, enclosing, entry)
 	if err != nil {
-		report.state.Cause = err
-		report.state.SubIndication = codeFormatFailure
-
-		if errors.Is(err, xmldsig.ErrDigest) || errors.Is(err, xmldsig.ErrSignature) {
-			report.state.Indication = historical.Failed
-			report.state.SubIndication = lexicon.HistoricalCodeSigCryptoFailure
-		}
+		report.signatureFailure(err)
 
 		return nil, report, err
 	}
@@ -39,10 +32,10 @@ func (v *HistoricalValidator) validatePlainCounterSignature(ctx context.Context,
 	}
 
 	state, err := historical.Validate(ctx, v.workflow, builder.result, at, entry.Signer, entry.TSA)
-	report.state = state
 
-	if err != nil || state.Indication != historical.Passed {
-		return nil, report, errors.Join(ErrHistorical, err)
+	report.state = state
+	if err := v.acceptSignature(ctx, nil, report, err); err != nil {
+		return nil, report, err
 	}
 
 	if p := v.signerAttributes; p != nil && (p.RequireCertifiedRoles || p.RequireSignedAssertions) {

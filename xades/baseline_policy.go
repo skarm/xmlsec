@@ -118,13 +118,17 @@ func parseBaselinePolicy(ctx context.Context, element document.Element, options 
 		return nil, ErrProfile
 	}
 
+	if options.PolicyDocument == nil {
+		return nil, errors.Join(ErrProfile, ErrPolicyUnavailable)
+	}
+
 	sum, err := baselinePolicyDigest(ctx, *policy, options)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, ErrPolicyProcessing)
 	}
 
 	if subtle.ConstantTimeCompare(sum, policy.Digest) != 1 {
-		return nil, ErrProfile
+		return nil, errors.Join(ErrProfile, ErrPolicyProcessing)
 	}
 
 	return policy, nil

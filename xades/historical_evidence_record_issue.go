@@ -20,6 +20,12 @@ import (
 
 // SealingEvidenceRecordOptions selects the initial record syntax and digest.
 type SealingEvidenceRecordOptions struct {
+	// ValidationData places the caller-selected missing material before
+	// computing a new serial record. It cannot change a parallel group.
+	ValidationData []SealingTimestampData
+	// Parallel adds a record to the last existing sealing property, over
+	// the same group as its peers. It never rewrites an earlier property.
+	Parallel bool
 	// Format defaults to DER. Every existing sealing record must use this format.
 	Format SealingEvidenceRecordFormat
 	// Hash defaults to SHA-256. SHA-384 and SHA-512 are also supported.
@@ -27,7 +33,7 @@ type SealingEvidenceRecordOptions struct {
 }
 
 // AddSealingEvidenceRecord issues a sealing record over the selected signature
-// and appends it as a new property. The caller supplies TSA issuance and any
+// and appends a new property by default. The caller supplies TSA issuance and any
 // additional validation material. The published snapshot is independently
 // verified with the validator's historical policy.
 func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, issuer ers.TokenIssuer, options SealingEvidenceRecordOptions) (*document.Document, *HistoricalResult, error) {
@@ -43,7 +49,12 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
 
+	if len(options.ValidationData) > 0 {
+		return v.sealWithData(ctx, doc, selected, certificateDER, at, input, issuer, options)
+	}
+
 	preflight := *v
+	preflight.sealingIssuance = true
 	policy := *v.evidenceRecords
 	policy.Require = false
 	preflight.evidenceRecords = &policy
@@ -54,10 +65,25 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 	}
 
 	baseline := before.Baseline()
+
+	var beforeProperty document.Element
+
 	for _, property := range baseline.UnsignedSignatureProperties() {
-		if property.Name() == sealingName(sealingProperty) && sealingFormat(property.Children()[0]) != options.Format {
+		if property.Name() != sealingName(sealingProperty) {
+			continue
+		}
+
+		if options.Parallel {
+			beforeProperty = property
+		}
+
+		if sealingFormat(property.Children()[0]) != options.Format {
 			return nil, nil, fmt.Errorf("%w: inconsistent evidence record encoding", ErrEvidenceRecord)
 		}
+	}
+
+	if options.Parallel && !beforeProperty.Valid() {
+		return nil, nil, fmt.Errorf("%w: parallel issuance requires an existing sealing property", ErrEvidenceRecord)
 	}
 
 	prepared, err := v.prepareSealingIssuance(ctx, baseline, input)
@@ -74,7 +100,7 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, historical.ErrLimit)
 	}
 
-	group, _, err := sealingGroup(ctx, baseline, prepared.objects, prepared.unsigned, document.Element{})
+	group, _, err := sealingGroup(ctx, baseline, prepared.objects, prepared.unsigned, beforeProperty)
 	if err != nil {
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
@@ -86,7 +112,7 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
-	return v.AttachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, options.Format, raw)
+	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, options.Format, raw, options.Parallel)
 }
 
 func (v *HistoricalValidator) prepareSealingIssuance(ctx context.Context, baseline *BaselineResult, input ValidationEvidence) (*historicalInputBuilder, error) {
@@ -137,6 +163,10 @@ func issueSealingRecord(ctx context.Context, options SealingEvidenceRecordOption
 // RFC 6283 XML sealing record as a new property. The input snapshot is unchanged.
 // The complete edited signature must pass historical validation before return.
 func (v *HistoricalValidator) AttachSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, format SealingEvidenceRecordFormat, raw []byte) (*document.Document, *HistoricalResult, error) {
+	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, format, raw, false)
+}
+
+func (v *HistoricalValidator) attachSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, format SealingEvidenceRecordFormat, raw []byte, parallel bool) (*document.Document, *HistoricalResult, error) {
 	if v == nil || v.evidenceRecords == nil || ctx == nil || at.IsZero() {
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
@@ -155,7 +185,29 @@ func (v *HistoricalValidator) AttachSealingEvidenceRecord(ctx context.Context, d
 		return nil, nil, err
 	}
 
-	add(unsigned, property)
+	if parallel {
+		entries := tree.Wrap(draft, unsigned).Children()
+		if len(entries) == 0 || entries[len(entries)-1].Name() != sealingName(sealingProperty) {
+			return nil, nil, ErrEvidenceRecord
+		}
+
+		_, last := tree.Unwrap(entries[len(entries)-1])
+
+		child := property.Children[0]
+		if format == SealingEvidenceDER {
+			child.Prefix = last.Prefix
+		}
+
+		// The unsigned draft shares its descendants with the source.
+		// Copy the modified container before inserting a peer.
+		owned := *last
+		owned.Children = slices.Clone(last.Children)
+		owned.Parent = unsigned
+		unsigned.Children[slices.Index(unsigned.Children, last)] = &owned
+		add(&owned, child)
+	} else {
+		add(unsigned, property)
+	}
 
 	next, err := publishDraft(ctx, draft)
 	if err != nil {
@@ -181,6 +233,8 @@ func (v *HistoricalValidator) AttachSealingEvidenceRecord(ctx context.Context, d
 			return nil, nil, err
 		}
 	}
+
+	validator.sealingIssuance = true
 
 	result, _, err := validator.Validate(ctx, next, selectedNext, certificateDER, at, input)
 	if err != nil {

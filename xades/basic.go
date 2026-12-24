@@ -54,6 +54,14 @@ var (
 // SignOptions sets identifiers, algorithms and claimed signing time for the closed
 // basic enveloped XAdES profile.
 type SignOptions struct {
+	// SignaturePolicy optionally signs an implied policy or explicit identifier.
+	SignaturePolicy *BasicSignaturePolicy
+	// ProductionPlace optionally includes a signed SignatureProductionPlaceV2.
+	ProductionPlace ProductionPlace
+	// AdditionalCertificateDigests selects up to 16 ordered SHA-256 digests
+	// of DER path certificates following the signer. These grant no trust.
+	// By default SigningCertificateV2 contains only the signer.
+	AdditionalCertificateDigests [][sha256.Size]byte
 	// SignatureID is the generated Signature Id. Empty selects "signature".
 	SignatureID string
 	// SignedPropertiesID is the generated SignedProperties Id. Empty selects
@@ -77,6 +85,19 @@ type SignOptions struct {
 // VerifyOptions sets the application ID attribute and signature algorithms for closed
 // basic XAdES verification.
 type VerifyOptions struct {
+	// VerifyLocalDigestsFirst checks the two local reference digests before
+	// SignatureValue. It does not enable any external processing.
+	VerifyLocalDigestsFirst bool
+	// AllowSignaturePolicy permits a signed implied or explicit policy.
+	AllowSignaturePolicy bool
+	// PolicyDocument supplies offline bytes for an explicit policy digest.
+	PolicyDocument []byte
+	// AdditionalCertificateDigests selects up to 16 ordered SHA-256 digests
+	// of DER path certificates following the signer. These grant no trust.
+	// By default SigningCertificateV2 contains only the signer.
+	AdditionalCertificateDigests [][sha256.Size]byte
+	// Claims optionally restricts the signed time, place and data format.
+	Claims BasicClaimConstraints
 	// IDAttribute selects the application ID attribute; it is never inferred from a schema.
 	IDAttribute document.Name
 	// Policy sets permitted signature and digest algorithms and key limits.
@@ -87,6 +108,8 @@ type VerifyOptions struct {
 // supplied certificate's key. It does not check certificate dates, PKIX trust,
 // revocation, claimed time, legal status or other AdES evidence.
 type BasicResult struct {
+	creationPolicy CreationPolicyID
+	place          ProductionPlace
 	// signature retains the verified XML signature and reference results.
 	signature *xmldsig.SignatureResult
 	// properties identifies the authenticated SignedProperties element.
@@ -167,6 +190,10 @@ func (r *BasicResult) MIMEType() string {
 // is bound by SHA-256, embedded as X509Data, and must match signer's public key.
 // No trust chain or revocation status is inferred from the embedded certificate.
 func SignBasicEnveloped(ctx context.Context, doc *document.Document, signer crypto.Signer, certificateDER []byte, o SignOptions) (*document.Document, *BasicResult, error) {
+	return signBasicEnveloped(ctx, doc, signer, certificateDER, o, nil)
+}
+
+func signBasicEnveloped(ctx context.Context, doc *document.Document, signer crypto.Signer, certificateDER []byte, o SignOptions, approval *basicApproval) (*document.Document, *BasicResult, error) {
 	if ctx == nil || doc == nil || !doc.Root().Valid() || nilcheck.IsNil(signer) {
 		return nil, nil, ErrProfile
 	}
@@ -241,20 +268,9 @@ func SignBasicEnveloped(ctx context.Context, doc *document.Document, signer cryp
 	text(st, o.ClaimedSigningTime.UTC().Format(time.RFC3339Nano))
 	add(ssp, st)
 
-	sc := xnode(nameSigningCertificateV2)
-	ce := xnode(nameCert)
-	cd := xnode(nameCertDigest)
-	dm := dsnode(lexicon.DSigElementDigestMethod)
-	attr(dm, lexicon.SecurityAttrAlgorithm, xmldsig.SHA256)
-
-	dv := dsnode(lexicon.DSigElementDigestValue)
-	sum := sha256.Sum256(c.Raw)
-	text(dv, base64.StdEncoding.EncodeToString(sum[:]))
-	add(cd, dm)
-	add(cd, dv)
-	add(ce, cd)
-	add(sc, ce)
-	add(ssp, sc)
+	if err := addBasicClaims(ctx, ssp, c, o); err != nil {
+		return nil, nil, err
+	}
 
 	sdop := xnode(nameSignedDataObjectProperties)
 	dof := xnode(nameDataObjectFormat)
@@ -298,12 +314,16 @@ func SignBasicEnveloped(ctx context.Context, doc *document.Document, signer cryp
 
 	opt := profileOptions(idAttr, o.Policy, draft.Root(), props, rootID, o.SignedPropertiesID)
 
+	if err := approval.authorize(ctx, doc.Root(), props, c.Raw, o); err != nil {
+		return nil, nil, err
+	}
+
 	signed, err := xmldsig.SignTemplate(ctx, draft, selected, signer, xmldsig.TemplateSignOptions{Validation: opt})
 	if err != nil {
 		return nil, nil, err
 	}
 
-	result, err := VerifyBasicEnveloped(ctx, signed, xmldsig.Signatures(signed)[0], c.Raw, VerifyOptions{IDAttribute: idAttr, Policy: o.Policy})
+	result, err := VerifyBasicEnveloped(ctx, signed, xmldsig.Signatures(signed)[0], c.Raw, o.verifyOptions(idAttr))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -444,7 +464,7 @@ func verifyBasicEnveloped(ctx context.Context, doc *document.Document, selected 
 		return nil, ErrProfile
 	}
 
-	if err := ctx.Err(); err != nil {
+	if err := checkBaseFormat(ctx, doc, selected); err != nil {
 		return nil, err
 	}
 
@@ -488,17 +508,8 @@ func verifyBasicEnveloped(ctx context.Context, doc *document.Document, selected 
 
 	sp, spID := properties.signed, properties.id
 
-	ssp, err := children(properties.signature, name(nameSigningTime), name(nameSigningCertificateV2))
+	claims, err := parseBasicClaims(ctx, properties.signature, certificate, o)
 	if err != nil {
-		return nil, err
-	}
-
-	claimed, err := parseClaimedSigningTime(ssp[0])
-	if err != nil {
-		return nil, err
-	}
-
-	if err := verifySigningCertificate(ctx, ssp[1], certificate); err != nil {
 		return nil, err
 	}
 
@@ -533,13 +544,18 @@ func verifyBasicEnveloped(ctx context.Context, doc *document.Document, selected 
 	}
 
 	opt := profileOptions(o.IDAttribute, o.Policy, doc.Root(), sp, rootID, spID)
+	opt.VerifyLocalDigestsFirst = o.VerifyLocalDigestsFirst
 
 	verified, err := xmldsig.VerifySignature(ctx, doc, selected, certificate.PublicKey, opt)
 	if err != nil {
 		return nil, err
 	}
 
-	return &BasicResult{signature: verified, properties: sp, certificate: certificate.Raw, claimedTime: claimed, mimeType: mimeType}, nil
+	if err := claims.check(ctx, o, fmtRef, mimeType); err != nil {
+		return nil, err
+	}
+
+	return &BasicResult{creationPolicy: claims.policyID, place: claims.place, signature: verified, properties: sp, certificate: certificate.Raw, claimedTime: claims.claimed, mimeType: mimeType}, nil
 }
 
 // XML S is only space, tab, CR and LF, not Unicode's broader whitespace set.
@@ -615,14 +631,9 @@ func verifyEmbeddedCertificate(ctx context.Context, keyInfo document.Element, ce
 	return nil
 }
 
-func verifySigningCertificate(ctx context.Context, property document.Element, certificate *x509.Certificate) error {
-	cv, err := children(property, name(nameCert))
+func verifyBasicReference(ctx context.Context, property document.Element, sum [sha256.Size]byte) error {
+	cd, err := children(property, name(nameCertDigest))
 	if err != nil || attrs(property) != nil {
-		return ErrProfile
-	}
-
-	cd, err := children(cv[0], name(nameCertDigest))
-	if err != nil || attrs(cv[0]) != nil {
 		return ErrProfile
 	}
 
@@ -646,7 +657,6 @@ func verifySigningCertificate(ctx context.Context, property document.Element, ce
 		return errors.Join(ErrCertificate, err)
 	}
 
-	sum := sha256.Sum256(certificate.Raw)
 	if subtle.ConstantTimeCompare(digest, sum[:]) != 1 {
 		return ErrCertificate
 	}
