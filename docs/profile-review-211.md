@@ -2,8 +2,8 @@
 
 Reviewed on 2026-12-19 against the [normative register](conformance.json).
 The 211 entries are the previously open subset of these five profiles.
-205 entries have evidence for their selected scope. Six require deployment
-assurance. All 195 distinct mapped test functions passed, including 40
+The initial review covered 205 entries. The six deployment-dependent
+entries now have a separate local profile described below. All 195 distinct mapped test functions passed, including 40
 interop tests. Test functions shared across requirements ran once per
 profile. The FIPS-only DH test ran separately with GODEBUG=fips140=on.
 
@@ -34,10 +34,9 @@ DH exchange and a deployment side-channel audit were outside this run.
 
 ## XML Encryption failure handling follow-up
 
-The original counts above describe the initial review. The updated mappings
-below count each local test function once per requirement. Both requirements
-remain open because timing assurance depends on the deployed provider and
-application.
+The original counts above describe the initial review. The follow-up
+covers the local application release contract. Provider execution time,
+operating system latency and remote services remain outside this evidence.
 
 - [XML Encryption 1.1 §6.8](https://www.w3.org/TR/2013/REC-xmlenc-core1-20130411/#sec-TimingAttacks)
   concerns processing time. The RSA, AES key wrap and legacy CBC tests check
@@ -53,6 +52,70 @@ application.
   returned with an error and check that the temporary key is cleared.
   Caller cancellation, policy errors and malformed envelopes retain their
   separate API behavior.
+
+## Local deployment controls
+
+These six entries apply to the following local configuration. The ordinary
+codec, decryption and callback APIs do not impose these choices automatically.
+
+### Scheduled decryption
+
+[ScheduledRecipient](../xmlenc/scheduled.go) takes a fixed delay and a
+concurrency limit. Use a single shared instance with a concurrency-safe
+provider. The schedule starts when the call receives a parsed document.
+The profile accepts inline OAEP with SHA-256 and AES-256-GCM. It exposes
+no plaintext before the release tick. Failure, saturation and overrun
+return the same sentinel. Caller cancellation can return earlier. A late
+provider holds its slot until completion. Choose a delay that accommodates
+the local service workload or successful messages may be discarded.
+
+[TestScheduledRecipient](../xmlenc/scheduled_test.go) checks the contract
+using virtual time, including provider errors at different synthetic times.
+[TestScheduledXMLSec](../tests/interop/local_custody_test.go) checks a
+real xmlsec1 envelope and modified ciphertext. These tests establish
+application scheduling only. They do not measure or certify constant-time
+execution inside RSA, GCM or a provider, and they do not cover legacy CBC,
+transport latency, contention or other direct entry points.
+
+### Timestamp issuance
+
+- [AuthorityClock](../timestamp/clock.go) obtains a fresh, nonce-bound
+  RFC 3161 response from an independent pinned test authority. The challenge
+  includes the local serial and original request digest. The verifier
+  requires certificate trust and status checks. Configure an upstream
+  clock skew allowance appropriate to the round trip. The signed uncertainty
+  and elapsed time must fit the advertised accuracy. The audit callback
+  must succeed before issuance. The test clock is a trusted fixture, with
+  no claim about physical UTC calibration.
+- [ReserveSerialRange](../timestamp/serial.go) reserves a separate range
+  before each process starts. Every replica must use the same two private
+  journal directories in the same order. Their filesystems must support
+  exclusive creation and directory synchronization. Stop issuers before
+  restoring one journal and rebuild it from the surviving journal before
+  the next failover. Never roll back both journals, clone a live issuer or
+  remove reservation files. The process-exit test abandons an allocated
+  range and verifies the next process uses a new one.
+- [NewEphemeralTSA](../timestamp/dedicated.go) generates a fresh P-256 key
+  internally. Enrollment sees the public key only. Each restart requires a
+  new certificate and range. The test assumes a trusted process boundary
+  and does not attest HSM custody.
+- [OpenSSL](../tests/interop/tsa_managed_test.go) checks the upstream samples
+  and the tokens before and after restart. A replay yields a protocol
+  rejection. The [local tests](../timestamp/operations_test.go) also cover
+  loss of synchronization, revocation, unavailable time and failed logging.
+
+### Private key storage
+
+[keystore.Store](../keys/keystore/store.go) uses the default encrypted PKCS#8
+profile with a fresh random password per version, an owner-only file and a
+private POSIX directory. Keep the password and digest together in a separate
+trusted credential store. The callback receives borrowed password bytes
+and must persist its own copy. Supply that digest to Load, which checks
+permissions and ciphertext identity before decoding. The tests retain the
+credentials in separate process memory and check failed rotation, altered
+bytes, symlinks, permissions and OpenSSL import. The local profile assumes
+exclusive ownership, no additional ACL grants, and trusted directory
+ancestors. It does not evaluate external vault or backup policies.
 
 ## Canonicalization
 
@@ -104,7 +167,7 @@ application.
 43. Covered — `N-ENC-DH-SECRET` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
 44. Covered — `N-ENC-DH-EXPLICIT-KDF` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
 45. Covered — `N-ENC-DH-LEGACY-KDF` — 7 local, `TestDHIndependentDecryption`, `TestDHKnownAnswer`.
-46. **Open** — `N-ENC-TIMING` — 6 local, `TestXMLSecLegacyEncryption`, `TestTripleDESKeyWrapPublishedVector`.
+46. Covered locally — `N-ENC-TIMING` — 7 local, `TestXMLSecLegacyEncryption`, `TestTripleDESKeyWrapPublishedVector`, `TestScheduledXMLSec`.
 47. Covered — `N-ENC-AES-PADDED-WRAP` — 2 local, `TestReservedKeyWrapXML`.
 48. Covered — `N-ENC-RFC5649-WRAP` — 4 local, `TestAESKeyWrapWithPaddingOpenSSL`.
 49. Covered — `N-ENC-RFC5649-UNWRAP` — 4 local, `TestAESKeyWrapWithPaddingOpenSSL`.
@@ -122,7 +185,7 @@ application.
 61. Covered — `N-ENC-CIPHER-C14N-EXCLUSIVE` — 1 local, `TestCanonicalCipherReferenceNative`.
 62. Covered — `N-ENC-CIPHER-C14N-EXCLUSIVE-COMMENTS` — 1 local, `TestCanonicalCipherReferenceNative`.
 63. Covered — `N-ENC-CCA-POLICY` — 6 local, `TestXMLSecLegacyEncryption`, `TestXMLSecEncryptedSAML`.
-64. **Open** — `N-ENC-RFC8017-OAEP-SAME-FAILURE` — 5 local, `TestPublishedOAEPDecryptionVectors`, `TestXMLSecEncryption`.
+64. Covered locally — `N-ENC-RFC8017-OAEP-SAME-FAILURE` — 6 local, `TestPublishedOAEPDecryptionVectors`, `TestXMLSecEncryption`, `TestScheduledXMLSec`.
 
 ## Lightweight OCSP
 
@@ -178,9 +241,9 @@ application.
 111. Covered — `N-TSA-3161-TSA-NAME` — 2 local, `TestEvidenceExchange`.
 112. Covered — `N-TSA-3161-OPTIONAL-FIELDS` — 3 local, `TestEvidenceExchange`.
 113. Covered — `N-TSA-3161-TRUST-SEPARATION` — 4 local, `TestEvidenceFixtures`, `TestEvidenceExchange`.
-114. **Open** — `N-TSA-3161-TRUSTED-CLOCK` — 4 local, `TestTimestampHTTPOpenSSL`, `TestTSAOperationalRejectionsOpenSSL`. Tests check UTC conversion, fractional seconds, signed accuracy and rejection of invalid or unavailable time. The operator supplies the trusted clock and guarantees the advertised accuracy. Document clock traceability and verify that the provider reports failure when synchronization or the advertised accuracy is lost.
-115. **Open** — `N-TSA-3161-SERIAL-UNIQUENESS` — 5 local, `TestTimestampHTTPOpenSSL`, `TestTSAOperationalRejectionsOpenSSL`. Two issuers share a test allocator. Reservations survive failed clock and signing calls, service reconstruction and key rotation. The operator must prevent serial reuse across replicas, restarts, recovery and key rotation. Verify atomic durable reservation in the deployed store, including failover, backup restoration and crashes after reservation.
-116. **Open** — `N-TSA-3161-EXCLUSIVE-KEY` — 3 local, `TestTimestampHTTPOpenSSL`, `TestTSASigningPurposeOpenSSL`. Tests check the explicit dedication declaration, key matching and a critical timestamp-only EKU. The operator must ensure the key was generated and is used exclusively for timestamping. Audit key generation, custody and signing permissions across deployments and rotations to exclude other uses.
+114. Covered locally — `N-TSA-3161-TRUSTED-CLOCK` — 5 local, `TestTimestampHTTPOpenSSL`, `TestTSAOperationalRejectionsOpenSSL`, `TestManagedTSAOpenSSL`.
+115. Covered locally — `N-TSA-3161-SERIAL-UNIQUENESS` — 7 local, `TestTimestampHTTPOpenSSL`, `TestTSAOperationalRejectionsOpenSSL`, `TestManagedTSAOpenSSL`.
+116. Covered locally — `N-TSA-3161-EXCLUSIVE-KEY` — 4 local, `TestTimestampHTTPOpenSSL`, `TestTSASigningPurposeOpenSSL`, `TestManagedTSAOpenSSL`.
 117. Covered — `N-TSA-3161-FAILURE-ISSUANCE` — 6 local, `TestTimestampHTTPOpenSSL`, `TestTimestampFailureOpenSSL`.
 118. Covered — `N-TSA-3161-EXTENSION-ISSUANCE` — 3 local, `TestTimestampHTTPOpenSSL`.
 119. Covered — `N-TSA-3161-ISSUE-IMPRINT` — 4 local, `TestTimestampHTTPOpenSSL`.
@@ -215,7 +278,7 @@ application.
 145. Covered — `N-KEYS-5208-ALGORITHM` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
 146. Covered — `N-KEYS-5208-PRIVATE-OCTETS` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
 147. Covered — `N-KEYS-5208-ATTRIBUTES` — 3 local, `TestXMLSecKeyFormats`, `TestOpenSSLProtectedKeys`.
-148. **Open** — `N-KEYS-5208-KEY-PROTECTION` — 5 local, `TestOpenSSLProtectedKeys`, `TestXMLSecPKCS8Compatibility`. Application storage policy, at-rest secrecy and trust cannot be established by a codec.
+148. Covered locally — `N-KEYS-5208-KEY-PROTECTION` — 6 local, `TestOpenSSLProtectedKeys`, `TestXMLSecPKCS8Compatibility`, `TestStoredKeyOpenSSL`.
 149. Covered — `N-KEYS-5208-BER` — 2 local, `TestXMLSecPKCS8Compatibility`, `TestPFXPrivateBEROpenSSL`.
 150. Covered — `N-KEYS-5915-VERSION` — 2 local, `TestKeyTransferOpenSSL`.
 151. Covered — `N-KEYS-5915-SCALAR` — 2 local, `TestKeyTransferOpenSSL`.
