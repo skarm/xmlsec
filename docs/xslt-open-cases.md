@@ -8,6 +8,30 @@ while keeping publisher results visible.
 The previous 78 also included `validation-0201`, `override-f-020` and
 `number-0902`, which now pass the original assertions.
 
+## Basic diagnostics and mode declarations
+
+The Basic processor now passes the original `context-item-903` assertion.
+It resolves the name in `element(*, my:percentage)` first and reports
+[XPST0008](https://www.w3.org/TR/xpath-31/#ERRXPST0008) for the unknown
+annotation. Known types such as `xs:integer` still trigger
+[XTSE1660](https://www.w3.org/TR/xslt-30/#err-XTSE1660) in an element
+test requiring a typed node.
+
+Two other Basic cases have independent static prerequisites.
+`json-to-xml-typed-010` imports a schema unconditionally (XTSE1650).
+`mode-1439` requires `typed="yes"` (XTSE1660). With schema awareness
+enabled, the latter reaches the original XTTE3100 on untyped input.
+Saxon-HE 12.10 also reports XTTE3100 on this stylesheet with a minimal
+untyped document and initial mode `s`.
+
+`TestXSLTTypedModePrecedence` exercises both execution paths with a
+shallow-copy mode. Separate declarations can specify streaming and typing.
+Only an explicit `typed` at higher import precedence resolves a conflict.
+Equivalent boolean spellings agree. Conflicting values at the winning
+precedence raise [XTSE0545](https://www.w3.org/TR/xslt-30/#err-XTSE0545).
+Saxon-HE 12.10 confirmed the conflict for `no` and `yes` and accepted
+`no` and `false`. This comparison checks compilation only.
+
 ## Schema-aware (47)
 
 8,761 passed, 47 failed, 5,793 outside the profile.
@@ -104,7 +128,10 @@ diagnostic discussed below.
 - `static-013c` uses that same stylesheet. In the pinned
   [catalog schema](https://github.com/w3c/xslt30-test/blob/fddf1cf920087e791f13315d68dfbe874d97dc56/admin/catalog-schema.xsd#L268-L279),
   parameter `as` is documentation only. XPath `111` supplies an integer.
-  The native result is 110889. Saxon reports XTTE0590 on the unused date
+  The native result is 110889. The neighboring `static-013a` and
+  `static-013b` use the same literal with integer and untypedAtomic
+  annotations. Both accept 110889 under the original assertions.
+  Saxon reports XTTE0590 on the unused date
   default, which [section 9.2.2](https://www.w3.org/TR/xslt-30/#default-values-of-parameters)
   permits. With a valid default of 0, both engines yield 110889. Changing
   the caller expression to `xs:string(111)` produces native XTTE0590 even

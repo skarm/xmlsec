@@ -132,6 +132,19 @@ func runXSLTParameterControls(t *testing.T, directory string) {
 	const errorFile = "tests/misc/error/_error-test-set.xml"
 	options := schemaResidualOptions(directory)
 
+	// The catalog uses the same XPath literal for the integer, untypedAtomic
+	// and string annotations. Only the first two permit a successful result.
+	for _, name := range []string{"static-013a", "static-013b"} {
+		t.Run(name+"/binding", func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, name)
+			result := evaluateResidualCase(t, options, item)
+			if result.AssertionError != nil {
+				t.Fatal(result.AssertionError)
+			}
+			checkParameterText(t, result, "110889")
+		})
+	}
+
 	// Supply the same catalog expression to both declarations. The catalog
 	// annotation is descriptive, so changing only the expression changes its type.
 	for _, test := range []struct{ name, code, want string }{

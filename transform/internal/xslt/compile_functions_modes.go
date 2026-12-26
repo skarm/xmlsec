@@ -351,7 +351,6 @@ func (c *compiler) modeDefinition(ctx context.Context, elem *xdm.Element) (*mode
 	}
 
 	md.UseAccumulators = c.modeAccumulatorNames(elem)
-	md.Typed = getAttr(elem, nameTyped)
 
 	return md, streamableStr, nil
 }
@@ -365,6 +364,7 @@ func (c *compiler) mergeModeDefinition(md *modeDef, streamableStr string) {
 
 	// Check for conflicting declarations at the same import precedence
 	if existing, ok := c.stylesheet.modeDefs[name]; ok {
+		mergeModeTyping(existing, md)
 		md.WarnNoMatch = mergeModeWarning(existing.WarnNoMatch, md.WarnNoMatch)
 		md.WarnMultipleMatch = mergeModeWarning(existing.WarnMultipleMatch, md.WarnMultipleMatch)
 		existing.WarnNoMatch = md.WarnNoMatch
@@ -383,6 +383,22 @@ func (c *compiler) mergeModeDefinition(md *modeDef, streamableStr string) {
 	}
 
 	c.stylesheet.modeDefs[name] = md
+}
+
+// Only declarations specifying typed participate in its precedence and
+// conflict checks. Either mode definition can survive the subsequent merge.
+func mergeModeTyping(existing, current *modeDef) {
+	switch {
+	case current.Typed == "":
+	case existing.Typed == "" || current.typedPrecedence > existing.typedPrecedence:
+		existing.Typed, existing.typedPrecedence = current.Typed, current.typedPrecedence
+		existing.conflictTyped = false
+	case current.typedPrecedence == existing.typedPrecedence && current.Typed != existing.Typed:
+		existing.conflictTyped = true
+	}
+
+	current.Typed, current.typedPrecedence = existing.Typed, existing.typedPrecedence
+	current.conflictTyped = existing.conflictTyped
 }
 
 func (c *compiler) modeDeclarationName(_ context.Context, elem *xdm.Element) (string, error) {
@@ -616,7 +632,7 @@ func readModePolicies(elem *xdm.Element, md *modeDef) error {
 	// Note: we keep onNoMatch as "" when not specified, so we can detect
 	// conflicts properly. The default "text-only-copy" is applied later.
 
-	if err := validateModeFlags(elem); err != nil {
+	if err := readModeFlags(elem, md); err != nil {
 		return err
 	}
 
@@ -669,7 +685,7 @@ func mergeModeWarning(previous, current modeWarning) modeWarning {
 	return previous
 }
 
-func validateModeFlags(elem *xdm.Element) error {
+func readModeFlags(elem *xdm.Element, md *modeDef) error {
 	// Validate boolean attributes
 	if v := getAttr(elem, nameWarningOnNoMatch); v != "" {
 		if _, ok := parseXSDBool(v); !ok {
@@ -683,16 +699,18 @@ func validateModeFlags(elem *xdm.Element) error {
 		}
 	}
 
-	if v := getAttr(elem, nameTyped); v != "" {
-		// typed accepts "yes", "no", "true", "false", "1", "0",
-		// "strict", "lax", "unspecified"
-		switch v {
+	if raw, present := elem.GetAttribute(nameTyped); present {
+		md.typedPrecedence = md.ImportPrec
+
+		switch value := strings.Trim(raw, lexicon.XMLWhitespace); value {
 		case validationStrict, validationLax, validationUnspecified:
-			// valid non-boolean values
+			md.Typed = value
+		case lexicon.ValueYes, lexicon.ValueTrue, booleanDigitTrue:
+			md.Typed = lexicon.ValueYes
+		case lexicon.ValueNo, lexicon.ValueFalse, booleanDigitFalse:
+			md.Typed = lexicon.ValueNo
 		default:
-			if _, ok := parseXSDBool(v); !ok {
-				return staticError(errCodeXTSE0020, "invalid value %q for typed on xsl:mode", v)
-			}
+			return staticError(errCodeXTSE0020, "invalid value %q for typed on xsl:mode", raw)
 		}
 	}
 

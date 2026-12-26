@@ -1508,6 +1508,9 @@ func TestXSLTBasicSchemaBoundaries(t *testing.T) {
 			`<xsl:template name="start"><r xsl:type="xs:integer"/></xsl:template>`:                                                            errCodeXTSE1660,
 			`<xsl:template name="start"><r xsl:validation="strict"/></xsl:template>`:                                                          errCodeXTSE1660,
 			`<xsl:template name="start" as="element(*, xs:integer)"/>`:                                                                        errCodeXTSE1660,
+			`<xsl:param name="typed" as="attribute(*, xs:missing)?"/>`:                                                                        "XPST0008",
+			`<xsl:variable name="typed" xmlns:t="urn:missing" as="document-node(element(*, t:unknown))?" select="()"/>`:                       "XPST0008",
+			`<xsl:template name="start" as="element(*, missing:integer)"/>`:                                                                   "XPST0081",
 			`<xsl:param name="typed" as="attribute(*, xs:string)?"/>`:                                                                         errCodeXTSE1660,
 			`<xsl:variable name="typed" as="document-node(element(*, xs:date))?" select="()"/>`:                                               errCodeXTSE1660,
 		} {
@@ -7590,5 +7593,61 @@ func TestXSLTCompatibleArrayAtomization(t *testing.T) {
 	}
 	if got := string(output.Primary); got != "4|3.5|3.5,6,7|4.6.7" {
 		t.Fatalf("array content = %q", got)
+	}
+}
+
+func TestXSLTTypedModePrecedence(t *testing.T) {
+	const principal = `<xsl:mode on-no-match="shallow-copy" streamable="yes"/>`
+	const conflict = `<xsl:mode typed="no"/><xsl:mode typed="yes"/>`
+	for _, tc := range []struct {
+		name, imported, declarations, code string
+	}{
+		{"empty", "", `<xsl:mode typed=""/>`, "XTSE0020"},
+		{"blank", "", `<xsl:mode typed="  "/>`, "XTSE0020"},
+		{"split", "", principal + `<xsl:mode typed="true"/>`, "XTTE3100"},
+		{"aliases", "", `<xsl:mode typed=" 1 "/>` + principal + `<xsl:mode typed="yes"/>`, "XTTE3100"},
+		{"inherited", `<xsl:mode typed="yes"/>`, principal, "XTTE3100"},
+		{"unresolved", conflict, principal, "XTSE0545"},
+		{"overridden", conflict, principal + `<xsl:mode typed="false"/>`, ""},
+		{"local conflict", "", principal + conflict, "XTSE0545"},
+		{"distinct policies", "", principal + `<xsl:mode typed="strict"/><xsl:mode typed="lax"/>`, "XTSE0545"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := engine(t, transform.Config{EnableXSLTSchemaImports: true, Resolver: transform.ResolverFunc(func(ctx context.Context, uri string) (io.ReadCloser, error) {
+				if uri != "urn:mode" {
+					return nil, fmt.Errorf("unexpected URI %q", uri)
+				}
+				return io.NopCloser(strings.NewReader(sheet(version30, tc.imported))), ctx.Err()
+			})})
+			source := sheetStart + version30 + `">`
+			if tc.imported != "" {
+				source += `<xsl:import href="urn:mode"/>`
+			}
+			compiled, err := e.CompileXSLT(t.Context(), []byte(source+tc.declarations+`</xsl:stylesheet>`), transform.XSLTOptions{})
+			if strings.HasPrefix(tc.code, "XTSE") {
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != tc.code {
+					t.Fatalf("compile = %v, want %s", err, tc.code)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			const input = `<r/>`
+			doc, err := e.Parse(t.Context(), []byte(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, grounded := compiled.Execute(t.Context(), doc, transform.XSLTContext{})
+			_, streamed := compiled.ExecuteStream(t.Context(), strings.NewReader(input), "", transform.XSLTContext{})
+			for _, err := range []error{grounded, streamed} {
+				if err == nil && tc.code == "" {
+					continue
+				}
+				if detail, ok := errors.AsType[*transform.Error](err); !ok || tc.code == "" || detail.Code != tc.code {
+					t.Fatalf("grounded = %v, streamed = %v, want %s", grounded, streamed, tc.code)
+				}
+			}
+		})
 	}
 }

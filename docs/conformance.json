@@ -957830,8 +957830,8 @@
       "suite": "xslt30",
       "file": "tests/decl/context-item/_context-item-test-set.xml",
       "name": "context-item-903",
-      "disposition": "permitted-outcome",
-      "reason": "The exact declaration requests a schema-annotated custom element type and is rejected by the Basic processor with XTSE1660. Changing only that optional PSVI type requirement to item() permits the unchanged body and yields the explicitly checked 1 2 3 4 5 result.",
+      "disposition": "fixed",
+      "reason": "The Basic processor resolves the unknown type annotation before checking schema capabilities. The original assertion accepts XPST0008.",
       "checks": [
         {
           "file": "tests/cmd/dev/run_test.go",
@@ -957839,44 +957839,7 @@
           "case": "context-item-903"
         }
       ],
-      "failures": [
-        {
-          "profile": "xslt30/3.0/1.0/default/false/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes\nexpected standard error \"XPST0008\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/language/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes\nexpected standard error \"XPST0008\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes"
-        },
-        {
-          "profile": "xslt30/3.0/1.1/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes\nexpected standard error \"XPST0008\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes"
-        },
-        {
-          "profile": "xslt30/3.0/1.0/default/true/false",
-          "kind": "assertion",
-          "error_codes": [
-            "XTSE1660"
-          ],
-          "cause": "execution-error",
-          "signature": "expected standard error \"XTSE0020\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes\nexpected standard error \"XPST0008\", got transform compile XSLT [XTSE1660]: XTSE1660: xsl:context-item: 'as' requires schema-annotated nodes"
-        }
-      ]
+      "failures": []
     },
     {
       "suite": "xslt30",

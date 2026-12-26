@@ -1653,6 +1653,10 @@ func compilePreparedModeDefs(c *compiler) error {
 			return staticError(errCodeXTSE0545, "conflicting on-no-match values for mode %q", name)
 		}
 
+		if md.conflictTyped {
+			return staticError(errCodeXTSE0545, "conflicting typed values for mode %q", name)
+		}
+
 		if md.conflictStreamable {
 			return staticError(errCodeXTSE0545, "conflicting streamable values for mode %q", name)
 		}

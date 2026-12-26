@@ -213,6 +213,8 @@ type modeDef struct {
 	Implicit            bool // created from a template rule, with no matching xsl:expose
 	Streamable          bool
 	HasStreamable       bool // streamable was explicitly specified
+	typedPrecedence     int  // precedence of the explicit typed attribute, independent of other properties
+	conflictTyped       bool
 	conflictStreamable  bool // deferred: conflicting streamable at same prec
 	conflictOnNoMatch   bool
 	conflictVisibility  bool

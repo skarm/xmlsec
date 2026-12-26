@@ -3924,7 +3924,7 @@ func runXSLTResidualSingleCorrections(t *testing.T, directory string) {
 		after     string
 		assertion string
 	}{
-		{"context-item-903", "tests/decl/context-item/_context-item-test-set.xml", "XTSE1660", `as="element(*, my:percentage)"`, `as="item()"`, `/out = '1 2 3 4 5'`},
+		{"context-item-903", "tests/decl/context-item/_context-item-test-set.xml", "XPST0008", `as="element(*, my:percentage)"`, `as="item()"`, `/out = '1 2 3 4 5'`},
 		{"static-012", "tests/attr/static/_static-test-set.xml", "XTDE0050", `as="xs:integer" />`, `as="xs:integer" select="0" />`, `normalize-space(.) = '0'`},
 		{"static-013", "tests/attr/static/_static-test-set.xml", "XTTE0590", `select="xs:date('2014-03-03')"`, `select="0"`, `normalize-space(.) = '0'`},
 		{"expose-926", "tests/decl/expose/_expose-test-set.xml", "", `names="p:f1"`, `names="p:f1#99"`, ""},
@@ -3940,7 +3940,7 @@ func runXSLTResidualSingleCorrections(t *testing.T, directory string) {
 				schemaAware: test.name == "evaluate-042" || test.name == "extension-functions-0105" || test.name == "expose-926", xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
 			}
 			original := evaluateResidualCase(t, options, item)
-			if (original.AssertionError == nil) != (test.name == "override-f-020") || residualErrorCode(original.executionError()) != test.code {
+			if (original.AssertionError == nil) != (test.name == "override-f-020" || test.name == "context-item-903") || residualErrorCode(original.executionError()) != test.code {
 				t.Fatal("original selected REC outcome", original.executionError(), original.AssertionError, test.code)
 			}
 			before, after := test.before, test.after

@@ -115,12 +115,14 @@ func (c *compiler) validateAsSequenceTypeWithNS(_ context.Context, as string, co
 		return staticError(lexicon.ErrXPST0003, "%s: invalid 'as' type: %s", context, err)
 	}
 
-	if !c.stylesheet.schemaAware && requiresSchemaNodeTest(st.ItemTest, ns, defaultNS, hasDefaultNS) {
-		return staticError(errCodeXTSE1660, "%s: 'as' requires schema-annotated nodes", context)
-	}
-
+	// Resolve annotation names first so an undeclared type or prefix has
+	// the same diagnostic in both Basic and schema-aware stylesheets.
 	if err := xpath.ValidateSequenceTypeForVersion(st, ns, defaultNS, c.schemaDeclsForValidation(), c.stylesheet.xpathVersion()); err != nil {
 		return err
+	}
+
+	if !c.stylesheet.schemaAware && requiresSchemaNodeTest(st.ItemTest, ns, defaultNS, hasDefaultNS) {
+		return staticError(errCodeXTSE1660, "%s: 'as' requires schema-annotated nodes", context)
 	}
 
 	return nil
