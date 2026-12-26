@@ -856,3 +856,46 @@ func TestExecutionCollectionResolver(t *testing.T) {
 		}
 	})
 }
+
+func TestNestedExecutionScopeCancellation(t *testing.T) {
+	t.Parallel()
+	outer, inner := &execContext{}, &execContext{}
+	parent := withExecContext(xpath.WithBudget(t.Context(), 1, 1, 1, 1), outer)
+	child, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	nested := withExecContext(child, inner)
+
+	if getExecContext(parent) != outer || getExecContext(nested) != inner || nested.Done() != child.Done() {
+		t.Fatal("execution scope lost the active binding or cancellation channel")
+	}
+	if err := xpath.Charge(nested, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := xpath.Charge(parent, 1); !errors.Is(err, xpath.ErrBudget) {
+		t.Fatalf("nested charge did not consume parent budget: %v", err)
+	}
+
+	cause := errors.New("stop nested evaluation")
+	cancel(cause)
+	if err := xpath.Charge(nested, 1); !errors.Is(err, context.Canceled) || !errors.Is(context.Cause(nested), cause) {
+		t.Fatalf("nested cancellation should precede budget failure: %v, cause %v", err, context.Cause(nested))
+	}
+	if err := parent.Err(); err != nil {
+		t.Fatalf("nested cancellation reached parent: %v", err)
+	}
+}
+
+func BenchmarkExecutionScopeErr(b *testing.B) {
+	type key int
+	ctx := b.Context()
+	for i := range 24 {
+		ctx = context.WithValue(ctx, key(i), i)
+	}
+	ctx = withExecContext(ctx, &execContext{})
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := ctx.Err(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

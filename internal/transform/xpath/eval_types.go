@@ -1197,8 +1197,8 @@ func matchesSequenceType(seq xdm.Sequence, st xdm.SequenceType, ec *evalContext)
 		// any length ok
 	}
 
-	for item := range xdm.SequenceItems(seq) {
-		if !matchesItemType(item, st.ItemTest, ec) {
+	for i := range xdm.SequenceLen(seq) {
+		if !matchesItemType(seq.Get(i), st.ItemTest, ec) {
 			return false
 		}
 	}

@@ -32,6 +32,22 @@ precedence raise [XTSE0545](https://www.w3.org/TR/xslt-30/#err-XTSE0545).
 Saxon-HE 12.10 confirmed the conflict for `no` and `yes` and accepted
 `no` and `false`. This comparison checks compilation only.
 
+### Catalog execution time
+
+The Basic case `catalog-007` reads stylesheets across the suite and checks
+element and attribute pairs. Its default deadline is 20 seconds. The
+45-second XML 1.0 deadline applies only with schema awareness enabled.
+Use `-sets='^catalog$' -match='^catalog-007$'` with the Basic run to repeat
+this check under the same resource limits.
+
+XSLT execution scopes now check their parent's cancellation channel directly
+and preserve the parent's error and shared budget. XPath scans function
+arguments and results by index and checks expanded map function names
+without constructing a string for each call. Three targeted Basic runs
+passed the original assertion with two Go processors. Host load still
+affects elapsed time. `BenchmarkExecutionScopeErr` and
+`BenchmarkFunctionSequenceChecks` isolate the two hot paths from file I/O.
+
 ## Schema-aware (47)
 
 8,761 passed, 47 failed, 5,793 outside the profile.

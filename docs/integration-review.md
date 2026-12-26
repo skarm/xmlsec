@@ -68,24 +68,27 @@ after atomization. Bounded boolean predicates extend forward streaming.
 
 Basic XSLT resolves annotation names before checking schema capabilities.
 Mode declarations merge explicit typing by precedence and reject
-conflicts at the winning precedence. Saxon-HE 12.10 checked selected
-controls. No Saxon-EE checks ran in this round.
+conflicts at the winning precedence. An earlier review used Saxon-HE
+12.10 for selected controls. No Saxon-EE checks ran in this round.
 
-Full runs used [offline resource snapshots](language-suites.md) and
-original publisher assertions.
+Nested execution contexts now check the parent cancellation channel
+directly. XPath scans sequence arguments and results by index. The
+[offline catalogs](language-suites.md) ran with original assertions.
 
-- Basic XSLT passed 8,053 of 8,091 applicable cases, including
-  `context-item-903`. Two earlier runs alongside the other suites
-  timed out in `catalog-007`, with 8,052 passes each. The repeat with
-  two Go processors passed that case at the default 45-second deadline.
-  Timing remains host-dependent. Of the 38 remaining differences,
-  36 also occur with schema awareness. The two additional cases are
-  `mode-1439` and `json-to-xml-typed-010`.
-- Schema-aware XSLT passed 8,761 of 8,808 applicable cases, including
-  `catalog-005b`. Streaming passed 2,829 of 2,857 selected cases.
-  The differences match all 47 and 28 [tracked cases](xslt-open-cases.md).
-  Separate runs passed all 75 reviewed expectations without changing
-  the publisher results.
+- QT3 matched the per-case statuses at `c8c5e2c`. XPath 2.0 passed all
+  15,229 applicable cases. XPath 3.0 passed 19,285 of 19,299 and XPath
+  3.1 passed 22,058 of 22,065. The separate 3.1 profile with reviewed
+  expectations passed all 22,065.
+- Basic XSLT passed 8,053 of 8,091 applicable cases. The full run and
+  three focused runs passed `catalog-007` at the default 20-second
+  deadline. Of the 38 differences, 36 also occur with schema awareness.
+  The two additional cases are `mode-1439` and `json-to-xml-typed-010`.
+- Schema-aware XSLT passed 8,761 of 8,808 applicable cases. Under
+  concurrent load the first run timed out on `catalog-005b`. The repeat
+  passed it at the same 45-second deadline. Streaming passed 2,829 of
+  2,857 selected cases. The remaining differences match the 47 and 28
+  [tracked cases](xslt-open-cases.md). Separate runs passed all 75
+  reviewed expectations without changing the publisher results.
 
 ## 4. XML and XSD
 

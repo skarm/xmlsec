@@ -43,12 +43,7 @@ const (
 	NSXS    = lexicon.NamespaceXSD
 )
 
-// Function argument cardinality and result fast-path cardinality have distinct
-// roles. The latter only selects an accounting shortcut, not a result limit.
-const (
-	singletonFunctionArgument = 1
-	singleBuiltinResult       = 1
-)
+const singletonFunctionArgument = 1
 
 // Built-in arities retain the standard signatures. Boolean predicates are
 // unary, truth constants are nullary, and error/trace keep independent ranges.
@@ -478,20 +473,8 @@ func (f *builtinFunc) Call(ctx context.Context, args []xdm.Sequence) (xdm.Sequen
 		return nil, err
 	}
 	// Function items and higher-order calls can bypass scalar AST/VM evaluation.
-	if xdm.SequenceLen(result) == singleBuiltinResult {
-		if value, ok := result.Get(0).(xdm.AtomicValue); ok {
-			err = ChargeNumber(ctx, value)
-		}
-
-		if err != nil {
-			return nil, err
-		}
-
-		return result, nil
-	}
-
-	for item := range xdm.SequenceItems(result) {
-		if value, ok := item.(xdm.AtomicValue); ok {
+	for i := range xdm.SequenceLen(result) {
+		if value, ok := result.Get(i).(xdm.AtomicValue); ok {
 			if err := ChargeNumber(ctx, value); err != nil {
 				return nil, err
 			}

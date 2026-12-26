@@ -2040,3 +2040,49 @@ func checkSubstring(t *testing.T, source string, start, length float64, bounded 
 		t.Fatalf("substring(%.80q, %v, %v), bounded=%v: %.80q, want %.80q", source, start, length, bounded, value.StringVal(), expected.String())
 	}
 }
+
+func TestIndexedFunctionSequences(t *testing.T) {
+	t.Parallel()
+	seq := &indexedSequenceProbe{Sequence: xdm.ItemSlice{xdm.SingleInteger(1).Get(0), xdm.SingleString("x").Get(0), xdm.SingleInteger(3).Get(0)}}
+	if matchesSequenceType(seq, stAtomic(xdm.TypeInteger, xdm.OccurrenceZeroOrMore), &evalContext{version: 31}) || !slices.Equal(seq.visited, []int{0, 1}) {
+		t.Fatalf("type scan should stop at the first mismatch, visited %v", seq.visited)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := &indexedSequenceProbe{Sequence: xdm.NewRangeSequence(1, 1000), cancel: cancel}
+	fn := builtinFunc{fn: func(context.Context, []xdm.Sequence) (xdm.Sequence, error) { return result, nil }}
+	if _, err := fn.Call(ctx, nil); !errors.Is(err, context.Canceled) || !slices.Equal(result.visited, []int{0, 1, 2}) {
+		t.Fatalf("result scan should stop on cancellation, visited %v, error %v", result.visited, err)
+	}
+}
+
+func BenchmarkFunctionSequenceChecks(b *testing.B) {
+	seq := xdm.SingleString("text")
+	ec := &evalContext{version: 31}
+	target := stAtomic(xdm.TypeString, xdm.OccurrenceExactlyOne)
+	fn := builtinFunc{fn: func(context.Context, []xdm.Sequence) (xdm.Sequence, error) { return seq, nil }}
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if result, err := fn.Call(ctx, nil); err != nil || !matchesSequenceType(result, target, ec) {
+			b.Fatalf("function returned %v, error %v", result, err)
+		}
+	}
+}
+
+func TestBuiltinMapCallExpandedName(t *testing.T) {
+	t.Parallel()
+	ec := &evalContext{version: 31}
+	for name, want := range map[string]bool{
+		"Q{" + NSMap + "}merge":       true,
+		"Q{" + NSFn + "}merge":        false,
+		"Q{" + NSMap + "}merge-extra": false,
+		"merge":                       false,
+	} {
+		call := FunctionCall{Name: name, Args: []Expr{ContextItemExpr{}}}
+		if got := isBuiltinMapCall(ec, call, "merge"); got != want {
+			t.Errorf("map:merge recognition for %q = %t, want %t", name, got, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package xpath
 
 import (
 	"context"
+	"strings"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
@@ -75,7 +76,8 @@ func (v *vm) callMapMergeFor(ctx context.Context, ec *evalContext, call Function
 
 func isBuiltinMapCall(ec *evalContext, call FunctionCall, name string) bool {
 	if call.Prefix == "" {
-		if call.Name != lexicon.EQNamePrefix+NSMap+"}"+name {
+		local, ok := strings.CutPrefix(call.Name, lexicon.EQNamePrefix+NSMap+"}")
+		if !ok || local != name {
 			return false
 		}
 	} else {

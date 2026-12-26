@@ -2619,8 +2619,36 @@ func spliceReplace(target xdm.MutableNode, nodes []xdm.Node) {
 	_ = target.Replace(nodes...)
 }
 
+// executionScope keeps cancellation checks independent of the number of
+// context values installed by the caller and the stylesheet. Each new scope
+// captures its immediate parent's Done channel, including nested deadlines.
+type executionScope struct {
+	context.Context
+	done <-chan struct{}
+	exec *execContext
+}
+
+func (s *executionScope) Value(key any) any {
+	if _, ok := key.(execContextKey); ok {
+		return s.exec
+	}
+
+	return s.Context.Value(key)
+}
+
+func (s *executionScope) Done() <-chan struct{} { return s.done }
+
+func (s *executionScope) Err() error {
+	select {
+	case <-s.done:
+		return s.Context.Err()
+	default:
+		return nil
+	}
+}
+
 func withExecContext(ctx context.Context, ec *execContext) context.Context {
-	return context.WithValue(ctx, execContextKey{}, ec)
+	return &executionScope{Context: ctx, done: ctx.Done(), exec: ec}
 }
 
 func getExecContext(ctx context.Context) *execContext {
