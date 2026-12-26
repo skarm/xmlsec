@@ -693,8 +693,13 @@ func evalPathStepExpr(evalFn exprEvaluator, ctx context.Context, ec *evalContext
 // pathStepFromNodes evaluates E1/E2 for a non-axis E2 and the E1 whose
 // nodes are baseNodes.
 func pathStepFromNodes(evalFn exprEvaluator, ctx context.Context, ec *evalContext, e PathStepExpr, baseNodes []xdm.Node) (xdm.Sequence, error) {
-	allNodes := make([]xdm.Node, 0, len(baseNodes))
-	allItems := make(xdm.ItemSlice, 0, len(baseNodes))
+	// Sparse steps can discard almost every context. Grow only the
+	// result kind actually produced.
+	var (
+		allNodes []xdm.Node
+		allItems xdm.ItemSlice
+	)
+
 	hasNodes := false
 	hasNonNodes := false
 

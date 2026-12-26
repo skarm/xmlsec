@@ -275,3 +275,26 @@ func (c *cancelAfterErrChecks) Err() error {
 	}
 	return c.Context.Err()
 }
+
+func TestAppendPrecedingFiltersAfterCounting(t *testing.T) {
+	t.Parallel()
+	d := parseNodeDocument(t, `<r><a>t<b><x/><!--c--></b><y/></a><z id="1"/></r>`)
+	r := d.DocumentElement()
+	a := r.FirstChild()
+	b := a.FirstChild().NextSibling()
+	from := r.LastChild().(*xdm.Element).GetAttributeNodeNS("id", "")
+	elements := func(n xdm.Node) bool { return n.Type() == xdm.ElementNode }
+	got, count, err := xdm.AppendPreceding(t.Context(), []xdm.Node{r}, from, 6, elements)
+	want := []xdm.Node{r, a.LastChild(), b.FirstChild(), b, a}
+	if err != nil || count != 6 || !slices.Equal(got, want) {
+		t.Fatalf("preceding = %v, %d, %v; want %v and six visits", got, count, err, want)
+	}
+	if got, _, err := xdm.AppendPreceding(t.Context(), nil, from, 5, elements); got != nil || !errors.Is(err, xdm.ErrNodeSetLimit) {
+		t.Fatal("filtered traversal exceeded node budget", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if got, _, err := xdm.AppendPreceding(ctx, nil, from, 6, func(xdm.Node) bool { cancel(); return true }); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("partial result after cancellation", got, err)
+	}
+}

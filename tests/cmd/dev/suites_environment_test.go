@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -844,5 +845,50 @@ func TestSuiteXMLSchemaAliasSharesDeclarations(t *testing.T) {
 	options := suiteOptions{kind: suiteXSLT, directory: root, schemaAware: true}
 	if _, err := prepareSuiteEnvironment(t.Context(), options, suiteCase{base: root, node: item}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSuiteResolvedResourceConfinement(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "input.xml")
+	if err := os.WriteFile(path, []byte("<x/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := suiteResourceResolver{root: root}
+	if _, err := r.resolveAtMost(t.Context(), path, 3); !errors.Is(err, transform.ErrLimit) {
+		t.Fatal("oversized resource", err)
+	}
+	reader, err := r.resolveAtMost(t.Context(), path, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.xml")
+	if err := os.WriteFile(outside, []byte("<x/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link.xml")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip(err)
+	}
+	inside := filepath.Join(root, "inside.xml")
+	if err := os.Symlink(path, inside); err != nil {
+		t.Fatal(err)
+	}
+	reader, err = r.resolveAtMost(t.Context(), inside, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.resolveAtMost(t.Context(), link, 4); err == nil {
+		t.Fatal("resolver followed symlink outside checkout")
 	}
 }

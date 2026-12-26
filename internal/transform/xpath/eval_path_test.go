@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skarm/xmlsec/internal/transform/xdm"
@@ -247,4 +248,47 @@ func TestMatchNodeTest(t *testing.T) {
 		{"attribute comparison retains general and singleton semantics", doc + `(count($d/r/*[@* = 'plain']), count($d/r/*[@id eq 'plain']), count($d/r/*['p' eq @Q{urn:test}id]), count($d/r/*[@missing eq 'plain']))`, "1|1|1|0"},
 		{"numeric position tests share one-based focus", doc + `($d/r/*[position() eq 2]/@id, $d/r/*[2 = position()]/@id, $d/r/*[2.0]/@id, count($d/r/*[2.5]))`, "other|other|other|0"},
 	})
+}
+
+func TestPrecedingOperationBudget(t *testing.T) {
+	t.Parallel()
+	d, err := (xdm.ParseOptions{}).Parse(t.Context(), []byte(`<r><v/>text<!--c--><p:v xmlns:p="urn:other"/><z/></r>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := d.DocumentElement().LastChild()
+	expr := compileEvaluatorExpression(t, `preceding::v`)
+	evaluator := NewEvaluator(DefaultEvaluatorOptions)
+	if _, err := evaluator.OpLimit(3).Evaluate(t.Context(), expr, from); !errors.Is(err, ErrOpLimit) {
+		t.Fatalf("four visits with a budget of three: %v", err)
+	}
+	result, err := evaluator.OpLimit(4).Evaluate(t.Context(), expr, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := result.Nodes()
+	if err != nil || !slices.Equal(got, []xdm.Node{d.DocumentElement().FirstChild()}) {
+		t.Fatal(got, err)
+	}
+}
+
+func BenchmarkSparsePrecedingStep(b *testing.B) {
+	source := "<r>" + strings.Repeat(`<group>text<a/><b/><empty/></group>`, 256) + "<end/></r>"
+	doc, err := (xdm.ParseOptions{}).Parse(b.Context(), []byte(source))
+	if err != nil {
+		b.Fatal(err)
+	}
+	from := doc.DocumentElement().LastChild()
+	expr := NewCompiler().Language(31, nil).MustCompile(`preceding::*/(a|missing)`)
+	evaluator := NewEvaluator(DefaultEvaluatorOptions)
+	b.ReportAllocs()
+	for b.Loop() {
+		result, err := evaluator.Evaluate(b.Context(), expr, from)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if xdm.SequenceLen(result.Sequence()) != 256 {
+			b.Fatal("unexpected match count")
+		}
+	}
 }

@@ -736,6 +736,27 @@ func (r *suiteResourceResolver) Resolve(ctx context.Context, uri string) (io.Rea
 	return reader, nil
 }
 
+// openRelative confines resource access during the open itself. Resource
+// readers need no canonical filename, so avoid walking the entire absolute
+// checkout path for every referenced document.
+func (r *suiteResourceResolver) openRelative(relative string) (*os.File, error) {
+	checkout, err := os.OpenRoot(r.root)
+	if err != nil {
+		return nil, err
+	}
+
+	file, openErr := checkout.Open(relative)
+	if err := errors.Join(openErr, checkout.Close()); err != nil {
+		if file != nil {
+			err = errors.Join(err, file.Close())
+		}
+
+		return nil, err
+	}
+
+	return file, nil
+}
+
 // openStreamedPrincipal opens a fresh reader for the initial source and each
 // xsl:source-document that retrieves the same resource.
 func (r *suiteResourceResolver) openStreamedPrincipal(ctx context.Context) (io.ReadCloser, error) {
@@ -754,17 +775,8 @@ func (r *suiteResourceResolver) openStreamedPrincipal(ctx context.Context) (io.R
 		return nil, err
 	}
 
-	checkout, err := os.OpenRoot(r.root)
+	file, err := r.openRelative(relative)
 	if err != nil {
-		return nil, err
-	}
-
-	file, openErr := checkout.Open(relative)
-	if err := errors.Join(openErr, checkout.Close()); err != nil {
-		if file != nil {
-			err = errors.Join(err, file.Close())
-		}
-
 		return nil, err
 	}
 
@@ -838,7 +850,28 @@ func (r *suiteResourceResolver) resolveAtMost(ctx context.Context, uri string, l
 		maximum = min(maximum, limit)
 	}
 
-	raw, _, err := readSuiteFileLimit(r.root, r.root, relative, maximum)
+	file, err := r.openRelative(relative)
+	if err != nil {
+		// Root.Open rejects absolute symlinks even when their target is
+		// inside the checkout. Preserve those existing mappings by resolving
+		// the target first and still opening it through the checkout root.
+		target, resolveErr := localPath(r.root, r.root, relative)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+
+		canonical, relErr := filepath.Rel(r.root, target)
+		if relErr != nil {
+			return nil, relErr
+		}
+
+		file, err = r.openRelative(canonical)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	raw, err := readBoundedSuiteFile(file, maximum)
 	if err != nil {
 		return nil, err
 	}

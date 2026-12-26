@@ -43,27 +43,22 @@ The SP still requires the configured signatures.
 
 ## 3. XPath and XSLT
 
+The `preceding` axis now filters during reverse traversal. Its visit
+budget still includes discarded nodes. The suite resolver opens resources
+relative to the checkout root and retains the size and path checks.
+The unmodified `catalog-005b` assertion passed at the default 45-second
+deadline both during profiling and on the integrated code. The baseline
+had timed out intermittently. Timing remains host-dependent.
+
 Compatibility-mode number and string construction use the first value
 after atomization. Bounded boolean predicates extend forward streaming.
 Saxon-HE 12.10 checked selected controls. Licensed Saxon-EE and complete
 Basic XSLT verification remain open.
 
-The pinned W3C streaming run passed 2,829 of 2,857 original assertions,
-with the same [28 differences](xslt-open-cases.md). The successful
-cases comprise 2,606 verified streams, 156 static errors, 59 grounded
-controls, six fallbacks and two preflight errors. The schema-aware run
-without HTTP snapshots passed 8,758 cases, failed 49 and excluded 5,794.
-The 49 include all 47 tracked differences, a missing resource in
-`unparsed-text-2003` and a deadline in `catalog-005b`. Both
-`unparsed-text-2002` and `unparsed-text-2003` passed separately with
-[offline resource snapshots](language-suites.md). The unchanged
-`catalog-005b` assertion passed with a diagnostic 90-second limit.
-The candidate timed out repeatedly at the default 45 seconds. The
-pre-integration tree both passed and timed out in separate 45-second runs.
-The performance question
-remains open. No budget or assertion was changed in the project.
-The reviewed expectations passed all 47 and 28 targeted cases.
-Publisher expectations were unchanged.
+The [open cases](xslt-open-cases.md) track 47 schema-aware and 28
+streaming differences. The original expectations remain in the pinned
+catalog. The [suite runner](language-suites.md) uses local resource
+snapshots for the two HTTP-dependent unparsed-text cases.
 
 ## 4. XML and XSD
 

@@ -685,16 +685,25 @@ func readSuiteFileLimit(root, base, name string, maximum int) ([]byte, string, e
 		return nil, "", err
 	}
 
-	data, readErr := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
-	if err := errors.Join(readErr, file.Close()); err != nil {
+	data, err := readBoundedSuiteFile(file, maximum)
+	if err != nil {
 		return nil, "", err
 	}
 
-	if len(data) > maximum {
-		return nil, "", fmt.Errorf("%w: suite file exceeds the %d-byte harness input limit", transform.ErrLimit, maximum)
+	return data, path, nil
+}
+
+func readBoundedSuiteFile(file *os.File, maximum int) ([]byte, error) {
+	data, readErr := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return nil, err
 	}
 
-	return data, path, nil
+	if len(data) > maximum {
+		return nil, fmt.Errorf("%w: suite file exceeds the %d-byte harness input limit", transform.ErrLimit, maximum)
+	}
+
+	return data, nil
 }
 
 func readSuiteNode(root, base, name string) (*suiteNode, string, error) {

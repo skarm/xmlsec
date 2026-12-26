@@ -128,7 +128,9 @@ func TraverseAxis(ctx context.Context, axis AxisType, node Node, maxNodes int) (
 	case AxisFollowing:
 		return axisFollowing(ctx, node, maxNodes)
 	case AxisPreceding:
-		return axisPreceding(ctx, node, maxNodes)
+		result, _, err := AppendPreceding(ctx, nil, node, maxNodes, nil)
+
+		return result, err
 	}
 
 	return TraverseAxisSimple(ctx, axis, node)
@@ -430,91 +432,70 @@ func appendFollowing(ctx context.Context, result []Node, node Node, maxNodes int
 	return result, nil
 }
 
-func axisPreceding(ctx context.Context, node Node, maxNodes int) ([]Node, error) {
-	// Per XPath data model: attribute and namespace nodes are ordered after
-	// their parent element and before the parent's children.  Therefore the
-	// preceding axis from an attribute/namespace node contains the same nodes
-	// as the preceding axis from the parent element (the parent's preceding
-	// siblings + their descendants, and up the ancestor chain).  The parent
-	// element itself is excluded because it is an ancestor.
-	switch node.(type) {
-	case *Attribute, *NamespaceNodeWrapper:
-		return axisPrecedingEntries(ctx, node, maxNodes)
+// AppendPreceding appends matching nodes in reverse document order. The
+// traversal limit and returned visit count include nonmatches. A nil test
+// selects every node. The test must not mutate the tree.
+func AppendPreceding(ctx context.Context, dst []Node, node Node, maxNodes int, test func(Node) bool) ([]Node, int, error) {
+	if IsNilNode(node) {
+		return dst, 0, nil
 	}
 
-	var result []Node
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	// Attributes and namespaces precede their owner's children and exclude
+	// their owner (an ancestor), so they share the owner's preceding axis.
+	switch node.(type) {
+	case *Attribute, *NamespaceNodeWrapper:
+		node = node.Parent()
+	}
+
+	// Walk previous siblings right to left, emitting each subtree's root
+	// after its children. The stack holds a single path
+	// through the subtree, independent of its width.
+	var pending []Node
+
+	visited := 0
 
 	for p := node; p != nil; p = p.Parent() {
-		for s := p.PrevSibling(); s != nil; s = s.PrevSibling() {
+		for child := p.PrevSibling(); child != nil || len(pending) > 0; {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 
-			if !IsXDMChild(s) {
+			if child != nil {
+				if !IsXDMChild(child) {
+					child = child.PrevSibling()
+
+					continue
+				}
+
+				pending = append(pending, child)
+				child = child.LastChild()
+
 				continue
 			}
 
-			if err := collectDescendantsReverse(ctx, s, &result, maxNodes); err != nil {
-				return nil, err
+			last := len(pending) - 1
+			cur := pending[last]
+			pending = pending[:last]
+
+			if visited >= maxNodes {
+				return nil, 0, ErrNodeSetLimit
 			}
 
-			if err := appendAxisNode(&result, s, maxNodes); err != nil {
-				return nil, err
+			visited++
+
+			if test == nil || test(cur) {
+				dst = append(dst, cur)
 			}
+
+			child = cur.PrevSibling()
 		}
 	}
 
-	return result, nil
-}
-
-func collectDescendantsReverse(ctx context.Context, node Node, result *[]Node, maxNodes int) error {
-	type frame struct {
-		node     Node
-		expanded bool
-	}
-
-	var stack []frame
-
-	for c := range Children(node) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		if IsXDMChild(c) {
-			stack = append(stack, frame{node: c})
-		}
-	}
-
-	for len(stack) > 0 {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		last := len(stack) - 1
-		cur := stack[last]
-		stack = stack[:last]
-
-		if cur.expanded {
-			if err := appendAxisNode(result, cur.node, maxNodes); err != nil {
-				return err
-			}
-
-			continue
-		}
-
-		stack = append(stack, frame{node: cur.node, expanded: true})
-		for child := range Children(cur.node) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-
-			if IsXDMChild(child) {
-				stack = append(stack, frame{node: child})
-			}
-		}
-	}
-
-	return nil
+	return dst, visited, nil
 }
 
 func axisFollowingEntries(ctx context.Context, node Node, maxNodes int) ([]Node, error) {
@@ -531,15 +512,6 @@ func axisFollowingEntries(ctx context.Context, node Node, maxNodes int) ([]Node,
 	// Then the parent's following siblings + their descendants, and up
 	// through ancestors — same as the normal following axis from the parent.
 	return appendFollowing(ctx, result, parent, maxNodes)
-}
-
-func axisPrecedingEntries(ctx context.Context, node Node, maxNodes int) ([]Node, error) {
-	parent := node.Parent()
-	if IsNilNode(parent) {
-		return nil, nil
-	}
-
-	return axisPreceding(ctx, parent, maxNodes)
 }
 
 func axisChild(ctx context.Context, node Node) ([]Node, error) {

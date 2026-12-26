@@ -523,7 +523,12 @@ func evalStepNoPredicates(ctx context.Context, ec *evalContext, nodes []xdm.Node
 }
 
 func evalAxisStep(ctx context.Context, ec *evalContext, nodes []xdm.Node, axis AxisType, nodeTest xdm.NodeTest) ([]xdm.Node, error) {
-	next := make([]xdm.Node, 0, len(nodes))
+	// Single-context steps frequently have no matches.
+	var next []xdm.Node
+	if len(nodes) > 1 {
+		next = make([]xdm.Node, 0, len(nodes))
+	}
+
 	for _, n := range nodes {
 		var (
 			traversed int
@@ -737,6 +742,10 @@ func evalVMStepNoPredicates(ctx context.Context, ec *evalContext, nodes []xdm.No
 
 func appendAxisNodeMatches(ctx context.Context, dst []xdm.Node, ec *evalContext, node xdm.Node, axis AxisType, nodeTest xdm.NodeTest) ([]xdm.Node, int, error) {
 	switch axis {
+	case AxisPreceding:
+		return xdm.AppendPreceding(ctx, dst, node, ec.maxNodes, func(candidate xdm.Node) bool {
+			return matchNodeTest(nodeTest, candidate, axis, ec)
+		})
 	case AxisChild:
 		return appendChildNodeMatches(ctx, dst, ec, node, nodeTest)
 	case AxisAttribute:
