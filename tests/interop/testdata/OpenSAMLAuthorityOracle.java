@@ -85,6 +85,6 @@ public class OpenSAMLAuthorityOracle {
     }
     public static void main(String[] a) throws Exception {
         InitializationService.initialize();if(!"5.2.3".equals(Version.getVersion()))throw new IllegalStateException("OpenSAML 5.2.3 required");
-        switch(a[0]){case "query":query(a);break;case "response":response(a);break;case "schema":read(a[1]);System.out.println("schema valid");break;case "verify":verify(read(a[1]),(PublicKey)DetachedOracle.key(Path.of(a[2]),false));System.out.println("verified");break;default:throw new IllegalArgumentException("mode");}
+        switch(a[0]){case "mapping":OpenSAMLMapping.exchange(a);break;case "query":query(a);break;case "response":response(a);break;case "schema":read(a[1]);System.out.println("schema valid");break;case "verify":verify(read(a[1]),(PublicKey)DetachedOracle.key(Path.of(a[2]),false));System.out.println("verified");break;default:throw new IllegalArgumentException("mode");}
     }
 }

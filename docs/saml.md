@@ -291,8 +291,17 @@ uses custom JSR 105 processing that removes only the outer proof after
 checking its SignatureValue. The nested AuthnRequest signature remains in
 the digest input. This is a test policy, with no claim of stock OpenSAML
 support for the projection. Each endpoint rejects the other format. Go
-checks both return formats, session binding and replay. An additional
-declared-transform return uses JSR 105 as the producer.
+checks both return formats, session binding and replay.
+
+The [JDK proof producer](../tests/interop/testdata/ECPProofOracle.java)
+also generates both return formats over OpenSAML responses. For
+`jdk-cs01-compat` it obtains the digest from an enveloped signature,
+removes that outer signature and supplies the same digest to JSR 105
+when signing a new SignedInfo without Reference transforms. Go accepts
+the resulting proof only through the compatibility verifier. The test
+also checks the presenter key, browser binding and replay. This custom
+producer demonstrates the chosen projection without resolving the
+standards interpretation.
 
 **Testing a configured HTTPS IdP**
 

@@ -174,7 +174,8 @@ routes exercise enveloped and CS01-compatible proof. Each rejects the
 other format. The [external peer option](saml.md#ecp-2013-holder-of-key)
 replaces the Java fixture only when an operator supplies `-hok-peer`.
 The Go SP consumes the signed response with a JDK-generated proof over HTTPS. The
-alternative KeyInfo case uses files. The same server checks a signed
+alternative KeyInfo case uses files. A separate JSR 105 producer supplies
+the CS01-compatible proof with an explicit reference digest. The same server checks a signed
 AuthzDecisionQuery with Destination and issues two signed Permit assertions
 in a signed response. This exercise uses a purpose-built test IdP. A
 production HoK deployment and full CS01 conformance remain unverified.
@@ -210,8 +211,11 @@ Both runs reject the nonconforming top-level InvalidNameIDPolicy status.
 
 OpenAM encrypts to the requester. The target key cannot decrypt the result.
 The fixture permits AES-128-CBC/RSA-v1.5 only under an authenticated envelope.
-The loopback connector uses explicit HTTP permission. The independent
-target-only check is in `saml/protocol.TestNameIDMapping`.
+The loopback connector uses explicit HTTP permission.
+`TestOpenSAMLAuthorityContracts/TargetOnlyMapping` exchanges signed SOAP
+files with separate requester, authority and target keys. Only the target
+can decrypt the NameID or limited assertion. The Go protocol check is
+`saml/protocol.TestNameIDMapping`.
 
 Google GSA 4.1.4 returns HTTP 400 for AuthzDecisionQuery with Destination.
 Omitting that optional field produces unsigned XML over HTTPS. The Go verifier

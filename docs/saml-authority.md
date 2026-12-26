@@ -234,6 +234,22 @@ multiple/empty results, independent issuers, encrypted claims and mapping;
 
 `TestOpenSAMLAuthorityContracts` checks query, assertion-ID and Mapping messages
 in both directions against OpenSAML, including schema and signature validation.
+Its `TargetOnlyMapping` subtest exchanges SOAP files carrying signed SAML payloads
+with [OpenSAML 5.2.3](../tests/interop/testdata/OpenSAMLMapping.java). The
+requester, IdP and target use distinct RSA keys. Go and Java each produce
+and consume an EncryptedID containing either a persistent NameID or a
+signed statement-free assertion. Both check that decryption fails with
+the requester's key and succeeds with the target's key. The SOAP response
+destination identifies the requester. The mapped SPNameQualifier and
+limited-use assertion audience identify the target.
+
+The test uses AES-256-GCM and RSA-OAEP with SHA-256 and MGF1-SHA256.
+Go also rejects a different signing key, destination, request ID, audience
+or expired assertion. The target explicitly consumes the assertion ID
+in a replay store and rejects a second use. Decryption alone does not
+consume OneTimeUse. The test pins the target key directly and does not
+exercise a deployed mapping service's metadata selection or HTTP transport.
+
 Deployed-server tests cover Shibboleth AttributeQuery, OpenAM AuthnQuery,
 AssertionIDRequest and Mapping, and Google GSA AuthzDecisionQuery.
 

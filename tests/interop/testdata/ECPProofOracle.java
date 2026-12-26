@@ -1,6 +1,6 @@
 // Whole-SOAP proof producer using the independent JDK JSR 105 implementation.
-// The producer declares the standard enveloped transform. A separate control
-// checks the projection used by the nonstandard compatibility format.
+// Default output declares the enveloped transform. An explicit compatibility
+// mode signs a second SignedInfo with the projected digest and no transforms.
 import java.nio.file.*;
 import java.security.cert.*;
 import java.util.*;
@@ -88,6 +88,21 @@ public class ECPProofOracle {
         context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
         context.setURIDereferencer(CoreOracle.resolver(factory));
         factory.newXMLSignature(info, keyInfo).sign(context);
+        if (args.length == 7 && args[6].equals("cs01-compat")) {
+            // The first pass lets JSR 105 compute the digest excluding only the
+            // outer proof. Discard that proof, retaining the WSSE header and
+            // all nested signatures. JSR 105 signs the supplied digest as-is.
+            security.removeChild(security.getFirstChild());
+            Reference projected = factory.newReference("", reference.getDigestMethod(),
+                List.of(), null, null, reference.getDigestValue());
+            SignedInfo compat = factory.newSignedInfo(info.getCanonicalizationMethod(),
+                info.getSignatureMethod(), List.of(projected));
+            DOMSignContext second = new DOMSignContext(DetachedOracle.key(Path.of(args[0]), true), security);
+            second.setDefaultNamespacePrefix("proofds");
+            second.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+            second.setURIDereferencer(CoreOracle.resolver(factory));
+            factory.newXMLSignature(compat, keyInfo).sign(second);
+        }
         TransformerFactory transformers = TransformerFactory.newInstance();
         transformers.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         transformers.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");

@@ -37,16 +37,18 @@ the native signer control time precedes the earliest signature proof by
 The SP optionally accepts up to eight correlated plaintext assertions,
 selects one session and consumes the IDs atomically. The OpenSAML HTTPS
 test IdP accepts separate enveloped and CS01-compatible proof formats.
-Both paths check the presenter, recipient, signed response, session and
-replay. [Configured peer testing](saml.md#ecp-2013-holder-of-key) takes
-explicit certificate pins and an HTTPS endpoint. The tests used loopback.
-Production HoK deployment and the CS01 proof interpretation remain open.
+A JDK producer also exercises the CS01-compatible return proof.
+[Configured peer testing](saml.md#ecp-2013-holder-of-key) takes explicit
+certificate pins and an HTTPS endpoint. These tests used loopback.
+Production HoK and the CS01 proof interpretation remain open.
 
 The [Authority review](saml-authority.md) covers the selected roles.
-Stock OpenAM needs an explicit signed mapping order exception and
-encrypts for the requester. Target-only decryption is a local control.
-GSA returns HTTP 400 with Destination and an unsigned response without it.
-The SP still requires the configured signatures.
+Go and OpenSAML 5.2.3 exchange signed SOAP files with target-only
+encryption for both NameID and a restricted assertion. The keys are
+explicit. This does not check deployed key selection. Stock OpenAM
+requires an explicit signed mapping order exception and encrypts for
+the requester. GSA returns HTTP 400 with Destination and an unsigned
+response without it. The SP still requires the configured signatures.
 
 ## 3. XPath and XSLT
 

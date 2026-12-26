@@ -285,8 +285,9 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			}
 		}
 	})
-	for _, alternative := range []bool{false, true} {
-		t.Run(map[bool]string{false: "single-keyinfo", true: "alternative-keyinfo"}[alternative], func(t *testing.T) {
+	for _, scenario := range []string{"single-keyinfo", "alternative-keyinfo", "jdk-cs01-compat"} {
+		t.Run(scenario, func(t *testing.T) {
+			alternative := scenario != "single-keyinfo"
 			browser := bytes.Repeat([]byte{31}, 32)
 			var challenge []byte
 			var requestID string
@@ -338,8 +339,18 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			}
 			input := write(t, filepath.Join(f.work, "paos-input.xml"), xmlBytes(t, returned))
 			proofFile := filepath.Join(f.work, "jdk-paos-proof.xml")
-			java(t, f, "ECPProofOracle", client.private, client.certificate, input, proofFile, c14n.Exclusive, client.method)
-			p, err := ecp.VerifyEnvelopedXML(t.Context(), read(t, proofFile), proof.Options{})
+			mode := "enveloped"
+			verify, reject := ecp.VerifyEnvelopedXML, ecp.VerifyCS01CompatXML
+			if scenario == "jdk-cs01-compat" {
+				mode = "cs01-compat"
+				verify, reject = reject, verify
+			}
+			java(t, f, "ECPProofOracle", client.private, client.certificate, input, proofFile, c14n.Exclusive, client.method, mode)
+			proofBytes := read(t, proofFile)
+			if _, err := reject(t.Context(), proofBytes, proof.Options{}); err == nil {
+				t.Fatal("cross-profile JDK proof accepted")
+			}
+			p, err := verify(t.Context(), proofBytes, proof.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -347,8 +358,8 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 				t.Fatal("independent HoK return accepted for another browser")
 			}
 			wrongProof := filepath.Join(f.work, "wrong-key-paos-proof.xml")
-			java(t, f, "ECPProofOracle", idpKey.private, idpKey.certificate, input, wrongProof, c14n.Exclusive, idpKey.method)
-			wrong, err := ecp.VerifyEnvelopedXML(t.Context(), read(t, wrongProof), proof.Options{})
+			java(t, f, "ECPProofOracle", idpKey.private, idpKey.certificate, input, wrongProof, c14n.Exclusive, idpKey.method, mode)
+			wrong, err := verify(t.Context(), read(t, wrongProof), proof.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -378,7 +389,7 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 func startOpenSAMLServer(t *testing.T, f *interopFixture, idpKey, spKey, client testKey, issuer, audience, recipient string) (string, *http.Client) {
 	t.Helper()
 	cp := f.work + string(os.PathListSeparator) + os.Getenv("OPENSAML_CLASSPATH")
-	command(t, f, true, nil, "javac", "-cp", cp, "-d", f.work, filepath.Join(f.root, "tests/interop/testdata/OpenSAMLAuthorityOracle.java"), filepath.Join(f.root, "tests/interop/testdata/OpenSAMLServer.java"))
+	compileAuthorityOracle(t, f, cp, filepath.Join(f.root, "tests/interop/testdata/OpenSAMLServer.java"))
 	origin := "https://127.0.0.1:" + authorityFreePort(t)
 	p12 := filepath.Join(f.work, "server.p12")
 	cert := filepath.Join(f.work, "server.pem")
