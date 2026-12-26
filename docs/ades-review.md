@@ -200,9 +200,35 @@ successor can establish an earlier existence time for the added material.
 The [SignedData tests](../xades/historical_signed_data_test.go) cover
 parallel records, both renewal modes, a serial seal and replay without
 detached TSA status. OpenSSL checks the original and updated CMS signatures
-after the addition of a CRL and OCSP response. The caller must arrange
-validation data for every peer before adding a serial seal. Serial issuance
-does not backfill preceding peers or discover missing objects automatically.
+after the addition of a CRL and OCSP response.
+
+For automatic collection before a serial seal, enable
+`UseSignedDataRevocation` and set
+`SealingEvidenceRecordOptions.CollectPreviousSignedData`. The last
+property must already exist. The [collector](../xades/historical_collect.go)
+checks each peer against the archived group and pins its complete ordered
+sequence of token digests. It adds the selected TSA paths (excluding trust
+anchors) and authenticated CRLs or OCSP responses for that peer’s timestamps
+to its final SignedData. It uses only the configured offline validation
+inputs and performs no retrieval. Unused candidates and observation metadata
+are excluded from the additions.
+
+Each edited peer must verify independently without detached evidence before
+the entire draft is checked again with the original policy and observations.
+An observation bound to a replaced token cannot be reassigned to the edited
+token. Any failure discards the draft. Earlier properties and already
+renewed tokens remain unchanged. Collection cannot repair an invalid
+renewal or establish an earlier proof of existence. In particular, XMLERS
+still needs protected historical status at renewal. Supply `SignedData`
+separately for the new seal if it too must replay without detached status.
+For distributed layouts persist all returned bindings, including the
+edited previous property and the new seal.
+
+[Collection tests](../xades/historical_collect_test.go) cover both formats,
+a peer with hash renewal, direct, indirect, mixed and distributed snapshots,
+CRLs, OCSP and replay. The JDK and OpenSSL control above reconstructs the
+serial input after both prior peers receive the selected CRL and verifies
+their timestamp signatures.
 
 The [renewal tests](../xades/historical_renew_test.go) cover two peers, a
 timestamp renewal, a SHA-384 hash renewal, a second timestamp renewal and

@@ -17,9 +17,12 @@ RFC 3161 token. DER and XMLERS renewal check the original token binding
 and revalidate before requesting the next timestamp. OpenSSL verifies
 the CMS signature before and after the edit.
 
-The caller supplies material for every parallel record before serial
-sealing. Automatic collection, full XAdES-E-ERS lifecycle coverage and
-cross-vendor end-to-end preservation remain open. Authority, signer role,
+With `CollectPreviousSignedData`, serial sealing collects authenticated
+path and status material from local validation for each record in the
+last parallel group. It replays the edited records without detached TSA
+evidence. The new timestamp still takes explicit material. Collection
+cannot recover absent historical evidence. Full XAdES-E-ERS lifecycle
+coverage and cross-vendor end-to-end preservation remain open. Authority, signer role,
 countersignature, policy, algorithm and historical indication checks retain
 their documented scope.
 

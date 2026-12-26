@@ -8491,7 +8491,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Caller-selected SignedData material is supported for issuance and renewal. Broader placement, lifecycle services and full XAdES-E-ERS remain open.",
+      "gap": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. SignedData supports explicit issuance material, renewal and local collection for parallel predecessors. Broader placement, lifecycle services and full XAdES-E-ERS remain open.",
       "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim.",
       "matrix": [
         {
@@ -8506,7 +8506,7 @@
             "N-XADES-SEALING-ERS-COVERAGE"
           ],
           "unmapped_clauses": [
-            "4.3 and 5.1.2 gathering and completing all parallel tokens before serial sealing, and lifecycle operations beyond the selected renewals",
+            "4.3 and 5.1.2 lifecycle operations beyond local collection for the final peer group and the selected renewals",
             "5.2.2.3 indirect incorporation outside the selected ordered property layout",
             "6 complete XAdES-E-ERS signature level"
           ],
@@ -11421,7 +11421,7 @@
         "xades/historical_embedded_test.go",
         "xades/historical_renew_test.go"
       ],
-      "notes": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Caller-selected SignedData material is supported for issuance and renewal. Broader placement, lifecycle services and full XAdES-E-ERS remain open."
+      "notes": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. SignedData supports explicit issuance material, renewal and local collection for parallel predecessors. Broader placement, lifecycle services and full XAdES-E-ERS remain open."
     },
     {
       "id": "XADES-HISTORICAL-COUNTERSIGNATURES",
@@ -17670,7 +17670,9 @@
           "xades.HistoricalResult.EvidenceRecords",
           "xades.HistoricalValidator.RenewSealingEvidenceRecord",
           "timestamp.Token.WithValidationData",
-          "evidence/ers.SignedDataUpdate.RenewDER"
+          "evidence/ers.SignedDataUpdate.RenewDER",
+          "evidence/ers.CollectDER",
+          "evidence/ers.CollectXML"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -17688,7 +17690,9 @@
           "xades/historical_renew.go",
           "xades/historical_signed_data.go",
           "evidence/ers/signed_data.go",
-          "timestamp/validation_data.go"
+          "timestamp/validation_data.go",
+          "xades/historical_collect.go",
+          "evidence/ers/collect.go"
         ]
       },
       "tests": {
@@ -17749,6 +17753,10 @@
           {
             "file": "xades/historical_signed_data_test.go",
             "name": "TestSealingSignedData"
+          },
+          {
+            "file": "xades/historical_collect_test.go",
+            "name": "TestCollectSealingPeers"
           }
         ],
         "negative": [
@@ -17815,9 +17823,13 @@
           {
             "file": "evidence/ers/signed_data_test.go",
             "name": "TestSignedDataUpdateBinding"
+          },
+          {
+            "file": "xades/historical_collect_test.go",
+            "name": "TestCollectSealingPolicy"
           }
         ],
-        "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."
+        "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms. Before serial sealing each parallel predecessor can collect verified TSA material and replay without detached evidence."
       },
       "interop": {
         "status": "covered",

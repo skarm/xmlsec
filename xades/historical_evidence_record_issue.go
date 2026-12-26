@@ -23,6 +23,10 @@ type SealingEvidenceRecordOptions struct {
 	// ValidationData places the caller-selected missing material before
 	// computing a new serial record. It cannot change a parallel group.
 	ValidationData []SealingTimestampData
+	// CollectPreviousSignedData embeds verified TSA paths and status objects
+	// in every peer of the last property before serial sealing. Requires an
+	// existing group and UseSignedDataRevocation.
+	CollectPreviousSignedData bool
 	// SignedData adds validation objects to the new archive token.
 	// Requires UseSignedDataRevocation.
 	SignedData ValidationMaterial
@@ -51,6 +55,10 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 	}
 
 	if options.Format != SealingEvidenceDER && options.Format != SealingEvidenceXML {
+		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
+	}
+
+	if options.CollectPreviousSignedData && (options.Parallel || !v.evidenceRecords.UseSignedDataRevocation) {
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
 
@@ -103,6 +111,10 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 
 	if remaining <= 0 {
 		return nil, nil, errors.Join(ErrEvidenceRecord, historical.ErrLimit)
+	}
+
+	if options.CollectPreviousSignedData {
+		return v.collectAndSeal(ctx, doc, selected, certificateDER, at, input, issuer, options, before, prepared)
 	}
 
 	group, _, err := sealingGroup(ctx, baseline, prepared.objects, prepared.unsigned, beforeProperty)

@@ -129,23 +129,16 @@ func (o SealingRenewalOptions) renew(ctx context.Context, target document.Elemen
 		}
 	}
 
-	if sealingFormat(target) == SealingEvidenceXML {
-		// Retain comments and in-use namespaces when extracting the record.
-		// ERS revalidates the old chain over this serialization before issuance.
-		var original bytes.Buffer
-		if err := c14n.WriteElement(ctx, &original, target, c14n.Options{Algorithm: c14n.ExclusiveWithComments, MaxOutputBytes: maximum}); err != nil {
-			return nil, err
-		}
+	raw, err := sealingRecordBytes(ctx, target, maximum)
+	if err != nil {
+		return nil, err
+	}
 
-		return ers.RenewXML(ctx, original.Bytes(), sealingXMLObjects(group), ers.XMLIssueOptions{
+	if sealingFormat(target) == SealingEvidenceXML {
+		return ers.RenewXML(ctx, raw, sealingXMLObjects(group), ers.XMLIssueOptions{
 			Hash: o.Hash, Issuer: issuer, Verification: verification, PreviousSignedData: update,
 			PreviousEvidence: sealingMaterial(o.PreviousEvidence), TimestampEvidence: sealingMaterial(o.TimestampEvidence),
 		})
-	}
-
-	raw, err := decodeElementBase64(ctx, target, base64.StdEncoding.EncodedLen(maximum), maximum)
-	if err != nil {
-		return nil, err
 	}
 
 	if update != nil {
@@ -157,4 +150,19 @@ func (o SealingRenewalOptions) renew(ctx context.Context, target document.Elemen
 	}
 
 	return ers.RenewHashTreeDER(ctx, raw, group, o.Hash, issuer, verification)
+}
+
+func sealingRecordBytes(ctx context.Context, target document.Element, maximum int) ([]byte, error) {
+	if sealingFormat(target) == SealingEvidenceXML {
+		// Retain comments and in-use namespaces when extracting the record.
+		// ERS revalidates the old chain over this serialization before issuance.
+		var original bytes.Buffer
+		if err := c14n.WriteElement(ctx, &original, target, c14n.Options{Algorithm: c14n.ExclusiveWithComments, MaxOutputBytes: maximum}); err != nil {
+			return nil, err
+		}
+
+		return original.Bytes(), nil
+	}
+
+	return decodeElementBase64(ctx, target, base64.StdEncoding.EncodedLen(maximum), maximum)
 }

@@ -21,6 +21,9 @@ import (
 // adapter. The next token covers the whole current RFC 3161 token. At a chain
 // boundary, the next token also covers the previous archive encodings.
 type ArchiveToken struct {
+	// Selection optionally accumulates the authenticated path (excluding its
+	// trust anchor) and status objects. Discard it on any validation error.
+	Selection       *pki.Evidence
 	Token           *timestamp.Token
 	Imprint         timestamp.Imprint
 	Evidence        pki.Evidence
@@ -229,6 +232,10 @@ func validateArchiveTokens(ctx context.Context, history pki.HistoricalOptions, n
 			return Stamp{}, Stamp{}, fmt.Errorf("archive timestamp %d: %w", i+1, err)
 		}
 
+		if dst := tokens[i].Selection; dst != nil {
+			collectArchiveSelection(dst, validated.Past.Path().ChainDER(), validated.Past.Evidence())
+		}
+
 		first = validated
 	}
 
@@ -238,7 +245,7 @@ func validateArchiveTokens(ctx context.Context, history pki.HistoricalOptions, n
 func validateArchiveLast(ctx context.Context, history pki.HistoricalOptions, now time.Time, session *pki.HistoricalSession, stamp preparedStamp, token ArchiveToken, facts []historicalproof.Fact, protection *ArchiveProtection) (Stamp, []historicalproof.Fact, error) {
 	current := Stamp{Token: stamp.assertion.TokenSHA256(), Generation: stamp.assertion.Info().GenTime(), Upper: stamp.upper}
 	if protection == nil {
-		return current, facts, validateFinalArchiveToken(ctx, history, now, session, stamp)
+		return current, facts, validateFinalArchiveToken(ctx, history, now, session, stamp, token.Selection)
 	}
 
 	if protection.source == current.Token || current.Generation.After(protection.generation) {
@@ -283,10 +290,10 @@ func validatePrecedingArchiveToken(ctx context.Context, history pki.HistoricalOp
 		return Stamp{}, ErrValidation
 	}
 
-	return Stamp{Token: assertion.TokenSHA256(), Generation: assertion.Info().GenTime(), Upper: stamp.upper}, nil
+	return Stamp{Past: result, Token: assertion.TokenSHA256(), Generation: assertion.Info().GenTime(), Upper: stamp.upper}, nil
 }
 
-func validateFinalArchiveToken(ctx context.Context, history pki.HistoricalOptions, now time.Time, session *pki.HistoricalSession, stamp preparedStamp) error {
+func validateFinalArchiveToken(ctx context.Context, history pki.HistoricalOptions, now time.Time, session *pki.HistoricalSession, stamp preparedStamp, selection *pki.Evidence) error {
 	assertion := stamp.assertion
 
 	trusted, _, err := session.VerifyCurrent(ctx, assertion.CertificateDER())
@@ -298,7 +305,15 @@ func validateFinalArchiveToken(ctx context.Context, history pki.HistoricalOption
 		return errors.Join(ErrValidation, err)
 	}
 
-	return checkArchiveAlgorithms(history, stamp, now)
+	if err := checkArchiveAlgorithms(history, stamp, now); err != nil {
+		return err
+	}
+
+	if selection != nil {
+		collectArchiveSelection(selection, trusted.ChainDER(), trusted.Evidence())
+	}
+
+	return nil
 }
 
 func checkArchiveAlgorithms(history pki.HistoricalOptions, stamp preparedStamp, at time.Time) error {
@@ -348,4 +363,21 @@ func archiveEvidenceFacts(facts []historicalproof.Fact, evidence pki.Evidence, a
 
 func appendArchiveFact(facts []historicalproof.Fact, raw []byte, kind historicalproof.Kind, at time.Time, source [sha256.Size]byte) []historicalproof.Fact {
 	return append(facts, historicalproof.Fact{Digest: sha256.Sum256(raw), Kind: kind, At: at, Source: source})
+}
+
+func collectArchiveSelection(dst *pki.Evidence, path [][]byte, evidence []*pki.VerifiedEvidence) {
+	for i, cert := range path {
+		if i+1 < len(path) {
+			dst.Intermediates = uniqueDER(dst.Intermediates, cert)
+		}
+	}
+
+	for _, item := range evidence {
+		switch item.Kind() {
+		case pki.EvidenceCRL:
+			dst.CRLs = uniqueDER(dst.CRLs, item.DER())
+		case pki.EvidenceOCSP:
+			dst.OCSPResponses = uniqueDER(dst.OCSPResponses, item.DER())
+		}
+	}
 }

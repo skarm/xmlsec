@@ -56,10 +56,23 @@ func prepareDERRenewal(ctx context.Context, record *derArchiveRecord, targets *d
 		return record, nil
 	}
 
+	edited, err := update.editDER(ctx, record, options)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := verifyDERRecord(ctx, edited, targets, options); err != nil {
+		return nil, err
+	}
+
+	return edited, nil
+}
+
+func (u *SignedDataUpdate) editDER(ctx context.Context, record *derArchiveRecord, options VerifyOptions) (*derArchiveRecord, error) {
 	last := record.chains[len(record.chains)-1]
 	prior := last.stamps[len(last.stamps)-1]
 
-	token, err := update.replace(ctx, prior.token)
+	token, err := u.replace(ctx, prior.token)
 	if err != nil {
 		return nil, err
 	}
@@ -80,16 +93,7 @@ func prepareDERRenewal(ctx context.Context, record *derArchiveRecord, targets *d
 	chains := record.chainBytes()
 	chains[len(chains)-1] = der.Seq(stamps...)
 
-	edited, err := parseDERRecord(ctx, encodeDERRecord(record, chains), options)
-	if err != nil {
-		return nil, err
-	}
-
-	if _, err := verifyDERRecord(ctx, edited, targets, options); err != nil {
-		return nil, err
-	}
-
-	return edited, nil
+	return parseDERRecord(ctx, encodeDERRecord(record, chains), options)
 }
 
 func (u *SignedDataUpdate) editXML(ctx context.Context, record *xmlArchiveRecord) error {

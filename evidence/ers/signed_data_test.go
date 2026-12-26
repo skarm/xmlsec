@@ -41,6 +41,9 @@ func TestSignedDataUpdateBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.UseSignedDataRevocation = true
+	if got, err := ers.CollectDER(ctx, record, objects, [][32]byte{{}}, opts); !errors.Is(err, ers.ErrBinding) || got != nil {
+		t.Fatal("accepted other DER peer", err)
+	}
 	if _, err := update.RenewDER(ctx, record, objects, 0, reject, opts); !errors.Is(err, ers.ErrBinding) {
 		t.Fatal(err)
 	}
@@ -103,6 +106,9 @@ func TestXMLSignedDataUpdateBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.Verification.UseSignedDataRevocation = true
+	if got, err := ers.CollectXML(ctx, record, objects, [][32]byte{{}}, opts.Verification); !errors.Is(err, ers.ErrBinding) || got != nil {
+		t.Fatal("accepted other XML peer", err)
+	}
 	if _, err := ers.IssueXML(ctx, objects, opts); !errors.Is(err, ers.ErrPolicy) {
 		t.Fatal(err)
 	}

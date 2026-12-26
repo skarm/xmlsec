@@ -77,6 +77,7 @@ type VerifyOptions struct {
 	cmsSelection            bool
 	ciphertext              bool
 	protection              *historical.ArchiveProtection
+	selection               *pki.Evidence
 }
 
 // WithArchiveProtection selects the independently verified covering record and
@@ -174,7 +175,7 @@ func verifyArchiveTimestamps(ctx context.Context, stamps []archiveBinding, optio
 		}
 
 		candidates[i] = historical.ArchiveToken{
-			Token: stamp.token, Imprint: stamp.imprint, ChainStart: stamp.chainStart,
+			Selection: options.selection, Token: stamp.token, Imprint: stamp.imprint, ChainStart: stamp.chainStart,
 			Evidence: stamp.evidence, ProtectEvidence: stamp.protectEvidence,
 		}
 	}

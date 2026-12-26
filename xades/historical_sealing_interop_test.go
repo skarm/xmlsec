@@ -27,6 +27,7 @@ import (
 
 func TestAdESSealingJDKOpenSSL(t *testing.T) {
 	f := newSealingFixture(t)
+	f.cfg.EvidenceRecords.UseSignedDataRevocation = true
 	dir := t.TempDir()
 	save := func(name string, raw []byte) {
 		t.Helper()
@@ -50,7 +51,7 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 		save("status.crl", f.input.TSA.CRLs[0])
 		for i := range 4 {
 			issuer, _ := f.issuer(t, f.at.Add(time.Duration(i-10)*time.Second), int64(index*4+i+1))
-			options := SealingEvidenceRecordOptions{Format: format, Parallel: i%2 == 1}
+			options := SealingEvidenceRecordOptions{Format: format, Parallel: i%2 == 1, CollectPreviousSignedData: i == 2}
 			if i == 0 {
 				options.ValidationData = []SealingTimestampData{item}
 			}
@@ -95,7 +96,7 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 		test := distributedSignature(t, f, name == "mixed")
 		for i := range 4 {
 			issuer, _ := test.issuer(t, test.at.Add(time.Duration(i-10)*time.Second), int64(100+i))
-			_, result, err := test.validator(t).AddSealingEvidenceRecord(t.Context(), test.doc, xmldsig.Signatures(test.doc)[0], test.chain.Leaf.Raw, test.at, test.input, issuer, SealingEvidenceRecordOptions{Parallel: i%2 == 1})
+			_, result, err := test.validator(t).AddSealingEvidenceRecord(t.Context(), test.doc, xmldsig.Signatures(test.doc)[0], test.chain.Leaf.Raw, test.at, test.input, issuer, SealingEvidenceRecordOptions{Parallel: i%2 == 1, CollectPreviousSignedData: i == 2})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,6 +157,9 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 			record := load(prefix + ".record")
 			if name != "xml" {
 				record = lastSealingToken(t, record)
+			}
+			if name != "manifest" && i < 2 && !bytes.Contains(record, load("status.crl")) {
+				t.Fatal("missing selected CRL", prefix)
 			}
 			checkSealingImprint(t, dir, f.at, prefix, group, record)
 		}
