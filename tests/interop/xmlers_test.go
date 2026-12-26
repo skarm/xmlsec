@@ -35,6 +35,11 @@ type ersFixture struct {
 func nativeERSFixture(t *testing.T) ersFixture {
 	t.Helper()
 	selected(t, "portable")
+	return newERSFixture(t)
+}
+
+func newERSFixture(t *testing.T) ersFixture {
+	t.Helper()
 	fixture := newInteropFixture(t)
 	now := testcert.Now()
 	rootPEM, credentials := timeStampHTTPCredentials(t, fixture, now)

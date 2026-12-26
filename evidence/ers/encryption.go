@@ -15,12 +15,15 @@ import (
 // Encryption pins a single archive's public encryption metadata and trusted
 // implementation. The application OID defines the format of Parameters, an
 // OCTET STRING in DER and base64 in XML. Never include secret keys.
-// Parameters must commit to the key, algorithm and all per-object randomness.
+// For a structured RFC 4998 profile, set ParameterSequenceDER instead to a
+// complete nonempty DER SEQUENCE. The caller validates its application schema.
+// Both forms must commit to the key, algorithm and all per-object randomness.
 // The same ordering of objects must be used throughout the archive lifetime.
 type Encryption struct {
-	Type       asn1.ObjectIdentifier
-	Parameters []byte
-	Provider   ArchiveCipher
+	Type                 asn1.ObjectIdentifier
+	Parameters           []byte
+	ParameterSequenceDER []byte
+	Provider             ArchiveCipher
 }
 
 // ArchiveCipher is bound by the caller to the pinned Encryption profile.
@@ -45,15 +48,24 @@ func (e *Encryption) validate() error {
 		return nil
 	}
 
-	if len(e.Type) > 64 || len(e.Parameters) > maximumXMLProofBytes {
+	if len(e.Type) > 64 || len(e.Parameters) > maximumXMLProofBytes || len(e.ParameterSequenceDER) > maximumXMLProofBytes {
 		return ErrLimit
 	}
 
-	if len(e.Parameters) == 0 || nilcheck.IsNil(e.Provider) {
+	if nilcheck.IsNil(e.Provider) || len(der.OID(e.Type)) == 0 {
 		return ErrPolicy
 	}
 
-	if len(der.OID(e.Type)) == 0 {
+	if e.ParameterSequenceDER == nil {
+		if len(e.Parameters) == 0 {
+			return ErrPolicy
+		}
+
+		return nil
+	}
+
+	value, err := der.Read(e.ParameterSequenceDER, maximumXMLProofBytes)
+	if e.Parameters != nil || err != nil || !der.Is(value, asn1.ClassUniversal, asn1.TagSequence, true) || len(value.Bytes) == 0 {
 		return ErrPolicy
 	}
 
@@ -65,7 +77,12 @@ func (e *Encryption) encodeDER() []byte {
 		return nil
 	}
 
-	return der.Ctx(derEncryptionInfoTag, der.OID(e.Type), der.Octets(e.Parameters))
+	value := e.ParameterSequenceDER
+	if value == nil {
+		value = der.Octets(e.Parameters)
+	}
+
+	return der.Ctx(derEncryptionInfoTag, der.OID(e.Type), value)
 }
 
 func (e *Encryption) appendXML(root *tree.Node) {
@@ -86,7 +103,7 @@ func (e *Encryption) validateXML() error {
 		return err
 	}
 	// RFC 6283 section 8 restricts the second arc to 0..39.
-	if e != nil && e.Type[1] > 39 {
+	if e != nil && (e.Type[1] > 39 || e.ParameterSequenceDER != nil) {
 		return ErrPolicy
 	}
 

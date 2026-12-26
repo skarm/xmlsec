@@ -579,3 +579,57 @@ func TestCMSArchivePinnedFirstSigner(t *testing.T) {
 		t.Fatal("duplicate identifier", err)
 	}
 }
+
+func TestArchiveParameterSequenceDER(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := testcert.Now()
+	chain := testcert.New(t)
+	opts := derERSVerifier(t, chain, now)
+	objects := [][]byte{make([]byte, 16)}
+	block, err := aes.NewCipher(make([]byte, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := der.Seq(der.Octets([]byte("archive-key")), der.Octets(make([]byte, 12)))
+	profile := &ers.Encryption{Type: derERSPolicy(), ParameterSequenceDER: params, Provider: &archiveGCM{aead: aead, plain: objects}}
+	opts.Encryption = profile
+	issuer := derERSTimestampSigner(chain, now.Add(-time.Hour))
+	record, err := ers.IssueDER(ctx, objects, 0, issuer, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err = ers.RenewHashTreeDER(ctx, record, objects, crypto.SHA384, issuer, opts)
+	if err != nil || !bytes.Contains(record, der.Ctx(1, der.OID(profile.Type), params)) {
+		t.Fatal("missing structured metadata", err)
+	}
+	if _, err := ers.VerifyDER(ctx, record, objects, opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ers.IssueXML(ctx, []ers.XMLObject{{Data: objects[0]}}, ers.XMLIssueOptions{Issuer: issuer, Verification: opts, TimestampEvidence: opts.Evidence}); !errors.Is(err, ers.ErrPolicy) {
+		t.Fatal(err)
+	}
+	profile.Parameters = params
+	if _, err := ers.VerifyDER(ctx, record, objects, opts); !errors.Is(err, ers.ErrPolicy) {
+		t.Fatal("both parameter formats", err)
+	}
+	profile.ParameterSequenceDER = nil
+	if _, err := ers.VerifyDER(ctx, record, objects, opts); !errors.Is(err, ers.ErrPolicy) {
+		t.Fatal("octet wrapper mismatch", err)
+	}
+	profile.Parameters = nil
+	for _, bad := range [][]byte{{}, der.Seq(), der.Octets(params), bytes.Repeat(params, 2), {0x30, 3, 2, 2, 1}, {0x30, 0x80, 0, 0}} {
+		profile.ParameterSequenceDER = bad
+		if raw, err := ers.IssueDER(ctx, objects, 0, issuer, opts); raw != nil || !errors.Is(err, ers.ErrPolicy) {
+			t.Fatalf("invalid parameters %x: %v", bad, err)
+		}
+	}
+	profile.ParameterSequenceDER = make([]byte, (1<<20)+1)
+	if _, err := ers.IssueDER(ctx, objects, 0, issuer, opts); !errors.Is(err, ers.ErrLimit) {
+		t.Fatal(err)
+	}
+}

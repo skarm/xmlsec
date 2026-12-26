@@ -114,14 +114,18 @@ and durable storage remain deployment decisions.
 ## 6. ERS
 
 [The optional extensions](ers-extensions.md) cover encrypted-object
-reconstruction and recovery, caller-pinned alternative timestamps and
-selected DER CMS layouts. Multi-signer SignedData requires an exact,
-unique first signer ID from trusted signing history. OpenSSL checks the
-original imprint and both signatures after DER reordering and renewal.
-It also checks ciphertext imprints and a .NET CMS signature across
-insertion. The alternative Ed25519 TSA is a test provider. Cross-vendor
-ERS extension exchange, further CMS layouts and other encryption metadata
-profiles remain open.
+recovery, caller-pinned alternative timestamps and selected DER CMS
+layouts. DER supports a pinned, nonempty SEQUENCE as an alternative to
+the default OCTET STRING for encryption parameters. XMLERS rejects it.
+Applications validate their metadata schema.
+
+Bouncy Castle 1.84 verifies a Go RFC 3161 record over ciphertext.
+Go and Java exchange DER records and renewals with a test Ed25519
+provider. OpenSSL checks the original imprint and both signatures after
+multi-signer DER reordering and renewal. The first signer ID must be
+unique and pinned from signing history. OpenSSL also checks ciphertext
+imprints and a .NET CMS signature across insertion. Deployed alternative
+TSAs, further CMS layouts and other metadata profiles remain open.
 
 ## 7. XML Encryption
 

@@ -13,7 +13,16 @@ leave the encryption method to an application profile.
 `VerifyOptions.Encryption` pins the method OID, nonempty public parameters
 (up to 1 MiB) and an `ArchiveCipher` bound to that exact archive.
 [encryption.go](../evidence/ers/encryption.go) uses an IMPLICIT [1] containing
-an OID and an OCTET STRING in DER. XMLERS stores the dotted OID as the text
+an OID and, by default, an OCTET STRING for `Encryption.Parameters` in DER.
+For a structured RFC 4998 application profile, leave `Parameters` nil and
+set `ParameterSequenceDER` to a complete nonempty DER SEQUENCE including
+its tag and length (up to 1 MiB). Validate the application schema before
+pinning. The library checks DER structure and compares the entire field
+byte for byte. It rejects mixed encodings and forbids this option in XMLERS.
+`TestArchiveParameterSequenceDER` exercises renewal, malformed encodings
+and substitution of a wrapped OCTET STRING.
+
+XMLERS stores the dotted OID as the text
 of `EncryptionInformationType` and the base64 parameters as the text of
 `EncryptionInformationValue`. RFC 6283 §8 restricts the second OID arc to
 0 through 39. Choose a registered application OID defining this encoding.
@@ -120,5 +129,21 @@ primitives and encodings. [OpenSSL checks](../tests/interop/ers_extensions_test.
 imprints and the original .NET CMS signature independently.
 `TestERSCMSMultiSignerOpenSSL` checks the timestamp against an original
 OpenSSL CMS and verifies both signatures after DER reordering and renewal.
-Cross-vendor ERS extension interoperability
-remains unverified.
+
+## DER exchange with Bouncy Castle
+
+[TestERSBouncyCastle](../tests/interop/ers_bouncycastle_test.go) uses the
+`opensaml` suite's Bouncy Castle jars. The [Java peer](../tests/interop/testdata/ERSOracle.java)
+reproduces a fixed AES-GCM ciphertext with the JDK, checks the exact
+EvidenceRecord encoding with a pinned SEQUENCE of key reference and nonce,
+and verifies Go's RFC 3161 record with Bouncy Castle against the separately
+supplied TSA certificate and ciphertext.
+
+For the private alternative timestamp format, Bouncy Castle supplies ASN.1
+EvidenceRecord encoding and decoding. Go and JDK Ed25519 providers issue
+and verify each other's initial stamp and renewal with independent keys.
+Each side pins the peer key outside the record. The renewal covers the
+prior DER ContentInfo. Go rejects a signed renewal over the whole prior
+ArchiveTimeStamp, a different key, modified parameters and a damaged signature.
+These are test profiles. The exchange does not cover XMLERS, CMS placement
+or a deployed alternative TSA service.

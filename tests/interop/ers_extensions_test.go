@@ -44,11 +44,8 @@ func TestERSEncryptedOpenSSL(t *testing.T) {
 	f := nativeERSFixture(t)
 	ctx := t.Context()
 	at := strconv.FormatInt(f.verify.Now.Unix(), 10)
-	ciphertext, err := hex.DecodeString("0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pair := archiveVector{plain: make([]byte, 16), sealed: ciphertext}
+	pair := archiveGCMVector(t)
+	ciphertext := pair.sealed
 	f.verify.Encryption = &ers.Encryption{Type: asn1.ObjectIdentifier{1, 2, 3, 4, 99}, Parameters: []byte("fixed-gcm-128-vector"), Provider: pair}
 	opt := f.options(t, 1, crypto.SHA256)
 	record, err := ers.IssueDER(ctx, [][]byte{pair.plain}, opt.Hash, opt.Issuer, f.verify)
@@ -137,4 +134,13 @@ func sealCMSAndCheckImprint(t *testing.T, f ersFixture, raw []byte) []byte {
 	// container before checking either signature.
 	checkERSBinding(t, f.interopFixture, token, f.root, at, raw)
 	return sealed
+}
+
+func archiveGCMVector(t *testing.T) archiveVector {
+	t.Helper()
+	ciphertext, err := hex.DecodeString("0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return archiveVector{plain: make([]byte, 16), sealed: ciphertext}
 }
