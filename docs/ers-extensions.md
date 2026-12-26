@@ -81,16 +81,29 @@ content or ciphertext as a separate group member. The first hash list
 always contains the CMS ContentInfo digest. For a separate record use
 `IssueDER` and `VerifyDER` directly over the exact CMS encoding.
 
-This profile supports DER SignedData with one SignerInfo and DER
-EnvelopedData whose version permits unprotected attributes. DER SET order
-cannot establish the first signer. Adding an attribute to version 0
-EnvelopedData would require changing the encoded version. Use separate
-records for those cases. The embedded methods archive the CMS octets
-directly and reject an additional ERS encryption transform. Verify CMS
-signatures, signer trust and recipient policy separately.
+By default this profile accepts DER SignedData with one SignerInfo and
+DER EnvelopedData whose version permits unprotected attributes. Adding an
+attribute to version 0 EnvelopedData would change its version octets.
+Use a separate record in that case. The embedded methods archive the CMS
+octets directly and reject an additional ERS encryption transform. Verify
+CMS signatures, signer trust and recipient policy separately.
 
-The projection retains unrelated attributes and all earlier records.
-Only the affected containers and their length fields are rebuilt. Up to
+For multiple SignerInfos, use trusted signing history to identify the first
+signature. Pin its complete DER SignerIdentifier in
+`VerifyOptions.CMSFirstSignerID` on every call. Supply the issuer and
+serial number SEQUENCE or the IMPLICIT [0] subject key identifier including
+tag and length. The pin must match exactly one top-level SignerInfo, even
+in a single-signer container. EnvelopedData rejects a pin. Never derive
+signing order from the DER SET, an asserted signing time or the location
+of an existing record. Use separate records if signing order is unknown.
+
+Only the selected SignerInfo may carry the ER attributes, in unsigned
+attributes. The projection preserves other SignerInfos byte for byte,
+unrelated attributes and all earlier records. A changed SignerInfo may
+move in DER SET order. In that case this profile restores the original
+DER order when projecting the CMS for verification. Before returning
+an updated CMS, the library resolves the pin again and checks that
+removing the newest record restores the exact archived bytes. Up to
 eight records of one selection method must fit the 16 MiB container,
 aggregate timestamp budget and chronological DER ordering. Renewal
 extends the newest record. Plain CMS readers may reject repeated attribute
@@ -99,9 +112,13 @@ OIDs, so prefer a single record with renewals for interchange.
 `TestCMSArchiveSelectionAndRenewal` covers both OIDs and both containers.
 `TestCMSArchiveDotNetProjection` compares the original and preceding record
 digests using the [independent .NET CMS fixture](../cms/testdata/countersignature-dotnet/Program.cs).
-`TestCMSArchiveRejectsAmbiguousFirstSigner` checks the signer restriction.
+`TestCMSArchiveRejectsAmbiguousFirstSigner` checks the default restriction.
+`TestCMSArchivePinnedFirstSigner` covers both identifier forms, duplicate
+identifiers, misplaced records, external content and both renewal operations.
 These [tests](../evidence/ers/extensions_test.go) exercise independent
 primitives and encodings. [OpenSSL checks](../tests/interop/ers_extensions_test.go) verify the token
 imprints and the original .NET CMS signature independently.
+`TestERSCMSMultiSignerOpenSSL` checks the timestamp against an original
+OpenSSL CMS and verifies both signatures after DER reordering and renewal.
 Cross-vendor ERS extension interoperability
 remains unverified.

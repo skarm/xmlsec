@@ -66,6 +66,11 @@ type VerifyOptions struct {
 	// Encryption selects plaintext input and pins the required encryption
 	// metadata. Nil requires that the record omit encryption information.
 	Encryption *Encryption
+	// CMSFirstSignerID pins the exact DER SignerIdentifier of the first
+	// signature for IssueCMS, VerifyCMS and RenewCMS. Obtain it from trusted
+	// signing history. A non-nil value must match exactly one SignerInfo.
+	// Nil permits only single-signer SignedData or EnvelopedData.
+	CMSFirstSignerID []byte
 	// UseSignedDataRevocation admits CRLs and RFC 5940 OCSP responses from
 	// each RFC 3161 token as untrusted candidates for historical validation.
 	UseSignedDataRevocation bool

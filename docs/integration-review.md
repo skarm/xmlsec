@@ -90,10 +90,13 @@ durable TSA serial allocation remain application responsibilities.
 
 [The optional extensions](ers-extensions.md) cover encrypted-object
 reconstruction and recovery, caller-pinned alternative timestamps and
-selected DER CMS layouts. OpenSSL checks ciphertext imprints and a .NET
-CMS signature across insertion. The alternative Ed25519 TSA is a test
-provider. Cross-vendor extension exchange, broader CMS layouts and other
-encryption metadata profiles remain open.
+selected DER CMS layouts. Multi-signer SignedData requires an exact,
+unique first signer ID from trusted signing history. OpenSSL checks the
+original imprint and both signatures after DER reordering and renewal.
+It also checks ciphertext imprints and a .NET CMS signature across
+insertion. The alternative Ed25519 TSA is a test provider. Cross-vendor
+ERS extension exchange, further CMS layouts and other encryption metadata
+profiles remain open.
 
 ## 7. XML Encryption
 

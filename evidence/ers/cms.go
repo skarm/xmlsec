@@ -13,11 +13,12 @@ import (
 	"github.com/skarm/xmlsec/internal/der"
 )
 
-// IssueCMS appends an RFC 4998 Appendix A record to DER SignedData (one
-// SignerInfo) or EnvelopedData. Nil content selects id-aa-er-internal.
+// IssueCMS appends an RFC 4998 Appendix A record to DER SignedData
+// or EnvelopedData. Nil content selects id-aa-er-internal.
 // Non-nil content selects id-aa-er-external and supplies the separate signed
 // bytes or ciphertext. Existing records must verify in chronological order.
-// The DER sort order must preserve that order and the first signer.
+// For multiple signers, pin the first signature via CMSFirstSignerID.
+// The DER sort order must preserve the chronology of records.
 func IssueCMS(ctx context.Context, data, content []byte, algorithm crypto.Hash, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
 	box, err := openCMS(ctx, data, content, options)
 	if err != nil {
@@ -39,7 +40,7 @@ func IssueCMS(ctx context.Context, data, content []byte, algorithm crypto.Hash, 
 		return nil, err
 	}
 
-	return box.publish(ctx, content, record, options)
+	return box.publish(ctx, content, record, box.raw, options)
 }
 
 // VerifyCMS checks every embedded evidence record in DER order. As with
@@ -92,7 +93,7 @@ func RenewCMS(ctx context.Context, data, content []byte, hash crypto.Hash, issue
 		return nil, err
 	}
 
-	return box.publish(ctx, content, updated, options)
+	return box.publish(ctx, content, updated, objects[0], options)
 }
 
 const maximumCMSRecords = 8
@@ -104,6 +105,7 @@ type cmsRecord struct {
 type cmsBox struct {
 	raw, oid            []byte
 	body, signer, other [][]byte
+	coSigners           [][]byte
 	records             []cmsRecord
 }
 
@@ -160,14 +162,25 @@ func (b *cmsBox) verify(ctx context.Context, content []byte, o VerifyOptions) ([
 	return results, nil
 }
 
-func (b *cmsBox) publish(ctx context.Context, content, record []byte, o VerifyOptions) ([]byte, error) {
+func (b *cmsBox) publish(ctx context.Context, content, record, prior []byte, o VerifyOptions) ([]byte, error) {
 	attribute := der.Seq(der.OID(cmsRecordOID(content != nil)), der.Set(record))
 	if len(b.records) > 0 && bytes.Compare(b.records[len(b.records)-1].attribute, attribute) >= 0 {
 		return nil, ErrPolicy
 	}
 
 	encoded := b.encode(append(b.records, cmsRecord{attribute, record}))
-	if _, err := VerifyCMS(ctx, encoded, content, o); err != nil {
+	// Inserting the attribute may move the signer in the DER SET. Resolve
+	// the pin again and require exact restoration of the archived bytes.
+	next, err := openCMS(ctx, encoded, content, o)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(next.records) != len(b.records)+1 || !bytes.Equal(next.encode(next.records[:len(b.records)]), prior) {
+		return nil, ErrBinding
+	}
+
+	if _, err := next.verify(ctx, content, o); err != nil {
 		return nil, err
 	}
 
@@ -212,8 +225,12 @@ func openCMS(ctx context.Context, data, content []byte, o VerifyOptions) (*cmsBo
 	box.oid = fields[0].FullBytes
 	switch {
 	case der.OIDEqual(fields[0], asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}):
-		err = box.readSigned(body, content != nil)
+		err = box.readSigned(body, content != nil, o.CMSFirstSignerID)
 	case der.OIDEqual(fields[0], asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 3}):
+		if o.CMSFirstSignerID != nil {
+			return nil, ErrPolicy
+		}
+
 		err = box.readAttributes(body, content != nil)
 	default:
 		return nil, ErrPolicy
@@ -287,7 +304,7 @@ func cmsParts(fields []asn1.RawValue) [][]byte {
 	return parts
 }
 
-func (b *cmsBox) readSigned(body []asn1.RawValue, external bool) error {
+func (b *cmsBox) readSigned(body []asn1.RawValue, external bool, firstID []byte) error {
 	last := len(body) - 1
 
 	signers, err := der.SetFields(body[last], asn1.ClassUniversal, asn1.TagSet, cms.DefaultLimits().MaxSigners)
@@ -295,28 +312,54 @@ func (b *cmsBox) readSigned(body []asn1.RawValue, external bool) error {
 		return ErrFormat
 	}
 
-	// The order of a DER SET OF SignerInfos cannot establish which
-	// signer signed first. Require an unambiguous placement.
-	if len(signers) != 1 {
+	if firstID == nil && len(signers) != 1 {
 		return ErrPolicy
 	}
 
-	fields, err := der.Sequence(signers[0], 5, 7)
+	b.body = cmsParts(body[:last])
+	b.coSigners = make([][]byte, 0, len(signers)-1)
+
+	for _, signer := range signers {
+		if err := b.readSigner(signer, external, firstID); err != nil {
+			return err
+		}
+	}
+
+	if b.signer == nil {
+		return ErrPolicy
+	}
+
+	return nil
+}
+
+func (b *cmsBox) readSigner(signer asn1.RawValue, external bool, firstID []byte) error {
+	fields, err := der.Sequence(signer, 5, 7)
 	if err != nil {
 		return ErrFormat
 	}
 
-	if err := rejectCMSRecords(fields[3]); err != nil {
+	if err := rejectCMSRecords(fields[3], 0); err != nil {
 		return err
 	}
 
-	b.body = cmsParts(body[:last])
+	if firstID != nil && !bytes.Equal(fields[1].FullBytes, firstID) {
+		if err := rejectCMSRecords(fields[len(fields)-1], 1); err != nil {
+			return err
+		}
+
+		b.coSigners = append(b.coSigners, signer.FullBytes)
+
+		return nil
+	}
+
+	if b.signer != nil {
+		return ErrPolicy
+	}
 
 	return b.readAttributes(fields, external)
 }
 
-func rejectCMSRecords(field asn1.RawValue) error {
-	const tag = 0
+func rejectCMSRecords(field asn1.RawValue, tag int) error {
 	if !der.Is(field, asn1.ClassContextSpecific, tag, true) {
 		return nil
 	}
@@ -396,7 +439,7 @@ func (b *cmsBox) readAttribute(a asn1.RawValue, external bool) error {
 }
 
 // Preserve every unaffected TLV. Rebuild only enclosing lengths and the
-// ordered unsigned/unprotected attribute SET. Do not reorder SignerInfos.
+// DER SETs containing the attributes and the selected SignerInfo.
 func (b *cmsBox) encode(records []cmsRecord) []byte {
 	attrs := slices.Clone(b.other)
 	for _, record := range records {
@@ -412,7 +455,8 @@ func (b *cmsBox) encode(records []cmsRecord) []byte {
 
 	body := slices.Clone(b.body)
 	if len(b.signer) > 0 {
-		field = der.Set(der.Seq(append(slices.Clone(b.signer), field)...))
+		signer := der.Seq(append(slices.Clone(b.signer), field)...)
+		field = der.Set(append(slices.Clone(b.coSigners), signer)...)
 	}
 
 	return der.Seq(b.oid, der.Ctx(0, der.Seq(append(body, field)...)))

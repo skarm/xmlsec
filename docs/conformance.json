@@ -87668,6 +87668,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestCMSArchiveDotNetProjection"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchivePinnedFirstSigner"
           }
         ],
         "negative": [
@@ -87698,6 +87702,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestCMSArchiveRejectsAmbiguousFirstSigner"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchivePinnedFirstSigner"
           }
         ]
       },
@@ -87719,6 +87727,10 @@
           {
             "file": "tests/interop/ers_extensions_test.go",
             "name": "TestERSEncryptedOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSCMSMultiSignerOpenSSL"
           }
         ],
         "fixtures": [
@@ -87727,7 +87739,7 @@
           "tests/interop/xmlers_test.go",
           "cms/testdata/countersignature-dotnet.der"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer."
       },
       "policy": {
         "default": {
@@ -87811,6 +87823,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestCMSArchiveDotNetProjection"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchivePinnedFirstSigner"
           }
         ],
         "negative": [
@@ -87845,6 +87861,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestCMSArchiveRejectsAmbiguousFirstSigner"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchivePinnedFirstSigner"
           }
         ]
       },
@@ -87866,6 +87886,10 @@
           {
             "file": "tests/interop/ers_extensions_test.go",
             "name": "TestERSEncryptedOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSCMSMultiSignerOpenSSL"
           }
         ],
         "fixtures": [
@@ -87874,7 +87898,7 @@
           "tests/interop/xmlers_test.go",
           "cms/testdata/countersignature-dotnet.der"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer."
       },
       "policy": {
         "default": {
@@ -87958,6 +87982,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestCMSArchiveDotNetProjection"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchivePinnedFirstSigner"
           }
         ],
         "negative": [
@@ -87996,6 +88024,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestCMSArchiveRejectsAmbiguousFirstSigner"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchivePinnedFirstSigner"
           }
         ]
       },
@@ -88017,6 +88049,10 @@
           {
             "file": "tests/interop/ers_extensions_test.go",
             "name": "TestERSEncryptedOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSCMSMultiSignerOpenSSL"
           }
         ],
         "fixtures": [
@@ -88025,7 +88061,7 @@
           "tests/interop/xmlers_test.go",
           "cms/testdata/countersignature-dotnet.der"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer."
       },
       "policy": {
         "default": {

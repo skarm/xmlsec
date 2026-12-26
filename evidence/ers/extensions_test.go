@@ -483,3 +483,99 @@ func TestAlternativeTimestampTrustBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCMSArchivePinnedFirstSigner(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	chain := testcert.New(t)
+	opts, issuer := testAlternative(t, false)
+	content := []byte("co-signed")
+	first := cms.Signer{Key: chain.LeafKey, CertificateDER: chain.Leaf.Raw, SubjectKeyIdentifier: true}
+	other := cms.Signer{Key: chain.TSAKey, CertificateDER: chain.TSA.Raw}
+	raw, err := cms.Sign(ctx, content, []cms.Signer{first, other}, cms.SignOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ski := der.Wrap(asn1.ClassContextSpecific, 0, false, chain.Leaf.SubjectKeyId)
+	serial, err := asn1.Marshal(chain.TSA.SerialNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerSerial := der.Seq(chain.TSA.RawIssuer, serial)
+	for _, pin := range [][]byte{ski, issuerSerial} {
+		opts.CMSFirstSignerID = pin
+		sealed, err := ers.IssueCMS(ctx, raw, content, crypto.SHA256, issuer, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(raw)
+		if !bytes.Contains(sealed, digest[:]) {
+			t.Fatal("missing original SignedData digest")
+		}
+		unpinned := opts
+		unpinned.CMSFirstSignerID = nil
+		if result, err := ers.VerifyCMS(ctx, sealed, content, unpinned); result != nil || !errors.Is(err, ers.ErrPolicy) {
+			t.Fatal("inferred signer from embedded record", err)
+		}
+		otherOpts := opts
+		otherOpts.CMSFirstSignerID = ski
+		if bytes.Equal(pin, ski) {
+			otherOpts.CMSFirstSignerID = issuerSerial
+		}
+		if result, err := ers.VerifyCMS(ctx, sealed, content, otherOpts); result != nil || !errors.Is(err, ers.ErrPolicy) {
+			t.Fatal("ER on another signer", err)
+		}
+		if result, err := ers.RenewCMS(ctx, sealed, content, 0, issuer, otherOpts); result != nil || !errors.Is(err, ers.ErrPolicy) {
+			t.Fatal("renewal on another signer", err)
+		}
+		second, err := ers.IssueCMS(ctx, sealed, content, crypto.SHA512, issuer, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hash := range []crypto.Hash{0, crypto.SHA384} {
+			second, err = ers.RenewCMS(ctx, second, content, hash, issuer, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if records, err := ers.VerifyCMS(ctx, second, content, opts); err != nil || len(records) != 2 || len(records[1].TokensSHA256()) != 3 {
+			t.Fatal("pinned renewal", err)
+		}
+	}
+	for _, pin := range [][]byte{nil, {}, chain.Leaf.SubjectKeyId} {
+		opts.CMSFirstSignerID = pin
+		if result, err := ers.IssueCMS(ctx, raw, nil, 0, issuer, opts); result != nil || !errors.Is(err, ers.ErrPolicy) {
+			t.Fatal("missing or unmatched signer pin", err)
+		}
+	}
+	opts.CMSFirstSignerID = issuerSerial
+	single, err := cms.Sign(ctx, content, []cms.Signer{first}, cms.SignOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := ers.IssueCMS(ctx, single, nil, 0, issuer, opts); result != nil || !errors.Is(err, ers.ErrPolicy) {
+		t.Fatal("single signer ignored pin", err)
+	}
+	env, err := cms.Envelop(ctx, content, []cms.KeyTransportRecipient{{KEK: &cms.KEK{ID: []byte("kek"), Key: make([]byte, 32)}}}, cms.EncryptionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := ers.IssueCMS(ctx, env.DER, nil, 0, issuer, opts); result != nil || !errors.Is(err, ers.ErrPolicy) {
+		t.Fatal("EnvelopedData ignored pin", err)
+	}
+	// Different hash sizes keep SET ordering independent of the sid.
+	first.SubjectKeyIdentifier = false
+	first.Hash = crypto.SHA512
+	raw, err = cms.Sign(ctx, content, []cms.Signer{first, other}, cms.SignOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err = asn1.Marshal(chain.Leaf.SerialNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate := bytes.ReplaceAll(raw, der.Seq(chain.Leaf.RawIssuer, serial), issuerSerial)
+	if result, err := ers.IssueCMS(ctx, duplicate, nil, 0, issuer, opts); result != nil || !errors.Is(err, ers.ErrPolicy) {
+		t.Fatal("duplicate identifier", err)
+	}
+}

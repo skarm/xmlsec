@@ -8,10 +8,13 @@ import (
 	"crypto"
 	"encoding/asn1"
 	"encoding/hex"
+	"math/big"
 	"strconv"
 	"testing"
 
+	"github.com/skarm/xmlsec/cms"
 	"github.com/skarm/xmlsec/evidence/ers"
+	"github.com/skarm/xmlsec/internal/der"
 	"github.com/skarm/xmlsec/timestamp"
 )
 
@@ -73,6 +76,51 @@ func TestERSEncryptedOpenSSL(t *testing.T) {
 func TestERSCMSOpenSSL(t *testing.T) {
 	f := nativeERSFixture(t)
 	raw := read(t, "../../cms/testdata/countersignature-dotnet.der")
+	sealed := sealCMSAndCheckImprint(t, f, raw)
+	for _, container := range [][]byte{raw, sealed} {
+		data, _ := command(t, f.interopFixture, true, container, "openssl", "cms", flagVerify, flagBinary, "-inform", "DER", "-noverify")
+		if string(data) != "Independent .NET countersignature fixture" {
+			t.Fatal("CMS content changed")
+		}
+	}
+}
+
+func TestERSCMSMultiSignerOpenSSL(t *testing.T) {
+	f := nativeERSFixture(t)
+	dir := t.TempDir()
+	first := generateKey(t, dir, nameECDSASHA256)
+	second := generateKey(t, dir, nameRSASHA256)
+	tpl := *second.cert
+	tpl.SerialNumber = big.NewInt(2)
+	_, _, secondPEM := certificateFiles(t, dir, "second", &tpl, &tpl, second.signer, second.signer)
+	content := []byte("OpenSSL multi-signer CMS")
+	raw, _ := command(t, f.interopFixture, true, content, "openssl", "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-outform", "DER",
+		"-signer", first.certificate, "-inkey", first.private, "-signer", secondPEM, "-inkey", second.private)
+	serial, err := asn1.Marshal(first.cert.SerialNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.verify.CMSFirstSignerID = der.Seq(first.cert.RawIssuer, serial)
+	sealed := sealCMSAndCheckImprint(t, f, raw)
+	renewed, err := ers.RenewCMS(t.Context(), sealed, nil, 0, f.options(t, 2, crypto.SHA256).Issuer, f.verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The shorter ECDSA SignerInfo moves past RSA when the ER is added.
+	for i, container := range [][]byte{raw, sealed, renewed} {
+		parsed, err := cms.Parse(t.Context(), container, cms.Limits{})
+		if err != nil || parsed.SignerCount() != 2 || !parsed.MatchesSigner(min(i, 1), first.cert.Raw) {
+			t.Fatal("unexpected SignerInfos order", i, err)
+		}
+		data, _ := command(t, f.interopFixture, true, container, "openssl", "cms", flagVerify, flagBinary, "-inform", "DER", "-noverify")
+		if !bytes.Equal(data, content) {
+			t.Fatal("CMS content changed")
+		}
+	}
+}
+
+func sealCMSAndCheckImprint(t *testing.T, f ersFixture, raw []byte) []byte {
+	t.Helper()
 	at := strconv.FormatInt(f.verify.Now.Unix(), 10)
 	var token []byte
 	opt := f.options(t, 1, crypto.SHA256)
@@ -85,13 +133,8 @@ func TestERSCMSOpenSSL(t *testing.T) {
 	if err != nil || len(token) == 0 || bytes.Count(sealed, token) != 1 {
 		t.Fatal("embedded ERS token", err)
 	}
-	// OpenSSL checks the timestamp against the complete unmodified .NET
-	// container. Independently reverify the CMS signature after insertion.
+	// OpenSSL checks the timestamp against the complete unmodified CMS
+	// container before checking either signature.
 	checkERSBinding(t, f.interopFixture, token, f.root, at, raw)
-	for _, container := range [][]byte{raw, sealed} {
-		data, _ := command(t, f.interopFixture, true, container, "openssl", "cms", flagVerify, flagBinary, "-inform", "DER", "-noverify")
-		if string(data) != "Independent .NET countersignature fixture" {
-			t.Fatal("CMS content changed")
-		}
-	}
+	return sealed
 }
