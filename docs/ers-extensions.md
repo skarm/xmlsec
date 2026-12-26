@@ -130,6 +130,31 @@ imprints and the original .NET CMS signature independently.
 `TestERSCMSMultiSignerOpenSSL` checks the timestamp against an original
 OpenSSL CMS and verifies both signatures after DER reordering and renewal.
 
+### EnvelopedData exchange
+
+The [envelope tests](../tests/interop/ers_enveloped_test.go) cover DER
+EnvelopedData v2 with AES-256-CBC and a pre-shared key-encryption key.
+`TestERSEnvelopedOpenSSL` starts with an OpenSSL envelope. Go inserts
+either the internal record or the external record with an exact copy of
+the embedded ciphertext. OpenSSL decrypts the result after insertion and
+after renewal. Go rejects plaintext supplied in place of that ciphertext.
+`TestERSEnvelopedVersionZeroOpenSSL` checks rejection of an issuer-and-serial
+v0 envelope and verifies the timestamp on its separate record.
+
+`TestERSEnvelopedBouncyCastle` uses the `opensaml` classpath and OpenSSL.
+Go provides a detached envelope and a standalone record over its original
+DER and separate ciphertext. The [Java peer](../tests/interop/testdata/ERSEnvelope.java)
+inserts the external attribute with Bouncy Castle. Go verifies and renews it.
+Java then removes only that attribute and compares the complete result
+with the original DER, including pre-existing unprotected metadata.
+Go rejects changed metadata and refuses renewal with changed ciphertext.
+
+For both v2 tests OpenSSL verifies the initial RFC 3161 token, the
+timestamp renewal over the preceding token and the SHA-512 hash-tree
+renewal. The tests reconstruct the expected inputs independently of
+the ERS implementation. OpenSSL checks the tokens, while the Java peer
+checks CMS placement and DER projection.
+
 ## DER exchange with Bouncy Castle
 
 [TestERSBouncyCastle](../tests/interop/ers_bouncycastle_test.go) uses the
@@ -145,5 +170,5 @@ and verify each other's initial stamp and renewal with independent keys.
 Each side pins the peer key outside the record. The renewal covers the
 prior DER ContentInfo. Go rejects a signed renewal over the whole prior
 ArchiveTimeStamp, a different key, modified parameters and a damaged signature.
-These are test profiles. The exchange does not cover XMLERS, CMS placement
+These are test profiles. The alternative timestamp exchange does not cover XMLERS, CMS placement
 or a deployed alternative TSA service.

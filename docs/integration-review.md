@@ -140,8 +140,14 @@ Go and Java exchange DER records and renewals with a test Ed25519
 provider. OpenSSL checks the original imprint and both signatures after
 multi-signer DER reordering and renewal. The first signer ID must be
 unique and pinned from signing history. OpenSSL also checks ciphertext
-imprints and a .NET CMS signature across insertion. Deployed alternative
-TSAs, further CMS layouts and other metadata profiles remain open.
+imprints and a .NET CMS signature across insertion.
+
+For EnvelopedData v2, Bouncy Castle inserts an external record over
+detached ciphertext and restores the original DER after Go performs
+timestamp and hash-tree renewal. OpenSSL verifies the three imprints and
+decrypts the embedded-content controls. Version 0 uses a separate record
+to preserve the original bytes. Deployed alternative TSAs, further CMS
+layouts and other metadata profiles remain open.
 
 ## 7. XML Encryption
 

@@ -302,12 +302,14 @@ AES-GCM ciphertext vector. `TestERSCMSOpenSSL` checks a token over the original
 .NET CMS container and the CMS signature before and after the attribute
 was added. The `opensaml` suite also runs `TestERSBouncyCastle`.
 It verifies an RFC 3161 record with Bouncy Castle and exchanges DER
-records with a JDK Ed25519 test provider. Application trust for extensions
+records with a JDK Ed25519 test provider. The EnvelopedData tests also
+require OpenSSL. They check the original DER projection after renewal
+and a separate record for version 0. Application trust for extensions
 is described in [Evidence record extensions](ers-extensions.md).
 
 ```sh
 go test -count=1 ./evidence/ers
-go test -count=1 -tags interop ./tests/interop -run '^TestERSBouncyCastle$' -args -suite opensaml
+go test -count=1 -tags interop ./tests/interop -run '^Test(ERSBouncyCastle|ERSEnveloped.*)$' -args -suite portable,opensaml
 go test -count=1 -tags interop ./tests/interop -run '^Test(ERSGroupBindings|XMLERSNativeRenewals|ERSEncryptedOpenSSL|ERSCMSOpenSSL)$' -args -suite portable
 ```
 
