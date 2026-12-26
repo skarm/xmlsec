@@ -94,11 +94,16 @@ encryption metadata profiles remain open.
 ## 7. XML Encryption
 
 [Native controls](profile-review-211.md) retain the original RSA-OAEP
-KeySize and empty-content cases. xmlsec1 1.3.10 and 1.3.13 reject explicit
-RSA KeySize 2048 during parameter parsing and fail to replace empty XML
-content after successful buffer decryption. Version 1.3.10 also accepts
-a zero CBC padding length. Go rejects it. These cases are recorded as
-peer differences.
+KeySize and empty-content cases. Apache Santuario Java 3.0.6 and Go
+exchanged explicit AES-GCM 256 and RSA-OAEP 2048 sizes, twelve empty
+Content combinations and four CBC variants in both directions. The Java
+sender declares the sizes from the keys before serialization. Both Go and
+Santuario with Bouncy Castle rejected zero-length CBC padding.
+
+xmlsec1 1.3.10 and 1.3.13 reject explicit RSA KeySize 2048 during
+parameter parsing and fail to replace empty XML content after successful
+buffer decryption. Version 1.3.10 also accepts a zero CBC padding length.
+These peer differences remain visible.
 
 ## Verification
 

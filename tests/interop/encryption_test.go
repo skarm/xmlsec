@@ -210,26 +210,28 @@ func TestXMLSecEncryptionMethodKeySize(t *testing.T) {
 		t.Run(recipe.mode, func(t *testing.T) {
 			scenario := suite.prepare(t, recipe, false)
 			raw := probeData(t, fixture, "nextprobe", scenario.task)
-			insertKeySize := func(algorithm, size string) {
-				method := `<xenc:EncryptionMethod Algorithm="` + algorithm + `">`
-				if n := bytes.Count(raw, []byte(method)); n != 1 {
-					t.Fatalf("expected exactly one EncryptionMethod for %s, found %d", algorithm, n)
-				}
-				raw = bytes.Replace(raw, []byte(method), []byte(method+`<xenc:KeySize>`+size+`</xenc:KeySize>`), 1)
-			}
-			insertKeySize(enc11+"aes256-gcm", "256")
+			raw = insertKeySize(t, raw, enc11+"aes256-gcm", "256")
 			switch recipe.mode {
 			case nameWrap:
-				insertKeySize(enc+"kw-aes128", "128")
+				raw = insertKeySize(t, raw, enc+"kw-aes128", "128")
 			case nameRSA:
 				// Generate the positive control before adding the transport size.
 				// Never rewrite either peer input to get past a rejection.
 				suite.checkKeySize(t, scenario, raw, false)
-				insertKeySize(enc11+"rsa-oaep", "2048")
+				raw = insertKeySize(t, raw, enc11+"rsa-oaep", "2048")
 			}
 			suite.checkKeySize(t, scenario, raw, recipe.mode == nameRSA)
 		})
 	}
+}
+
+func insertKeySize(t *testing.T, raw []byte, algorithm, size string) []byte {
+	t.Helper()
+	method := `<xenc:EncryptionMethod Algorithm="` + algorithm + `">`
+	if n := bytes.Count(raw, []byte(method)); n != 1 {
+		t.Fatalf("expected exactly one EncryptionMethod for %s, found %d", algorithm, n)
+	}
+	return bytes.Replace(raw, []byte(method), []byte(method+`<xenc:KeySize>`+size+`</xenc:KeySize>`), 1)
 }
 
 func (suite *encryptionSuite) checkKeySize(t *testing.T, scenario *encryptionCase, raw []byte, explicitRSA bool) {
@@ -1007,22 +1009,7 @@ func (suite *encryptionSuite) checkCipherReference(t *testing.T, scenario *encry
 
 func (suite *encryptionSuite) checkZeroCBCPadding(t *testing.T, scenario *encryptionCase) {
 	t.Helper()
-	blockBytes, algorithm := 16, "aes-"+strconv.Itoa(scenario.recipe.bits)+"-cbc"
-	if scenario.recipe.data == enc+"tripledes-cbc" {
-		blockBytes, algorithm = 8, "des-ede3-cbc"
-	}
-	plain := bytes.Repeat([]byte{'A'}, blockBytes)
-	plain[len(plain)-1] = 0
-	input := filepath.Join(suite.dir, "padding-input")
-	output := filepath.Join(suite.dir, "padding-ciphertext")
-	wire := read(t, scenario.theirs)
-	cv := legacyDataCipherValue(t, xmlDoc(t, wire))
-	for _, length := range []byte{0, 1} {
-		plain[len(plain)-1] = length
-		write(t, input, plain)
-		command(t, suite.fixture, true, nil, "openssl", "enc", "-"+algorithm, "-nopad", "-K", hex.EncodeToString(read(t, scenario.keyfile)), "-iv", strings.Repeat("0", 2*blockBytes), "-in", input, "-out", output)
-		ciphertext := append(make([]byte, blockBytes), read(t, output)...)
-		modified := bytes.Replace(wire, []byte(text(cv)), []byte(base64String(ciphertext)), 1)
+	suite.cbcPaddingCases(t, scenario, read(t, scenario.theirs), func(length byte, plain, modified []byte) {
 		path := write(t, filepath.Join(suite.dir, "padding-envelope.xml"), modified)
 		check := copyTask(scenario.task)
 		check[nameInput] = path
@@ -1042,6 +1029,26 @@ func (suite *encryptionSuite) checkZeroCBCPadding(t *testing.T, scenario *encryp
 			native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, path)
 			comparePlain(t, suite.fixture, read(t, scenario.output), plain[:len(plain)-1], false)
 		}
+	})
+}
+
+func (suite *encryptionSuite) cbcPaddingCases(t *testing.T, scenario *encryptionCase, wire []byte, check func(byte, []byte, []byte)) {
+	t.Helper()
+	blockBytes, algorithm := 16, "aes-"+strconv.Itoa(scenario.recipe.bits)+"-cbc"
+	if scenario.recipe.data == enc+"tripledes-cbc" {
+		blockBytes, algorithm = 8, "des-ede3-cbc"
+	}
+	plain := bytes.Repeat([]byte{'A'}, blockBytes)
+	input := filepath.Join(suite.dir, "padding-input")
+	output := filepath.Join(suite.dir, "padding-ciphertext")
+	cv := legacyDataCipherValue(t, xmlDoc(t, wire))
+	for _, length := range []byte{0, 1} {
+		plain[len(plain)-1] = length
+		write(t, input, plain)
+		command(t, suite.fixture, true, nil, "openssl", "enc", "-"+algorithm, "-nopad", "-K", hex.EncodeToString(read(t, scenario.keyfile)), "-iv", strings.Repeat("0", 2*blockBytes), "-in", input, "-out", output)
+		ciphertext := append(make([]byte, blockBytes), read(t, output)...)
+		modified := bytes.Replace(wire, []byte(text(cv)), []byte(base64String(ciphertext)), 1)
+		check(length, plain, modified)
 	}
 }
 

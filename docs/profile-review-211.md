@@ -52,6 +52,29 @@ DH exchange and a deployment side-channel audit were outside this run.
   socket tests used encoded messages and framing controls. No production
   service, clock, hardware key, or persistent serial allocator was assessed.
 
+## XML Encryption with Apache Santuario
+
+`TestSantuarioEncryption` runs in the optional `opensaml` suite using
+Apache Santuario Java 3.0.6 from `OPENSAML_CLASSPATH`. It keeps the xmlsec1
+diagnostics above separate from the following exchanges.
+
+- Santuario decrypts the original Go RSA-OAEP envelope with both KeySize
+  elements. The Java sender generates a fresh AES key and declares the AES
+  and RSA sizes from the actual keys in its new DOM before serialization.
+  The 3.0.6 `setKeySize` serializer writes bare text, so this test constructs
+  those elements explicitly. Go checks the two declarations (256 and 2048)
+  and decrypts the unchanged Java document. Santuario’s handling of incorrect
+  sizes remains untested.
+- All twelve empty Content combinations (three AES-GCM sizes with RSA-OAEP
+  or three AES key wrap sizes) use DOM replacement in both directions. The
+  restored documents are compared with the source by canonicalization with
+  comments, including the surrounding elements and processing instruction.
+- The four direct CBC algorithms use the same OpenSSL final-block generator
+  as the xmlsec1 controls. Santuario uses Bouncy Castle for CBC. Both readers
+  reject zero padding length and strip one byte for length one. Java must
+  report a padding exception for the invalid block. Go also decrypts fresh
+  Java CBC ciphertext for the valid plaintext.
+
 ## XML Encryption failure handling follow-up
 
 The original counts above describe the initial review. The follow-up

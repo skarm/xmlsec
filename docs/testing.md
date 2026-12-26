@@ -138,6 +138,17 @@ go test -tags=interop -count=1 ./tests/interop \
   -run '^TestOCSP(SignedBatchRequest|BatchResponse|HTTP|Staple)OpenSSL$' -args -suite=portable
 ```
 
+### XML Encryption with Apache Santuario
+
+The pinned OpenSAML classpath also supplies Santuario 3.0.6 and Bouncy
+Castle. Run the [two-way encryption checks](profile-review-211.md)
+for explicit KeySize, empty XML content and CBC padding with the same
+classpath as the OpenSAML tests below.
+
+```sh
+go test -tags=interop -count=1 ./tests/interop -run '^TestSantuarioEncryption$' -args -suite=opensaml
+```
+
 ### SAML interoperability
 
 The `opensaml` suite uses OpenSAML 5.2.3 from the pinned Shibboleth distribution.
