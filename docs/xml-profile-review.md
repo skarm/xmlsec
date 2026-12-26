@@ -179,6 +179,48 @@ a declared but non-enumerated value at validation. This is a profile choice
 about when to reject bare use. The conflicting publisher results remain
 visible.
 
+### Edition and datatype decisions after the 48-row review
+
+The following changes leave the original scores intact. The
+[case register](xsd-review-48.tsv) distinguishes conflicts over schema
+compilation from decisions about individual values.
+
+- **NOTATION.** [XSD 1.0 §3.2.19](https://www.w3.org/TR/xmlschema-2/#NOTATION)
+  limits use to enumerated restrictions. The 1.0 profile defers the
+  check for bare items and members until literal validation. This is
+  a compatibility choice for declarations such as particlesZ007.
+  [XSD 1.1 §3.3.19](https://www.w3.org/TR/xmlschema11-2/#NOTATION)
+  expressly allows the base type to check the literals defining an
+  enumeration. Outside that exception the validator now rejects a bare
+  NOTATION even for a declared name. Before the fix, all eight negative
+  bare-type controls in [TestNotationInstanceTypes](../xsd/catalog_test.go)
+  passed validation. They cover dynamic `xsi:type` in both editions and
+  list items and union members in 1.0. An empty list, an integer selected
+  through another union member and an enumerated notation still pass.
+  The disputed 1.1 declaration remains a compilation failure.
+- **Unicode.** [XSD 1.1 §G.4.2.3–4](https://www.w3.org/TR/xmlschema11-2/#cces-blockesc)
+  preserves case and hyphens. The 1.1 processor now uses the shared
+  Unicode 17 block table with exact names. The previous reduced table
+  incorrectly treated Todhri as unknown and `basiclatin` as BasicLatin.
+  [Pattern controls](../internal/transform/pattern/regex_translate_test.go)
+  check membership and complements, including both escape forms for an
+  unknown block. U+FFFFF belongs to SupplementaryPrivateUseArea-A but
+  falls outside the historical PrivateUse ranges. XSD 1.0 keeps its
+  separate compatibility table. Neither change alters the 22 disputed
+  supplementary character results.
+- **URI.** The offline resolver controls missing schema documents
+  separately from [XSD 1.0 anyURI](https://www.w3.org/TR/xmlschema-2/#anyURI)
+  and [XSD 1.1 anyURI](https://www.w3.org/TR/xmlschema11-2/#anyURI)
+  value checks. In both editions the anyURI_a004 controls now also
+  accept trailing whitespace after `Los%20Angeles` and reject
+  `Los Angeles` against the encoded enumeration. Resolving both
+  spellings to the same resource would not establish enumeration equality.
+- **Edition selection.** Keep the five IBM schemas in the 1.0 diagnostics.
+  [XSD 1.0 §3.10.2](https://www.w3.org/TR/xmlschema-1/#Wildcard_details)
+  lacks the [1.1 wildcard exclusions](https://www.w3.org/TR/xmlschema11-1/#Wildcard_details).
+  The successful 1.1 compilations and rejected instances are controls.
+  They do not replace the catalog's 1.0 expectations.
+
 ### Rechecking the 46 remaining differences
 
 [TestXSDResidualCauses](../tests/cmd/xmlprofile/residual_test.go) checks the

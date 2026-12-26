@@ -256,6 +256,14 @@ func checkInstanceResidual(t *testing.T, s suite, g group, instance test, ref, v
 	case "attP031.i":
 		edited = bytes.Replace(raw, []byte(` x:att="37"`), nil, 1)
 	case "anyURI_a004_1339.i":
+		// URI enumeration uses the whitespace-collapsed string, without
+		// percent decoding or resolving references to a common resource.
+		uri := []byte("California/Los%20Angeles")
+		if bytes.Count(raw, uri) != 1 {
+			t.Fatal("missing or ambiguous encoded URI")
+		}
+		validate(bytes.Replace(raw, uri, []byte("California/Los Angeles"), 1), version, false)
+		validate(bytes.Replace(raw, uri, []byte("California/Los%20Angeles  "), 1), version, true)
 		edited = bytes.Replace(raw, []byte(`att="telnet://melvyl.ucop.edu/"`), []byte(`att="urn:outside"`), 1)
 	case "gMonth002_2061.v":
 		edited = bytes.ReplaceAll(raw, []byte("--03--"), []byte("--03"))

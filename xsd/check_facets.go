@@ -489,7 +489,13 @@ func (c *compiler) checkEnumValueAgainstBase(ctx context.Context, td *typeDefini
 		// suppressed; only the pass/fail verdict matters. A non-nil result means the
 		// member is not a valid instance of the base type, so the enumeration facet
 		// is in error.
-		sub := &validationContext{schema: c.schema, errorHandler: discardDiagnostics{}, suppressDepth: 1, version: c.version}
+		sub := &validationContext{
+			schema:              c.schema,
+			errorHandler:        discardDiagnostics{},
+			suppressDepth:       1,
+			version:             c.version,
+			notationEnumeration: base.Name.NS == lexicon.NamespaceXSD && base.Name.Local == lexicon.TypeNotation,
+		}
 		if validateValue(ctx, ev, enumNS, base, "", "", 0, sub) == nil {
 			continue
 		}
@@ -954,15 +960,9 @@ func notationCarrierNotEnumeratedVisit(td *typeDefinition, version Version, visi
 
 		return false
 	default:
-		// XSD 1.0: the bare built-in xs:NOTATION referenced directly as a list item
-		// type or union member is NOT the narrowing "use" that requires an
-		// enumeration — only a RESTRICTION of xs:NOTATION does (W3C particlesZ007
-		// declares a valid union memberTypes="xs:NOTATION"). XSD 1.1 tightened this:
-		// such a use IS an error (W3C simple092/simple093), so the exemption is gated
-		// to Version10. A RESTRICTION of xs:NOTATION without an enumeration is judged
-		// at its own simpleType definition in both versions (the atomic direct-base
-		// branch of notationUsedWithoutEnumeration), so exempting the built-in here
-		// loses no diagnostic.
+		// Preserve the 1.0 profile's declaration-time exception for
+		// particlesZ007. It does not authorize validating a literal
+		// against the bare member or item (see validateValueByVariety).
 		if version == Version10 && td.Name.NS == lexicon.NamespaceXSD && td.Name.Local == lexicon.TypeNotation {
 			return false
 		}

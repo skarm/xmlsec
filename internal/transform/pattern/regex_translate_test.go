@@ -489,7 +489,7 @@ func TestSchema11PropertyGrammar(t *testing.T) {
 			t.Errorf("accepted %q", pattern)
 		}
 	}
-	for _, pattern := range []string{`\p{IsFuture-1}`, `\P{IsFuture-1}`} {
+	for _, pattern := range []string{`\p{IsFuture-1}`, `\P{IsFuture-1}`, `\p{Isbasiclatin}`, `[\P{Isbasiclatin}]`} {
 		p, err := CompileSchemaPattern(pattern, true)
 		if err != nil {
 			t.Fatal(err)
@@ -504,6 +504,10 @@ func TestSchema11SupplementaryProperties(t *testing.T) {
 	for _, tc := range []struct {
 		pattern, yes, no string
 	}{
+		{`\p{IsBasicLatin}`, "A", "α"},
+		{`\p{IsTodhri}`, "\U000105C0", "A"},
+		{`[\P{IsTodhri}]`, "A", "\U000105FF"},
+		{`\p{IsSupplementaryPrivateUseArea-A}`, "\U000FFFFF", "\U00100000"},
 		{`\p{Lu}`, "\U0001D7A8", "\U0001D7C9"},
 		{`\p{M}`, "\U0001D172", "\U0001D7A8"},
 		{`\d`, "\U0001D7FF", "\U0001D7CD"},

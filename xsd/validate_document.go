@@ -681,6 +681,8 @@ type validationContext struct {
 	// standalone TypeDef.Validate stay strict even when they carry diagnostic
 	// source metadata.
 	allowXSD10LegacyGMonthInstance bool
+	// Only the literals defining an enumeration may use xs:NOTATION directly.
+	notationEnumeration bool
 	// entityTyped records that pass 1 assessed some node whose type can carry
 	// xs:ENTITY values: an element of simple content or an attribute whose type
 	// is in the ENTITY family (entityFamilyType). Written in XSD 1.1 only. The

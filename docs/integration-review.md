@@ -62,12 +62,17 @@ Publisher expectations were unchanged.
 ## 4. XML and XSD
 
 Explicit XML 1.1 preprocessing accepts trees representable in XML 1.0.
-The JDK comparison covered 18 combinations. The [XSD review](xml-profile-review.md)
-retains 80,983 matches out of 81,226 observations, 46 disagreements, 20
-input problems and 177 other observations outside binary comparison.
-Xerces agreed with Go on 26 of the 46, with the publisher on 18 and
-rejected two earlier. Further edition, Unicode, URI and NOTATION decisions
-remain open.
+The JDK comparison covered 18 combinations. Bare NOTATION values now
+fail even through dynamic types, list items and union members. XSD 1.1
+uses case-sensitive Unicode 17 block names. Additional URI controls
+distinguish whitespace collapse from percent decoding.
+
+The [XSD review](xml-profile-review.md) records 80,983 matches out of
+81,226 observations, 46 disagreements, 20 input problems and 177 other
+observations outside binary comparison. The new value checks leave
+these counts unchanged. Xerces agreed with Go on 26 of the 46, with
+the publisher on 18 and rejected two earlier. The review documents
+the edition choices and unresolved publisher differences.
 
 ## 5. OCSP and PKI
 

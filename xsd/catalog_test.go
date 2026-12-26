@@ -187,3 +187,37 @@ func TestNotationCarriersByEdition(t *testing.T) {
 		}
 	}
 }
+
+func TestNotationInstanceTypes(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:notation name="jpeg" public="image/jpeg"/>
+		<xs:simpleType name="image"><xs:restriction base="xs:NOTATION">
+			<xs:enumeration value="jpeg"/>
+		</xs:restriction></xs:simpleType>`
+	const tail = `<xs:element name="doc"/></xs:schema>`
+	const start = `<doc xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="`
+	check := func(s *xsd.Schema, typ, literal string, valid bool) {
+		t.Helper()
+		_, err := s.Validate(t.Context(), xml(t, start+typ+`">`+literal+`</doc>`))
+		if valid && err != nil || !valid && !errors.Is(err, xsd.ErrValidation) {
+			t.Errorf("%s(%q): want valid=%t, got %v", typ, literal, valid, err)
+		}
+	}
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s := schema(t, head+tail, xsd.CompileOptions{Version: v})
+		check(s, "image", "jpeg", true)
+		check(s, "image", "undeclared", false)
+		check(s, "xs:QName", "undeclared", true)
+		check(s, "xs:NOTATION", "jpeg", false)
+		check(s, "xs:NOTATION", "undeclared", false)
+	}
+
+	s := schema(t, head+`<xs:simpleType name="images"><xs:list itemType="xs:NOTATION"/></xs:simpleType>
+		<xs:simpleType name="mixed"><xs:union memberTypes="xs:NOTATION xs:integer"/></xs:simpleType>`+tail, xsd.CompileOptions{Version: xsd.Version10})
+	check(s, "images", "jpeg", false)
+	check(s, "images", "undeclared", false)
+	check(s, "images", "", true)
+	check(s, "mixed", "jpeg", false)
+	check(s, "mixed", "undeclared", false)
+	check(s, "mixed", "42", true)
+}

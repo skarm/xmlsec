@@ -287,6 +287,15 @@ func validateValueByVariety(ctx context.Context, value, trimmed string, valueNS 
 		return validateUnionValue(ctx, value, valueNS, td, elemName, filename, line, vc)
 	}
 
+	// XSD 1.0 §3.2.19 and 1.1 §3.3.19. Schema declaration checks
+	// alone cannot cover xsi:type or a bare member of a 1.0 union.
+	if builtinLocal == lexicon.TypeNotation && !vc.notationEnumeration && !hasEffectiveEnumeration(td) {
+		err := errors.New("NOTATION requires an enumerated restriction")
+		vc.reportValidityError(ctx, filename, line, elemName, err.Error())
+
+		return err
+	}
+
 	// Validate against the builtin type's lexical space.
 	if err := validateBuiltinValue(trimmed, builtinLocal, vc.version); err != nil {
 		if acceptsXSD10LegacyGMonthInstance(trimmed, builtinLocal, td, vc) {

@@ -103,10 +103,7 @@ func translateSchemaProperty(name string, neg, inClass bool, syntax regexSyntax)
 			return "", &regexError{Code: lexicon.ErrFORX0002, Message: "invalid Unicode block: " + name}
 		}
 
-		ranges, ok := schemaUnicodeBlock(block)
-		if syntax == schema10Syntax && strings.EqualFold(block, "PrivateUse") {
-			ranges, ok = schemaPrivateUseBlockRange, true
-		}
+		ranges, ok := schemaUnicodeBlock(block, syntax)
 
 		if !ok {
 			if syntax == schema10Syntax || block == "" {
@@ -157,14 +154,24 @@ func schemaPropertyClass(ranges string, neg, inClass bool) (string, error) {
 	return "[" + ranges + "]", nil
 }
 
-// The schema grammar retains its historical, case-insensitive block vocabulary.
+// The XSD 1.0 grammar retains its historical, case-insensitive block vocabulary.
 // Most ranges also occur in the shared Unicode table. The two supplementary
 // private-use ranges exclude the final noncharacters in the legacy table.
 //
 //nolint:gochecknoglobals // The read-only index avoids rebuilding the legacy block table for each lookup.
 var schemaUnicodeBlocks = newSchemaUnicodeBlocks()
 
-func schemaUnicodeBlock(name string) (string, bool) {
+func schemaUnicodeBlock(name string, syntax regexSyntax) (string, bool) {
+	// XSD 1.1 §G.4.2.3 preserves case and hyphens in normalized
+	// names. Only the 1.0 compatibility profile folds case.
+	if syntax == schema11Syntax {
+		return lookupUnicodeBlockRange(name)
+	}
+
+	if strings.EqualFold(name, "PrivateUse") {
+		return schemaPrivateUseBlockRange, true
+	}
+
 	lower := strings.ToLower(name)
 	if ranges, ok := schemaUnicodeBlocks[lower]; ok && strings.EqualFold(name, lower) {
 		return ranges, true
