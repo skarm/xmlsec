@@ -271,6 +271,13 @@ go test -tags=interop -count=1 -timeout=15m ./tests/interop \
   -run '^TestXMLSec' -args -suite=xmlsec
 ```
 
+[The XML Encryption checks](profile-review-211.md) distinguish CLI
+replacement from decryption to a buffer. `TestXMLSecSelectedEncryption`
+compiles a local C adapter against the selected xmlsec1 headers and
+libraries. The adapter only restores authenticated empty AES-GCM Content.
+`TestXMLSecEncryptionMethodKeySize` checks the same size spellings and
+RSA-OAEP parameter orderings as `TestSantuarioEncryption`.
+
 ## XAdES baseline and historical checks
 
 `TestXAdESBaselineFormats` uses xmlsec1, OpenSSL and xmllint. Set `XADES_SCHEMA_DIR`

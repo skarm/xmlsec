@@ -86,7 +86,7 @@ class EncryptionOracle {
             try {
                 plain = reader.decryptToByteArray(data);
             } catch (NumberFormatException failure) {
-                if (!args[0].equals("malformed") || !failure.getMessage().contains("bad"))
+                if (!args[0].equals("number-error") || !failure.getMessage().contains("\"" + args[5] + "\""))
                     throw failure;
                 return;
             } catch (XMLEncryptionException failure) {
@@ -95,7 +95,7 @@ class EncryptionOracle {
                 return;
             }
             if (args[0].equals("invalid")) throw new AssertionError("accepted invalid padding");
-            if (args[0].equals("malformed")) throw new AssertionError("accepted malformed KeySize");
+            if (args[0].equals("number-error")) throw new AssertionError("expected NumberFormatException for KeySize");
             Files.write(Path.of(args[4]), plain);
             if (args[0].equals("read")) return;
             doc = factory.newDocumentBuilder().newDocument();

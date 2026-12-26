@@ -44,6 +44,18 @@ DH exchange and a deployment side-channel audit were outside this run.
   the original XML. Version 1.3.10 cannot encrypt the empty content.
   Version 1.3.13 can, but fails at replacement even for its own output,
   which Go decrypts successfully.
+- A separate local adapter in [buffer_probe.c](../tests/interop/testdata/buffer_probe.c)
+  uses `xmlSecEncCtxDecryptToBuffer` on the encrypted document. Only a
+  non-null result for AES-GCM Content with size zero permits removal of
+  that EncryptedData node from the same DOM. The adapter receives the
+  ciphertext and key only. Go compares its stdout with the original by
+  canonicalization with comments. Each case runs in a fresh process.
+  Both versions restored all twelve Go inputs. Version 1.3.13 also restored
+  its twelve native inputs before any recipient hint removal. A one-bit
+  tag change in each case yielded a null result and no XML. The twelve
+  valid nonempty text controls on each version decrypted to nonzero buffers
+  and produced no XML through this empty-only adapter. These results do
+  not count as successful CLI replacements.
 - `TestXMLSecLegacyEncryption` checks AES-128/192/256-CBC and TripleDES-CBC
   with independently prepared final blocks. Go and 1.3.13 reject a zero
   padding length. Version 1.3.10 returns the full block including its final
@@ -77,6 +89,18 @@ diagnostics above separate from the following exchanges.
   key wrap variants. They reject all five RSA variants at the same
   unexpected KeySize node as the valid RSA declaration. The GCM variants
   use AES key wrap to isolate them from this parser limitation.
+- `TestXMLSecEncryptionMethodKeySize` and `TestSantuarioEncryption` also
+  check three equivalent representations for each of the RSA, GCM and
+  AES key wrap sizes. Go accepted all nine. Santuario accepted a leading
+  plus and leading zeros, but raised `NumberFormatException` for each
+  size surrounded by XML whitespace (space, tab and newline). The exception
+  must identify the exact input value. Both xmlsec1 versions decrypted
+  all six AES cases and rejected all three RSA cases at the KeySize node.
+- With a nonempty RSA-OAEP label, Go accepted KeySize before OAEPparams
+  with DigestMethod and MGF following in either order. Moving KeySize
+  after OAEPparams or after DigestMethod produced `ErrFormat`. Santuario
+  decrypted all four variants. Both xmlsec1 versions rejected all four
+  at KeySize, so these failures do not establish an ordering check.
 - All twelve empty Content combinations (three AES-GCM sizes with RSA-OAEP
   or three AES key wrap sizes) use DOM replacement in both directions. The
   restored documents are compared with the source by canonicalization with

@@ -46,9 +46,9 @@ func TestSantuarioEncryption(t *testing.T) {
 			c.task[nameKey] = c.decryptKey
 			c.task[nameInput] = c.theirs
 			comparePlain(t, f, probeData(t, f, "nextprobe", c.task), c.plain, false)
-			suite.invalidKeySizes(t, c, raw, func(t *testing.T, input, output string, malformed bool) {
-				if malformed {
-					run(t, "malformed", recipe.mode, c.decryptKey, input, output, c.theirs, 256)
+			suite.keySizeVariants(t, c, raw, func(t *testing.T, input, output, rejected string) {
+				if rejected != "" {
+					run(t, "number-error", recipe.mode, c.decryptKey, input, output, rejected, 256)
 					noOutput(t, output)
 					return
 				}

@@ -169,6 +169,17 @@ decrypted all ten invalid GCM and AES wrap declarations. They reject
 RSA KeySize during parameter parsing even for 2048 and fail to replace
 empty XML content after successful buffer decryption.
 
+Go accepted nine valid KeySize spellings. Santuario rejected the three
+with surrounding XML whitespace. It accepted both misplaced RSA KeySize
+elements that Go rejected. The xmlsec1 parser rejected all RSA cases
+at KeySize, so they cannot demonstrate an ordering check.
+
+A test adapter restored all twelve empty Content inputs with both
+versions of xmlsec1. It removes the encrypted node only when decryption
+of AES-GCM Content returns an authenticated zero-length buffer. It
+emitted no XML for modified tags or nonempty plaintext. Version 1.3.13
+also restored its own twelve inputs through the adapter.
+
 All tested implementations accepted a full block of CBC padding and
 rejected a length one byte beyond it. Only xmlsec1 1.3.10 accepted zero.
 The Go policy remains unchanged.
@@ -176,14 +187,14 @@ The Go policy remains unchanged.
 ## Verification
 
 Go tests, targeted race tests, vet with the interop build tag, lint,
-module verification and the documentation checker passed. The native
-interoperability suite ran directly on macOS with local inputs, JDK 27,
-xmlsec1 1.3.10 and loopback services including DSS 6.5.1. The Linux
-container image was unavailable locally. Twelve package reports passed
-380 tests. The main interop package ran 2,044 tests. A build of xmlsec1
-without libxslt failed three cases and their two parent tests. Rebuilding
-the same release with libxslt and repeating both groups passed all 34
-tests. Across the two runs, all 2,424 distinct test results passed with
-zero skips. Separate XML Encryption controls also ran against xmlsec1
-1.3.13. W3C results above retain the publisher
-differences. Remote CI and release packaging are separate from these checks.
+module verification, a build with CGO disabled, 15 examples and the
+documentation checker passed. The native interoperability suite ran
+directly on macOS with local inputs, JDK 27, xmlsec1 1.3.10 built with
+libxslt and loopback services including DSS 6.5.1. The Linux container
+image was unavailable locally. All 2,459 tests passed with zero skips
+in a single run, including 380 package checks and 2,079 tests in the
+main interop package. A separate run of selected encryption and KeySize
+tests against xmlsec1 1.3.13 passed all 129 checks with zero skips.
+
+The W3C catalog runs above retain their publisher differences. Remote
+CI and release packaging are separate from these local checks.

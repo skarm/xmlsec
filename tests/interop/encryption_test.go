@@ -222,7 +222,7 @@ func TestXMLSecEncryptionMethodKeySize(t *testing.T) {
 			}
 			suite.checkKeySize(t, scenario, raw, recipe.mode == nameRSA)
 			if recipe.mode != nameDirect {
-				suite.invalidKeySizes(t, scenario, raw, func(t *testing.T, input, output string, _ bool) {
+				suite.keySizeVariants(t, scenario, raw, func(t *testing.T, input, output, _ string) {
 					if recipe.mode == nameRSA {
 						rejectEncryption(t, fixture, "decrypt", output, input, []string{"xmlSecTransformRsaOaepParamsRead", "unexpected node:node=KeySize"}, scenario.decryptArg, scenario.decryptKey)
 						return
@@ -235,10 +235,16 @@ func TestXMLSecEncryptionMethodKeySize(t *testing.T) {
 	}
 }
 
+// The last argument is the exact lexical value rejected by Santuario, if any.
+type keySizePeer func(t *testing.T, input, output, rejected string)
+
 // Each variant changes just one declaration on a separately validated Go
 // envelope. Keep RSA KeySize out of the GCM controls for xmlsec1.
-func (suite *encryptionSuite) invalidKeySizes(t *testing.T, c *encryptionCase, raw []byte, peer func(*testing.T, string, string, bool)) {
+func (suite *encryptionSuite) keySizeVariants(t *testing.T, c *encryptionCase, raw []byte, peer keySizePeer) {
 	t.Helper()
+	if c.recipe.mode == nameRSA {
+		suite.keySizeOrder(t, c, peer)
+	}
 	type declaration struct{ name, algorithm, actual, wrong string }
 	methods := []declaration{
 		{"OAEP", enc11 + "rsa-oaep", "2048", "3072"},
@@ -250,8 +256,18 @@ func (suite *encryptionSuite) invalidKeySizes(t *testing.T, c *encryptionCase, r
 		}
 	}
 	for _, m := range methods {
-		for _, test := range []struct{ name, value string }{
-			{"mismatch", m.wrong}, {"duplicate", m.actual}, {"zero", "0"}, {"negative", "-1"}, {"malformed", "bad"},
+		for _, test := range []struct {
+			name, value        string
+			valid, numberError bool
+		}{
+			{"plus", "+" + m.actual, true, false},
+			{"zeros", "000" + m.actual, true, false},
+			{"space", " \t" + m.actual + "\n", true, true},
+			{"mismatch", m.wrong, false, false},
+			{"duplicate", m.actual, false, false},
+			{"zero", "0", false, false},
+			{"negative", "-1", false, false},
+			{"malformed", "bad", false, true},
 		} {
 			t.Run(m.name+"/"+test.name, func(t *testing.T) {
 				old := []byte("<xenc:KeySize>" + m.actual + "</xenc:KeySize>")
@@ -266,15 +282,66 @@ func (suite *encryptionSuite) invalidKeySizes(t *testing.T, c *encryptionCase, r
 				input := write(t, filepath.Join(dir, "variant.xml"), insertKeySize(t, base, m.algorithm, test.value))
 				task := copyTask(c.task)
 				task[nameMode], task[nameInput], task[nameKey] = "decrypt"+c.suffix, input, c.decryptKey
-				result := probe(t, suite.fixture, "nextprobe", task, false)
-				var reason string
-				decode(t, result["error"], &reason)
-				if reason != xmlenc.ErrFormat.Error() {
-					t.Fatalf("unexpected Go rejection: %s", reason)
+				if test.valid {
+					comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", task), c.plain, false)
+				} else {
+					checkKeySizeFormatError(t, suite.fixture, task)
 				}
-				peer(t, input, filepath.Join(dir, "output"), test.name == "malformed")
+				var rejected string
+				if test.numberError {
+					rejected = test.value
+				}
+				peer(t, input, filepath.Join(dir, "output"), rejected)
 			})
 		}
+	}
+}
+
+// Keep the label and the ciphertext intact when varying the child order.
+func (suite *encryptionSuite) keySizeOrder(t *testing.T, c *encryptionCase, peer keySizePeer) {
+	t.Helper()
+	task := copyTask(c.task)
+	task[nameInput], task[nameMode], task[nameKey], task["OAEPLabel"] = c.source, "encrypt", c.keyfile, []byte("order")
+	raw := insertKeySize(t, probeData(t, suite.fixture, "nextprobe", task), enc11+"rsa-oaep", "2048")
+	const size = "<xenc:KeySize>2048</xenc:KeySize>"
+	const digest = `<ds:DigestMethod Algorithm="` + enc + `sha256"></ds:DigestMethod>`
+	const mgf = `<xenc11:MGF Algorithm="` + enc11 + `mgf1sha256"></xenc11:MGF>`
+	label := "<xenc:OAEPparams>" + base64String([]byte("order")) + "</xenc:OAEPparams>"
+	original := size + label + digest + mgf
+	if bytes.Count(raw, []byte(original)) != 1 {
+		t.Fatal("expected labeled RSA-OAEP with explicit KeySize and parameters")
+	}
+	for _, test := range []struct {
+		name, order string
+		valid       bool
+	}{
+		{"before-label", original, true},
+		{"mgf-first", size + label + mgf + digest, true},
+		{"after-label", label + size + digest + mgf, false},
+		{"after-digest", label + digest + size + mgf, false},
+	} {
+		t.Run("OAEP/"+test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := write(t, filepath.Join(dir, "order.xml"), bytes.Replace(raw, []byte(original), []byte(test.order), 1))
+			check := copyTask(task)
+			check[nameMode], check[nameInput], check[nameKey] = "decrypt", input, c.decryptKey
+			if test.valid {
+				comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", check), c.plain, false)
+			} else {
+				checkKeySizeFormatError(t, suite.fixture, check)
+			}
+			peer(t, input, filepath.Join(dir, "output"), "")
+		})
+	}
+}
+
+func checkKeySizeFormatError(t *testing.T, fixture *interopFixture, task map[string]any) {
+	t.Helper()
+	result := probe(t, fixture, "nextprobe", task, false)
+	var reason string
+	decode(t, result["error"], &reason)
+	if reason != xmlenc.ErrFormat.Error() {
+		t.Fatalf("unexpected Go rejection: %s", reason)
 	}
 }
 
@@ -1271,16 +1338,8 @@ func (suite *selectedEncryptionSuite) prepare(t *testing.T, forms map[string]str
 func (suite *selectedEncryptionSuite) decryptOurs(t *testing.T, scenario *selectedEncryptionCase) {
 	t.Helper()
 
-	if scenario.empty {
-		bufferKind := nameRSA
-		if scenario.recipe.wrap > 0 {
-			bufferKind = "aes"
-		}
-
-		raw, _ := command(t, suite.fixture, true, nil, suite.buffer, scenario.ours, bufferKind, scenario.decryptKey)
-		if strings.TrimSpace(string(raw)) != `{"size":0}` {
-			t.Fatalf("empty native buffer: %s", raw)
-		}
+	if scenario.empty || suite.kind == nameContent && scenario.recipe.form == nameText {
+		suite.checkBufferReplacement(t, scenario, scenario.ours)
 	}
 
 	os.Remove(scenario.output)
@@ -1327,6 +1386,7 @@ func (suite *selectedEncryptionSuite) encryptTheirs(t *testing.T, scenario *sele
 		noOutput(t, scenario.theirs)
 	} else {
 		if scenario.empty {
+			suite.checkBufferReplacement(t, scenario, scenario.theirs)
 			suite.checkEmptyReplacement(t, scenario.theirs, scenario.decryptArg+":recipient", scenario.decryptKey)
 		}
 		removeRecipientHint(t, scenario.theirs)
@@ -1369,14 +1429,26 @@ func (suite *selectedEncryptionSuite) rejectTamper(t *testing.T, scenario *selec
 	scenario.task["Selection"] = nameEncryptedData
 	scenario.task[nameKey] = scenario.decryptKey
 	probe(t, suite.fixture, "nextprobe", scenario.task, false)
+}
 
-	if scenario.empty {
-		bufferKind := nameRSA
-		if scenario.recipe.wrap > 0 {
-			bufferKind = "aes"
+func (suite *selectedEncryptionSuite) checkBufferReplacement(t *testing.T, c *selectedEncryptionCase, input string) {
+	t.Helper()
+	kind := nameRSA
+	if c.recipe.wrap > 0 {
+		kind = "aes"
+	}
+	out, diagnostic := command(t, suite.fixture, c.empty, nil, suite.buffer, input, kind, c.decryptKey)
+	if !c.empty {
+		if len(out) != 0 || !bytes.Contains(diagnostic, []byte("Nonempty authenticated buffer")) {
+			t.Fatalf("expected refusal after nonempty decryption: %s", diagnostic)
 		}
-
-		command(t, suite.fixture, false, nil, suite.buffer, bad, bufferKind, scenario.decryptKey)
+		return
+	}
+	equalXML(t, suite.fixture, c.original, out)
+	bad := write(t, filepath.Join(t.TempDir(), "bad-tag.xml"), corruptCipher(t, read(t, input)))
+	out, diagnostic = command(t, suite.fixture, false, nil, suite.buffer, bad, kind, c.decryptKey)
+	if len(out) != 0 || !bytes.Contains(diagnostic, []byte("DecryptToBuffer returned NULL")) {
+		t.Fatalf("expected failed buffer decryption without restored XML: %s", diagnostic)
 	}
 }
 
