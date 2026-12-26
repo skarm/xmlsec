@@ -63,8 +63,8 @@ type VerifyOptions struct {
 	// MaxTimestamps limits timestamp authentication work. Zero uses the record
 	// format's maximum. A positive value must be at most 64.
 	MaxTimestamps int
-	// Encryption selects plaintext input and pins the required encryption
-	// metadata. Nil requires that the record omit encryption information.
+	// Encryption pins the required metadata and selects plaintext input
+	// unless CiphertextOnly is set. Nil requires absent encryption metadata.
 	Encryption *Encryption
 	// CMSFirstSignerID pins the exact DER SignerIdentifier of the first
 	// signature for IssueCMS, VerifyCMS and RenewCMS. Obtain it from trusted

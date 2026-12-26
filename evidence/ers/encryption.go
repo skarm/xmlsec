@@ -24,6 +24,12 @@ type Encryption struct {
 	Parameters           []byte
 	ParameterSequenceDER []byte
 	Provider             ArchiveCipher
+	// CiphertextOnly selects already encrypted binary objects for issuance,
+	// verification and renewal. It requires a nil Provider. Only the exact
+	// ciphertext group is attested. No claim is made about decryption,
+	// plaintext, key ownership or authenticity of the encryption metadata.
+	// RecoverDER and RecoverXML require the ordinary provider mode.
+	CiphertextOnly bool
 }
 
 // ArchiveCipher is bound by the caller to the pinned Encryption profile.
@@ -52,7 +58,11 @@ func (e *Encryption) validate() error {
 		return ErrLimit
 	}
 
-	if nilcheck.IsNil(e.Provider) || len(der.OID(e.Type)) == 0 {
+	if e.CiphertextOnly && e.Provider != nil || !e.CiphertextOnly && nilcheck.IsNil(e.Provider) {
+		return ErrPolicy
+	}
+
+	if len(der.OID(e.Type)) == 0 {
 		return ErrPolicy
 	}
 
@@ -156,6 +166,16 @@ func (o VerifyOptions) prepareDER(ctx context.Context, objects [][]byte) (*derOb
 		return targets, err
 	}
 
+	if o.Encryption.CiphertextOnly {
+		for _, object := range objects {
+			if len(object) == 0 {
+				return nil, ErrPolicy
+			}
+		}
+
+		return targets, ctx.Err()
+	}
+
 	targets.objects, err = o.Encryption.transform(ctx, objects, false, maximumDERObjectBytes, maximumDERObjectBytes)
 
 	return targets, err
@@ -176,11 +196,15 @@ func (o VerifyOptions) prepareXML(ctx context.Context, objects []XMLObject) ([]X
 
 	raw := make([][]byte, len(objects))
 	for i, obj := range objects {
-		if obj.Element.Valid() {
+		if obj.Element.Valid() || o.Encryption.CiphertextOnly && len(obj.Data) == 0 {
 			return nil, ErrPolicy
 		}
 
 		raw[i] = obj.Data
+	}
+
+	if o.Encryption.CiphertextOnly {
+		return objects, ctx.Err()
 	}
 
 	encrypted, err := o.Encryption.transform(ctx, raw, false, maximumXMLObjectBytes, maximumXMLHashedBytes)
@@ -201,7 +225,7 @@ func binaryObjects(data [][]byte) []XMLObject {
 }
 
 func (e *Encryption) transform(ctx context.Context, objects [][]byte, open bool, limit, total int) ([][]byte, error) {
-	if ctx == nil || e == nil {
+	if ctx == nil || e == nil || e.CiphertextOnly {
 		return nil, ErrPolicy
 	}
 
@@ -261,7 +285,7 @@ func (e *Encryption) transform(ctx context.Context, objects [][]byte, open bool,
 // RecoverDER authenticates the ciphertext group and the whole record before
 // opening any object. No plaintext is returned on any failure.
 func RecoverDER(ctx context.Context, record []byte, ciphertext [][]byte, options VerifyOptions) ([][]byte, error) {
-	if options.Encryption == nil {
+	if options.Encryption == nil || options.Encryption.CiphertextOnly {
 		return nil, ErrPolicy
 	}
 
@@ -281,7 +305,7 @@ func RecoverDER(ctx context.Context, record []byte, ciphertext [][]byte, options
 
 // RecoverXML is RecoverDER for an XMLERS record over binary ciphertexts.
 func RecoverXML(ctx context.Context, record []byte, ciphertext [][]byte, options VerifyOptions) ([][]byte, error) {
-	if options.Encryption == nil {
+	if options.Encryption == nil || options.Encryption.CiphertextOnly {
 		return nil, ErrPolicy
 	}
 

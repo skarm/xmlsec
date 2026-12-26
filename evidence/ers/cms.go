@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/aes"
 	"encoding/asn1"
 	"errors"
 	"slices"
@@ -82,13 +83,7 @@ func RenewCMS(ctx context.Context, data, content []byte, hash crypto.Hash, issue
 
 	options.cmsSelection = true
 
-	var updated []byte
-	if hash == 0 {
-		updated, err = RenewTimestampDERWithObjects(ctx, prior, objects, issuer, options)
-	} else {
-		updated, err = RenewHashTreeDER(ctx, prior, objects, hash, issuer, options)
-	}
-
+	updated, err := renewCMSRecord(ctx, prior, objects, hash, issuer, options)
 	if err != nil {
 		return nil, err
 	}
@@ -188,50 +183,21 @@ func (b *cmsBox) publish(ctx context.Context, content, record, prior []byte, o V
 }
 
 func openCMS(ctx context.Context, data, content []byte, o VerifyOptions) (*cmsBox, error) {
-	if err := validateDEROptions(ctx, o); err != nil {
+	wire, err := readCMS(ctx, data, content, o)
+	if err != nil {
 		return nil, err
 	}
 
-	if o.Encryption != nil {
-		return nil, ErrPolicy
-	}
-
-	if len(data) > maximumDERRecordBytes || len(content) > maximumDERRecordBytes {
-		return nil, ErrLimit
-	}
-
-	box := &cmsBox{raw: bytes.Clone(data)}
-
-	root, err := der.ReadLimits(box.raw, maximumDERRecordBytes, maximumDERDepth+10, maximumDERNodes)
-	if err != nil {
-		return nil, archiveDERError(err)
-	}
-
-	fields, err := der.Sequence(root, 2, 2)
-	if err != nil {
-		return nil, ErrFormat
-	}
-
-	wrapped, err := der.Explicit(fields[1], 0)
-	if err != nil {
-		return nil, ErrFormat
-	}
-
-	body, err := der.Sequence(wrapped, 3, 6)
-	if err != nil {
-		return nil, ErrFormat
-	}
-
-	box.oid = fields[0].FullBytes
+	box := &cmsBox{raw: wire.raw, oid: wire.oid.FullBytes}
 	switch {
-	case der.OIDEqual(fields[0], asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}):
-		err = box.readSigned(body, content != nil, o.CMSFirstSignerID)
-	case der.OIDEqual(fields[0], asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 3}):
+	case wire.signed():
+		err = box.readSigned(wire.body, content != nil, o.CMSFirstSignerID)
+	case wire.enveloped():
 		if o.CMSFirstSignerID != nil {
 			return nil, ErrPolicy
 		}
 
-		err = box.readAttributes(body, content != nil)
+		err = box.readAttributes(wire.body, content != nil)
 	default:
 		return nil, ErrPolicy
 	}
@@ -247,6 +213,58 @@ func openCMS(ctx context.Context, data, content []byte, o VerifyOptions) (*cmsBo
 	return box, nil
 }
 
+type cmsWire struct {
+	raw  []byte
+	oid  asn1.RawValue
+	body []asn1.RawValue
+}
+
+func (w *cmsWire) signed() bool {
+	return der.OIDEqual(w.oid, asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2})
+}
+
+func (w *cmsWire) enveloped() bool {
+	return der.OIDEqual(w.oid, asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 3})
+}
+
+func readCMS(ctx context.Context, data, content []byte, o VerifyOptions) (*cmsWire, error) {
+	if err := validateDEROptions(ctx, o); err != nil {
+		return nil, err
+	}
+
+	if o.Encryption != nil {
+		return nil, ErrPolicy
+	}
+
+	if len(data) > maximumDERRecordBytes || len(content) > maximumDERRecordBytes {
+		return nil, ErrLimit
+	}
+
+	raw := bytes.Clone(data)
+
+	root, err := der.ReadLimits(raw, maximumDERRecordBytes, maximumDERDepth+10, maximumDERNodes)
+	if err != nil {
+		return nil, archiveDERError(err)
+	}
+
+	fields, err := der.Sequence(root, 2, 2)
+	if err != nil {
+		return nil, ErrFormat
+	}
+
+	wrapped, err := der.Explicit(fields[1], 0)
+	if err != nil {
+		return nil, ErrFormat
+	}
+
+	body, err := der.Sequence(wrapped, 2, 6)
+	if err != nil {
+		return nil, ErrFormat
+	}
+
+	return &cmsWire{raw: raw, oid: fields[0], body: body}, nil
+}
+
 // Parse the projected CMS as well as checking the complete wire syntax.
 // RFC 4998 permits repeated ER attributes, while general CMS parsing
 // rejects duplicate OIDs. All non-ER attributes stay in the projection.
@@ -257,16 +275,7 @@ func (b *cmsBox) validate(ctx context.Context, content []byte) error {
 
 	projected := b.encode(nil)
 	if len(b.signer) > 0 {
-		data, err := cms.Parse(ctx, projected, cms.Limits{})
-		if err != nil {
-			return errors.Join(ErrFormat, err)
-		}
-
-		if content != nil && !data.Detached() && !bytes.Equal(data.UnverifiedContent(), content) {
-			return ErrBinding
-		}
-
-		return nil
+		return validateCMSSigned(ctx, projected, content)
 	}
 
 	// EnvelopedData version 0 cannot gain unprotectedAttrs without
@@ -275,13 +284,49 @@ func (b *cmsBox) validate(ctx context.Context, content []byte) error {
 		return ErrPolicy
 	}
 
-	data, err := cms.ParseEnvelopedData(ctx, projected, cms.Limits{})
+	return validateCMSCiphertext(ctx, projected, content, b.body[len(b.body)-1], false)
+}
+
+func validateCMSSigned(ctx context.Context, projected, content []byte) error {
+	data, err := cms.Parse(ctx, projected, cms.Limits{})
 	if err != nil {
 		return errors.Join(ErrFormat, err)
 	}
 
-	if content != nil && !data.Detached() {
-		value, err := der.Read(b.body[len(b.body)-1], maximumDERRecordBytes)
+	if content != nil && !data.Detached() && !bytes.Equal(data.UnverifiedContent(), content) {
+		return ErrBinding
+	}
+
+	return nil
+}
+
+func validateCMSCiphertext(ctx context.Context, projected, content, info []byte, encryptedData bool) error {
+	var detached bool
+
+	if encryptedData {
+		data, err := cms.ParseEncryptedData(ctx, projected, cms.Limits{})
+		if err != nil {
+			return errors.Join(ErrFormat, err)
+		}
+
+		detached = data.Detached()
+	} else {
+		data, err := cms.ParseEnvelopedData(ctx, projected, cms.Limits{})
+		if err != nil {
+			return errors.Join(ErrFormat, err)
+		}
+
+		detached = data.Detached()
+	}
+
+	// Both CMS parsers accept AES-CBC only. The parser cannot check the
+	// block framing of externally supplied ciphertext.
+	if detached && content != nil && (len(content) == 0 || len(content)%aes.BlockSize != 0) {
+		return ErrBinding
+	}
+
+	if content != nil && !detached {
+		value, err := der.Read(info, maximumDERRecordBytes)
 		if err != nil {
 			return ErrFormat
 		}

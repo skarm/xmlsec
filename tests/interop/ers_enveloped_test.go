@@ -179,10 +179,81 @@ func TestERSEnvelopedVersionZeroOpenSSL(t *testing.T) {
 	if out, err := ers.IssueCMS(ctx, raw, nil, opt.Hash, opt.Issuer, f.verify); !errors.Is(err, ers.ErrPolicy) || out != nil {
 		t.Fatal("changed v0 to embed an attribute", err)
 	}
-	record, err := ers.IssueDER(ctx, [][]byte{raw}, opt.Hash, opt.Issuer, f.verify)
+	checkSeparateCMS(t, f, raw, nil)
+}
+
+func TestERSSeparateEncryptedDataOpenSSL(t *testing.T) {
+	f := nativeERSFixture(t)
+	key := hex.EncodeToString(randomBytes(t, 32))
+	plain := []byte("separate archive of CMS EncryptedData")
+	raw, _ := command(t, f.interopFixture, true, plain, "openssl", "cms", "-EncryptedData_encrypt", "-binary", "-aes256", "-secretkey", key, "-outform", "DER")
+	var wire struct {
+		Type asn1.ObjectIdentifier
+		Body struct {
+			Version int
+			Content struct {
+				Type       asn1.ObjectIdentifier
+				Algorithm  asn1.RawValue
+				Ciphertext []byte `asn1:"tag:0"`
+			}
+		} `asn1:"explicit,tag:0"`
+	}
+	if err := der.Unmarshal(raw, &wire); err != nil || len(wire.Body.Content.Ciphertext) == 0 {
+		t.Fatal("OpenSSL EncryptedData", err)
+	}
+	checkSeparateCMS(t, f, raw, wire.Body.Content.Ciphertext)
+	got, _ := command(t, f.interopFixture, true, raw, "openssl", "cms", "-EncryptedData_decrypt", "-binary", "-secretkey", key, "-inform", "DER")
+	if !bytes.Equal(got, plain) {
+		t.Fatal("changed encrypted payload")
+	}
+}
+
+// Check the initial tree, a timestamp renewal, a hash-tree renewal and
+// another timestamp renewal against independently reconstructed inputs.
+func checkSeparateCMS(t *testing.T, f ersFixture, raw, content []byte) {
+	t.Helper()
+	ctx := t.Context()
+	original := bytes.Clone(raw)
+	at := strconv.FormatInt(f.verify.Now.Unix(), 10)
+	record, err := ers.IssueCMSRecord(ctx, raw, content, crypto.SHA256, f.options(t, 1, crypto.SHA256).Issuer, f.verify)
 	if err != nil {
 		t.Fatal(err)
 	}
+	input := original
+	if content != nil {
+		a, b := sha256.Sum256(original), sha256.Sum256(content)
+		input = sortedERSInput([][]byte{a[:], b[:]})
+	}
 	_, token := lastERSStamp(t, record)
-	checkERSBinding(t, f.interopFixture, token, f.root, strconv.FormatInt(f.verify.Now.Unix(), 10), raw)
+	checkERSBinding(t, f.interopFixture, token, f.root, at, input)
+	for i, hash := range []crypto.Hash{0, crypto.SHA512, 0} {
+		algorithm := crypto.SHA512
+		if i == 0 {
+			algorithm = crypto.SHA256
+		}
+		seq, prev := lastERSStamp(t, record)
+		record, err = ers.RenewCMSRecord(ctx, record, raw, content, hash, f.options(t, int64(i+2), algorithm).Issuer, f.verify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, token = lastERSStamp(t, record)
+		input = prev
+		if hash != 0 {
+			history := sha512.Sum512(seq)
+			pair := func(data []byte) []byte {
+				leaf := sha512.Sum512(data)
+				return append(leaf[:], history[:]...)
+			}
+			input = pair(original)
+			if content != nil {
+				a, b := sha512.Sum512(input), sha512.Sum512(pair(content))
+				input = sortedERSInput([][]byte{a[:], b[:]})
+			}
+		}
+		checkERSBinding(t, f.interopFixture, token, f.root, at, input)
+	}
+	got, err := ers.VerifyCMSRecord(ctx, record, original, content, f.verify)
+	if err != nil || len(got.TokensSHA256()) != 4 || !bytes.Equal(raw, original) {
+		t.Fatal("separate CMS history", err)
+	}
 }

@@ -93,6 +93,7 @@ func TestERSCMSMultiSignerOpenSSL(t *testing.T) {
 	content := []byte("OpenSSL multi-signer CMS")
 	raw, _ := command(t, f.interopFixture, true, content, "openssl", "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-outform", "DER",
 		"-signer", first.certificate, "-inkey", first.private, "-signer", secondPEM, "-inkey", second.private)
+	checkSeparateCMS(t, f, raw, content)
 	serial, err := asn1.Marshal(first.cert.SerialNumber)
 	if err != nil {
 		t.Fatal(err)

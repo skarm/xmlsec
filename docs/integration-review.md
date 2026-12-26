@@ -165,8 +165,14 @@ For EnvelopedData v2, Bouncy Castle inserts an external record over
 detached ciphertext and restores the original DER after Go performs
 timestamp and hash-tree renewal. OpenSSL verifies the three imprints and
 decrypts the embedded-content controls. Version 0 uses a separate record
-to preserve the original bytes. Deployed alternative TSAs, further CMS
-layouts and other metadata profiles remain open.
+to preserve the original bytes. Separate records also cover unmodified
+multi-signer SignedData and EncryptedData, optionally with a second
+object. OpenSSL checks all four imprints for EncryptedData.
+
+DER and XMLERS can archive and renew ciphertext with pinned metadata
+without access to decryption keys. A JDK Ed25519 peer exchanges five
+XMLERS stamps with Go across both renewal types. These local profiles
+do not establish interoperability with a deployed alternative TSA.
 
 ## 7. XML Encryption
 

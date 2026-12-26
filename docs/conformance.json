@@ -87768,7 +87768,8 @@
           "evidence/ers.VerifyDER",
           "evidence/ers.RenewTimestampDER",
           "evidence/ers.RenewHashTreeDER",
-          "evidence/ers.IssueCMS"
+          "evidence/ers.IssueCMS",
+          "evidence/ers.IssueCMSRecord"
         ],
         "code": [
           "evidence/ers/der_wire.go",
@@ -87778,7 +87779,8 @@
           "pki/historical_past.go",
           "evidence/ers/encryption.go",
           "evidence/ers/alternative.go",
-          "evidence/ers/cms.go"
+          "evidence/ers/cms.go",
+          "evidence/ers/cms_record.go"
         ]
       },
       "tests": {
@@ -87820,6 +87822,22 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestArchiveParameterSequenceDER"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordVersionZero"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordSignedSelection"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordEncryptedMetadata"
           }
         ],
         "negative": [
@@ -87858,6 +87876,22 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestArchiveParameterSequenceDER"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordVersionZero"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordSignedSelection"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordEncryptedMetadata"
           }
         ]
       },
@@ -87899,6 +87933,10 @@
           {
             "file": "tests/interop/ers_enveloped_test.go",
             "name": "TestERSEnvelopedVersionZeroOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_enveloped_test.go",
+            "name": "TestERSSeparateEncryptedDataOpenSSL"
           }
         ],
         "fixtures": [
@@ -87907,9 +87945,10 @@
           "tests/interop/xmlers_test.go",
           "cms/testdata/countersignature-dotnet.der",
           "tests/interop/testdata/ERSOracle.java",
-          "tests/interop/testdata/ERSEnvelope.java"
+          "tests/interop/testdata/ERSEnvelope.java",
+          "tests/interop/ers_enveloped_test.go"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Bouncy Castle checks a Go RFC 3161 record. A JDK Ed25519 test provider exchanges records and renewals using pinned DER encryption metadata. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer. Bouncy Castle checks exact CMS EnvelopedData v2 projection after both renewals. OpenSSL checks the timestamp inputs and a standalone record over unchanged v0."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Bouncy Castle checks a Go RFC 3161 record. A JDK Ed25519 test provider exchanges records and renewals using pinned DER encryption metadata. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer. Bouncy Castle checks exact CMS EnvelopedData v2 projection after both renewals. OpenSSL checks the timestamp inputs and a standalone record over unchanged v0. OpenSSL verifies four timestamp inputs for a separate record over EncryptedData."
       },
       "policy": {
         "default": {
@@ -87949,7 +87988,8 @@
           "evidence/ers.RenewTimestampDER",
           "evidence/ers.RenewHashTreeDER",
           "evidence/ers.VerifyCMS",
-          "evidence/ers.RecoverDER"
+          "evidence/ers.RecoverDER",
+          "evidence/ers.VerifyCMSRecord"
         ],
         "code": [
           "evidence/ers/der_wire.go",
@@ -87959,7 +87999,8 @@
           "pki/historical_past.go",
           "evidence/ers/encryption.go",
           "evidence/ers/alternative.go",
-          "evidence/ers/cms.go"
+          "evidence/ers/cms.go",
+          "evidence/ers/cms_record.go"
         ]
       },
       "tests": {
@@ -88001,6 +88042,22 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestArchiveParameterSequenceDER"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordVersionZero"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordSignedSelection"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordEncryptedMetadata"
           }
         ],
         "negative": [
@@ -88043,6 +88100,22 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestArchiveParameterSequenceDER"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordVersionZero"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordSignedSelection"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordEncryptedMetadata"
           }
         ]
       },
@@ -88084,6 +88157,10 @@
           {
             "file": "tests/interop/ers_enveloped_test.go",
             "name": "TestERSEnvelopedVersionZeroOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_enveloped_test.go",
+            "name": "TestERSSeparateEncryptedDataOpenSSL"
           }
         ],
         "fixtures": [
@@ -88092,9 +88169,10 @@
           "tests/interop/xmlers_test.go",
           "cms/testdata/countersignature-dotnet.der",
           "tests/interop/testdata/ERSOracle.java",
-          "tests/interop/testdata/ERSEnvelope.java"
+          "tests/interop/testdata/ERSEnvelope.java",
+          "tests/interop/ers_enveloped_test.go"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Bouncy Castle checks a Go RFC 3161 record. A JDK Ed25519 test provider exchanges records and renewals using pinned DER encryption metadata. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer. Bouncy Castle checks exact CMS EnvelopedData v2 projection after both renewals. OpenSSL checks the timestamp inputs and a standalone record over unchanged v0."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Bouncy Castle checks a Go RFC 3161 record. A JDK Ed25519 test provider exchanges records and renewals using pinned DER encryption metadata. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer. Bouncy Castle checks exact CMS EnvelopedData v2 projection after both renewals. OpenSSL checks the timestamp inputs and a standalone record over unchanged v0. OpenSSL verifies four timestamp inputs for a separate record over EncryptedData."
       },
       "policy": {
         "default": {
@@ -88134,7 +88212,8 @@
           "evidence/ers.RenewTimestampDER",
           "evidence/ers.RenewHashTreeDER",
           "evidence/ers.RenewTimestampDERWithObjects",
-          "evidence/ers.RenewCMS"
+          "evidence/ers.RenewCMS",
+          "evidence/ers.RenewCMSRecord"
         ],
         "code": [
           "evidence/ers/der_wire.go",
@@ -88144,7 +88223,8 @@
           "pki/historical_past.go",
           "evidence/ers/encryption.go",
           "evidence/ers/alternative.go",
-          "evidence/ers/cms.go"
+          "evidence/ers/cms.go",
+          "evidence/ers/cms_record.go"
         ]
       },
       "tests": {
@@ -88186,6 +88266,22 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestArchiveParameterSequenceDER"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordVersionZero"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordSignedSelection"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordEncryptedMetadata"
           }
         ],
         "negative": [
@@ -88232,6 +88328,22 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestArchiveParameterSequenceDER"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordVersionZero"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordSignedSelection"
+          },
+          {
+            "file": "evidence/ers/cms_record_test.go",
+            "name": "TestCMSRecordEncryptedMetadata"
           }
         ]
       },
@@ -88273,6 +88385,10 @@
           {
             "file": "tests/interop/ers_enveloped_test.go",
             "name": "TestERSEnvelopedVersionZeroOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_enveloped_test.go",
+            "name": "TestERSSeparateEncryptedDataOpenSSL"
           }
         ],
         "fixtures": [
@@ -88281,9 +88397,10 @@
           "tests/interop/xmlers_test.go",
           "cms/testdata/countersignature-dotnet.der",
           "tests/interop/testdata/ERSOracle.java",
-          "tests/interop/testdata/ERSEnvelope.java"
+          "tests/interop/testdata/ERSEnvelope.java",
+          "tests/interop/ers_enveloped_test.go"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Bouncy Castle checks a Go RFC 3161 record. A JDK Ed25519 test provider exchanges records and renewals using pinned DER encryption metadata. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer. Bouncy Castle checks exact CMS EnvelopedData v2 projection after both renewals. OpenSSL checks the timestamp inputs and a standalone record over unchanged v0."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Bouncy Castle checks a Go RFC 3161 record. A JDK Ed25519 test provider exchanges records and renewals using pinned DER encryption metadata. OpenSSL checks the original CMS imprint and both signatures across DER reordering and renewal with a pinned first signer. Bouncy Castle checks exact CMS EnvelopedData v2 projection after both renewals. OpenSSL checks the timestamp inputs and a standalone record over unchanged v0. OpenSSL verifies four timestamp inputs for a separate record over EncryptedData."
       },
       "policy": {
         "default": {
@@ -88357,6 +88474,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
           }
         ],
         "negative": [
@@ -88379,6 +88500,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestAlternativeTimestampTrustBoundary"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
           }
         ]
       },
@@ -88396,12 +88521,18 @@
           {
             "file": "tests/interop/ers_extensions_test.go",
             "name": "TestERSEncryptedOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_xml_alternative_test.go",
+            "name": "TestERSXMLAlternativeJDK"
           }
         ],
         "fixtures": [
-          "tests/interop/xmlers_test.go"
+          "tests/interop/xmlers_test.go",
+          "tests/interop/ers_xml_alternative_test.go",
+          "tests/interop/testdata/ERSXMLOracle.java"
         ],
-        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Alternative TSA exchange remains a local provider test."
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Go and a JDK Ed25519 test provider exchange XMLERS records over ciphertext with both renewal types."
       },
       "policy": {
         "default": {
@@ -88484,6 +88615,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
           }
         ],
         "negative": [
@@ -88518,6 +88653,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestAlternativeTimestampTrustBoundary"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
           }
         ]
       },
@@ -88535,12 +88674,18 @@
           {
             "file": "tests/interop/ers_extensions_test.go",
             "name": "TestERSEncryptedOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_xml_alternative_test.go",
+            "name": "TestERSXMLAlternativeJDK"
           }
         ],
         "fixtures": [
-          "tests/interop/xmlers_test.go"
+          "tests/interop/xmlers_test.go",
+          "tests/interop/ers_xml_alternative_test.go",
+          "tests/interop/testdata/ERSXMLOracle.java"
         ],
-        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Alternative TSA exchange remains a local provider test."
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Go and a JDK Ed25519 test provider exchange XMLERS records over ciphertext with both renewal types."
       },
       "policy": {
         "default": {
@@ -88622,6 +88767,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
           }
         ],
         "negative": [
@@ -88656,6 +88805,10 @@
           {
             "file": "evidence/ers/extensions_test.go",
             "name": "TestAlternativeTimestampTrustBoundary"
+          },
+          {
+            "file": "evidence/ers/ciphertext_test.go",
+            "name": "TestCiphertextOnly"
           }
         ]
       },
@@ -88673,12 +88826,18 @@
           {
             "file": "tests/interop/ers_extensions_test.go",
             "name": "TestERSEncryptedOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_xml_alternative_test.go",
+            "name": "TestERSXMLAlternativeJDK"
           }
         ],
         "fixtures": [
-          "tests/interop/xmlers_test.go"
+          "tests/interop/xmlers_test.go",
+          "tests/interop/ers_xml_alternative_test.go",
+          "tests/interop/testdata/ERSXMLOracle.java"
         ],
-        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Alternative TSA exchange remains a local provider test."
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Go and a JDK Ed25519 test provider exchange XMLERS records over ciphertext with both renewal types."
       },
       "policy": {
         "default": {

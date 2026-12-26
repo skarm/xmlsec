@@ -37,7 +37,7 @@ retention period. In particular, do not encrypt arbitrary new inputs using
 a reused nonce. Reject mismatched inputs before reusing a nonce with a
 nonce-sensitive scheme.
 
-- Pass plaintext to `IssueDER`, `VerifyDER`, `RenewTimestampDERWithObjects`,
+- In provider mode pass plaintext to `IssueDER`, `VerifyDER`, `RenewTimestampDERWithObjects`,
   `RenewHashTreeDER`, `IssueXML`, `VerifyXML`, `VerifyXMLElement` and
   `RenewXML`. The library reproduces and hashes the ciphertext. Supply
   the complete ordered group. For XMLERS use binary `XMLObject.Data`,
@@ -46,6 +46,11 @@ nonce-sensitive scheme.
   the full record first, authenticate each object through `Open`, then
   check that re-encryption reproduces every archived octet. Failure returns
   no plaintext. The ordinary object limits apply in both directions.
+- An archive without keys can set `Encryption.CiphertextOnly`, leave
+  `Provider` nil and pin the same encryption type and parameters. Supply
+  the complete ordered group of nonempty ciphertexts for issuance,
+  verification and renewal. Use binary data for XMLERS. This proves
+  existence of the ciphertext only. Recovery requires provider mode.
 - Without encryption metadata, pass archived ciphertext directly if only
   its existence matters. No plaintext claim follows from that operation.
 
@@ -87,8 +92,7 @@ is implemented in [cms.go](../evidence/ers/cms.go). Use `IssueCMS`,
 id-aa-er-internal (1.2.840.113549.1.9.16.2.49). Non-nil content selects
 id-aa-er-external (1.2.840.113549.1.9.16.2.50) and supplies the signed
 content or ciphertext as a separate group member. The first hash list
-always contains the CMS ContentInfo digest. For a separate record use
-`IssueDER` and `VerifyDER` directly over the exact CMS encoding.
+always contains the CMS ContentInfo digest.
 
 By default this profile accepts DER SignedData with one SignerInfo and
 DER EnvelopedData whose version permits unprotected attributes. Adding an
@@ -130,6 +134,35 @@ imprints and the original .NET CMS signature independently.
 `TestERSCMSMultiSignerOpenSSL` checks the timestamp against an original
 OpenSSL CMS and verifies both signatures after DER reordering and renewal.
 
+### Separate CMS records
+
+Use [`IssueCMSRecord`, `VerifyCMSRecord` and `RenewCMSRecord`](../evidence/ers/cms_record.go)
+to keep a DER EvidenceRecord alongside an unchanged DER ContentInfo. This
+works for SignedData with one or more signers and EnvelopedData including
+version 0. The separate API also supports EncryptedData as an application
+extension. Appendix A defines embedded placement only for SignedData and
+EnvelopedData. Neither a first signer pin nor an ERS encryption transform
+applies here. Leave both options nil. The container must omit ER attributes
+in top-level SignerInfos and unprotected attributes.
+
+Supply the original ContentInfo on every call. Nil content covers only
+that encoding, even for detached CMS. Non-nil content selects a group of
+two objects. Supply the signed bytes or ciphertext, including for attached
+content where the library checks for equality. Detached AES-CBC ciphertext
+must contain one or more complete blocks. Detached content requires
+an independent check of its relationship to the CMS. The same 16 MiB limit
+applies separately to the CMS, content and record.
+
+Every chain must include a first hash list matching the complete selection.
+Generic `IssueDER` may omit that list for a single object. Keep using
+`VerifyDER` for such records. `RenewCMSRecord` takes the record before the
+CMS and content, as does `VerifyCMSRecord`. Hash zero renews the timestamp
+and a nonzero hash starts a fresh chain. Only the record changes.
+
+The [separate record tests](../evidence/ers/cms_record_test.go) cover
+five successive renewals of a version 0 envelope, both selections, multiple
+signers, changed unprotected metadata and missing hash lists.
+
 ### EnvelopedData exchange
 
 The [envelope tests](../tests/interop/ers_enveloped_test.go) cover DER
@@ -139,7 +172,10 @@ either the internal record or the external record with an exact copy of
 the embedded ciphertext. OpenSSL decrypts the result after insertion and
 after renewal. Go rejects plaintext supplied in place of that ciphertext.
 `TestERSEnvelopedVersionZeroOpenSSL` checks rejection of an issuer-and-serial
-v0 envelope and verifies the timestamp on its separate record.
+v0 envelope for embedded placement. It exercises a separate record over
+that exact DER. `TestERSSeparateEncryptedDataOpenSSL` covers an OpenSSL
+EncryptedData object and a copy of its ciphertext. Both tests check
+the first timestamp and three renewals with OpenSSL.
 
 `TestERSEnvelopedBouncyCastle` uses the `opensaml` classpath and OpenSSL.
 Go provides a detached envelope and a standalone record over its original
@@ -170,5 +206,7 @@ and verify each other's initial stamp and renewal with independent keys.
 Each side pins the peer key outside the record. The renewal covers the
 prior DER ContentInfo. Go rejects a signed renewal over the whole prior
 ArchiveTimeStamp, a different key, modified parameters and a damaged signature.
-These are test profiles. The alternative timestamp exchange does not cover XMLERS, CMS placement
-or a deployed alternative TSA service.
+For XMLERS, `TestERSXMLAlternativeJDK` exchanges five stamps across
+timestamp and hash-tree renewals over AES-GCM ciphertext. It checks the
+pinned key, algorithm, parameters, signature and renewal links. The JDK
+peer is a test provider. These exchanges do not exercise a deployed TSA.
