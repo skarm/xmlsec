@@ -13,6 +13,7 @@ import (
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
+	"github.com/skarm/xmlsec/internal/xmlchar"
 )
 
 // Canonical output bytes and the exclusive-prefix vector are independent admission bounds.
@@ -33,6 +34,8 @@ const (
 // CanonicalOptions sets the private canonicalization algorithm, selection and output
 // budget.
 type CanonicalOptions struct {
+	// AllowXML11 admits XML 1.1 snapshots representable in XML 1.0.
+	AllowXML11 bool
 	// Include further restricts an explicit node set during canonical output.
 	Include func(NodeRef) bool
 	// Algorithm selects the canonicalization algorithm URI.
@@ -101,7 +104,7 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 		return err
 	}
 
-	if d.xml11 {
+	if d.xml11 && !opt.AllowXML11 {
 		return fmt.Errorf("%w: XML 1.1 canonicalization input", ErrUnsupported)
 	}
 
@@ -122,12 +125,12 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 	// Canonical XML requires failure for a document containing relative
 	// namespace names, including declarations outside the selected node set.
 	// Language snapshots can contain them; validate before emitting any bytes.
-	if err := canonicalNamespaces(ctx, d.children); err != nil {
+	if err := canonicalInput(ctx, d.children, d.xml11); err != nil {
 		return err
 	}
 
 	if d.contextual {
-		if err := canonicalNamespaces(ctx, d.contextSource.children); err != nil {
+		if err := canonicalInput(ctx, d.contextSource.children, d.contextSource.xml11); err != nil {
 			return err
 		}
 	}
@@ -159,10 +162,19 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 	return errors.Join(err, ctx.Err())
 }
 
-func canonicalNamespaces(ctx context.Context, nodes []*Node) error {
+// XML 1.0 Fifth Edition and XML 1.1 share Name productions. The parser
+// already normalized physical line ends. Only values outside Char and
+// prefixed namespace undeclarations cannot be carried across unchanged.
+func canonicalInput(ctx context.Context, nodes []*Node, xml11 bool) error {
 	for _, node := range nodes {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+
+		if xml11 {
+			if err := checkXML10Node(node); err != nil {
+				return err
+			}
 		}
 
 		for _, binding := range node.NS {
@@ -171,8 +183,18 @@ func canonicalNamespaces(ctx context.Context, nodes []*Node) error {
 			}
 		}
 
-		if err := canonicalNamespaces(ctx, node.Children); err != nil {
+		if err := canonicalInput(ctx, node.Children, xml11); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+func canonicalXML10Value(value string) error {
+	for _, r := range value {
+		if !xmlchar.IsChar(r) {
+			return fmt.Errorf("%w: character U+%04X outside XML 1.0", ErrUnsupported, r)
 		}
 	}
 
@@ -814,4 +836,28 @@ func xmlAttribute(n *Node, name string) (string, bool) {
 
 func (s canonicalSelection) contains(n NodeRef) bool {
 	return s.set.Contains(n) && (s.include == nil || s.include(n))
+}
+
+func checkXML10Node(node *Node) error {
+	if err := canonicalXML10Value(node.Data); err != nil {
+		return err
+	}
+
+	for _, attr := range node.Attrs {
+		if err := canonicalXML10Value(attr.Value); err != nil {
+			return err
+		}
+	}
+
+	for _, binding := range node.NS {
+		if binding.Prefix != "" && binding.URI == "" {
+			return fmt.Errorf("%w: XML 1.1 prefix undeclaration", ErrUnsupported)
+		}
+
+		if err := canonicalXML10Value(binding.URI); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

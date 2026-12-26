@@ -33,7 +33,37 @@ if ((part > parts)) || [[ $parts != 1 && $mode != transforms ]]; then
     exit 1
 fi
 
+# Ask Go which tests are added by the build tag. Package-local tests do
+# not register the -suite and -xmlsec1 flags of ./tests/interop.
+tagged_tests() {
+    local pkg=$1
+    if [[ ${2:-existing} == new ]]; then
+        : > "$reports/default"
+    else
+        "$go_bin" test -list '^Test' "$pkg" > "$reports/default"
+    fi
+    "$go_bin" test -tags=interop -list '^Test' "$pkg" > "$reports/tagged"
+    awk '/^Test[[:alnum:]_]*$/ { if (FILENAME == ARGV[1]) seen[$0]=1; else if (!seen[$0]) print }' "$reports/default" "$reports/tagged"
+}
+
 run_native() {
+    local pkg names module status
+    # Compare package test files first, so unrelated packages need no test binary.
+    local format='{{.ImportPath}} {{.TestGoFiles}} {{.XTestGoFiles}}'
+    "$go_bin" list -f "$format" ./... > "$reports/base-packages"
+    "$go_bin" list -tags=interop -f "$format" ./... > "$reports/tagged-packages"
+    awk 'FILENAME == ARGV[1] {base[$1]=$0; next}
+         $0 != base[$1] {print $1, (base[$1] == "" ? "new" : "existing")}' \
+        "$reports/base-packages" "$reports/tagged-packages" > "$reports/packages"
+    module=$("$go_bin" list -m -f '{{.Path}}')
+    while read -r pkg status; do
+        case "$pkg" in "$module/tests/interop"|"$module/transform") continue ;; esac
+        tagged_tests "$pkg" "$status" > "$reports/names"
+        names=$(paste -sd '|' "$reports/names")
+        [[ -n $names ]] || continue
+        run "$reports/${pkg//\//-}.jsonl" -tags=interop -count=1 -timeout=25m "$pkg" "-run=^($names)$"
+    done < "$reports/packages"
+
     # The parent test runs this helper in both subprocess roles. Running it
     # directly would skip and fail the required zero-skip gate.
     run "$reports/interop.jsonl" -tags=interop -count=1 -timeout=25m ./tests/interop -skip='^TestLineProcessDiagnosticsProcess$' -args "$@"
@@ -48,17 +78,16 @@ shards=${XMLSEC_INTEROP_SHARDS:-1}
 case "$shards" in [1-8]) ;; *) printf 'XMLSEC_INTEROP_SHARDS must be 1..8\n' >&2; exit 1 ;; esac
 parallel=${XMLSEC_INTEROP_PARALLEL:-1}
 case "$parallel" in [1-8]) ;; *) printf 'XMLSEC_INTEROP_PARALLEL must be 1..8\n' >&2; exit 1 ;; esac
-names=$("$go_bin" test -tags=interop ./transform -list '^TestCompare')
+tagged_tests ./transform > "$reports/transform-names"
 index=0
 selected=0
 while IFS= read -r name; do
-    [[ $name =~ ^TestCompare[[:alnum:]_]+$ ]] || continue
     if ((index % parts + 1 == part)); then
         printf '%s\n' "$name" >> "$reports/transform-tests"
         selected=$((selected + 1))
     fi
     index=$((index + 1))
-done <<< "$names"
+done < "$reports/transform-names"
 [[ $selected -gt 0 ]] || { printf 'no transform comparisons selected\n' >&2; exit 1; }
 printf 'Transform part %d/%d: %d of %d comparisons with %d workers and %d parallel subtests each\n' "$part" "$parts" "$selected" "$index" "$shards" "$parallel"
 

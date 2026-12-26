@@ -195,6 +195,8 @@ type Stamp struct {
 	Best time.Time
 	// Validation is the time selected for historical certificate validation.
 	Validation time.Time
+	// Past retains the exact TSA path, control time and selected status evidence.
+	Past *pki.PastCertificateResult
 	// Path is the selected historical TSA certificate path.
 	Path *pki.HistoricalPath
 	// SubIndication records the detailed timestamp outcome.

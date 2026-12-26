@@ -31,7 +31,6 @@ the other 16, which are asserted separately in the interop test.
   12.10 removes two whitespace nodes that the engine retains. With reversed
   declarations both retain two. The test checks each observed result.
 - XML 1.1 input and namespace handling have separate JAXP checks.
-  This does not extend the canonicalization profile to XML 1.1.
 
 The W3C XML TS 20130923 catalog produced 2,226 matches, including 252
 XML 1.1 and eight NS 1.1 recommendation entries. The driver skips 359
@@ -40,6 +39,35 @@ It measures well-formedness, accepting both valid and invalid well-formed
 documents. It does not compare the publisher's OUTPUT files. The explicit
 nonvalidating configuration reports the undeclared reference in E13.
 The driver corrects the catalog base for the eduni/misc files.
+
+### Canonicalizing XML 1.1 input
+
+[Canonical XML 1.1](https://www.w3.org/TR/xml-c14n11/) defines an
+algorithm over XML 1.0 data. The local `c14n.Options.AllowXML11` option
+admits XML 1.1 through a separate preprocessing step. It applies to
+octets, snapshots, elements and node sets. Without the option,
+`WriteOctets` now rejects an explicit XML 1.1 declaration instead of
+using the DTD parser's XML 1.0 version compatibility behavior.
+The XMLDSig parser and Minimal Canonicalization keep their existing scope.
+
+- [TestXML11Canonicalization](../c14n/xml11_test.go) checks the XML 1.1
+  line-end and attribute rules, literal versus referenced NEL and line
+  separator, character references, DTD defaults, entity expansion and
+  default namespace reset. Canonical bytes can be processed again as
+  XML 1.0. They carry no declaration.
+- TestXML11CanonicalizationBoundary requires a pre-output rejection of
+  characters outside [XML 1.0 Char](https://www.w3.org/TR/xml/#charsets)
+  and [prefixed undeclarations](https://www.w3.org/TR/xml-names/#dt-prefix),
+  even in an unselected sibling. It also checks inherited xml:lang and
+  omitted xml:id under Canonical XML 1.1 and the output budget.
+- TestXML11CanonicalizationOctetProfile keeps the implicit XML 1.0 line
+  endings and checks rejection of illegal literals, unapproved external
+  DTDs and incompatible DTD defaults.
+- [TestXML11CanonicalizationJDK](../c14n/xml11_interop_test.go) feeds the
+  original bytes to JAXP and the JDK canonicalizer. All 18 comparisons
+  agreed across three inputs and the six algorithm URIs, with and without
+  comments. This measures whole-document interoperability for these
+  inputs. The admission policy and subtree checks are local.
 
 ## XML Schema
 
@@ -336,6 +364,15 @@ with the publisher on 18. It rejected the schemas for attP031.i and
 e1bis.xml before instance validation. A separate xmllint run agreed
 with the Go results for those instances and the five IBM schemas.
 
+[TestXSDResidualXerces](../tests/cmd/xmlprofile/residual_xerces_test.go)
+replays all 46 remaining rows and checks both the processing stage and
+the Xerces verdict against the [review](xsd-review-48.tsv). The
+[peer](../tests/cmd/xmlprofile/testdata/ResidualCases.java) receives
+copies of the original principal files and instances, including the two
+local imports for the IBM ii02 case. The three anyURI references to
+loopback are mapped to a missing local file. Unexpected references abort
+the test. A matching peer result leaves the publisher score unchanged.
+
 Xerces also reproduced six malformed instances and 14 schema compilation
 failures across the 20 input rows. In 88 controls for the 22 attMd rows,
 both the originals and copies without the disputed attributes failed
@@ -381,7 +418,8 @@ go run ./tests/cmd/xmlprofile xml "$D" > "$D/xml.tsv"
 go run ./tests/cmd/xmlprofile xsd "$D" > "$D/xsd.tsv"
 # Put the three Xerces replay jars listed above in D/peer and use a JDK with source-file launch.
 XMLSEC_XMLPROFILE_DIR="$D" XMLSEC_XERCES_CLASSPATH="$D/peer/*" \
-  go test -count=1 -v -run '^TestXSD(CatalogReview|ResidualCauses|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?)$' ./tests/cmd/xmlprofile
+  go test -count=1 -v -run '^TestXSD(CatalogReview|Residual(Causes|Xerces)|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?)$' ./tests/cmd/xmlprofile
+go test -count=1 -tags interop ./c14n -run TestXML11Canonicalization
 go test -count=1 -tags interop ./document -run 'TestXMLContracts|TestXMLListTypesLibxml'
 go test -count=1 -tags interop ./tests/interop -run TestXML11JAXP -suite portable,xmlsec
 go test -count=1 ./xsd

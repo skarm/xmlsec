@@ -18,8 +18,10 @@ including the scope of the optional archive and external provider APIs.
 
 The [XAdES property checks](xades-review.md) and [historical AdES review](ades-review.md)
 distinguish signed claims from independently authenticated evidence.
-The [ERS comparisons](testing.md) cover the direct RFC 3161 profile. Its six
-registered contracts exclude encryption reconstruction and other token formats.
+The [ERS comparisons](testing.md) cover the direct RFC 3161 profile.
+[Additional ERS tests](ers-extensions.md) check encrypted objects, explicit
+timestamp providers and CMS placement. Cross-vendor exchange of those
+extensions remains open.
 
 The [SAML Core review](saml-core-review.md) explains the independent Web SSO
 checks and the optional offline schema set. See also the
@@ -30,7 +32,7 @@ The review started with 926 SAML, 282 XAdES, 31 historical AdES and six
 ERS entries with gaps. These counts describe the entries under review,
 not the complete inventories of the standards. The register keeps the
 restricted claims for these profiles. In particular, the Authority, ERS
-and direct sealing inventories are partial. For historical validation,
+and XAdES sealing inventories are partial. For historical validation,
 the [DSS comparison](ades-review.md#historical-pki-controls) records where
 the two implementations produce different diagnostics and control times.
 

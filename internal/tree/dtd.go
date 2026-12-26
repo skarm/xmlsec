@@ -314,9 +314,15 @@ func (o ParseOptions) parseDTDText(ctx context.Context, text string, rawBytes in
 
 	text = strings.TrimPrefix(text, "\uFEFF")
 
-	xml11, err := dtdDocumentXML11(text, o.AllowXML11)
+	// Never let the DTD compatibility mode silently process declared XML 1.1
+	// octets using XML 1.0 line-end rules when computing canonical bytes.
+	xml11, err := dtdDocumentXML11(text, o.AllowXML11 || o.CanonicalOctets)
 	if err != nil {
 		return nil, err
+	}
+
+	if xml11 && !o.AllowXML11 {
+		return nil, fmt.Errorf("%w: XML 1.1 canonicalization input", ErrUnsupported)
 	}
 
 	if err := validateXMLLiteralCharacters([]byte(text), xml11); err != nil {

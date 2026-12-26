@@ -29,7 +29,7 @@ type BaselineServices struct {
 // not violations. It never substitutes another level. Success proves only
 // property, imprint and service-material constraints, not evidence trust.
 func CheckBaselineRequirements(ctx context.Context, base *BaselineResult, level Level, services BaselineServices) ([]document.Element, error) {
-	if ctx == nil || base == nil || base.Basic() == nil || base.Basic().Signature() == nil || len(base.Basic().Signature().References()) < 2 {
+	if ctx == nil || base == nil || base.Basic() == nil || base.indirect != nil || base.Basic().Signature() == nil || len(base.Basic().Signature().References()) < 2 {
 		return nil, ErrProfile
 	}
 

@@ -66,9 +66,16 @@ write literal text before and after the loop. The renderer supports
 selected pure XPath functions.
 
 The final path step accepts predicates that test the presence of a named
-attribute outside the XML namespace or compare its value to a string literal
-with `=` or `eq`. The record count and record size limits also apply to
-candidates filtered out by those predicates.
+attribute outside the XML namespace, including `exists(@a)` and `empty(@a)`.
+Comparisons with a string literal support `=`, `eq`, `!=` and `ne` in either
+operand order. Combine these predicates with `and`, `or` and `not()`.
+For example, `/feed/row[@label and not(@state = 'closed')]` includes labelled
+rows with no state. Using `@state != 'closed'` excludes rows with no state.
+
+Compilation checks predicate nesting against `MaxDepth`. Each candidate
+reserves one operation per logical operator and attribute test, including
+short-circuited branches. The record count and record size limits also apply
+to candidates filtered out by those predicates.
 
 `StreamableStylesheet.Write` checks the complete incoming XML and can deliver
 each rendered result before reading the rest. Input and output bytes, record

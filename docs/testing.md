@@ -76,10 +76,18 @@ to be up to date before merging**. Both workflows also support manual runs for
 a branch. A manual interoperability run reports `interop (manual)`.
 
 The interoperability workflow runs two transform partitions and one job with
-external engines and deployed services in parallel. It assigns discovered
-`TestCompare` functions to partitions in round-robin order. Each transform job
-builds an image with Saxon and XML tools. The `interop` check requires all three
-jobs to pass.
+external engines and deployed services in parallel. The runner compares Go test
+lists with and without the `interop` tag. All additional tests in `transform`
+are partitioned round-robin, including tests without a `TestCompare` prefix.
+The native job runs the other package-local additions and then the dedicated
+`tests/interop` suite. Only that suite receives `INTEROP_ARGS`. The release
+workflow requires all three jobs to pass before packaging the CLI.
+
+The transform image includes Python with xmlschema 4.3.2 and elementpath 5.1.4.
+For package-local checks on a prepared host, set `XMLSEC_XDM_PYTHON` to that
+interpreter. The native image also supplies GnuPG, libgcrypt, Crypto++, Bouncy
+Castle and pinned XMLDSig and SAML schemas. See the [image configuration](../build/interop.Dockerfile)
+for the corresponding paths and environment variables.
 
 To rerun one CI job locally:
 
@@ -121,11 +129,13 @@ Known disagreements are recorded in [compatibility](compatibility.md#known-oracl
 
 The RFC 9919 Appendix B request and response are checked by the ordinary
 `pki` suite. On a host with OpenSSL, run the signed and batched transaction
-exchange and the loopback HTTP exchange:
+exchange, HTTP responder limits and TLS stapling. The TLS checks cover a
+Go server with OpenSSL as the client and a Go client receiving an
+OpenSSL-issued response through a Go server.
 
 ```sh
 go test -tags=interop -count=1 ./tests/interop \
-  -run '^TestOCSP(SignedBatchRequest|BatchResponse|HTTP)OpenSSL$' -args -suite=portable
+  -run '^TestOCSP(SignedBatchRequest|BatchResponse|HTTP|Staple)OpenSSL$' -args -suite=portable
 ```
 
 ### SAML interoperability
@@ -144,7 +154,17 @@ go test -tags=interop -count=1 -timeout=5m ./tests/interop \
 OpenSAML checks HoK certificates, channel comparison, independently generated ECP
 return messages, authority queries, assertion-ID requests and NameID Mapping.
 The JDK's JSR 105 implementation exchanges whole-SOAP RSA/ECDSA proofs across all
-six C14N forms. These checks cover components and messages, not a deployed HoK IdP.
+six C14N forms.
+
+`TestOpenSAMLHoKECPReturn` runs an independent OpenSAML 5.2.3 JVM as a
+loopback HTTPS IdP and authorization service. The IdP checks the destination,
+the SP's signed request and an enveloped XML proof for a pinned presenter.
+The Go SP consumes the signed response with a JDK-generated proof over HTTPS. The
+alternative KeyInfo case uses files. The same server checks a signed
+AuthzDecisionQuery with Destination and issues two signed Permit assertions
+in a signed response. This exercise uses a purpose-built test IdP. A
+production HoK deployment and full CS01 conformance remain unverified.
+
 `TestUnsolicitedSAMLNativeSignatures` uses JSR 105 and OpenSSL to check an
 IdP-initiated login and signed responses with forbidden request correlation.
 
@@ -164,20 +184,25 @@ go test -race -tags=interop ./tests/interop \
   -run '^Test(OpenAM|GoogleGSA)AuthorityHTTP$' -args -suite=authority-http
 ```
 
-OpenAM covers AuthnQuery, AssertionIDRequest and NameID Mapping. Its test WAR
-requires a [serializer-order patch](../build/openam-nameid-order.patch), built by
-[patch-openam.sh](../build/patch-openam.sh); this does not establish stock OpenAM
-Mapping compatibility. The test rejects OpenAM's nonconforming top-level
-InvalidNameIDPolicy status. Mapping uses explicitly permitted AES-128-CBC/RSA-v1.5
-after signature verification and encrypts to the requester, without proving the
-target-only encryption profile. OpenAM's loopback HTTP connector uses explicit
-HTTP permission.
+Place both OpenAM 16.1.4 WARs in `OPENAM_DIST`. The Docker build saves the
+pinned distribution as `original.war` before [patch-openam.sh](../build/patch-openam.sh)
+applies the [serializer-order correction](../build/openam-nameid-order.patch)
+to `openam.war`. Each runs AuthnQuery, AssertionIDRequest and NameID Mapping
+with distinct requester and target keys. The strict client rejects the stock
+EncryptedID-before-Status order. For this particular peer, enabling
+`authority.Client.OpenAMMappingOrder` verifies the original signed SOAP
+success message in its received order. The corrected WAR uses strict mode.
+Both runs reject the nonconforming top-level InvalidNameIDPolicy status.
 
-GSA covers AuthzDecisionQuery over HTTPS and returns unsigned XML. The Go verifier
-rejects those responses; wire checks do not grant verified authorization. Requests
-omit the optional Destination because GSA cannot determine its receiver URI when
-that field is present. Selected deployments fail on missing runtimes or server
-startup errors. See [authority integration](saml-authority.md) for API contracts.
+OpenAM encrypts to the requester. The target key cannot decrypt the result.
+The fixture permits AES-128-CBC/RSA-v1.5 only under an authenticated envelope.
+The loopback connector uses explicit HTTP permission. The independent
+target-only check is in `saml/protocol.TestNameIDMapping`.
+
+Google GSA 4.1.4 returns HTTP 400 for AuthzDecisionQuery with Destination.
+Omitting that optional field produces unsigned XML over HTTPS. The Go verifier
+rejects those responses. Selected deployments fail on missing runtimes or
+server startup errors. See [authority integration](saml-authority.md).
 
 ### Transform comparison inputs
 
@@ -253,10 +278,15 @@ imprints. `TestERSGroupBindings` checks three-object groups, both DER digest
 orders, SHA-512 hash renewal and timestamp renewal after DER hash renewal.
 OpenSSL verifies each reconstructed input and rejects a one-bit change.
 Both record verifiers reject an incomplete group.
+`TestERSEncryptedOpenSSL` checks the DER and XML timestamp imprints over an
+AES-GCM ciphertext vector. `TestERSCMSOpenSSL` checks a token over the original
+.NET CMS container and the CMS signature before and after the attribute
+was added. These checks cover data binding. Application trust for extensions
+is described in [Evidence record extensions](ers-extensions.md).
 
 ```sh
 go test -count=1 ./evidence/ers
-go test -count=1 -tags interop ./tests/interop -run '^Test(ERSGroupBindings|XMLERSNativeRenewals)$' -args -suite portable
+go test -count=1 -tags interop ./tests/interop -run '^Test(ERSGroupBindings|XMLERSNativeRenewals|ERSEncryptedOpenSSL|ERSCMSOpenSSL)$' -args -suite portable
 ```
 
 The XAdES tests also cover local Manifest inputs, historical recovery

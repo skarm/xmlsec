@@ -15,9 +15,19 @@ func TestIndirectPropertiesJDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkIndirectJDK(t, raw, leaf, []byte(indirectXML))
+}
+
+func TestIndirectBaselineJDK(t *testing.T) {
+	doc, chain, props := indirectBaseline(t, nil)
+	checkIndirectJDK(t, mustXML(t, doc), chain.Leaf.Raw, mustXML(t, props.Document))
+}
+
+func checkIndirectJDK(t *testing.T, raw, leaf, other []byte) {
+	t.Helper()
 	parent, parentKey, child, childKey := detachedCounterFixture(t)
 	dir := t.TempDir()
-	for file, contents := range map[string][]byte{"sig.xml": raw, "parent.xml": parent, "parent.der": parentKey, "child.xml": child, "child.der": childKey, "leaf.der": leaf, "other.xml": []byte(indirectXML)} {
+	for file, contents := range map[string][]byte{"sig.xml": raw, "parent.xml": parent, "parent.der": parentKey, "child.xml": child, "child.der": childKey, "leaf.der": leaf, "other.xml": other} {
 		if err := os.WriteFile(filepath.Join(dir, file), contents, 0o600); err != nil {
 			t.Fatal(err)
 		}

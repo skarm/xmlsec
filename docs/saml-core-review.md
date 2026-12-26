@@ -177,7 +177,18 @@ apply. Every assertion must carry the same NameID value, effective format,
 qualifiers and SPProvidedID. A mismatch fails the entire operation. The API
 does not infer equivalence across aliases, infer a session or consume replay IDs. A caller
 must authorize its selection and atomically reserve all IDs before login.
-The SP convenience API continues to accept only one primary assertion.
+The SP accepts one assertion by default. With `sp.Config.AllowMultipleAssertions`,
+both solicited and unsolicited login require an explicit common SessionIndex,
+session end, authentication time, context class, declaration reference, ordered
+authenticating authorities, confirmation method, attester and HoK certificate
+to agree across the set. Inline declarations are rejected in sets. Only the
+SessionIndex must be present among optional fields. The SP returns the first
+assertion in signed order unless `SelectAssertion` chooses another index from
+copies of the verified set. No attributes are merged. The unsolicited
+`Authorize` callback sees only the selection. Rejection or an invalid index
+consumes nothing. The replay transaction reserves every assertion ID and
+the response and applicable request IDs through the longest acceptance window.
+A single encrypted assertion follows the usual decryption policy in either mode.
 
 ## Binding transport comparison
 

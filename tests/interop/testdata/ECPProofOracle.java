@@ -1,6 +1,6 @@
 // Whole-SOAP proof producer using the independent JDK JSR 105 implementation.
-// It declares the standard enveloped transform; it does not implement the
-// nonstandard CS01 self-exclusion interpretation.
+// The producer declares the standard enveloped transform. A separate control
+// checks the projection used by the nonstandard compatibility format.
 import java.nio.file.*;
 import java.security.cert.*;
 import java.util.*;
@@ -17,7 +17,30 @@ public class ECPProofOracle {
     static final String SOAP = "http://schemas.xmlsoap.org/soap/envelope/";
     static final String WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
 
+    // Independently check exactly which node is excluded. Generic validation
+    // of the intact document is performed separately by CoreOracle.
+    static void project(String[] args) throws Exception {
+        Document doc = DetachedOracle.builder().parse(Path.of(args[2]).toFile());
+        Element security = (Element)doc.getElementsByTagNameNS(WSSE, "Security").item(0);
+        Element signature = (Element)security.getElementsByTagNameNS(XMLSignature.XMLNS,"Signature").item(0);
+        var key = (java.security.PublicKey)DetachedOracle.key(Path.of(args[1]), false);
+        var factory = XMLSignatureFactory.getInstance("DOM");
+        var ctx = new DOMValidateContext(key,signature);
+        ctx.setProperty("org.jcp.xml.dsig.secureValidation", true);
+        ctx.setURIDereferencer(CoreOracle.resolver(factory));
+        var proof = factory.unmarshalXMLSignature(ctx);
+        var refs = proof.getSignedInfo().getReferences();
+        if (!proof.getSignatureValue().validate(ctx) || refs.size()!=1 ||
+            !"".equals(refs.get(0).getURI()) || !refs.get(0).getTransforms().isEmpty())
+            throw new java.security.GeneralSecurityException("unexpected proof");
+        security.removeChild(signature);
+        if (doc.getElementsByTagNameNS(XMLSignature.XMLNS, "Signature").getLength()!=1 ||
+            !refs.get(0).validate(ctx))
+            throw new java.security.GeneralSecurityException("projection must retain the nested signature");
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("project")) { project(args); return; }
         // private.pem certificate.pem input.xml output.xml C14N signature-method
         Document document = DetachedOracle.builder().parse(Path.of(args[2]).toFile());
         Element root = document.getDocumentElement();

@@ -52,7 +52,7 @@ type archivePreparation struct {
 // requires separate historical recovery. The input snapshot is unchanged.
 // A completed TSA request cannot be undone.
 func RenewBaselineArchive(ctx context.Context, base *BaselineResult, transport timestamp.Transport, opt BaselineArchiveOptions) (*document.Document, *BaselineResult, error) {
-	if ctx == nil || base.Basic() == nil || base.Basic().Signature() == nil || opt.At.IsZero() || opt.TSA == nil || opt.TSA.RevocationMode() == pki.NoRevocation {
+	if ctx == nil || base.Basic() == nil || base.indirect != nil || base.Basic().Signature() == nil || opt.At.IsZero() || opt.TSA == nil || opt.TSA.RevocationMode() == pki.NoRevocation {
 		return nil, nil, ErrProfile
 	}
 

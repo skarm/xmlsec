@@ -28,6 +28,22 @@ func SignUnsolicitedResponse(ctx context.Context, s Response, key SigningKey) (*
 // assertion must be protected by a selected XML signature. Applications must consume replay
 // identifiers, for example through the saml/sp entry points.
 func VerifyUnsolicitedResponse(ctx context.Context, d *document.Document, keys []crypto.PublicKey, options ResponseOptions) (*VerifiedAssertion, error) {
+	set, err := verifyUnsolicited(ctx, d, keys, options, false)
+	if err != nil {
+		return nil, err
+	}
+
+	return set[0], nil
+}
+
+// VerifyUnsolicitedResponseSet applies VerifyUnsolicitedResponse's correlation
+// rules and VerifyResponseSet's set policy. Consume all authenticated IDs
+// atomically before using any result.
+func VerifyUnsolicitedResponseSet(ctx context.Context, d *document.Document, keys []crypto.PublicKey, options ResponseOptions) ([]*VerifiedAssertion, error) {
+	return verifyUnsolicited(ctx, d, keys, options, true)
+}
+
+func verifyUnsolicited(ctx context.Context, d *document.Document, keys []crypto.PublicKey, options ResponseOptions, multiple bool) ([]*VerifiedAssertion, error) {
 	if options.ExpectedRequestID != "" || !options.RequestIssueInstant.IsZero() || options.ForceAuthn ||
 		options.RequireHolderOfKey || options.Proof != nil || len(options.ExpectedChannelBindings) != 0 {
 		return nil, ErrProfile
@@ -35,7 +51,7 @@ func VerifyUnsolicitedResponse(ctx context.Context, d *document.Document, keys [
 
 	options.unsolicited = true
 
-	return VerifyResponse(ctx, d, keys, options)
+	return verifyResponseSet(ctx, d, keys, options, multiple)
 }
 
 func validResponseCorrelation(requestID string, unsolicited bool) bool {

@@ -3,6 +3,8 @@
 package interop_test
 
 import (
+	"bytes"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,7 +47,22 @@ func TestXPointerLibXML2(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			include := `<included xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="source.xml" xpointer="` + test.pointer + `"/></included>`
 			path := write(t, filepath.Join(dir, test.name+".xml"), []byte(include))
-			out, _ := command(t, fixture, true, nil, "xmllint", "--nonet", "--xinclude", "--xpath", "string(/included/*/@marker)", path)
+			args := []string{"--nonet", "--xinclude", "--xpath", "string(/included/*/@marker)", path}
+			cmd := exec.CommandContext(t.Context(), "xmllint", args...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil {
+				// libxml2 2.15.4 rejects unknown schemes instead of moving on.
+				// Check the precise error, then compare the fallback target
+				// independently. Go must still resolve the complete pointer.
+				if test.name != "unknown-scheme" || !strings.Contains(stderr.String(), "XPointer evaluation failed: #"+test.pointer) {
+					t.Fatalf("xmllint: %v: %s", err, stderr.String())
+				}
+				t.Log("libxml2 rejected the unknown scheme, checking the element part separately")
+				write(t, path, []byte(strings.Replace(include, test.pointer, "element(anchor/3)", 1)))
+				out, _ = command(t, fixture, true, nil, "xmllint", args...)
+			}
 			resolved, err := resolver.Resolve(t.Context(), "#"+test.pointer)
 			if err != nil {
 				t.Fatal(err)

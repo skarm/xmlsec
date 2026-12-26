@@ -93,6 +93,21 @@ func checkXMLPeer(t *testing.T, c xmlContract, good bool) {
 	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(input)
 	out, e := cmd.CombinedOutput()
+	// libxml2 2.15.4 reports an undeclared parameter entity as a parser
+	// error but xmllint can still exit zero. Require the exact diagnostic.
+	if !good && e == nil {
+		entity := ""
+		switch c.ID {
+		case "N-XML-WFC-indtd":
+			entity = "missing"
+		case "N-XML-NONVALIDATING-DECLARATIONS", "N-XML-NONVALIDATING-UNREAD":
+			entity = "bad"
+		}
+		if entity != "" && strings.HasPrefix(string(out), "-:1: parser error : Entity '"+entity+"' not defined\n") {
+			t.Log("xmllint diagnosed the undeclared entity with exit status zero")
+			return
+		}
+	}
 	if (e == nil) != good || cmd.ProcessState == nil || !cmd.ProcessState.Exited() {
 		t.Fatal(e, string(out))
 	}

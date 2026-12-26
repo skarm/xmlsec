@@ -180,7 +180,7 @@ func VerifyResponse(ctx context.Context, d *document.Document, keys []crypto.Pub
 // Each must independently pass the same expectations. No results
 // are returned on any failure. The caller must enforce subject and session
 // selection policy and atomically consume all assertion, request and response
-// IDs before use. The normal SP login API requires exactly one assertion.
+// IDs before use. The SP login API accepts sets only by explicit opt-in.
 func VerifyResponseSet(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ResponseOptions) ([]*VerifiedAssertion, error) {
 	return verifyResponseSet(ctx, d, keys, o, true)
 }

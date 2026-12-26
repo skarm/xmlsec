@@ -191,7 +191,20 @@ func buildBaselineProperties(ctx context.Context, certificate *x509.Certificate,
 	unsignedData, store := sign.UnsignedDataObjectProperties, sign.PolicyStore
 	qp := xnode(nameQualifyingProperties)
 	qp.NS = []tree.Namespace{{Prefix: prefixXAdES, URI: Namespace}, {Prefix: lexicon.PrefixDSig, URI: xmldsig.Namespace}, {Prefix: prefixXAdES141, URI: Namespace141}}
-	attr(qp, lexicon.SecurityAttrTarget, "#"+signatureID)
+	target := "#" + signatureID
+
+	if sign.Indirect != nil {
+		_, id, err := sign.Indirect.split()
+		if err != nil || id == propertiesID {
+			return nil, ErrProfile
+		}
+
+		attr(qp, lexicon.SecurityAttrID, id)
+
+		target = sign.Indirect.SignatureURI + target
+	}
+
+	attr(qp, lexicon.SecurityAttrTarget, target)
 
 	sp := xnode(nameSignedProperties)
 	attr(sp, lexicon.SecurityAttrID, propertiesID)

@@ -2612,6 +2612,10 @@ func TestGuaranteedStreamableSelectionPreflight(t *testing.T) {
 		{"last-filter", "/f:feed/f:row", "/f:feed/f:row[last()]"},
 		{"numeric-filter", "/f:feed/f:row", "/f:feed/f:row[@label=1]"},
 		{"inherited-xml-filter", "/f:feed/f:row", "/f:feed/f:row[@xml:lang]"},
+		{"nested-inherited-attribute", "/f:feed/f:row", "/f:feed/f:row[@label or not(@xml:lang)]"},
+		{"nested-positional-filter", "/f:feed/f:row", "/f:feed/f:row[@label and last()]"},
+		{"empty-boolean", "/f:feed/f:row", "/f:feed/f:row[empty(@label='x')]"},
+		{"foreign-function", "/f:feed/f:row", "/f:feed/f:row[f:not(@label)]"},
 		{"ancestor-filter", "/f:feed/f:row", "/f:feed[@label]/f:row"},
 		{"second-consumption", "copy-of(.)", "(copy-of(.), copy-of(.))"},
 		{"all-attributes", "@label", "@*"},
@@ -2671,6 +2675,54 @@ func TestGuaranteedStreamableAttributePredicates(t *testing.T) {
 	count, err = streamed.Write(t.Context(), &output, strings.NewReader(input), transform.StreamableOptions{MaxRecords: 3})
 	if !errors.Is(err, transform.ErrLimit) || output.String() != "[first=1;" || count != int64(output.Len()) {
 		t.Fatalf("streamed with candidate budget = %q, %d, %v", output.String(), count, err)
+	}
+}
+
+const compoundStreamInput = `<feed xmlns="urn:feed" xmlns:a="urn:feed">
+  <row label="A" a:kind="yes"><n>1</n></row>
+  <row label="B" kind="yes"><n>2</n></row>
+  <row label="" a:kind=""><n>3</n></row>
+  <row a:kind="no"><n>4</n></row>
+</feed>`
+
+func TestGuaranteedStreamableBooleanPredicates(t *testing.T) {
+	t.Parallel()
+	e := engine(t, transform.Config{})
+	for _, tc := range []struct{ test, want string }{
+		{"@f:kind != 'yes'", "[=3;=4;]"},
+		{"'yes' ne @f:kind", "[=3;=4;]"},
+		{"not(@f:kind eq 'yes')", "[B=2;=3;=4;]"},
+		{"empty(@f:kind) or ('no' = @f:kind and not(@label))", "[B=2;=4;]"},
+		{"exists(@label) and (@f:kind eq '' or @kind)", "[B=2;=3;]"},
+		{"lib:exists(@label) and lib:not(@kind)", "[A=1;=3;]"},
+		{"not(not(@label))][@f:kind", "[A=1;=3;]"},
+	} {
+		t.Run(tc.test, func(t *testing.T) {
+			t.Parallel()
+			styleSource := strings.Replace(forwardStreamStylesheet, "<xsl:stylesheet ", `<xsl:stylesheet xmlns:lib="http://www.w3.org/2005/xpath-functions" `, 1)
+			src := []byte(strings.Replace(styleSource, "/f:feed/f:row", "/f:feed/f:row["+tc.test+"]", 1))
+			streamed, err := e.CompileStreamableXSLT(t.Context(), src, transform.XSLTOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			count, err := streamed.Write(t.Context(), &out, strings.NewReader(compoundStreamInput), transform.StreamableOptions{})
+			if err != nil || count != int64(len(tc.want)) || out.String() != tc.want {
+				t.Fatalf("streamed = %q, %d, %v; want %q", out.String(), count, err, tc.want)
+			}
+			style, err := e.CompileXSLT(t.Context(), src, transform.XSLTOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := e.Parse(t.Context(), []byte(compoundStreamInput))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := style.Transform(t.Context(), doc, transform.XSLTContext{})
+			if err != nil || !bytes.Equal(result.Primary, out.Bytes()) {
+				t.Fatalf("tree output = %q, %v; want %q", result.Primary, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -5673,5 +5725,29 @@ func TestXSLTStreamedShallowDescentIdentity(t *testing.T) {
 	}
 	if !result.StreamedSourceDocument() || string(output.Primary) != "<out>"+input+"</out>" {
 		t.Fatalf("streamed=%t output=%s", result.StreamedSourceDocument(), output.Primary)
+	}
+}
+
+func TestGuaranteedStreamablePredicateLimits(t *testing.T) {
+	t.Parallel()
+	source := func(test string) []byte {
+		return []byte(strings.Replace(forwardStreamStylesheet, "/f:feed/f:row", "/f:feed/f:row["+test+"]", 1))
+	}
+	e := engine(t, transform.Config{Limits: transform.Limits{MaxDepth: 10}})
+	for _, test := range []string{strings.Repeat("@label or ", 12) + "@label", strings.Repeat("not(", 12) + "@label" + strings.Repeat(")", 12)} {
+		if sheet, err := e.CompileStreamableXSLT(t.Context(), source(test), transform.XSLTOptions{}); sheet != nil || !errors.Is(err, transform.ErrLimit) {
+			t.Fatalf("deep predicate = %v, %v", sheet, err)
+		}
+	}
+	e = engine(t, transform.Config{Limits: transform.Limits{MaxOperations: 1000}})
+	sheet, err := e.CompileStreamableXSLT(t.Context(), source("@missing and @other"), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := `<feed xmlns="urn:feed">` + strings.Repeat("<row/>", 340) + "</feed>"
+	var out bytes.Buffer
+	_, err = sheet.Write(t.Context(), &out, strings.NewReader(input), transform.StreamableOptions{})
+	if !errors.Is(err, transform.ErrLimit) || out.String() != "[" {
+		t.Fatalf("filtered work = %q, %v", out.String(), err)
 	}
 }

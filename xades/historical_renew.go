@@ -1,0 +1,135 @@
+package xades
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"encoding/base64"
+	"errors"
+	"time"
+
+	"github.com/skarm/xmlsec/c14n"
+	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/evidence/ers"
+	"github.com/skarm/xmlsec/internal/historical"
+)
+
+// SealingRenewalOptions targets one record of the final sealing property.
+// RecordIndex is zero-based among its parallel records. Zero Hash renews
+// the timestamp. A stronger digest starts a new hash chain.
+type SealingRenewalOptions struct {
+	RecordIndex int
+	Hash        crypto.Hash
+	// XMLERS can attach missing validation objects to the preceding stamp
+	// before renewal, and to the new stamp. DER requires both fields empty.
+	PreviousEvidence  ValidationMaterial
+	TimestampEvidence ValidationMaterial
+}
+
+// RenewSealingEvidenceRecord renews a record without creating a new XAdES
+// property. Earlier properties are immutable because their bytes are
+// already protected. Persist the returned binding for indirect layouts.
+func (v *HistoricalValidator) RenewSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, issuer ers.TokenIssuer, options SealingRenewalOptions) (*document.Document, *HistoricalResult, error) {
+	if v == nil || v.evidenceRecords == nil || options.RecordIndex < 0 {
+		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
+	}
+
+	preflight := *v
+	preflight.sealingIssuance = true
+
+	before, _, err := preflight.Validate(ctx, doc, selected, certificateDER, at, input)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	baseline := before.Baseline()
+
+	properties := baseline.UnsignedSignatureProperties()
+	if len(properties) == 0 || properties[len(properties)-1].Name() != sealingName(sealingProperty) {
+		return nil, nil, ErrEvidenceRecord
+	}
+
+	last := properties[len(properties)-1]
+
+	children := last.Children()
+	if options.RecordIndex >= len(children) {
+		return nil, nil, ErrEvidenceRecord
+	}
+
+	prepared, err := v.prepareSealingIssuance(ctx, baseline, input)
+	if err != nil {
+		return nil, nil, errors.Join(ErrEvidenceRecord, err)
+	}
+
+	results := before.EvidenceRecords()
+
+	remaining := v.workflow.MaxTimestamps - len(prepared.result.Timestamps)
+	for _, record := range results {
+		remaining -= len(record.TokensSHA256())
+	}
+
+	if remaining <= 0 {
+		return nil, nil, errors.Join(ErrEvidenceRecord, historical.ErrLimit)
+	}
+
+	group, _, err := sealingGroup(ctx, baseline, prepared.objects, prepared.unsigned, last)
+	if err != nil {
+		return nil, nil, errors.Join(ErrEvidenceRecord, err)
+	}
+
+	target := children[options.RecordIndex]
+	current := results[len(results)-len(children)+options.RecordIndex]
+	verification := sealingOptions(v.workflow, *v.evidenceRecords, at, prepared.evidence.TSA, remaining+len(current.TokensSHA256()))
+
+	raw, err := options.renew(ctx, target, group, issuer, verification, min(v.workflow.MaxBytes, maximumSealingBytes))
+	if err != nil {
+		return nil, nil, errors.Join(ErrEvidenceRecord, err)
+	}
+
+	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, sealingFormat(target), raw, true, target)
+}
+
+func (o SealingRenewalOptions) renew(ctx context.Context, target document.Element, group [][]byte, issuer ers.TokenIssuer, verification ers.VerifyOptions, maximum int) ([]byte, error) {
+	for _, material := range []ValidationMaterial{o.PreviousEvidence, o.TimestampEvidence} {
+		if len(material.Certificates)+len(material.CRLs)+len(material.OCSPResponses) == 0 {
+			continue
+		}
+
+		if sealingFormat(target) != SealingEvidenceXML {
+			return nil, ers.ErrPolicy
+		}
+
+		if err := checkRawMaterial(ctx, material); err != nil {
+			return nil, err
+		}
+
+		if err := checkDeltaBases(ctx, material.CRLs); err != nil {
+			return nil, err
+		}
+	}
+
+	if sealingFormat(target) == SealingEvidenceXML {
+		// Retain comments and in-use namespaces when extracting the record.
+		// ERS revalidates the old chain over this serialization before issuance.
+		var original bytes.Buffer
+		if err := c14n.WriteElement(ctx, &original, target, c14n.Options{Algorithm: c14n.ExclusiveWithComments, MaxOutputBytes: maximum}); err != nil {
+			return nil, err
+		}
+
+		return ers.RenewXML(ctx, original.Bytes(), sealingXMLObjects(group), ers.XMLIssueOptions{
+			Hash: o.Hash, Issuer: issuer, Verification: verification,
+			PreviousEvidence: o.PreviousEvidence.evidence(), TimestampEvidence: o.TimestampEvidence.evidence(),
+		})
+	}
+
+	raw, err := decodeElementBase64(ctx, target, base64.StdEncoding.EncodedLen(maximum), maximum)
+	if err != nil {
+		return nil, err
+	}
+
+	if o.Hash == 0 {
+		return ers.RenewTimestampDERWithObjects(ctx, raw, group, issuer, verification)
+	}
+
+	return ers.RenewHashTreeDER(ctx, raw, group, o.Hash, issuer, verification)
+}

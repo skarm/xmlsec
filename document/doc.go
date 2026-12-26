@@ -38,7 +38,8 @@
 // [XML11DTDProfile] additionally enables bounded nonvalidating DTD processing.
 // The document edition determines how included physical entities are read.
 // Both profiles preserve Unicode sequences and do not check the optional XML
-// 1.1 full-normalization condition. Canonicalization applies to XML 1.0 snapshots.
+// 1.1 full-normalization condition. The c14n package accepts XML 1.1
+// snapshots representable in XML 1.0 with its AllowXML11 option.
 //
 // # Node selections and output
 //

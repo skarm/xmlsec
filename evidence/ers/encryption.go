@@ -1,0 +1,305 @@
+package ers
+
+import (
+	"bytes"
+	"context"
+	"encoding/asn1"
+	"fmt"
+
+	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/der"
+	"github.com/skarm/xmlsec/internal/nilcheck"
+	"github.com/skarm/xmlsec/internal/tree"
+)
+
+// Encryption pins a single archive's public encryption metadata and trusted
+// implementation. The application OID defines the format of Parameters, an
+// OCTET STRING in DER and base64 in XML. Never include secret keys.
+// Parameters must commit to the key, algorithm and all per-object randomness.
+// The same ordering of objects must be used throughout the archive lifetime.
+type Encryption struct {
+	Type       asn1.ObjectIdentifier
+	Parameters []byte
+	Provider   ArchiveCipher
+}
+
+// ArchiveCipher is bound by the caller to the pinned Encryption profile.
+// Reencrypt must reproduce the original authenticated ciphertext exactly,
+// including for initial issuance. It must reject any other plaintext for the
+// same encryption parameters if reuse would be unsafe. Open must authenticate
+// before returning plaintext. The zero-based index identifies a group member.
+// Implementations must respect cancellation and bound their output.
+type ArchiveCipher interface {
+	Reencrypt(context.Context, int, []byte) ([]byte, error)
+	Open(context.Context, int, []byte) ([]byte, error)
+}
+
+const (
+	xmlEncryption      = "EncryptionInformation"
+	xmlEncryptionType  = "EncryptionInformationType"
+	xmlEncryptionValue = "EncryptionInformationValue"
+)
+
+func (e *Encryption) validate() error {
+	if e == nil {
+		return nil
+	}
+
+	if len(e.Type) > 64 || len(e.Parameters) > maximumXMLProofBytes {
+		return ErrLimit
+	}
+
+	if len(e.Parameters) == 0 || nilcheck.IsNil(e.Provider) {
+		return ErrPolicy
+	}
+
+	if len(der.OID(e.Type)) == 0 {
+		return ErrPolicy
+	}
+
+	return nil
+}
+
+func (e *Encryption) encodeDER() []byte {
+	if e == nil {
+		return nil
+	}
+
+	return der.Ctx(derEncryptionInfoTag, der.OID(e.Type), der.Octets(e.Parameters))
+}
+
+func (e *Encryption) appendXML(root *tree.Node) {
+	if e == nil {
+		return
+	}
+
+	info := newXMLArchiveNode(root.Prefix, xmlEncryption)
+	kind := newXMLArchiveNode(root.Prefix, xmlEncryptionType)
+	xmlArchiveAppend(kind, &tree.Node{Kind: tree.TextNode, Data: e.Type.String()})
+	xmlArchiveAppend(info, kind)
+	xmlArchiveAppend(info, newXMLArchiveBinary(root.Prefix, xmlEncryptionValue, e.Parameters))
+	xmlArchiveAppend(root, info)
+}
+
+func (e *Encryption) validateXML() error {
+	if err := e.validate(); err != nil {
+		return err
+	}
+	// RFC 6283 section 8 restricts the second arc to 0..39.
+	if e != nil && e.Type[1] > 39 {
+		return ErrPolicy
+	}
+
+	return nil
+}
+
+func (e *Encryption) checkXML(ctx context.Context, element document.Element) error {
+	if err := e.validateXML(); err != nil {
+		return err
+	}
+
+	if (e != nil) != element.Valid() {
+		return ErrPolicy
+	}
+
+	if e == nil {
+		return nil
+	}
+
+	fields, err := xmlERSChildren(element)
+	if err != nil || len(fields) != 2 || fields[0].Name() != xmlERSName(xmlEncryptionType) || fields[1].Name() != xmlERSName(xmlEncryptionValue) {
+		return ErrFormat
+	}
+
+	for _, field := range []document.Element{element, fields[0], fields[1]} {
+		if len(field.Attributes()) != 0 {
+			return ErrFormat
+		}
+	}
+
+	if len(fields[0].Children()) != 0 || fields[0].Text() != e.Type.String() {
+		return ErrPolicy
+	}
+
+	params, err := xmlERSBytes(ctx, fields[1], maximumXMLProofBytes)
+	if err != nil {
+		return err
+	}
+
+	if !bytes.Equal(params, e.Parameters) {
+		return ErrPolicy
+	}
+
+	return nil
+}
+
+func (o VerifyOptions) prepareDER(ctx context.Context, objects [][]byte) (*derObjectDigests, error) {
+	targets, err := newDERObjects(objects)
+	if err != nil || o.Encryption == nil || o.ciphertext {
+		return targets, err
+	}
+
+	targets.objects, err = o.Encryption.transform(ctx, objects, false, maximumDERObjectBytes, maximumDERObjectBytes)
+
+	return targets, err
+}
+
+func (o VerifyOptions) prepareXML(ctx context.Context, objects []XMLObject) ([]XMLObject, error) {
+	if err := validateXMLObjects(ctx, objects); err != nil {
+		return nil, err
+	}
+
+	if err := o.Encryption.validateXML(); err != nil {
+		return nil, err
+	}
+
+	if o.Encryption == nil || o.ciphertext {
+		return objects, nil
+	}
+
+	raw := make([][]byte, len(objects))
+	for i, obj := range objects {
+		if obj.Element.Valid() {
+			return nil, ErrPolicy
+		}
+
+		raw[i] = obj.Data
+	}
+
+	encrypted, err := o.Encryption.transform(ctx, raw, false, maximumXMLObjectBytes, maximumXMLHashedBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return binaryObjects(encrypted), nil
+}
+
+func binaryObjects(data [][]byte) []XMLObject {
+	objects := make([]XMLObject, len(data))
+	for i, b := range data {
+		objects[i].Data = b
+	}
+
+	return objects
+}
+
+func (e *Encryption) transform(ctx context.Context, objects [][]byte, open bool, limit, total int) ([][]byte, error) {
+	if ctx == nil || e == nil {
+		return nil, ErrPolicy
+	}
+
+	if err := e.validate(); err != nil {
+		return nil, err
+	}
+
+	input, output := total, total
+	for _, b := range objects {
+		if len(b) > limit || len(b) > input {
+			return nil, ErrLimit
+		}
+
+		input -= len(b)
+	}
+
+	result := make([][]byte, len(objects))
+	for i, b := range objects {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		method := e.Provider.Reencrypt
+		if open {
+			method = e.Provider.Open
+		}
+
+		value, err := method(ctx, i, bytes.Clone(b))
+		if err != nil {
+			return nil, fmt.Errorf("%w: archive object %d: %w", ErrBinding, i, err)
+		}
+
+		if len(value) > limit || len(value) > output {
+			return nil, ErrLimit
+		}
+
+		output -= len(value)
+
+		result[i] = bytes.Clone(value)
+		if open {
+			reproduced, err := e.Provider.Reencrypt(ctx, i, bytes.Clone(value))
+			if err != nil || !bytes.Equal(reproduced, b) {
+				return nil, ErrBinding
+			}
+		} else if len(value) == 0 {
+			return nil, ErrBinding
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// RecoverDER authenticates the ciphertext group and the whole record before
+// opening any object. No plaintext is returned on any failure.
+func RecoverDER(ctx context.Context, record []byte, ciphertext [][]byte, options VerifyOptions) ([][]byte, error) {
+	if options.Encryption == nil {
+		return nil, ErrPolicy
+	}
+
+	if _, err := newDERObjects(ciphertext); err != nil {
+		return nil, err
+	}
+
+	frozen := snapshotObjects(ciphertext)
+
+	options.ciphertext = true
+	if _, err := VerifyDER(ctx, record, frozen, options); err != nil {
+		return nil, err
+	}
+
+	return options.Encryption.transform(ctx, frozen, true, maximumDERObjectBytes, maximumDERObjectBytes)
+}
+
+// RecoverXML is RecoverDER for an XMLERS record over binary ciphertexts.
+func RecoverXML(ctx context.Context, record []byte, ciphertext [][]byte, options VerifyOptions) ([][]byte, error) {
+	if options.Encryption == nil {
+		return nil, ErrPolicy
+	}
+
+	if len(ciphertext) > maximumXMLObjects {
+		return nil, ErrLimit
+	}
+
+	if err := validateXMLObjects(ctx, binaryObjects(ciphertext)); err != nil {
+		return nil, err
+	}
+
+	remaining := maximumXMLHashedBytes
+	for _, b := range ciphertext {
+		if len(b) > remaining {
+			return nil, ErrLimit
+		}
+
+		remaining -= len(b)
+	}
+
+	frozen := snapshotObjects(ciphertext)
+
+	options.ciphertext = true
+	if _, err := VerifyXML(ctx, record, binaryObjects(frozen), options); err != nil {
+		return nil, err
+	}
+
+	return options.Encryption.transform(ctx, frozen, true, maximumXMLObjectBytes, maximumXMLHashedBytes)
+}
+
+func snapshotObjects(objects [][]byte) [][]byte {
+	out := make([][]byte, len(objects))
+	for i, b := range objects {
+		out[i] = bytes.Clone(b)
+	}
+
+	return out
+}

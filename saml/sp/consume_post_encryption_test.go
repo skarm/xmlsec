@@ -115,7 +115,7 @@ func TestEncryptedWebSSO(t *testing.T) {
 				if policy.consumerDisabled {
 					consumerPolicy = nil
 				}
-				service, err := sp.NewServiceProvider(sp.Config{EntityID: spID, Metadata: partners, Requests: requests, Replay: spReplay, Signing: protocol.SigningKey{Key: c.LeafKey}, Decryption: consumerPolicy, RequireEncryption: requireEncryption})
+				service, err := sp.NewServiceProvider(sp.Config{AllowMultipleAssertions: wireBinding == metadata.HTTPPost, EntityID: spID, Metadata: partners, Requests: requests, Replay: spReplay, Signing: protocol.SigningKey{Key: c.LeafKey}, Decryption: consumerPolicy, RequireEncryption: requireEncryption})
 				if err != nil {
 					t.Fatal(err)
 				}

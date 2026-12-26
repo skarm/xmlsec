@@ -50,7 +50,7 @@ func planStreamableStylesheet(ctx context.Context, root document.Element) (*Stre
 	}
 
 	plan.render = render
-	if err := plan.streamSelection(initial, render); err != nil {
+	if err := plan.streamSelection(ctx, initial, render); err != nil {
 		return nil, err
 	}
 
@@ -66,7 +66,7 @@ func planStreamableStylesheet(ctx context.Context, root document.Element) (*Stre
 	return plan, nil
 }
 
-func (s *StreamableStylesheet) streamSelection(template document.Element, render document.Name) error {
+func (s *StreamableStylesheet) streamSelection(ctx context.Context, template document.Element, render document.Name) error {
 	if hasLiteralText(template) {
 		return streamPlanError("use xsl:text for literal stream text")
 	}
@@ -92,7 +92,7 @@ func (s *StreamableStylesheet) streamSelection(template document.Element, render
 			return streamPlanError("each streamed node must be copied once into the rendering mode")
 		}
 
-		path, filter, err := streamChildPath(inst)
+		path, filter, err := s.streamChildPath(ctx, inst)
 		if err != nil {
 			return err
 		}
@@ -108,12 +108,11 @@ func (s *StreamableStylesheet) streamSelection(template document.Element, render
 	return nil
 }
 
-type streamAttributePredicate struct {
-	name   document.Name
-	equals *string // If nil, the attribute only needs to be present.
-}
+// These predicates depend only on attributes of the candidate. Their
+// effective boolean value is independent of sequence position and size.
+type streamAttributePredicate func(document.Element) bool
 
-func streamChildPath(inst document.Element) ([]document.Name, []streamAttributePredicate, error) {
+func (s *StreamableStylesheet) streamChildPath(ctx context.Context, inst document.Element) ([]document.Name, []streamAttributePredicate, error) {
 	expr, err := xpath.Parse(streamAttr(inst, "select"))
 	if err != nil {
 		return nil, nil, err
@@ -147,7 +146,7 @@ func streamChildPath(inst document.Element) ([]document.Name, []streamAttributeP
 		names = append(names, name)
 
 		for _, expression := range step.Predicates {
-			predicate, err := streamSelectionPredicate(inst, expression)
+			predicate, err := s.streamSelectionPredicate(inst, expression, xpath.DepthLimit(ctx, maximumDepth))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -159,25 +158,104 @@ func streamChildPath(inst document.Element) ([]document.Name, []streamAttributeP
 	return names, predicates, nil
 }
 
-func streamSelectionPredicate(inst document.Element, expression xpath.Expr) (streamAttributePredicate, error) {
-	var predicate streamAttributePredicate
-
-	if comparison, ok := expression.(xpath.BinaryExpr); ok && (comparison.Op == xpath.TokenEq || comparison.Op == xpath.TokenEquals) {
-		literal, ok := comparison.Right.(xpath.LiteralExpr)
-
-		value, isString := literal.Value.(string)
-		if !ok || !isString {
-			return predicate, streamPlanError("streamed attribute comparisons require a string literal")
-		}
-
-		predicate.equals = &value
-		expression = comparison.Left
+func (s *StreamableStylesheet) streamSelectionPredicate(inst document.Element, expression xpath.Expr, depth int) (streamAttributePredicate, error) {
+	if depth <= 0 {
+		return nil, ErrLimit
 	}
 
+	s.filterWork++
+
+	switch expr := expression.(type) {
+	case xpath.BinaryExpr:
+		switch expr.Op {
+		case xpath.TokenAnd, xpath.TokenOr:
+			left, err := s.streamSelectionPredicate(inst, expr.Left, depth-1)
+			if err != nil {
+				return nil, err
+			}
+
+			right, err := s.streamSelectionPredicate(inst, expr.Right, depth-1)
+			if err != nil {
+				return nil, err
+			}
+
+			if expr.Op == xpath.TokenAnd {
+				return func(e document.Element) bool { return left(e) && right(e) }, nil
+			}
+
+			return func(e document.Element) bool { return left(e) || right(e) }, nil
+		case xpath.TokenEq, xpath.TokenEquals, xpath.TokenNe, xpath.TokenNotEquals:
+			return streamAttributeComparison(inst, expr)
+		}
+	case xpath.FunctionCall:
+		if len(expr.Args) != 1 || !streamPureFunction(inst, expr) {
+			return nil, streamPlanError("unsupported streamed predicate function")
+		}
+
+		switch expr.Name {
+		case "not":
+			match, err := s.streamSelectionPredicate(inst, expr.Args[0], depth-1)
+			if err != nil {
+				return nil, err
+			}
+
+			return func(e document.Element) bool { return !match(e) }, nil
+		// empty(false()) is false. Restrict these calls to node selections.
+		case "empty":
+			return streamAttributePresence(inst, expr.Args[0], false)
+		case "exists":
+			return streamAttributePresence(inst, expr.Args[0], true)
+		}
+	}
+
+	return streamAttributePresence(inst, expression, true)
+}
+
+func streamAttributePresence(inst document.Element, expression xpath.Expr, want bool) (streamAttributePredicate, error) {
+	name, err := streamPredicateAttribute(inst, expression)
+	if err != nil {
+		return nil, err
+	}
+
+	return func(e document.Element) bool {
+		_, present := e.Attribute(name)
+
+		return present == want
+	}, nil
+}
+
+func streamAttributeComparison(inst document.Element, expr xpath.BinaryExpr) (streamAttributePredicate, error) {
+	attr, literal := expr.Left, expr.Right
+	if _, ok := attr.(xpath.LiteralExpr); ok {
+		attr, literal = literal, attr
+	}
+
+	token, _ := literal.(xpath.LiteralExpr)
+
+	value, ok := token.Value.(string)
+	if !ok {
+		return nil, streamPlanError("streamed attribute comparisons require a string literal")
+	}
+
+	name, err := streamPredicateAttribute(inst, attr)
+	if err != nil {
+		return nil, err
+	}
+
+	equal := expr.Op == xpath.TokenEq || expr.Op == xpath.TokenEquals
+
+	return func(e document.Element) bool {
+		got, present := e.Attribute(name)
+		// Neither general nor value inequality selects an absent attribute.
+		return present && (got == value) == equal
+	}, nil
+}
+
+func streamPredicateAttribute(inst document.Element, expression xpath.Expr) (document.Name, error) {
 	path, ok := parsedStreamPath(expression)
 	if !ok || path.Absolute || len(path.Steps) != 1 || path.Steps[0].Axis != xpath.AxisAttribute ||
 		len(path.Steps[0].Predicates) != 0 || !streamSafeAttributes(inst, path.Steps) {
-		return predicate, streamPlanError("streamed predicates must test a single named attribute")
+		return document.Name{}, streamPlanError("streamed predicates must test a single named attribute")
 	}
 
 	test, _ := path.Steps[0].NodeTest.(xdm.NameTest)
@@ -188,13 +266,11 @@ func streamSelectionPredicate(inst document.Element, expression xpath.Expr) (str
 
 		name.Space, exists = inst.Namespace(test.Prefix)
 		if !exists {
-			return predicate, streamPlanError("undefined prefix in streamed attribute predicate")
+			return document.Name{}, streamPlanError("undefined prefix in streamed attribute predicate")
 		}
 	}
 
-	predicate.name = name
-
-	return predicate, nil
+	return name, nil
 }
 
 func parsedStreamPath(expr xpath.Expr) (xpath.LocationPath, bool) {

@@ -3,6 +3,7 @@ package xades
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/skarm/xmlsec/document"
@@ -52,10 +53,20 @@ func NewHistoricalPolicies(defaults *HistoricalValidator, mappings map[CreationP
 			return nil, err
 		}
 
+		// Lookup and validation must use exactly the same property snapshot.
+		if !samePropertyBinding(defaults, validator) {
+			return nil, ErrProfile
+		}
+
 		policies.mappings[id] = validator
 	}
 
 	return policies, nil
+}
+
+func samePropertyBinding(first, second *HistoricalValidator) bool {
+	a, b := first.baseline.Indirect, second.baseline.Indirect
+	return a == b || a != nil && b != nil && a.PropertyLocation == b.PropertyLocation && a.Document == b.Document && slices.Equal(a.Evidence, b.Evidence)
 }
 
 // Validate uses an untrusted local lookup hint only to select which verifier
@@ -76,7 +87,7 @@ func (p *HistoricalPolicies) ValidateProcess(ctx context.Context, policyID strin
 		return nil, report, ErrProfile
 	}
 
-	candidate, err := IdentifySigningCertificate(ctx, doc, selected, supplied)
+	candidate, err := identifySigningCertificate(ctx, doc, selected, supplied, p.defaults.baseline.Indirect)
 	if err != nil {
 		report.Cause = err
 		report.SubIndication = signatureSubIndication(err)
@@ -120,7 +131,7 @@ func (p *HistoricalPolicies) validateMode(ctx context.Context, mode ValidationPr
 		return nil, report, err
 	}
 
-	id, err := creationPolicyHint(selected)
+	id, err := creationPolicyHint(ctx, selected, p.defaults.baseline.Indirect)
 	if err != nil {
 		report.signatureFailure(err)
 
@@ -166,8 +177,8 @@ func (r *HistoricalReport) CreationPolicy() CreationPolicyID {
 	return r.creationPolicy
 }
 
-func creationPolicyHint(selected document.Element) (CreationPolicyID, error) {
-	layout, err := baselineLayoutFor(selected)
+func creationPolicyHint(ctx context.Context, selected document.Element, indirect *IndirectProperties) (CreationPolicyID, error) {
+	layout, err := indirect.layout(ctx, selected, BaselineVerifyOptions{})
 	if err != nil {
 		return CreationPolicyID{}, err
 	}

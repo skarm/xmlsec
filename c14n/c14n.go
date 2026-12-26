@@ -25,6 +25,11 @@ const (
 
 // Options selects a canonicalization algorithm, namespace prefix list and output budget.
 type Options struct {
+	// AllowXML11 enables a local preprocessing profile for XML 1.1 inputs.
+	// Canonicalization still operates on XML 1.0 data. Any character
+	// outside XML 1.0 Char or any prefixed namespace undeclaration in
+	// the snapshot returns [document.ErrUnsupported] before output.
+	AllowXML11 bool
 	// Algorithm is a canonicalization URI. Empty selects
 	// Exclusive C14N 1.0. A WithComments URI always includes selected comments.
 	Algorithm string
@@ -62,6 +67,7 @@ func WriteNodeSet(ctx context.Context, w io.Writer, set document.NodeSet, opt Op
 
 func options(opt Options) tree.CanonicalOptions {
 	return tree.CanonicalOptions{
+		AllowXML11:        opt.AllowXML11,
 		Algorithm:         opt.Algorithm,
 		Comments:          opt.WithComments,
 		InclusivePrefixes: opt.InclusivePrefixes,
@@ -69,7 +75,7 @@ func options(opt Options) tree.CanonicalOptions {
 	}
 }
 
-// OctetOptions controls XML 1.0 preprocessing for WriteOctets. A nil
+// OctetOptions controls XML preprocessing for WriteOctets. A nil
 // EntityResolver denies external access. Internal DTDs are processed within
 // the supplied document limits. Zero limits select document.DefaultLimits.
 type OctetOptions struct {
@@ -92,7 +98,10 @@ func WriteOctets(ctx context.Context, w io.Writer, src io.Reader, opt OctetOptio
 		return err
 	}
 
-	parser := tree.ParseOptions{Limits: limits, AllowDTD: true, CanonicalOctets: true, AllowSingleByteEncodings: true, BaseURI: opt.BaseURI, DTDResolver: opt.EntityResolver}
+	parser := tree.ParseOptions{
+		Limits: limits, AllowDTD: true, CanonicalOctets: true, AllowSingleByteEncodings: true,
+		AllowXML11: opt.AllowXML11, BaseURI: opt.BaseURI, DTDResolver: opt.EntityResolver,
+	}
 
 	doc, err := parser.ParseReader(ctx, src)
 	if err != nil {

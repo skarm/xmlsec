@@ -6,16 +6,21 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/skarm/xmlsec/c14n"
+	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/saml/authority"
 	"github.com/skarm/xmlsec/saml/binding"
 	"github.com/skarm/xmlsec/saml/ecp"
 	"github.com/skarm/xmlsec/saml/metadata"
@@ -56,7 +61,11 @@ func TestECPProofJava(t *testing.T) {
 					t.Fatal(err)
 				}
 				compatPath := write(t, filepath.Join(f.work, "go-cs01.xml"), xmlBytes(t, compat))
-				verifyJava(t, java(t, f, "CoreOracle", nameVerify, key.public, compatPath, "0"), false)
+				verdict := verifyJava(t, java(t, f, "CoreOracle", nameVerify, key.public, compatPath, "0"), false)
+				if len(verdict.References) != 1 || verdict.References[0] {
+					t.Fatal("ordinary processing must fail specifically at the empty-URI digest")
+				}
+				java(t, f, "ECPProofOracle", "project", key.public, compatPath)
 				output := filepath.Join(f.work, "jdk-proof.xml")
 				java(t, f, "ECPProofOracle", key.private, key.certificate, input, output, canonical, key.method)
 				verifyJava(t, java(t, f, "CoreOracle", nameVerify, key.public, output, "0"), true)
@@ -227,11 +236,16 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 	spKey := hokOracleKey(t, f, "sp", nameECDSASHA256)
 	client := hokOracleKey(t, f, "presenter", nameECDSASHA256)
 	at := time.Now().UTC()
-	const issuer, audience, recipient = "https://idp.test/entity", "https://sp.test/entity", "https://sp.test/acs"
+	const issuer, audience = "https://idp.test/entity", "https://sp.test/entity"
+	mux := http.NewServeMux()
+	server := httptest.NewTLSServer(mux)
+	defer server.Close()
+	recipient := server.URL + "/acs"
+	origin, transport := startOpenSAMLServer(t, f, idpKey, spKey, client, issuer, audience, recipient)
 	var aggregate bytes.Buffer
 	aggregate.WriteString(`<md:EntitiesDescriptor xmlns:md="` + metadata.Namespace + `">`)
 	for _, spec := range []metadata.EntityDescriptor{
-		{EntityID: issuer, ValidUntil: at.Add(time.Hour), IDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.SingleSignOnService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.SOAP, Location: "https://idp.test/sso"}}}}},
+		{EntityID: issuer, PDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.AuthzService: {{Binding: metadata.SOAP, Location: origin + "/pdp"}}}}, ValidUntil: at.Add(time.Hour), IDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.SingleSignOnService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.SOAP, Location: origin + "/sso"}}}}},
 		{EntityID: audience, ValidUntil: at.Add(time.Hour), SP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: spKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.AssertionConsumerService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.PAOS, Location: recipient, Indexed: true}}}}},
 	} {
 		d, err := metadata.Build(t.Context(), spec, at, metadata.Options{})
@@ -257,28 +271,74 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("signed-PDP-with-Destination", func(t *testing.T) {
+		c := authority.Client{EntityID: audience, Peer: issuer, Role: metadata.PolicyDecisionPoint, Metadata: partners, Signing: protocol.SigningKey{Key: spKey.signer}, Replay: replays, SOAP: binding.SOAPClient{Client: transport}}
+		subject, err := protocol.NewSubject(t.Context(), protocol.NameIdentifier{Value: "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := protocol.Query{Kind: protocol.AuthorizationQuery, Subject: subject, Resource: "urn:example:resource", Actions: []protocol.Action{{Namespace: "urn:example:actions", Value: "read"}}}
+		result, err := c.Query(t.Context(), q, time.Now().UTC())
+		if err != nil || result.Status().Code != protocol.Success || len(result.Assertions()) != 2 {
+			t.Fatalf("signed decision: %v", err)
+		}
+		for _, assertion := range result.Assertions() {
+			statements := assertion.Statements()
+			if len(statements) != 1 || statements[0].Name().Local != "AuthzDecisionStatement" {
+				t.Fatal("missing decision")
+			}
+			if decision, _ := statements[0].Attribute(document.Name{Local: "Decision"}); decision != "Permit" {
+				t.Fatal("unexpected decision")
+			}
+		}
+	})
 	for _, alternative := range []bool{false, true} {
 		t.Run(map[bool]string{false: "single-keyinfo", true: "alternative-keyinfo"}[alternative], func(t *testing.T) {
 			browser := bytes.Repeat([]byte{31}, 32)
-			out, err := service.Begin(t.Context(), sp.BeginOptions{IDP: issuer, Binding: metadata.PAOS, HolderOfKey: true, At: at, BrowserBinding: browser})
-			if err != nil {
-				t.Fatal(err)
-			}
-			challenge, err := out.PAOS()
-			if err != nil {
-				t.Fatal(err)
-			}
-			x, err := ecp.ParseHoKChallenge(t.Context(), xmlBytes(t, challenge), "https://sp.test/resource", client.cert.Raw, nil, binding.SOAPOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			output := filepath.Join(f.work, "opensaml-response.xml")
-			args := []string{"issue", idpKey.private, idpKey.certificate, client.certificate, output, issuer, audience, recipient, out.RequestID(), at.Format(time.RFC3339Nano)}
+			var challenge []byte
+			var requestID string
+			resource := server.URL + "/resource"
 			if alternative {
-				args = append(args, spKey.certificate)
+				out, err := service.Begin(t.Context(), sp.BeginOptions{IDP: issuer, Binding: metadata.PAOS, HolderOfKey: true, At: at, BrowserBinding: browser})
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, err := out.PAOS()
+				if err != nil {
+					t.Fatal(err)
+				}
+				challenge = xmlBytes(t, doc)
+				requestID = out.RequestID()
+			} else {
+				mountHoKService(mux, service, issuer, browser, client.cert.Raw)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, resource, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ecp.AdvertiseHoK(req.Header)
+				challenge = authorityReadHTTP(t, server.Client(), req)
 			}
-			oracle(t, args...)
-			raw := read(t, output)
+			x, err := ecp.ParseHoKChallenge(t.Context(), challenge, resource, client.cert.Raw, nil, binding.SOAPOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var raw []byte
+			if alternative {
+				output := filepath.Join(f.work, "opensaml-response.xml")
+				oracle(t, "issue", idpKey.private, idpKey.certificate, client.certificate, output, issuer, audience, recipient, requestID, at.Format(time.RFC3339Nano), spKey.certificate)
+				raw = read(t, output)
+			} else {
+				signed, err := x.ToIDPEnvelopedXML(t.Context(), proof.Signing{Key: client.signer, Certificate: client.cert.Raw}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/sso", bytes.NewReader(xmlBytes(t, signed)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", "text/xml;charset=UTF-8")
+				raw = authorityReadHTTP(t, transport, req)
+			}
 			returned, err := x.Finish(t.Context(), raw, binding.SOAPOptions{})
 			if err != nil {
 				t.Fatalf("OpenSAML ECP headers: %v", err)
@@ -290,7 +350,7 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: at, BrowserBinding: bytes.Repeat([]byte{32}, 32)}); err == nil {
+			if _, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: bytes.Repeat([]byte{32}, 32)}); err == nil {
 				t.Fatal("independent HoK return accepted for another browser")
 			}
 			wrongProof := filepath.Join(f.work, "wrong-key-paos-proof.xml")
@@ -299,16 +359,84 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := service.ConsumeECP(t.Context(), wrong, sp.ConsumeOptions{At: at, BrowserBinding: browser}); err == nil {
+			if _, err := service.ConsumeECP(t.Context(), wrong, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: browser}); err == nil {
 				t.Fatal("independent HoK return accepted proof of another key")
 			}
-			assertion, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: at, BrowserBinding: browser})
-			if err != nil || assertion.NameID() != "alice" || !bytes.Equal(assertion.HolderOfKeyCertificate(), client.cert.Raw) {
-				t.Fatalf("independently produced HoK return: %v", err)
+			if alternative {
+				assertion, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: browser})
+				if err != nil || assertion.NameID() != "alice" || !bytes.Equal(assertion.HolderOfKeyCertificate(), client.cert.Raw) {
+					t.Fatalf("independently produced HoK return: %v", err)
+				}
+			} else {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, x.Endpoint(), bytes.NewReader(read(t, proofFile)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", ecp.MediaType)
+				authorityReadHTTP(t, server.Client(), req)
 			}
-			if _, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: at, BrowserBinding: browser}); err == nil {
+			if _, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: browser}); err == nil {
 				t.Fatal("independent HoK return replay accepted")
 			}
 		})
 	}
+}
+
+func startOpenSAMLServer(t *testing.T, f *interopFixture, idpKey, spKey, client testKey, issuer, audience, recipient string) (string, *http.Client) {
+	t.Helper()
+	cp := f.work + string(os.PathListSeparator) + os.Getenv("OPENSAML_CLASSPATH")
+	command(t, f, true, nil, "javac", "-cp", cp, "-d", f.work, filepath.Join(f.root, "tests/interop/testdata/OpenSAMLAuthorityOracle.java"), filepath.Join(f.root, "tests/interop/testdata/OpenSAMLServer.java"))
+	origin := "https://127.0.0.1:" + authorityFreePort(t)
+	p12 := filepath.Join(f.work, "server.p12")
+	cert := filepath.Join(f.work, "server.pem")
+	command(t, f, true, nil, "keytool", "-genkeypair", "-alias", "server", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=localhost", "-ext", "SAN=IP:127.0.0.1", "-validity", "2", "-storetype", "PKCS12", "-keystore", p12, "-storepass", "changeit")
+	command(t, f, true, nil, "keytool", "-exportcert", "-alias", "server", "-rfc", "-keystore", p12, "-storepass", "changeit", "-file", cert)
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(read(t, cert)) {
+		t.Fatal("bad TLS certificate")
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	t.Cleanup(transport.CloseIdleConnections)
+	httpClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	startAuthorityProcess(t, f, "opensaml", "-Djavax.net.ssl.keyStore="+p12, "-Djavax.net.ssl.keyStorePassword=changeit", "-Dlogback.configurationFile="+filepath.Join(f.work, "oracle-logback.xml"), "-cp", cp, "OpenSAMLServer", origin, idpKey.private, idpKey.certificate, spKey.certificate, client.certificate, issuer, audience, recipient)
+	waitAuthorityHTTP(t, httpClient, origin+"/sso", http.StatusMethodNotAllowed)
+	return origin, httpClient
+}
+
+// One test browser and one registered presenter. Each HTTP hop has its own
+// verified server certificate. The IdP never receives the SP browser secret.
+func mountHoKService(mux *http.ServeMux, service *sp.ServiceProvider, issuer string, browser, certificate []byte) {
+	mux.HandleFunc("GET /resource", func(w http.ResponseWriter, r *http.Request) {
+		if !ecp.HoKNegotiated(r.Header) {
+			http.Error(w, "HoK required", http.StatusBadRequest)
+			return
+		}
+		out, err := service.Begin(r.Context(), sp.BeginOptions{IDP: issuer, Binding: metadata.PAOS, HolderOfKey: true, At: time.Now().UTC(), BrowserBinding: browser})
+		if err != nil {
+			http.Error(w, "begin", http.StatusInternalServerError)
+			return
+		}
+		challenge, err := out.PAOS()
+		if err != nil || ecp.WriteChallenge(r.Context(), w, r, challenge) != nil {
+			http.Error(w, "challenge", http.StatusInternalServerError)
+		}
+	})
+	mux.HandleFunc("POST /acs", func(w http.ResponseWriter, r *http.Request) {
+		raw, err := readAuthorityHTTPBody(r.Body, authorityHTTPBodyBytes)
+		if err != nil || r.Header.Get("Content-Type") != ecp.MediaType {
+			http.Error(w, "PAOS", http.StatusBadRequest)
+			return
+		}
+		p, err := ecp.VerifyEnvelopedXML(r.Context(), raw, proof.Options{})
+		if err != nil {
+			http.Error(w, "proof", http.StatusForbidden)
+			return
+		}
+		assertion, err := service.ConsumeECP(r.Context(), p, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: browser})
+		if err != nil || assertion.NameID() != "alice" || !bytes.Equal(assertion.HolderOfKeyCertificate(), certificate) {
+			http.Error(w, "login", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 }

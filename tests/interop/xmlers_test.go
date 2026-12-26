@@ -132,10 +132,18 @@ func checkNativeXMLERSImprint(t *testing.T, fixture *interopFixture, raw []byte,
 	t.Helper()
 
 	doc := xmlDoc(t, raw)
-	sequence := doc.Root().Children()[0]
-	selected := sequence.Children()[chain].Children()[2+stamp]
-	_, node := tree.Unwrap(selected)
-	token := one(t, node, ers.XMLNamespace, "TimeStampToken")
+	sequence := one(t, tree.Root(doc), ers.XMLNamespace, "ArchiveTimeStampSequence")
+	chains := nodes(sequence, ers.XMLNamespace, "ArchiveTimeStampChain")
+	if chain < 0 || chain >= len(chains) {
+		t.Fatalf("chain %d outside %d XMLERS chains", chain, len(chains))
+	}
+
+	stamps := nodes(chains[chain], ers.XMLNamespace, "ArchiveTimeStamp")
+	if stamp < 0 || stamp >= len(stamps) {
+		t.Fatalf("stamp %d outside %d XMLERS timestamps", stamp, len(stamps))
+	}
+
+	token := one(t, stamps[stamp], ers.XMLNamespace, "TimeStampToken")
 	checkERSBinding(t, fixture, decode64(t, text(token)), rootPEM, at, input)
 }
 

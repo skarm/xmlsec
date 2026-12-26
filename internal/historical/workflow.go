@@ -792,6 +792,7 @@ func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.
 			return out, errors.Join(ErrValidation, past.err)
 		}
 
+		out.Past = past.result
 		out.Path, out.Validation = past.result.Path(), past.result.ValidationTime()
 	}
 	// §5.6.3.4(5b/c): the imprint hash must still be reliable at a separately

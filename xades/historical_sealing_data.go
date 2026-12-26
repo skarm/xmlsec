@@ -28,56 +28,66 @@ func (v *HistoricalValidator) sealWithData(ctx context.Context, doc *document.Do
 		return nil, nil, ErrEvidenceRecord
 	}
 
-	draft, unsigned, err := sealingUnsignedDraft(ctx, doc, selected)
-	if err != nil {
-		return nil, nil, err
-	}
+	// Edit each affected snapshot once. Never infer ownership from an Id:
+	// two external documents can legally reuse it.
+	owners := []*document.Document{doc}
 
-	if err := insertSealingData(ctx, doc, unsigned, options.ValidationData); err != nil {
-		return nil, nil, err
-	}
+	if p := v.baseline.Indirect; p != nil {
+		if p.Document != nil {
+			owners[0] = p.Document
+		}
 
-	next, err := publishDraft(ctx, draft)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	nextSig, err := remapBaselineElement(doc, next, selected)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	layout, err := baselineLayoutFor(nextSig)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	entries, err := childNamed(layout.unsigned, name(nameUnsignedSignatureProperties))
-	if err != nil {
-		return nil, nil, err
-	}
-
-	for _, entry := range entries.Children() {
-		if entry.Name() == name141(nameTimeStampValidationData) {
-			if _, err := ReadValidationData(ctx, entry, ValidationDataOptions{Generating: true}); err != nil {
-				return nil, nil, err
+		for _, d := range p.Evidence {
+			if d.Reserved {
+				break
 			}
+
+			owners = append(owners, d.Document)
 		}
 	}
 
-	nextValidator, err := v.remapSealingValidator(doc, next)
-	if err != nil {
-		return nil, nil, err
+	groups := make([][]SealingTimestampData, len(owners))
+
+	for _, item := range options.ValidationData {
+		owner, _ := tree.Unwrap(item.Timestamp)
+
+		i := slices.Index(owners, owner)
+		if i < 0 {
+			return nil, nil, ErrProfile
+		}
+
+		groups[i] = append(groups[i], item)
 	}
 
-	input.CounterSignatures = slices.Clone(input.CounterSignatures)
-	for i := range input.CounterSignatures {
-		child := &input.CounterSignatures[i]
+	nextValidator, next, nextSig := v, doc, selected
 
-		child.Signature, err = remapBaselineElement(doc, next, child.Signature)
+	for i, items := range groups {
+		if len(items) == 0 {
+			continue
+		}
+
+		draft, unsigned, err := nextValidator.sealingDraftAt(ctx, next, nextSig, i-1)
 		if err != nil {
 			return nil, nil, err
 		}
+
+		if err := insertSealingData(ctx, owners[i], unsigned, items); err != nil {
+			return nil, nil, err
+		}
+
+		edited, err := publishDraft(ctx, draft)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		nextValidator, next, nextSig, err = nextValidator.bindSealingEdit(next, nextSig, edited, &input, i-1)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if err := nextValidator.checkInsertedMaterial(ctx, nextSig); err != nil {
+		return nil, nil, err
 	}
 
 	options.ValidationData = nil
@@ -142,4 +152,21 @@ func embeddedTimestampEvidence(ctx context.Context, baseline *BaselineResult, de
 	builder.evidence.TSA.Sources = detached.Sources
 
 	return builder.evidence.TSA, nil
+}
+
+func (v *HistoricalValidator) checkInsertedMaterial(ctx context.Context, nextSig document.Element) error {
+	layout, err := v.baseline.Indirect.layout(ctx, nextSig, v.baseline)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range layout.unsignedEntries() {
+		if entry.Name() == name141(nameTimeStampValidationData) {
+			if _, err := ReadValidationData(ctx, entry, ValidationDataOptions{Generating: true}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }

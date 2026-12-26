@@ -74,12 +74,10 @@ func (refs *ValidationCertificateReferences) groups() [2]certificateGroup {
 	return [2]certificateGroup{{completeCertificateRefs, refs.Complete}, {attributeCertificateRefs, refs.Attribute}}
 }
 
-func (refs *ValidationCertificateReferences) check(ctx context.Context, unsigned document.Element, embedded [][]byte, signer []byte, signed []CertificateReference, options BaselineVerifyOptions) error {
+func (refs *ValidationCertificateReferences) check(ctx context.Context, props []document.Element, embedded [][]byte, signer []byte, signed []CertificateReference, options BaselineVerifyOptions) error {
 	if refs == nil {
 		return nil
 	}
-
-	props := (&BaselineResult{unsigned: unsigned}).UnsignedSignatureProperties()
 
 	required, available, err := referenceCertificates(ctx, props, embedded)
 	if err != nil {

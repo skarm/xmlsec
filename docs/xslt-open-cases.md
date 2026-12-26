@@ -180,6 +180,10 @@ The reviewed profile passes all 2,857 selected cases.
   adjacent employee elements with no whitespace-only text nodes. Removing
   indentation from the expected XML alone satisfies every assertion.
   Only `sf-snapshot-0205` reads the input with `doc()` and has no streamed read.
+  The `saxon` subtests run the nine original stylesheets with their named
+  initial template and no principal input. They compare XML tokens including
+  all text before the layout control. Saxon-HE grounds these source documents,
+  so this comparison checks result trees only.
 - `accumulator-054`, `si-for-each-807` and `su-absorbing-201` preserve
   source indentation. Adding `xsl:strip-space` for `root`, all elements,
   and `html head` respectively satisfies the original assertions, including

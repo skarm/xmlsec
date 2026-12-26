@@ -28,6 +28,9 @@ const (
 // optional Basic/client-certificate authentication; credentials are never taken
 // from received XML. Replay must be a shared atomic store in multi-instance use.
 type Client struct {
+	// OpenAMMappingOrder explicitly selects VerifyOpenAMMappingResponse for
+	// Map against this peer. The default requires the standard element order.
+	OpenAMMappingOrder bool
 	// EntityID identifies the local requester and assertion audience.
 	EntityID string
 	// Peer is the expected authority entity ID.
@@ -176,7 +179,12 @@ func (c Client) Map(ctx context.Context, q protocol.NameIDMappingRequest, at tim
 		return nil, metadata.ErrExpired
 	}
 
-	r, err := protocol.VerifyNameIDMappingResponse(ctx, d, keys, o)
+	verify := protocol.VerifyNameIDMappingResponse
+	if c.OpenAMMappingOrder {
+		verify = protocol.VerifyOpenAMMappingResponse
+	}
+
+	r, err := verify(ctx, d, keys, o)
 	if err != nil {
 		return nil, err
 	}

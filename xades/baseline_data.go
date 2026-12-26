@@ -618,6 +618,13 @@ func baselineReferenceKey(value string, element document.Element, options Baseli
 	}
 
 	fragment := uri.Fragment
+	if p := options.Indirect; p != nil && p.Document != nil {
+		if value != p.SignatureURI+"#"+fragment {
+			return "", ErrProfile
+		}
+
+		return "#" + fragment, nil
+	}
 
 	uri.Fragment = ""
 	if uri.String() == "" {

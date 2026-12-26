@@ -22,7 +22,7 @@ func IssueDER(ctx context.Context, objects [][]byte, algorithm crypto.Hash, issu
 		return nil, err
 	}
 
-	targets, err := newDERObjects(objects)
+	targets, err := options.prepareDER(ctx, objects)
 	if err != nil {
 		return nil, err
 	}
@@ -32,20 +32,20 @@ func IssueDER(ctx context.Context, objects [][]byte, algorithm crypto.Hash, issu
 		return nil, err
 	}
 
-	stamp, err := issueDERArchiveStamp(ctx, issuer, algorithm, leaves)
+	stamp, err := issueDERArchiveStamp(ctx, issuer, algorithm, leaves, options.cmsSelection)
 	if err != nil {
 		return nil, err
 	}
 
-	record := &derArchiveRecord{algorithms: []crypto.Hash{algorithm}}
+	record := &derArchiveRecord{encryption: options.Encryption.encodeDER(), algorithms: []crypto.Hash{algorithm}}
 
 	return publishDERRecord(ctx, record, [][]byte{der.Seq(stamp)}, targets, options)
 }
 
 // RenewTimestampDER authenticates a single chain and appends a timestamp
 // on the last token's complete DER ContentInfo using the same chain digest. It
-// does not need the archived object bytes. For a record with hash-tree
-// renewals, use RenewTimestampDERWithObjects to verify every chain link.
+// does not need the archived object bytes. For encrypted records or records with
+// hash-tree renewals, use RenewTimestampDERWithObjects to verify every chain link.
 func RenewTimestampDER(ctx context.Context, data []byte, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
 	return renewTimestampDER(ctx, data, nil, issuer, options)
 }
@@ -54,22 +54,29 @@ func RenewTimestampDER(ctx context.Context, data []byte, issuer TokenIssuer, opt
 // archived objects, then appends a same-chain timestamp. The archived objects
 // are required to verify the links across any earlier hash-tree renewals.
 func RenewTimestampDERWithObjects(ctx context.Context, data []byte, objects [][]byte, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
-	targets, err := newDERObjects(objects)
-	if err != nil {
-		return nil, err
+	if objects == nil {
+		return nil, ErrPolicy
 	}
 
-	return renewTimestampDER(ctx, data, targets, issuer, options)
+	return renewTimestampDER(ctx, data, objects, issuer, options)
 }
 
-func renewTimestampDER(ctx context.Context, data []byte, targets *derObjectDigests, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
+func renewTimestampDER(ctx context.Context, data []byte, objects [][]byte, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
 	record, err := openDERRenewal(ctx, data, issuer, options)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(record.chains) > 1 && targets == nil {
-		return nil, fmt.Errorf("%w: archived objects are required to verify hash-tree renewals", ErrPolicy)
+	var targets *derObjectDigests
+	if objects != nil {
+		targets, err = options.prepareDER(ctx, objects)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if (len(record.chains) > 1 || options.Encryption != nil) && targets == nil {
+		return nil, fmt.Errorf("%w: archived objects are required for encrypted records and hash-tree renewals", ErrPolicy)
 	}
 
 	if _, err := verifyDERRecord(ctx, record, targets, options); err != nil {
@@ -84,7 +91,7 @@ func renewTimestampDER(ctx context.Context, data []byte, targets *derObjectDiges
 		return nil, err
 	}
 
-	stamp, err := issueDERArchiveStamp(ctx, issuer, previous.hash, [][]byte{imprint.Digest})
+	stamp, err := issueDERArchiveStamp(ctx, issuer, previous.hash, [][]byte{imprint.Digest}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +128,7 @@ func RenewHashTreeDER(ctx context.Context, data []byte, objects [][]byte, algori
 		return nil, ErrLimit
 	}
 
-	targets, err := newDERObjects(objects)
+	targets, err := options.prepareDER(ctx, objects)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +142,7 @@ func RenewHashTreeDER(ctx context.Context, data []byte, objects [][]byte, algori
 		return nil, err
 	}
 
-	stamp, err := issueDERArchiveStamp(ctx, issuer, algorithm, leaves)
+	stamp, err := issueDERArchiveStamp(ctx, issuer, algorithm, leaves, options.cmsSelection)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +183,7 @@ func openDERRenewal(ctx context.Context, data []byte, issuer TokenIssuer, option
 
 	// The callback may own the source slice. Preserve one stable record snapshot
 	// to avoid mixing protected bytes from before and after the callback.
-	record, err := parseDERRecord(ctx, bytes.Clone(data))
+	record, err := parseDERRecord(ctx, bytes.Clone(data), options)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +195,7 @@ func openDERRenewal(ctx context.Context, data []byte, issuer TokenIssuer, option
 	return record, nil
 }
 
-func issueDERArchiveStamp(ctx context.Context, issuer TokenIssuer, algorithm crypto.Hash, leaves [][]byte) ([]byte, error) {
+func issueDERArchiveStamp(ctx context.Context, issuer TokenIssuer, algorithm crypto.Hash, leaves [][]byte, requireList bool) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -208,7 +215,7 @@ func issueDERArchiveStamp(ctx context.Context, issuer TokenIssuer, algorithm cry
 		return nil, fmt.Errorf("%w: timestamp token size", ErrLimit)
 	}
 
-	if len(leaves) == 1 {
+	if len(leaves) == 1 && !requireList {
 		return der.Seq(data), nil
 	}
 
@@ -232,7 +239,7 @@ func (r *derArchiveRecord) chainBytes() [][]byte {
 func publishDERRecord(ctx context.Context, source *derArchiveRecord, chains [][]byte, objects *derObjectDigests, options VerifyOptions) ([]byte, error) {
 	data := encodeDERRecord(source, chains)
 
-	parsed, err := parseDERRecord(ctx, data)
+	parsed, err := parseDERRecord(ctx, data, options)
 	if err != nil {
 		return nil, err
 	}
@@ -251,5 +258,5 @@ func encodeDERRecord(record *derArchiveRecord, chains [][]byte) []byte {
 		algorithms = append(algorithms, der.Seq(der.OID(oid)))
 	}
 
-	return der.Seq(der.Int(derVersion), der.Seq(algorithms...), record.cryptoInfos, der.Seq(chains...))
+	return der.Seq(der.Int(derVersion), der.Seq(algorithms...), record.cryptoInfos, record.encryption, der.Seq(chains...))
 }

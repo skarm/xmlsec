@@ -34,19 +34,19 @@ const (
 // membership. To verify a data group, supply all members of its first hash list.
 // Evidence records can be up to 16 MiB and contain up to 64 archive timestamps.
 // At most 64 objects and 64 MiB total object octets may be supplied. The profile
-// uses RFC 3161 SHA-2 tokens and sibling lists above the first hash-tree level.
-// cryptoInfos and archive attributes confer no trust. encryptionInfo is unsupported.
+// defaults to RFC 3161 SHA-2 tokens and sibling lists above the first hash-tree level.
+// cryptoInfos and archive attributes confer no trust. Encryption requires a pinned profile.
 func VerifyDER(ctx context.Context, data []byte, objects [][]byte, options VerifyOptions) (*Result, error) {
 	if err := validateDEROptions(ctx, options); err != nil {
 		return nil, err
 	}
 
-	targets, err := newDERObjects(objects)
+	record, err := parseDERRecord(ctx, data, options)
 	if err != nil {
 		return nil, err
 	}
 
-	record, err := parseDERRecord(ctx, data)
+	targets, err := options.prepareDER(ctx, objects)
 	if err != nil {
 		return nil, err
 	}
@@ -55,8 +55,12 @@ func VerifyDER(ctx context.Context, data []byte, objects [][]byte, options Verif
 }
 
 func validateDEROptions(ctx context.Context, options VerifyOptions) error {
-	if ctx == nil || options.Verifier == nil || options.Now.IsZero() || options.DERHashRenewalOrder > DERSortedHashRenewal || options.MaxTimestamps < 0 || options.MaxTimestamps > maximumDERStamps {
+	if ctx == nil || options.checkTimestampPolicy(false) != nil || options.Now.IsZero() || options.DERHashRenewalOrder > DERSortedHashRenewal || options.MaxTimestamps < 0 || options.MaxTimestamps > maximumDERStamps {
 		return ErrPolicy
+	}
+
+	if err := options.Encryption.validate(); err != nil {
+		return err
 	}
 
 	return ctx.Err()
@@ -122,6 +126,15 @@ func verifyDERRecord(ctx context.Context, record *derArchiveRecord, objects *der
 			return nil, err
 		}
 
+		levels := chain.stamps[0].levels
+		if options.cmsSelection && len(levels) == 0 {
+			return nil, ErrBinding
+		}
+
+		if (options.cmsSelection || options.Encryption != nil) && len(levels) > 0 && len(levels[0]) != len(first) {
+			return nil, ErrBinding
+		}
+
 		bindings, err = bindDERChain(ctx, bindings, chain, first)
 		if err != nil {
 			return nil, fmt.Errorf("archive chain %d: %w", i+1, err)
@@ -153,14 +166,14 @@ func bindDERChain(ctx context.Context, bindings []archiveBinding, chain derArchi
 			return nil, fmt.Errorf("archive timestamp %d: %w", i+1, err)
 		}
 
-		bindings = append(bindings, archiveBinding{token: stamp.token, imprint: imprint, chainStart: i == 0})
+		bindings = append(bindings, archiveBinding{token: stamp.token, alternative: stamp.alternative, imprint: imprint, chainStart: i == 0})
 	}
 
 	return bindings, nil
 }
 
 func bindDERStamp(stamp derArchiveStamp, leaves [][]byte) (timestamp.Imprint, error) {
-	actual := stamp.token.UnverifiedInfo().Imprint()
+	actual := stamp.imprint
 	if len(stamp.levels) == 0 {
 		if len(leaves) == 0 || len(leaves) == 1 && bytes.Equal(leaves[0], actual.Digest) {
 			return actual, nil

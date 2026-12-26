@@ -10,6 +10,7 @@ import (
 	"github.com/skarm/xmlsec/internal/tree"
 	"github.com/skarm/xmlsec/saml/internal/profile"
 	"github.com/skarm/xmlsec/saml/internal/xmlutil"
+	"github.com/skarm/xmlsec/saml/metadata"
 )
 
 // Mapping payloads contain the original identifier and policy/result identifier
@@ -307,6 +308,22 @@ func SignNameIDMappingResponse(ctx context.Context, s NameIDMappingResponse, key
 // VerifyNameIDMappingResponse validates the peer, signature, time and request
 // correlation. Opaque encrypted output can be forwarded without decrypting it.
 func VerifyNameIDMappingResponse(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ExchangeOptions) (*VerifiedNameIDMappingResponse, error) {
+	return verifyMappingResponse(ctx, d, keys, o, false)
+}
+
+// VerifyOpenAMMappingResponse verifies the signed SOAP success format emitted
+// by OpenAM 16.1.4 with EncryptedID before Status. Use only for a configured
+// peer with this non-schema order. The original signed document is verified
+// unchanged. Plaintext identifiers and failure statuses are never accepted.
+func VerifyOpenAMMappingResponse(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ExchangeOptions) (*VerifiedNameIDMappingResponse, error) {
+	if o.Binding != metadata.SOAP || o.redirect {
+		return nil, ErrProfile
+	}
+
+	return verifyMappingResponse(ctx, d, keys, o, true)
+}
+
+func verifyMappingResponse(ctx context.Context, d *document.Document, keys []crypto.PublicKey, o ExchangeOptions, openAM bool) (*VerifiedNameIDMappingResponse, error) {
 	if !profile.ID(o.ExpectedRequestID) {
 		return nil, ErrProfile
 	}
@@ -324,20 +341,31 @@ func VerifyNameIDMappingResponse(ctx context.Context, d *document.Document, keys
 		return nil, ErrProfile
 	}
 
-	s, err := readStatus(cs[0])
+	status, identifier := cs[0], cs[1]
+	if openAM {
+		if cs[0].Name() != xmlutil.Name(AssertionNamespace, xmlNameEncryptedID) {
+			return nil, ErrProfile
+		}
+
+		identifier, status = cs[0], cs[1]
+	}
+
+	s, err := readStatus(status)
 	if err != nil {
+		return nil, err
+	}
+
+	if openAM && s.Code != Success {
+		return nil, ErrProfile
+	}
+
+	if err := mappedIdentifier(identifier); err != nil {
 		return nil, err
 	}
 
 	r := &VerifiedNameIDMappingResponse{header: h, requestID: o.ExpectedRequestID, status: s}
 	if s.Code == Success {
-		if err := mappedIdentifier(cs[1]); err != nil {
-			return nil, err
-		}
-
-		r.identifier, err = tree.ScopeDocument(d, cs[1])
-	} else if err := mappedIdentifier(cs[1]); err != nil {
-		return nil, err
+		r.identifier, err = tree.ScopeDocument(d, identifier)
 	}
 
 	return r, err

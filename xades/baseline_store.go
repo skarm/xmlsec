@@ -94,8 +94,7 @@ func (s *PolicyStore) build(policy *SignaturePolicy, opt BaselineVerifyOptions) 
 func readPolicyStore(ctx context.Context, layout baselineLayout, opt *BaselineVerifyOptions) (*PolicyStore, error) {
 	var found *PolicyStore
 
-	r := BaselineResult{unsigned: layout.unsigned}
-	for _, node := range r.UnsignedSignatureProperties() {
+	for _, node := range layout.unsignedEntries() {
 		if node.Name() != name141(namePolicyStore) {
 			continue
 		}

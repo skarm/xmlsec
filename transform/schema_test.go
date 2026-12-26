@@ -48,6 +48,35 @@ func TestSchemaAwareXPath(t *testing.T) {
 		{`data(/t:account/t:balance) instance of t:Money`, true},
 		{`data(/t:account/t:balance) + 2.25 eq 3.75`, true},
 		{`data(/t:account/t:amounts) instance of t:Money+`, true},
+		{`sum(/t:account/t:amounts) eq 3.25`, true},
+		{`avg(/t:account/t:amounts) eq 1.625`, true},
+		{`max(/t:account/t:amounts) eq 2.25`, true},
+		{`count(distinct-values((/t:account/t:amounts, 1))) eq 2`, true},
+		{`deep-equal(data([/t:account/t:amounts, /t:account/t:note]), (1, 2.25))`, true},
+		{`data(/t:account/t:amounts) instance of xs:decimal+`, true},
+		{`/t:account/t:amounts = 2.25`, true},
+		{`/t:account/t:amounts = 3.25`, false},
+		{`empty(/t:account/t:note eq 'x')`, true},
+		{`empty(/t:account/t:note + 1)`, true},
+		{`empty(/t:account/t:note cast as xs:integer?)`, true},
+		{`/t:account/t:note castable as xs:integer?`, true},
+		{`/t:account/t:amounts castable as xs:decimal?`, false},
+		{`(function($x as xs:decimal*){sum($x)})(/t:account/t:amounts) eq 3.25`, true},
+		{`(function($x as xs:decimal*){empty($x)})(/t:account/t:note)`, true},
+		{`string(number(/t:account/t:note)) eq 'NaN'`, true},
+		{`empty(abs(/t:account/t:note))`, true},
+		{`count(index-of(/t:account/t:amounts, 2.25)) eq 1`, true},
+		{`string-join(/t:account/t:amounts, '|') eq '1|2.25'`, true},
+		{`t:Amounts('1 2.25') instance of t:Money+`, true},
+		{`'1 2.25' castable as t:Amounts`, true},
+		{`'1 -1' castable as t:Amounts`, false},
+		{`deep-equal('1 2.25' cast as t:Amounts, (1, 2.25))`, true},
+		{`deep-equal(for $v in data(/t:account/t:amounts) return $v + 1,(2,3.25))`, true},
+		{`t:Money('4.5') instance of xs:decimal`, true},
+		{`(t:Money('4.5') + 1) instance of t:Money`, false},
+		{`/t:account/t:note instance of element(t:note, xs:token?)`, true},
+		{`/t:account/t:note instance of element(t:note, xs:token)`, false},
+		{`/t:account/t:amounts instance of element(t:amounts, t:Amounts)`, true},
 		{`sum(data(/t:account/t:amounts)) eq 3.25`, true},
 		{`nilled(/t:account/t:note) and empty(data(/t:account/t:note))`, true},
 		{`exists(id('a')/t:balance)`, true},
@@ -238,4 +267,33 @@ func newTypedEngine(t *testing.T) (*transform.Engine, *document.Document) {
 	}
 
 	return engine, snapshot
+}
+
+func TestXPathTypedCardinalityAfterAtomization(t *testing.T) {
+	t.Parallel()
+	e, snapshot := newTypedEngine(t)
+	typed, err := e.ValidateXML(t.Context(), snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expr := range []string{
+		"/t:account/t:amounts eq 2.25",
+		"/t:account/t:amounts + 1",
+		"/t:account/t:amounts cast as xs:decimal",
+		"/t:account/t:note cast as xs:integer",
+		"(function($x as xs:decimal){$x})(/t:account/t:amounts)",
+		"(function($x as xs:token){$x})(/t:account/t:note)",
+	} {
+		t.Run(expr, func(t *testing.T) {
+			t.Parallel()
+			q, err := e.CompileXPath(t.Context(), expr, transform.XPathOptions{Namespaces: map[string]string{"t": "urn:typed"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = q.Evaluate(t.Context(), typed, transform.XPathContext{})
+			if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XPTY0004" {
+				t.Fatalf("cardinality error = %v, want XPTY0004", err)
+			}
+		})
+	}
 }

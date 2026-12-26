@@ -67,9 +67,11 @@ final class BrowserOracle {
         verifier.update(query.substring(0,query.indexOf("&Signature=")).getBytes(StandardCharsets.US_ASCII));
         if (!verifier.verify(Base64.getDecoder().decode(parts.get("Signature")))) throw new IllegalStateException("request signature");
         Element request;
-        try (var inflater = new Inflater(true);
-             var data = new InflaterInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(parts.get("SAMLRequest"))),inflater)) {
+        var inflater = new Inflater(true);
+        try (var data = new InflaterInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(parts.get("SAMLRequest"))),inflater)) {
             request = DetachedOracle.builder().parse(data).getDocumentElement();
+        } finally {
+            inflater.end();
         }
         if (!sso.equals(request.getAttribute("Destination")) || !acs.equals(request.getAttribute("AssertionConsumerServiceURL"))
                 || !"urn:test:sp".equals(one(request,A,"Issuer").getTextContent())

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/fips140"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -47,15 +48,8 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
-	chain := testcert.New(t)
-	rootTemplate := *chain.Root
-	rootTemplate.NotBefore, rootTemplate.NotAfter = now.Add(-time.Hour), now.Add(48*time.Hour)
-	chain.Root = testcert.Issue(t, &rootTemplate, &rootTemplate, chain.Root.PublicKey, chain.RootKey)
-	leafTemplate := *chain.Leaf
 	const endpoint = "https://issuer.example/ocsp"
-	leafTemplate.OCSPServer = []string{endpoint}
-	leafTemplate.NotBefore, leafTemplate.NotAfter = now.Add(-time.Hour), now.Add(24*time.Hour)
-	chain.Leaf = testcert.Issue(t, &leafTemplate, chain.Root, chain.Leaf.PublicKey, chain.RootKey)
+	chain := ocspHTTPChain(t, now, endpoint, "")
 	target := pki.OCSPTarget{CertificateDER: chain.Leaf.Raw, IssuerDER: chain.Root.Raw}
 
 	root := write(t, filepath.Join(fixture.work, "issuer.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain.Root.Raw}))
@@ -67,14 +61,7 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 	if _, e := ocsphttp.SelectAIAEndpoint(target.CertificateDER, []string{endpoint + "/other"}); e == nil {
 		t.Fatal("unapproved endpoint")
 	}
-	rawKey, err := x509.MarshalPKCS8PrivateKey(chain.RootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	key := write(t, filepath.Join(fixture.work, "issuer.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rawKey}))
-	index := write(t, filepath.Join(fixture.work, "index.txt"), []byte(fmt.Sprintf("V\t%s\t\t%02X\tunknown\t/CN=test signer\n",
-		chain.Leaf.NotAfter.UTC().Format("060102150405Z"), chain.Leaf.SerialNumber)))
+	key, index := ocspIssuerFiles(t, fixture, chain)
 	requestFile := filepath.Join(fixture.work, "openssl-request.der")
 	openSSL(t, "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-reqout", requestFile)
 	requestDER := read(t, requestFile)
@@ -88,21 +75,7 @@ func TestOCSPHTTPOpenSSL(t *testing.T) {
 	}
 
 	t.Run("OpenSSL request to Go responder", func(t *testing.T) {
-		handler, err := ocsphttp.NewResponder(ocsphttp.ResponderConfig{
-			Path: statusRoute, Profile: pki.OCSPRFC9919,
-			Signer: chain.RootKey, ResponderCertificateDER: chain.Root.Raw,
-			StatusSource: func(context.Context, pki.OCSPCertID) (pki.OCSPResponseEntry, error) {
-				return pki.OCSPResponseEntry{
-					Target: target, Status: pki.OCSPGood,
-					ThisUpdate: now.Add(-time.Minute), NextUpdate: now.Add(time.Hour),
-				}, nil
-			},
-			Now: func() time.Time { return now },
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-
+		handler := ocspHTTPResponder(t, chain, now, statusRoute)
 		server := httptest.NewServer(handler)
 		defer server.Close()
 		// Form the GET URL from OpenSSL's request and check the returned DER
@@ -228,4 +201,135 @@ func verifyLightweightNonce(t *testing.T, target pki.OCSPTarget, plain []byte, s
 		t.Fatal(err)
 	}
 	verify(sign(other), false, false)
+}
+
+func ocspHTTPChain(t *testing.T, now time.Time, endpoint, serverName string) testcert.Chain {
+	t.Helper()
+	chain := testcert.New(t)
+	rootTemplate := *chain.Root
+	rootTemplate.NotBefore, rootTemplate.NotAfter = now.Add(-time.Hour), now.Add(48*time.Hour)
+	chain.Root = testcert.Issue(t, &rootTemplate, &rootTemplate, chain.Root.PublicKey, chain.RootKey)
+	leafTemplate := *chain.Leaf
+	if serverName != "" {
+		leafTemplate.DNSNames = []string{serverName}
+		leafTemplate.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	}
+	leafTemplate.OCSPServer = []string{endpoint}
+	leafTemplate.NotBefore, leafTemplate.NotAfter = now.Add(-time.Hour), now.Add(24*time.Hour)
+	chain.Leaf = testcert.Issue(t, &leafTemplate, chain.Root, chain.Leaf.PublicKey, chain.RootKey)
+	return chain
+}
+
+func ocspHTTPResponder(t *testing.T, chain testcert.Chain, now time.Time, route string) *ocsphttp.Responder {
+	t.Helper()
+	target := pki.OCSPTarget{CertificateDER: chain.Leaf.Raw, IssuerDER: chain.Root.Raw}
+	handler, err := ocsphttp.NewResponder(ocsphttp.ResponderConfig{
+		Path: route, Profile: pki.OCSPRFC9919,
+		Signer: chain.RootKey, ResponderCertificateDER: chain.Root.Raw,
+		StatusSource: func(context.Context, pki.OCSPCertID) (pki.OCSPResponseEntry, error) {
+			return pki.OCSPResponseEntry{
+				Target: target, Status: pki.OCSPGood,
+				ThisUpdate: now.Add(-time.Minute), NextUpdate: now.Add(time.Hour),
+			}, nil
+		},
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return handler
+}
+
+func TestOCSPStapleOpenSSL(t *testing.T) {
+	selected(t, "portable")
+	if fips140.Enabled() {
+		t.Skip("RFC 9919 responder byKey uses SHA-1")
+	}
+	fixture := newInteropFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	chain := ocspHTTPChain(t, now, "https://issuer.example/ocsp", "server.example")
+	file := func(name string) string { return filepath.Join(fixture.work, name) }
+	root := write(t, file("issuer.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain.Root.Raw}))
+	leaf := write(t, file("leaf.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain.Leaf.Raw}))
+	limited, err := ocsphttp.LimitResponder(ocspHTTPResponder(t, chain, now, "/ocsp"), ocsphttp.RequestLimits{
+		Window: time.Minute, MaxRequests: 10, MaxPerIP: 1, MaxConcurrent: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responder := httptest.NewServer(limited)
+	defer responder.Close()
+	reply := file("go-response.der")
+	args := []string{"ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-url", responder.URL + "/ocsp", "-CAfile", root, "-verify_other", root}
+	out, diag := command(t, fixture, true, nil, "openssl", append(args, "-respout", reply)...)
+	if !bytes.Contains(out, []byte(leaf+": good")) || !bytes.Contains(diag, []byte("Response verify OK")) {
+		t.Fatalf("status: %s %s", out, diag)
+	}
+	out, diag = command(t, fixture, false, nil, "openssl", args...)
+	if !bytes.Contains(append(out, diag...), []byte("429")) || limited.Stats() != (ocsphttp.RequestStats{Accepted: 1, RateLimited: 1}) {
+		t.Fatalf("limit: %+v %s %s", limited.Stats(), out, diag)
+	}
+
+	cert := tls.Certificate{Certificate: [][]byte{chain.Leaf.Raw}, PrivateKey: chain.LeafKey}
+	name := chain.Leaf.DNSNames[0]
+	policy := ocsphttp.StaplePolicy{}
+	t.Run("OpenSSL client", func(t *testing.T) {
+		raw := read(t, reply)
+		server := httptest.NewUnstartedServer(http.NotFoundHandler())
+		server.TLS = &tls.Config{GetCertificate: policy.GetCertificate(cert, chain.Root.Raw, func() []byte { return raw })}
+		server.StartTLS()
+		defer server.Close()
+		stdout, stderr := command(t, fixture, true, nil, "openssl", "s_client", "-connect", server.Listener.Addr().String(), "-servername", name,
+			"-verify_hostname", name, "-verify_return_error", "-CAfile", root, "-status")
+		transcript := bytes.Join([][]byte{stdout, stderr}, []byte("\n"))
+		for _, want := range []string{"Verify return code: 0 (ok)", "OCSP Response Status: successful", "Cert Status: good", "Hash Algorithm: sha256"} {
+			if !bytes.Contains(transcript, []byte(want)) {
+				t.Fatalf("missing %q: %s", want, transcript)
+			}
+		}
+	})
+
+	t.Run("Go client", func(t *testing.T) {
+		key, index := ocspIssuerFiles(t, fixture, chain)
+		response := file("openssl.der")
+		command(t, fixture, true, nil, "openssl", "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-index", index,
+			"-rsigner", root, "-rkey", key, "-CA", root, "-ndays", "1", "-resp_key_id", "-respout", response)
+		// Serve OpenSSL's bytes unchanged so only the client validates the response.
+		pair := cert
+		pair.OCSPStaple = read(t, response)
+		server := httptest.NewUnstartedServer(http.NotFoundHandler())
+		server.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+		server.StartTLS()
+		defer server.Close()
+		roots := x509.NewCertPool()
+		roots.AddCert(chain.Root)
+		transport := &http.Transport{TLSClientConfig: &tls.Config{ServerName: name, RootCAs: roots, VerifyConnection: policy.VerifyConnection}}
+		defer transport.CloseIdleConnections()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.TLS == nil || !bytes.Equal(resp.TLS.OCSPResponse, pair.OCSPStaple) {
+			t.Fatal("missing or changed OpenSSL staple")
+		}
+	})
+}
+
+func ocspIssuerFiles(t *testing.T, fixture *interopFixture, chain testcert.Chain) (string, string) {
+	t.Helper()
+	rawKey, err := x509.MarshalPKCS8PrivateKey(chain.RootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := write(t, filepath.Join(fixture.work, "issuer.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rawKey}))
+	index := write(t, filepath.Join(fixture.work, "index.txt"), []byte(fmt.Sprintf("V\t%s\t\t%02X\tunknown\t/CN=test signer\n",
+		chain.Leaf.NotAfter.UTC().Format("060102150405Z"), chain.Leaf.SerialNumber)))
+	return key, index
 }

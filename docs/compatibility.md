@@ -4,6 +4,8 @@ Full standards conformance and an independent security audit have not been
 established. See [standards](standards.md) for primary sources and
 [conformance](conformance.md) for the requirements and evidence register.
 
+See the [integration review](integration-review.md) for recent results and open checks across seven profiles.
+
 ## Public API
 
 Starting with v1.0.0, the module preserves source compatibility across 1.x
@@ -23,8 +25,9 @@ rejected. The supported profiles below define the scope of interoperability.
   entities; character references and the five predefined entities are accepted.
   XML 1.1 is opt-in through `document.XML11Profile` or `XML11DTDProfile`.
   The selected profile supports restricted character references, XML 1.1
-  newline normalization and Namespaces 1.1 undeclarations. UTF-32 and
-  canonicalization of XML 1.1 input remain outside these profiles.
+  newline normalization and Namespaces 1.1 undeclarations. UTF-32 is unsupported.
+  `c14n.Options.AllowXML11` accepts parsed XML 1.1 only when the complete
+  tree is representable in XML 1.0. See the [JDK comparison](xml-profile-review.md#canonicalizing-xml-11-input).
 - Exclusive C14N and Canonical XML 1.0/1.1, with/without comments, over documents,
   subtrees and node sets. Sparse selections can produce fragments.
   `c14n.WriteOctets` adds bounded nonvalidating DTD processing and selected
@@ -93,6 +96,9 @@ rejected. The supported profiles below define the scope of interoperability.
   signed freshness, and HTTP caching. Its responder requires a SHA-1 `byKey`
   identifier, which Go FIPS mode disallows. Status lookup, requester trust and
   clock accuracy are application responsibilities.
+  [StaplePolicy and LimitResponder](../pki/ocsphttp/README.md) enable verified
+  TLS status and per-instance HTTP limits. The application refreshes staples
+  and chooses request, address and concurrency budgets.
 - Standalone historical certificate validation through `pki/history`, using exact
   DER certificates and CRLs or OCSP responses covered by validated RFC 3161 tokens.
   The caller supplies the past validation time, observation time and offline TSA
@@ -125,13 +131,17 @@ rejected. The supported profiles below define the scope of interoperability.
   trust or a validation level. `NewHistoricalValidator` implements a bounded
   EN 319 102-1 V1.4.1 workflow. Optional historical policies verify bounded
   countersignature trees and signer attributes under separate authority trust,
-  and direct DER/XML `SealingEvidenceRecords` over the authenticated archive
-  group. A serial seal can preserve an older record across TSA expiration.
+  and DER/XML `SealingEvidenceRecords` over the authenticated archive
+  group in direct, mixed or ordered external property documents.
+  A serial seal can preserve an older record across TSA expiration.
+  [Embedded validation](ades-review.md#sealing-records) requires a verified
+  signature timestamp and rejects detached signer and TSA material.
   Other preservation properties and indication branches remain outside that subset.
 - `evidence/ers` issues, verifies and renews selected RFC 4998 DER and RFC 6283
-  XML evidence records over exact bounded objects. Both formats use RFC 3161
-  timestamps under explicit offline trust. Encryption reconstruction and
-  alternate timestamp mechanisms remain outside the selected profiles.
+  XML evidence records over exact bounded objects. Both formats default to
+  RFC 3161 timestamps under explicit offline trust. [Optional extensions](ers-extensions.md)
+  support pinned timestamp providers, authenticated reconstruction and
+  recovery of encrypted objects, and DER records in selected CMS containers.
 - Signed SAML metadata and solicited WebSSO over POST/Redirect/Artifact or PAOS,
   with encrypted assertions, NameIDs and attributes. SLO and NameID management
   use application-owned atomic session state; type 0x0004 artifacts are
@@ -145,6 +155,10 @@ rejected. The supported profiles below define the scope of interoperability.
   bearer SSO over POST or Artifact uses explicit partner allowlists. Web SSO
   proxying binds both exchanges and enforces signed proxy and audience limits.
   Web SSO can select concrete BaseID schemas through application policy.
+  The SP requires one assertion by default. With `AllowMultipleAssertions`,
+  a signed envelope may carry up to eight complete plaintext login assertions
+  for one subject and session. The SP selects one and reserves all replay IDs
+  in one operation. See [login sets](saml-core-review.md#multiple-bearer-assertions-e26).
   Independent test coverage
   and peer limitations are in [testing](testing.md#saml-interoperability).
   Protocol-level HMAC requires separately provisioned `SharedSecret` credentials;
@@ -246,6 +260,9 @@ and assert these differences separately:
   the literal relative URI in the tested inherited `xml:base` case. Native/Go
   signature exchanges use explicit native URI mappings; they do not establish
   native recursive traversal or matching XML Base semantics.
+- xmlsec1 1.3.10 and 1.3.13 reject explicit RSA-OAEP `KeySize` during
+  parameter parsing. Only 1.3.10 accepts a CBC padding length of zero.
+  Go rejects that padding. See the [native controls](profile-review-211.md).
 - xmlsec1 XML replacement rejects empty plaintext, while its `DecryptToBuffer`
   API authenticates empty GCM input and returns size zero. Empty Go byte/Content
   plaintext is supported. Empty native XML replacements are diagnostic cases,

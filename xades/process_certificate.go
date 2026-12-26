@@ -31,11 +31,15 @@ type SigningCertificateCandidate struct {
 // present a single certificate in a signed KeyInfo is required. No URI is
 // fetched. The returned bytes do not establish trust or profile acceptance.
 func IdentifySigningCertificate(ctx context.Context, doc *document.Document, selected document.Element, supplied []byte) (*SigningCertificateCandidate, error) {
+	return identifySigningCertificate(ctx, doc, selected, supplied, nil)
+}
+
+func identifySigningCertificate(ctx context.Context, doc *document.Document, selected document.Element, supplied []byte, indirect *IndirectProperties) (*SigningCertificateCandidate, error) {
 	if err := checkBaseFormat(ctx, doc, selected); err != nil {
 		return nil, err
 	}
 
-	refs, err := signingReferences(selected)
+	refs, err := signingReferences(ctx, selected, indirect)
 	if err != nil {
 		return nil, err
 	}
@@ -83,13 +87,15 @@ func IdentifySigningCertificate(ctx context.Context, doc *document.Document, sel
 	return nil, ErrNoSigningCertificate
 }
 
-func signingReferences(selected document.Element) ([]document.Element, error) {
-	qualifying, err := findBaselineQualifying(selected)
-	if err != nil || !qualifying.Valid() {
-		return nil, err
+func signingReferences(ctx context.Context, selected document.Element, indirect *IndirectProperties) ([]document.Element, error) {
+	if indirect == nil {
+		qualifying, err := findBaselineQualifying(selected)
+		if err != nil || !qualifying.Valid() {
+			return nil, err
+		}
 	}
 
-	layout, err := baselineLayoutFor(selected)
+	layout, err := indirect.layout(ctx, selected, BaselineVerifyOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +199,12 @@ func (p ValidationProcesses) ValidateIdentified(ctx context.Context, maximum Val
 		return nil, report, report.Cause
 	}
 
-	candidate, err := IdentifySigningCertificate(ctx, doc, selected, supplied)
+	var indirect *IndirectProperties
+	if mode == ProcessHistorical {
+		indirect = p.Historical.baseline.Indirect
+	}
+
+	candidate, err := identifySigningCertificate(ctx, doc, selected, supplied, indirect)
 	if err != nil {
 		report.Cause = err
 

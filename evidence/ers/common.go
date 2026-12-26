@@ -28,7 +28,8 @@ var (
 	ErrTrust = errors.New("evidence record timestamp validation failed")
 )
 
-// TokenIssuer returns a complete RFC 3161 TimeStampToken ContentInfo (DER) for
+// TokenIssuer returns a complete RFC 3161 TimeStampToken ContentInfo (DER)
+// or the configured alternative timestamp for
 // the supplied imprint. The caller implements any TSA transport and must honor
 // context cancellation. The record operation independently verifies the token.
 type TokenIssuer interface {
@@ -45,10 +46,13 @@ func (f TokenIssuerFunc) Issue(ctx context.Context, imprint timestamp.Imprint) (
 
 // VerifyOptions selects TSA trust and an explicit present validation time.
 type VerifyOptions struct {
-	Verifier *timestamp.Verifier
-	Now      time.Time
-	Evidence pki.Evidence
-	History  pki.HistoricalOptions
+	// Alternative explicitly replaces RFC 3161 for the entire record. Leave
+	// Verifier, Evidence, History and MissingAccuracy unset in that mode.
+	Alternative *AlternativeTimestamp
+	Verifier    *timestamp.Verifier
+	Now         time.Time
+	Evidence    pki.Evidence
+	History     pki.HistoricalOptions
 	// DERHashRenewalOrder selects the digest pair order for RFC 4998 hash-tree
 	// renewal. Zero uses data before the previous sequence, per §5.2 step 4.
 	// This setting has no effect on XMLERS.
@@ -59,7 +63,12 @@ type VerifyOptions struct {
 	// MaxTimestamps limits timestamp authentication work. Zero uses the record
 	// format's maximum. A positive value must be at most 64.
 	MaxTimestamps int
-	protection    *historical.ArchiveProtection
+	// Encryption selects plaintext input and pins the required encryption
+	// metadata. Nil requires that the record omit encryption information.
+	Encryption   *Encryption
+	cmsSelection bool
+	ciphertext   bool
+	protection   *historical.ArchiveProtection
 }
 
 // WithArchiveProtection selects the independently verified covering record and
@@ -108,7 +117,7 @@ func (r *Result) LastTime() time.Time {
 	return r.last
 }
 
-// InitialTokenSHA256 identifies the exact authenticated initial token DER.
+// InitialTokenSHA256 identifies the authenticated initial token (DER or canonical XML).
 func (r *Result) InitialTokenSHA256() [sha256.Size]byte {
 	if r == nil {
 		return [sha256.Size]byte{}
@@ -127,6 +136,7 @@ func (r *Result) TokensSHA256() [][sha256.Size]byte {
 }
 
 type archiveBinding struct {
+	alternative     *alternativeProof
 	token           *timestamp.Token
 	imprint         timestamp.Imprint
 	evidence        pki.Evidence
@@ -135,12 +145,16 @@ type archiveBinding struct {
 }
 
 func verifyArchiveTimestamps(ctx context.Context, stamps []archiveBinding, options VerifyOptions) (*Result, error) {
-	if ctx == nil || options.Verifier == nil || options.Now.IsZero() || options.MaxTimestamps < 0 || options.MaxTimestamps > maximumDERStamps {
+	if ctx == nil || (options.Verifier == nil && options.Alternative == nil) || options.Now.IsZero() || options.MaxTimestamps < 0 || options.MaxTimestamps > maximumDERStamps {
 		return nil, ErrPolicy
 	}
 
 	if options.MaxTimestamps != 0 && len(stamps) > options.MaxTimestamps {
 		return nil, ErrLimit
+	}
+
+	if options.Alternative != nil {
+		return verifyAlternatives(stamps)
 	}
 
 	candidates := make([]historical.ArchiveToken, len(stamps))

@@ -201,7 +201,7 @@ func statusIdentifier(ctx context.Context, raw []byte) (responseID, error) {
 	return id, err
 }
 
-func (refs *ValidationRevocationReferences) check(ctx context.Context, unsigned document.Element, opt BaselineVerifyOptions) error {
+func (refs *ValidationRevocationReferences) check(ctx context.Context, props []document.Element, opt BaselineVerifyOptions) error {
 	if refs == nil {
 		return nil
 	}
@@ -209,8 +209,6 @@ func (refs *ValidationRevocationReferences) check(ctx context.Context, unsigned 
 	if err := refs.validate(ctx); err != nil {
 		return err
 	}
-
-	props := (&BaselineResult{unsigned: unsigned}).UnsignedSignatureProperties()
 
 	required, available, err := referenceStatuses(ctx, props)
 	if err != nil {

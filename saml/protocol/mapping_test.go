@@ -10,8 +10,11 @@ import (
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/testutil/testcert"
+	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/saml/internal/xmlsig"
 	"github.com/skarm/xmlsec/saml/metadata"
 	"github.com/skarm/xmlsec/saml/protocol"
+	"github.com/skarm/xmlsec/xmldsig"
 	"github.com/skarm/xmlsec/xmlenc"
 )
 
@@ -46,6 +49,7 @@ func TestNameIDMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requester := encryptionKey(t)
 	for _, id := range []*document.Document{plain, opaque} {
 		response, err := protocol.SignNameIDMappingResponse(t.Context(), protocol.NameIDMappingResponse{ID: "_mapped", Issuer: idp, IssueInstant: testcert.Now(), InResponseTo: q.ID, Identifier: id}, key)
 		if err != nil {
@@ -62,6 +66,11 @@ func TestNameIDMapping(t *testing.T) {
 		got, err := protocol.DecryptMappedNameID(t.Context(), result.Identifier(), &protocol.DecryptionOptions{Keys: []crypto.Decrypter{target}})
 		if err != nil || got != mapped {
 			t.Fatalf("target identifier: %v", err)
+		}
+		if id == opaque {
+			if leaked, err := result.DecryptNameID(t.Context(), &protocol.DecryptionOptions{Keys: []crypto.Decrypter{requester}}); err == nil || leaked != (protocol.NameIdentifier{}) {
+				t.Fatal("requester decrypted target-only identifier")
+			}
 		}
 		canceled, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -87,13 +96,18 @@ func TestNameIDMapping(t *testing.T) {
 	if err = protocol.CheckMappedPolicy(t.Context(), plain, wrong); err == nil {
 		t.Fatal("wrong target federation accepted")
 	}
-	failure, err := protocol.SignNameIDMappingResponse(t.Context(), protocol.NameIDMappingResponse{Issuer: idp, IssueInstant: testcert.Now(), InResponseTo: q.ID, Status: protocol.Status{Code: protocol.Requester, Subcodes: []string{protocol.UnknownPrincipal}}, Identifier: v.ErrorIdentifier()}, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	failed, err := protocol.VerifyNameIDMappingResponse(t.Context(), failure, keys, protocol.ExchangeOptions{Issuer: idp, At: testcert.Now(), Binding: metadata.SOAP, ExpectedRequestID: q.ID})
-	if err != nil || failed.Identifier() != nil || failed.Status().Code != protocol.Requester {
-		t.Fatalf("authenticated mapping failure: %v", err)
+	for _, subcode := range []string{protocol.UnknownPrincipal, protocol.InvalidNameIDPolicy} {
+		failure, err := protocol.SignNameIDMappingResponse(t.Context(), protocol.NameIDMappingResponse{Issuer: idp, IssueInstant: testcert.Now(), InResponseTo: q.ID, Status: protocol.Status{Code: protocol.Requester, Subcodes: []string{subcode}}, Identifier: v.ErrorIdentifier()}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed, err := protocol.VerifyNameIDMappingResponse(t.Context(), failure, keys, protocol.ExchangeOptions{Issuer: idp, At: testcert.Now(), Binding: metadata.SOAP, ExpectedRequestID: q.ID})
+		if err != nil || failed.Identifier() != nil || failed.Status().Code != protocol.Requester || len(failed.Status().Subcodes) != 1 || failed.Status().Subcodes[0] != subcode {
+			t.Fatalf("authenticated mapping failure: %v", err)
+		}
+		if leaked, err := failed.DecryptNameID(t.Context(), nil); err == nil || leaked != (protocol.NameIdentifier{}) {
+			t.Fatal("mapping failure disclosed a name")
+		}
 	}
 }
 
@@ -203,5 +217,83 @@ func TestTransientMappingPolicy(t *testing.T) {
 	v, err := protocol.VerifyNameIDMappingRequest(t.Context(), d, []crypto.PublicKey{c.LeafKey.Public()}, protocol.ExchangeOptions{Issuer: sp, Destination: sso, At: testcert.Now(), Binding: metadata.SOAP})
 	if err != nil || v.Request().Policy.AllowCreate || v.Request().Policy.Format != protocol.NameIDTransient {
 		t.Fatal("transient mapping policy", err)
+	}
+}
+
+func TestOpenAMMappingOrder(t *testing.T) {
+	c := testcert.New(t)
+	ctx, at := t.Context(), testcert.Now()
+	keys := []crypto.PublicKey{c.LeafKey.Public()}
+	opts := protocol.ExchangeOptions{Issuer: idp, At: at, ExpectedRequestID: "_mapping", Binding: metadata.SOAP}
+	target := encryptionKey(t)
+	want := protocol.NameIdentifier{Value: "pairwise-alice", Format: protocol.NameIDPersistent, SPNameQualifier: "https://target.test/entity"}
+	plain, err := protocol.NameIDDocument(ctx, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := protocol.EncryptMappedIdentifier(ctx, plain, &protocol.EncryptionOptions{Targets: protocol.EncryptNameID, Recipient: &target.PublicKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		identifier *document.Document
+		status     protocol.Status
+	}{
+		{"success", encrypted, protocol.Status{}},
+		{"plaintext", plain, protocol.Status{}},
+		{"failure", encrypted, protocol.Status{Code: protocol.Requester, Subcodes: []string{protocol.InvalidNameIDPolicy}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			normal, err := protocol.SignNameIDMappingResponse(ctx, protocol.NameIDMappingResponse{MessageHeader: protocol.MessageHeader{Issuer: idp, IssueInstant: at}, InResponseTo: opts.ExpectedRequestID, Identifier: tc.identifier, Status: tc.status}, protocol.SigningKey{Key: c.LeafKey})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := protocol.VerifyOpenAMMappingResponse(ctx, normal, keys, opts); result != nil || !errors.Is(err, protocol.ErrProfile) {
+				t.Fatalf("unexpected fallback to standard order: %v", err)
+			}
+			draft, err := tree.Clone(ctx, removeSignatures(t, normal, false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			children := tree.Root(draft).Children
+			children[1], children[2] = children[2], children[1]
+			draft, err = tree.Reparse(ctx, draft, document.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := protocol.VerifyOpenAMMappingResponse(ctx, draft, keys, opts); result != nil || !errors.Is(err, protocol.ErrSignature) {
+				t.Fatalf("unsigned: %v", err)
+			}
+			signed, err := xmlsig.Sign(ctx, draft, draft.Root(), xmlsig.SigningKey{Key: c.LeafKey, Method: xmldsig.ECDSASHA256}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := protocol.VerifyNameIDMappingResponse(ctx, signed, keys, opts); result != nil || !errors.Is(err, protocol.ErrProfile) {
+				t.Fatalf("standard verifier: %v", err)
+			}
+			result, err := protocol.VerifyOpenAMMappingResponse(ctx, signed, keys, opts)
+			if tc.name != "success" {
+				if result != nil || !errors.Is(err, protocol.ErrProfile) {
+					t.Fatalf("accepted non-success or plaintext: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := result.DecryptNameID(ctx, &protocol.DecryptionOptions{Keys: []crypto.Decrypter{target}})
+			if err != nil || got != want {
+				t.Fatalf("target mapping: %v", err)
+			}
+			wrong := opts
+			wrong.ExpectedRequestID = "_wrong"
+			if got, err := protocol.VerifyOpenAMMappingResponse(ctx, signed, keys, wrong); got != nil || !errors.Is(err, protocol.ErrCorrelation) {
+				t.Fatalf("missing correlation: %v", err)
+			}
+			if got, err := protocol.VerifyOpenAMMappingResponse(ctx, signed, []crypto.PublicKey{c.TSAKey.Public()}, opts); got != nil || !errors.Is(err, protocol.ErrSignature) {
+				t.Fatalf("wrong key: %v", err)
+			}
+		})
 	}
 }

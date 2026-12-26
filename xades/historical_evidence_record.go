@@ -43,12 +43,18 @@ const (
 	SealingEvidenceXML SealingEvidenceRecordFormat = "RFC6283"
 )
 
-// HistoricalEvidenceRecordPolicy enables direct incorporation of ETSI TS
-// 119 132-3 sealing records for the selected signature. Existing supported
+// HistoricalEvidenceRecordPolicy enables ETSI TS
+// 119 132-3 sealing records in the direct or pinned property document. Supported
 // unsigned properties and the caller's offline PKI material remain available.
 type HistoricalEvidenceRecordPolicy struct {
 	// Require requires a sealing record on the selected signature.
 	Require bool
+	// RequireEmbeddedValidation implies Require. It requires the signer
+	// certificate in KeyInfo, signed SigningTime and SigningCertificateV2,
+	// and at least one authenticated signature timestamp. No detached
+	// intermediates or status objects may be supplied. Trust anchors and
+	// verification policy always come from the caller.
+	RequireEmbeddedValidation bool
 	// DERHashRenewalOrder selects the RFC 4998 digest pair order.
 	DERHashRenewalOrder ers.DERHashRenewalOrder
 }
@@ -63,6 +69,7 @@ func snapshotHistoricalEvidenceRecordPolicy(policy *HistoricalEvidenceRecordPoli
 	}
 
 	owned := *policy
+	owned.Require = owned.Require || owned.RequireEmbeddedValidation
 
 	return &owned, nil
 }

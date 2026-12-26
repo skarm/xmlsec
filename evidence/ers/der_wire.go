@@ -37,6 +37,7 @@ const (
 type derArchiveRecord struct {
 	algorithms  []crypto.Hash
 	cryptoInfos []byte
+	encryption  []byte
 	chains      []derArchiveChain
 	stamps      int
 }
@@ -47,14 +48,16 @@ type derArchiveChain struct {
 }
 
 type derArchiveStamp struct {
-	raw      []byte
-	tokenRaw []byte
-	token    *timestamp.Token
-	hash     crypto.Hash
-	levels   [][][]byte
+	raw         []byte
+	tokenRaw    []byte
+	token       *timestamp.Token
+	imprint     timestamp.Imprint
+	alternative *alternativeProof
+	hash        crypto.Hash
+	levels      [][][]byte
 }
 
-func parseDERRecord(ctx context.Context, data []byte) (*derArchiveRecord, error) {
+func parseDERRecord(ctx context.Context, data []byte, options VerifyOptions) (*derArchiveRecord, error) {
 	if ctx == nil {
 		return nil, ErrPolicy
 	}
@@ -101,6 +104,11 @@ func parseDERRecord(ctx context.Context, data []byte) (*derArchiveRecord, error)
 	}
 
 	if len(fields) > 0 && fields[0].Class == asn1.ClassContextSpecific && fields[0].Tag == derEncryptionInfoTag {
+		record.encryption = fields[0].FullBytes
+		fields = fields[1:]
+	}
+
+	if !bytes.Equal(record.encryption, options.Encryption.encodeDER()) {
 		return nil, fmt.Errorf("%w: encryptionInfo", ErrPolicy)
 	}
 
@@ -108,7 +116,7 @@ func parseDERRecord(ctx context.Context, data []byte) (*derArchiveRecord, error)
 		return nil, ErrFormat
 	}
 
-	if err := record.parseChains(ctx, fields[0]); err != nil {
+	if err := record.parseChains(ctx, fields[0], options); err != nil {
 		return nil, err
 	}
 
@@ -152,7 +160,7 @@ func parseDERHash(value asn1.RawValue) (crypto.Hash, error) {
 	return algorithm, nil
 }
 
-func (r *derArchiveRecord) parseChains(ctx context.Context, value asn1.RawValue) error {
+func (r *derArchiveRecord) parseChains(ctx context.Context, value asn1.RawValue, options VerifyOptions) error {
 	chains, err := der.Sequence(value, 1, maximumDERChains)
 	if err != nil {
 		return archiveDERError(err)
@@ -160,9 +168,14 @@ func (r *derArchiveRecord) parseChains(ctx context.Context, value asn1.RawValue)
 
 	seen := make(map[crypto.Hash]bool, len(r.algorithms))
 
+	limit := maximumDERStamps
+	if options.MaxTimestamps != 0 {
+		limit = options.MaxTimestamps
+	}
+
 	r.chains = make([]derArchiveChain, 0, len(chains))
 	for _, item := range chains {
-		chain, err := parseDERChain(ctx, item, maximumDERStamps-r.stamps)
+		chain, err := parseDERChain(ctx, item, limit-r.stamps, options)
 		if err != nil {
 			return err
 		}
@@ -184,7 +197,7 @@ func (r *derArchiveRecord) parseChains(ctx context.Context, value asn1.RawValue)
 	return nil
 }
 
-func parseDERChain(ctx context.Context, value asn1.RawValue, remaining int) (derArchiveChain, error) {
+func parseDERChain(ctx context.Context, value asn1.RawValue, remaining int, options VerifyOptions) (derArchiveChain, error) {
 	if remaining == 0 {
 		return derArchiveChain{}, ErrLimit
 	}
@@ -200,7 +213,7 @@ func parseDERChain(ctx context.Context, value asn1.RawValue, remaining int) (der
 			return derArchiveChain{}, err
 		}
 
-		stamp, err := parseDERStamp(ctx, child)
+		stamp, err := parseDERStamp(ctx, child, options)
 		if err != nil {
 			return derArchiveChain{}, err
 		}
@@ -215,7 +228,7 @@ func parseDERChain(ctx context.Context, value asn1.RawValue, remaining int) (der
 	return chain, nil
 }
 
-func parseDERStamp(ctx context.Context, value asn1.RawValue) (derArchiveStamp, error) {
+func parseDERStamp(ctx context.Context, value asn1.RawValue, options VerifyOptions) (derArchiveStamp, error) {
 	fields, err := der.Sequence(value, 1, 4)
 	if err != nil {
 		return derArchiveStamp{}, archiveDERError(err)
@@ -230,12 +243,24 @@ func parseDERStamp(ctx context.Context, value asn1.RawValue) (derArchiveStamp, e
 		return derArchiveStamp{}, ErrLimit
 	}
 
-	token, err := timestamp.ParseToken(ctx, wireToken.FullBytes)
-	if err != nil {
-		return derArchiveStamp{}, errors.Join(ErrFormat, err)
+	stamp := derArchiveStamp{raw: value.FullBytes, tokenRaw: wireToken.FullBytes}
+	if options.Alternative != nil {
+		stamp.alternative, err = options.alternativeDER(ctx, wireToken)
+		if err != nil {
+			return derArchiveStamp{}, err
+		}
+
+		stamp.imprint = stamp.alternative.imprint
+	} else {
+		stamp.token, err = timestamp.ParseToken(ctx, wireToken.FullBytes)
+		if err != nil {
+			return derArchiveStamp{}, errors.Join(ErrFormat, err)
+		}
+
+		stamp.imprint = stamp.token.UnverifiedInfo().Imprint()
 	}
 
-	stamp := derArchiveStamp{raw: value.FullBytes, tokenRaw: wireToken.FullBytes, token: token, hash: token.UnverifiedInfo().Imprint().Hash}
+	stamp.hash = stamp.imprint.Hash
 	if err := stamp.parseOptional(fields[:len(fields)-1]); err != nil {
 		return derArchiveStamp{}, err
 	}

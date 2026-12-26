@@ -533,6 +533,10 @@ func (b *historicalInputBuilder) recordPolicy() error {
 }
 
 func (b *historicalInputBuilder) prepareUnsigned() error {
+	if len(b.baseline.UnsignedDataObjectProperties()) != 0 {
+		return ErrProfile
+	}
+
 	for _, child := range b.baseline.UnsignedProperties().Children() {
 		if child.Name() == name(nameUnsignedDataObjectProperties) {
 			return fmt.Errorf("%w: unsupported historical unsigned data properties", ErrProfile)
@@ -838,7 +842,8 @@ func (b *historicalArchiveBuilder) recordReference(reference xmldsig.ReferenceRe
 		}
 	}
 
-	if reference.Target().Same(b.baseline.Basic().SignedProperties()) && reference.CoversElement(b.baseline.Basic().SignedProperties()) {
+	if b.baseline.indirect != nil && b.baseline.indirect.Document != nil && reference.Type() == SignedPropertiesType ||
+		reference.Target().Same(b.baseline.Basic().SignedProperties()) && reference.CoversElement(b.baseline.Basic().SignedProperties()) {
 		if policy := b.objects.policyReference; policy != nil {
 			addHistoricalBinding(&b.objects.objects[b.objects.index[key]], *policy)
 		}
@@ -922,7 +927,12 @@ func (b *historicalArchiveBuilder) appendCanonical(element document.Element) err
 }
 
 func (b *historicalArchiveBuilder) unsignedProperties(unsigned, before document.Element) error {
-	for _, entry := range unsigned.Children() {
+	entries := unsigned.Children()
+	if len(b.baseline.additional) > 0 {
+		entries = b.baseline.UnsignedSignatureProperties()
+	}
+
+	for _, entry := range entries {
 		if entry.Same(before) {
 			return nil
 		}

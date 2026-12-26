@@ -10,18 +10,20 @@ import (
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
+	"github.com/skarm/xmlsec/internal/transform/xpath"
 )
 
 // StreamableStylesheet is a statically admitted XSLT 3.0 stylesheet. Its
 // initial mode reads a forward child path once and grounds each selected
 // element with copy-of() before applying the ordinary rendering mode.
 type StreamableStylesheet struct {
-	style  *Stylesheet
-	path   []document.Name
-	filter []streamAttributePredicate
-	render Name
-	before string
-	after  string
+	style      *Stylesheet
+	path       []document.Name
+	filter     []streamAttributePredicate
+	filterWork int
+	render     Name
+	before     string
+	after      string
 }
 
 // StreamableOptions bounds one complete streamed invocation. Zero limits use
@@ -136,10 +138,15 @@ func (s *StreamableStylesheet) Write(ctx context.Context, dst io.Writer, src io.
 	}
 
 	err = engine.inputParseOptions().ReadRecords(ctx, src, records, func(record *document.Document) error {
+		// Reserve the full predicate cost even when a branch short-circuits
+		// or the candidate produces no rendered output.
+		if err := xpath.Charge(ctx, s.filterWork); err != nil {
+			return err
+		}
+
 		element := record.Root()
 		for _, predicate := range s.filter {
-			value, present := element.Attribute(predicate.name)
-			if !present || (predicate.equals != nil && value != *predicate.equals) {
+			if !predicate(element) {
 				return nil
 			}
 		}

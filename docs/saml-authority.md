@@ -9,6 +9,86 @@ producer, consumer and application integration APIs.
 Authority queries and mapping use NameID. The separate Web SSO APIs support
 registered BaseID types and explicit proxying. [SAML integration](saml.md)
 
+## Common requirements by role
+
+This inventory covers the operations selected by `saml/authority`. It
+distinguishes checks made by the library from decisions that require a
+deployment's own policy. A passing exchange covers the named operation.
+
+### Core data types and extensions
+
+- For every producer and verifier, the [shared parsers](../saml/internal/profile/values.go)
+  restrict IDs to XML NCNames of at most 256 bytes. Entity URIs must be absolute
+  and free of XML whitespace. The local limits are 2048 bytes for URIs and
+  4096 for endpoint URLs. Endpoint URLs require a host and exclude userinfo
+  and fragments. XML booleans accept both literal and numeric spellings.
+  UTC instants have positive four-digit years and up to nine fractional digits.
+  Metadata durations support positive day/time values up to 365 days.
+  See `TestIdentifiersAndURIs`, `TestSAMLTimeLexicalForm` and
+  `TestSAMLDurationLexicalFormAndPrecision`.
+- The [exchange verifier](../saml/protocol/exchange.go) checks the SAML 2.0
+  header, expected issuer, freshness, endpoint and signature before accepting
+  extensions. The requester verifies InResponseTo against its original ID.
+  A protocol Extensions container has 1–128 qualified children outside
+  the protocol namespace. The application interprets extensions and consent.
+  Status subcodes remain subordinate to their top-level code. An unknown
+  condition blocks reliance on the assertion. Advice and Evidence have
+  separate content rules. See `TestQuerySubjectConfirmationAndExtensions`,
+  `TestAuthorityAdviceAndEvidence` and `TestVerifyQueryResponseRetainsAuthenticatedFailure`.
+- The relying party compares complete subject identifiers and preserves
+  namespace bindings for typed attribute values. A qualified XML type alone
+  grants no permission. Application code supplies profile-specific matching,
+  trust in additional issuers and any required proof of presentation.
+  See `TestAttributeValueTypeConsistency`, `TestAuthorityNamespaceAndValueIntegrity`,
+  `TestIndependentAssertionIssuerTrust` and `TestAuthorityConfirmation`.
+
+### Metadata and profile responsibilities
+
+- The metadata publisher supplies the entity ID, role, supported protocol,
+  validity, key use and binding-specific endpoint. The requester selects
+  an unexpired authenticated role before transmission and checks role expiry
+  again on receipt. It authenticates every returned assertion independently.
+  See [role endpoint rules](../saml/metadata/authority.go),
+  `TestAuthorityMetadataRoles` and `TestNameIDMappingMetadataResponseLocation`.
+- An authentication authority advertises AuthnQueryService and reports
+  previous authentication events under the session and context constraints.
+  An attribute authority advertises AttributeService and applies release policy
+  and requested value filters. A policy decision point advertises AuthzService
+  and evaluates the specified resource, actions and evidence. The requester
+  must interpret each decision, including Deny and Indeterminate, separately
+  from protocol Success. See `TestAuthorityQueries`, `TestQueryFiltersRejectDisclosure`
+  and `TestAuthorizationQueryRequiresResourceAttribute`.
+- The IdP publishes NameIDMappingService for mapping. It authorizes the
+  source and target federation, checks creation policy and selects the
+  target key. The target checks decrypted identity and policy. A requester
+  cannot establish the concealed identity by inspecting ciphertext.
+  Assertion publishers may additionally provide AssertionIDRequestService
+  on an IdP or authority role. They authorize disclosure and preserve the
+  assertion bound to each ID. See `TestNameIDMapping`, `TestLimitedUseMappedIdentifier`
+  and `TestAuthoritySOAPAndURI`.
+
+### Bindings, algorithms and deployment
+
+- SOAP peers use a bounded POST exchange with one body payload. HTTP errors,
+  mandatory unhandled headers and SOAP faults are distinct from a signed SAML
+  status. Assertion URI uses GET with one ID. Both peers enforce transport
+  authentication and confidentiality as required by their deployment.
+  The service authenticates before invoking backends and consumes each
+  accepted request before side effects. The requester consumes correlated
+  results before release. See `TestAuthorityBackendFailures`,
+  `TestClientRejectsInvalidSOAPConfigurationBeforeSigningOrSending`
+  and `TestSAMLAssertionURIJava`.
+- The peer key and algorithm allowlists come from trusted configuration.
+  The [signature verifier](../saml/internal/xmlsig/sign.go) binds the
+  reference to the selected ID. It permits Exclusive C14N and Canonical XML
+  1.0 within policy. Issuers sign in the final namespace context. Recipients
+  authenticate legacy ciphertext before decryption. See `TestEncryptedAuthorityQueries`,
+  `TestMappingLegacyEncryptionNeedsVerifiedEnvelope` and
+  `TestQueryResponseSignatureBudget`. The [algorithm and transport review](saml-core-review.md#transport-and-legacy-algorithms)
+  identifies historical options and limits of `TestTransportMatrix`.
+  Interoperability with modern TLS does not establish historical cipher
+  support for every deployed role.
+
 ## Requests and assertions
 
 `protocol.Query` selects `AuthenticationQuery`, `AttributeQuery`,
@@ -157,10 +237,24 @@ in both directions against OpenSAML, including schema and signature validation.
 Deployed-server tests cover Shibboleth AttributeQuery, OpenAM AuthnQuery,
 AssertionIDRequest and Mapping, and Google GSA AuthzDecisionQuery.
 
-OpenAM Mapping requires a test-runtime serializer patch; GSA returns unsigned
-XML that the Go verifier rejects. These tests have different acceptance boundaries.
-See [SAML interoperability tests](testing.md#saml-interoperability) for setup and
-peer limitations.
+The unmodified OpenAM 16.1.4 WAR sends EncryptedID before Status. The default
+verifier rejects this order. A client dedicated to that peer can set
+`authority.Client.OpenAMMappingOrder` to select `protocol.VerifyOpenAMMappingResponse`.
+It verifies the original signed SOAP payload and accepts only that order,
+encrypted output and Success. There is no fallback. The standard schema still
+rejects this representation. The corrected test WAR exercises the standard
+path. The deployments use separate requester and target keys. OpenAM encrypts
+to the requester, so deployments requiring target-only disclosure cannot
+use that behavior. Both deployments also place InvalidNameIDPolicy at the
+top level, which is rejected. `TestNameIDMapping` checks target-only encryption
+and a signed Requester status with the subordinate InvalidNameIDPolicy.
+
+GSA returns HTTP 400 with Destination. Without Destination its unsigned
+XML fails signature verification. The separate `TestOpenSAMLHoKECPReturn`
+PDP endpoint checks a signed request with Destination over HTTPS and returns
+two signed Permit assertions in a signed response to `authority.Client.Query`.
+This endpoint uses test policy in a separate JVM running OpenSAML 5.2.3.
+See [SAML interoperability tests](testing.md#saml-interoperability) for setup.
 
 ## Independent HTTP URI retrieval
 

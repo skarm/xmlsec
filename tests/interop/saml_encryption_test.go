@@ -168,16 +168,7 @@ func encryptNativeSAML(t *testing.T, fixture *interopFixture, d *document.Docume
 			t.Fatal(err)
 		}
 		input := write(t, filepath.Join(fixture.work, "saml-native-plaintext.xml"), xmlBytes(t, plain))
-		raw := clearCipherValues(t, xmlBytes(t, pattern))
-		// xmlsec1 1.3.13 requires explicit key selection for nested key
-		// transport. Remove only the test key locator before signing the
-		// strict SAML ciphertext. Neither CipherValue is changed.
-		hint := []byte(`<ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:KeyName>recipient</ds:KeyName></ds:KeyInfo>`)
-		pos := bytes.Index(raw, []byte("<xenc:CipherData"))
-		if pos < 0 {
-			t.Fatal("missing transport CipherData")
-		}
-		template := write(t, filepath.Join(fixture.work, "saml-native-encryption-template.xml"), bytes.Join([][]byte{raw[:pos], hint, raw[pos:]}, nil))
+		template := recipientTemplate(t, fixture.work, xmlBytes(t, pattern))
 		output := filepath.Join(fixture.work, "saml-native-encrypted.xml")
 		sessionKey := "aes-128"
 		switch options.DataAlgorithm {
@@ -187,11 +178,8 @@ func encryptNativeSAML(t *testing.T, fixture *interopFixture, d *document.Docume
 			sessionKey = "aes-256"
 		}
 		native(t, fixture, true, "encrypt", flagPublicKeyPEM+":recipient", recipient.public, "--session-key", sessionKey, "--xml-data", input, flagNativeOutput, output, template)
-		result := read(t, output)
-		if bytes.Count(result, hint) != 1 {
-			t.Fatal("unexpected recipient locator")
-		}
-		encrypted := xmlDoc(t, bytes.Replace(result, hint, nil, 1))
+		removeRecipientHint(t, output)
+		encrypted := xmlDoc(t, read(t, output))
 		container := *selected
 		container.Name.Local = wrapper
 		container.Attrs, container.Children = nil, nil

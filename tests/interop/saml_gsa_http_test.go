@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestGoogleGSAAuthorityHTTP(t *testing.T) {
 	command(t, f, true, nil, "openssl", "pkcs12", "-export", "-name", "adaptor", "-inkey", key, "-in", cert, "-out", p12, "-passout", "pass:xmlsec-gsa-only")
 	port := authorityFreePort(t)
 	origin := "https://127.0.0.1:" + port
-	startAuthorityProcess(t, f, "gsa", "java", gsaHeapFlag, "-Djavax.net.ssl.keyStore="+p12, "-Djavax.net.ssl.keyStoreType=PKCS12", "-Djavax.net.ssl.keyStorePassword=xmlsec-gsa-only", "-cp", f.work+string(os.PathListSeparator)+jar, "com.google.enterprise.adaptor.examples.AdaptorWithCrawlTimeMetadataTemplate", "-Dgsa.hostname=127.0.0.1", "-Dgsa.version=7.0.14-114", "-Dserver.hostname=127.0.0.1", "-Dserver.port="+port, "-Dserver.dashboardPort="+authorityFreePort(t), "-Dserver.secure=true", "-Dadaptor.pushDocIdsOnStartup=false", "-Dserver.samlEntityId=https://gsa.test/entity", "-Dgsa.samlEntityId="+shibbolethRequester)
+	startAuthorityProcess(t, f, "gsa", gsaHeapFlag, "-Djavax.net.ssl.keyStore="+p12, "-Djavax.net.ssl.keyStoreType=PKCS12", "-Djavax.net.ssl.keyStorePassword=xmlsec-gsa-only", "-cp", f.work+string(os.PathListSeparator)+jar, "com.google.enterprise.adaptor.examples.AdaptorWithCrawlTimeMetadataTemplate", "-Dgsa.hostname=127.0.0.1", "-Dgsa.version=7.0.14-114", "-Dserver.hostname=127.0.0.1", "-Dserver.port="+port, "-Dserver.dashboardPort="+authorityFreePort(t), "-Dserver.secure=true", "-Dadaptor.pushDocIdsOnStartup=false", "-Dserver.samlEntityId=https://gsa.test/entity", "-Dgsa.samlEntityId="+shibbolethRequester)
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(read(t, cert)) {
 		t.Fatal("bad test TLS certificate")
@@ -57,6 +58,7 @@ func TestGoogleGSAAuthorityHTTP(t *testing.T) {
 	signing := generateKey(t, f.work, nameRSASHA256)
 
 	for _, tc := range []struct{ name, user, resource, decision string }{
+		{"destination", "vin", origin + "/doc/7007", "Permit"},
 		{"permit", "vin", origin + "/doc/7007", "Permit"},
 		{"deny", "chico", origin + "/doc/7007", "Deny"},
 		{"unknown-document", "vin", origin + "/doc/unknown", "Deny"},
@@ -71,6 +73,9 @@ func TestGoogleGSAAuthorityHTTP(t *testing.T) {
 			// SOAP permits an absent Destination. GSA 4.1.4's decoder cannot
 			// determine the receiver URI of its own HttpExchange adapter when
 			// Destination is present, so use that standard optional form.
+			if tc.name == "destination" {
+				q.Destination = origin + "/saml-authz"
+			}
 			query, err := protocol.SignQuery(t.Context(), q, protocol.SigningKey{Key: signing.signer})
 			if err != nil {
 				t.Fatal(err)
@@ -80,6 +85,12 @@ func TestGoogleGSAAuthorityHTTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			response, err := (binding.SOAPClient{Client: client}).RoundTrip(t.Context(), origin+"/saml-authz", envelope)
+			if tc.name == "destination" {
+				if response != nil || !errors.Is(err, binding.ErrBinding) || !strings.Contains(err.Error(), "SOAP HTTP status 400") {
+					t.Fatalf("unexpected GSA response with Destination: %v", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

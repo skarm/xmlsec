@@ -73,6 +73,21 @@ func historyScope(t *testing.T) (testcert.Chain, []byte, []byte) {
 			if err != nil || result == nil || result.CurrentSignerTrust() != nil {
 				t.Fatal(mode, err)
 			}
+			if result.PastTimestampTrust(-1) != nil || result.PastTimestampTrust(len(report.Timestamps())) != nil {
+				t.Fatal("invalid index returned trust")
+			}
+			for i, stamp := range report.Timestamps() {
+				tsaPast := result.PastTimestampTrust(i)
+				if stamp.Archive {
+					if tsaPast != nil {
+						t.Fatal("unexpected recovery of archive TSA")
+					}
+					continue
+				}
+				if tsaPast == nil || !tsaPast.ValidationTime().Equal(stamp.ValidationTime) || len(tsaPast.Evidence()) != 1 || !bytes.Equal(tsaPast.Evidence()[0].DER(), crl) || tsaPast.Evidence()[0].TargetCertificateSHA256() != scopeDigest(chain.TSA.Raw) {
+					t.Fatal("wrong past TSA status or time")
+				}
+			}
 			past := result.PastSignerTrust()
 			if past == nil || !past.ValidationTime().Equal(at) || len(past.Evidence()) != 1 || !bytes.Equal(past.Evidence()[0].DER(), crl) || past.Evidence()[0].TargetCertificateSHA256() != scopeDigest(chain.Leaf.Raw) {
 				t.Fatal("wrong past status or time")
@@ -129,8 +144,11 @@ func TestHistoricalProcessSliding(t *testing.T) {
 					t.Fatal(err)
 				}
 				found := false
-				for _, stamp := range report.Timestamps() {
+				for i, stamp := range report.Timestamps() {
 					if !stamp.Archive {
+						if past := result.PastTimestampTrust(i); past == nil || !past.ValidationTime().Equal(revoked) {
+							t.Fatal("wrong TSA control time")
+						}
 						if stamp.Indication != xades.Passed || !stamp.ValidationTime.Equal(revoked) || !stamp.BestSignatureTime.Equal(protected) {
 							t.Fatal("wrong bounds", stamp)
 						}

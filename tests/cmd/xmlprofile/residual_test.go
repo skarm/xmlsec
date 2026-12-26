@@ -17,6 +17,17 @@ import (
 // A test name alone is ambiguous in the IBM sets.
 func TestXSDResidualCauses(t *testing.T) {
 	s := reviewSuite(t)
+	residualCases(t, s, func(t *testing.T, g group, instance test, fields []string) {
+		if instance.Name == "" {
+			checkSchemaResidual(t, s, g, fields[2], fields[1])
+		} else {
+			checkInstanceResidual(t, s, g, instance, fields[2], fields[1])
+		}
+	})
+}
+
+func residualCases(t *testing.T, s suite, visit func(*testing.T, group, test, []string)) {
+	t.Helper()
 	review, err := os.ReadFile("../../../docs/xsd-review-48.tsv")
 	if err != nil {
 		t.Fatal(err)
@@ -50,12 +61,12 @@ func TestXSDResidualCauses(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			for _, g := range catalog.Groups {
 				if g.Schema.Name == name && len(g.Schema.Schemas) == 1 && g.Schema.Schemas[0].Href == href && g.Schema.expected(version) == want {
-					checkSchemaResidual(t, s, g, ref, version)
+					visit(t, g, test{}, fields)
 					return
 				}
 				for _, instance := range g.Instances {
 					if instance.Name == name && instance.Instance.Href == href && instance.expected(version) == want {
-						checkInstanceResidual(t, s, g, instance, ref, version)
+						visit(t, g, instance, fields)
 						return
 					}
 				}

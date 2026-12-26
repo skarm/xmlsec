@@ -74,9 +74,11 @@ final class DeliveryOracle {
             verifier.update(query.substring(0,query.indexOf("&Signature=")).getBytes(StandardCharsets.US_ASCII));
             if (!verifier.verify(Base64.getDecoder().decode(fields.get("Signature"))))
                 throw new IllegalStateException("Redirect signature");
-            try (var inflater = new Inflater(true);
-                 var data = new InflaterInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(fields.get(parameter))),inflater)) {
+            var inflater = new Inflater(true);
+            try (var data = new InflaterInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(fields.get(parameter))),inflater)) {
                 xml = data.readAllBytes();
+            } finally {
+                inflater.end();
             }
         } else {
             if (res.statusCode()!=200 || !"text/html; charset=utf-8".equals(res.headers().firstValue("Content-Type").orElse("")))

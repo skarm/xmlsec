@@ -90,6 +90,90 @@ class AdESSealing extends BaselineProperties {
         check(!homogeneous(sig),"mixed serial");
     }
 
+    static void renewal(Path dir, String kind) throws Exception {
+        var sig = first(parse(dir.resolve(kind+"-renewed.xml")).getDocumentElement(),DS,"Signature");
+        var ctx = new DOMValidateContext(key(dir.resolve("leaf.der")),sig);
+        var signed = XMLSignatureFactory.getInstance("DOM").unmarshalXMLSignature(ctx);
+        check(signed.validate(ctx) && homogeneous(sig), "renewed signature");
+        var boxes = sig.getElementsByTagNameNS(SEAL,"SealingEvidenceRecords");
+        check(boxes.getLength()==2,"renewal must keep the original two properties");
+        var last = (Element) boxes.item(1);
+        boolean der = kind.equals("der");
+        var records = last.getElementsByTagNameNS(der?SEAL:ERS,der?"ASN1EvidenceRecord":"EvidenceRecord");
+        check(records.getLength()==2,"renewal must preserve both peers");
+        var renewed = (Element) records.item(1);
+        byte[] previous, token;
+        if (der) {
+            previous = Files.readAllBytes(dir.resolve("der3.record"));
+            token = Base64.getDecoder().decode(renewed.getTextContent());
+        } else {
+            var stamps = renewed.getElementsByTagNameNS(ERS,"TimeStamp");
+            check(stamps.getLength()==2,"single XML timestamp renewal");
+            var prior = (Element) stamps.item(0);
+            byte[] original = Base64.getDecoder().decode(first(prior,ERS,"TimeStampToken").getTextContent());
+            check(Arrays.equals(original, Files.readAllBytes(dir.resolve("xml3.record"))),"prior XML token");
+            previous = canonical(prior);
+            token = Base64.getDecoder().decode(first((Element)stamps.item(1),ERS,"TimeStampToken").getTextContent());
+        }
+        Files.write(dir.resolve(kind+".previous"),previous);
+        Files.write(dir.resolve(kind+".renewal"),token);
+    }
+
+    static void distributed(Path dir, String kind) throws Exception {
+        var sig = first(parse(dir.resolve(kind+"-sig.xml")).getDocumentElement(),DS,"Signature");
+        var ctx = new DOMValidateContext(key(dir.resolve("leaf.der")),sig);
+        ctx.setProperty("javax.xml.crypto.dsig.cacheReference",Boolean.TRUE);
+        var factory = XMLSignatureFactory.getInstance("DOM");
+        var links = sig.getElementsByTagNameNS(X,"QualifyingPropertiesReference");
+        boolean detached = kind.equals("external");
+        check(links.getLength()==(detached?3:2),"link count");
+        if (detached) {
+            check(((Element)links.item(0)).getAttribute("URI").equals("signed.xml#qp"),"signed link");
+            var qp = property(dir,kind,"signed","qp");
+            var bytes = canonical(first(qp,X,"SignedProperties"));
+            ctx.setURIDereferencer((r,c)->{
+                if (r.getURI().equals("signed.xml#signed"))
+                    return new javax.xml.crypto.OctetStreamData(new java.io.ByteArrayInputStream(bytes));
+                return factory.getURIDereferencer().dereference(r,c);
+            });
+        }
+        var signed = factory.unmarshalXMLSignature(ctx);
+        check(signed.validate(ctx),"distributed signature");
+        var objects = new ArrayList<byte[]>();
+        for (var ref : signed.getSignedInfo().getReferences()) objects.add(ref.getDigestInputStream().readAllBytes());
+        for (String local : new String[]{"SignedInfo","SignatureValue","KeyInfo"}) objects.add(canonical(first(sig,DS,local)));
+        if (detached) objects.add(canonical(first(sig,DS,"Object")));
+        for (int i=0;i<2;i++) {
+            var file = i==0?"one":"two";
+            var id = i==0?"first":"second";
+            var link = (Element)links.item(i+(detached?1:0));
+            check(link.getAttribute("URI").equals(file+".xml#"+id),"ordered evidence link");
+            var qp = property(dir,kind,file,id);
+            check(homogeneous(qp),"homogeneous evidence");
+            var box = first(qp,SEAL,"SealingEvidenceRecords");
+            var hashes = new ArrayList<byte[]>();
+            for (var value : objects) hashes.add(MessageDigest.getInstance("SHA-256").digest(value));
+            hashes.sort(Arrays::compareUnsigned);
+            var out = new ByteArrayOutputStream();
+            for (var hash : hashes) out.write(hash);
+            Files.write(dir.resolve(kind+i+".group"),out.toByteArray());
+            var records = box.getElementsByTagNameNS(SEAL,"ASN1EvidenceRecord");
+            check(records.getLength()==2,"distributed peers");
+            for (int j=0;j<2;j++)
+                Files.write(dir.resolve(kind+(2*i+j)+".record"),Base64.getDecoder().decode(records.item(j).getTextContent()));
+            objects.add(canonical(box));
+        }
+    }
+
+    static Element property(Path dir,String kind,String file,String id) throws Exception {
+        var f = javax.xml.parsers.DocumentBuilderFactory.newNSInstance();
+        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        var qp = f.newDocumentBuilder().parse(dir.resolve(kind+"-"+file+".xml").toFile()).getDocumentElement();
+        check(X.equals(qp.getNamespaceURI()) && qp.getLocalName().equals("QualifyingProperties"),"property root");
+        check(qp.getAttribute("Id").equals(id) && qp.getAttribute("Target").equals("sig.xml#sig"),"property target");
+        return qp;
+    }
+
     static void manifest(Path dir) throws Exception {
         var doc = parse(dir.resolve("manifest.xml"));
         var sig = first(doc.getDocumentElement(),DS,"Signature");
@@ -142,6 +226,10 @@ class AdESSealing extends BaselineProperties {
         Init.init();
         run(Path.of(args[0]),"der");
         run(Path.of(args[0]),"xml");
+        renewal(Path.of(args[0]),"der");
+        renewal(Path.of(args[0]),"xml");
         manifest(Path.of(args[0]));
+        distributed(Path.of(args[0]),"mixed");
+        distributed(Path.of(args[0]),"external");
     }
 }

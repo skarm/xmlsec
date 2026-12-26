@@ -61,6 +61,10 @@ func NewValidationPolicies(defaults ValidationProcesses, mapped map[CreationPoli
 			return nil, err
 		}
 
+		if maximum == ProcessHistorical && !samePropertyBinding(defaults.Historical, processes.Historical) {
+			return nil, ErrProfile
+		}
+
 		out.mapped[id] = processes
 	}
 
@@ -96,7 +100,12 @@ func (p *ValidationPolicies) Validate(ctx context.Context, maximum ValidationPro
 		return nil, report, err
 	}
 
-	id, err := creationPolicyHint(selected)
+	var indirect *IndirectProperties
+	if mode == ProcessHistorical {
+		indirect = p.defaults.Historical.baseline.Indirect
+	}
+
+	id, err := creationPolicyHint(ctx, selected, indirect)
 	if err != nil {
 		report.Cause = err
 

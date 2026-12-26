@@ -35,7 +35,9 @@ type SealingEvidenceRecordOptions struct {
 // AddSealingEvidenceRecord issues a sealing record over the selected signature
 // and appends a new property by default. The caller supplies TSA issuance and any
 // additional validation material. The published snapshot is independently
-// verified with the validator's historical policy.
+// verified with the validator's historical policy. For indirect incorporation
+// the signature document is unchanged. Read the updated property document
+// from result.Baseline().IndirectProperties() for subsequent validation.
 func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, issuer ers.TokenIssuer, options SealingEvidenceRecordOptions) (*document.Document, *HistoricalResult, error) {
 	if v == nil || v.evidenceRecords == nil {
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
@@ -112,7 +114,7 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
-	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, options.Format, raw, options.Parallel)
+	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, options.Format, raw, options.Parallel, document.Element{})
 }
 
 func (v *HistoricalValidator) prepareSealingIssuance(ctx context.Context, baseline *BaselineResult, input ValidationEvidence) (*historicalInputBuilder, error) {
@@ -162,11 +164,13 @@ func issueSealingRecord(ctx context.Context, options SealingEvidenceRecordOption
 // AttachSealingEvidenceRecord appends an externally prepared RFC 4998 DER or
 // RFC 6283 XML sealing record as a new property. The input snapshot is unchanged.
 // The complete edited signature must pass historical validation before return.
+// Indirect edits return the original signature document and a new property
+// snapshot through result.Baseline().IndirectProperties().
 func (v *HistoricalValidator) AttachSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, format SealingEvidenceRecordFormat, raw []byte) (*document.Document, *HistoricalResult, error) {
-	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, format, raw, false)
+	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, format, raw, false, document.Element{})
 }
 
-func (v *HistoricalValidator) attachSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, format SealingEvidenceRecordFormat, raw []byte, parallel bool) (*document.Document, *HistoricalResult, error) {
+func (v *HistoricalValidator) attachSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, format SealingEvidenceRecordFormat, raw []byte, parallel bool, replace document.Element) (*document.Document, *HistoricalResult, error) {
 	if v == nil || v.evidenceRecords == nil || ctx == nil || at.IsZero() {
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
@@ -180,31 +184,20 @@ func (v *HistoricalValidator) attachSealingEvidenceRecord(ctx context.Context, d
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
-	draft, unsigned, err := sealingUnsignedDraft(ctx, doc, selected)
+	index := -1
+	if p := v.baseline.Indirect; p != nil {
+		index = p.evidenceIndex(parallel)
+	}
+
+	draft, unsigned, err := v.sealingDraftAt(ctx, doc, selected, index)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	if parallel {
-		entries := tree.Wrap(draft, unsigned).Children()
-		if len(entries) == 0 || entries[len(entries)-1].Name() != sealingName(sealingProperty) {
-			return nil, nil, ErrEvidenceRecord
+		if err := editLastSealingProperty(draft, unsigned, property.Children[0], format, replace); err != nil {
+			return nil, nil, err
 		}
-
-		_, last := tree.Unwrap(entries[len(entries)-1])
-
-		child := property.Children[0]
-		if format == SealingEvidenceDER {
-			child.Prefix = last.Prefix
-		}
-
-		// The unsigned draft shares its descendants with the source.
-		// Copy the modified container before inserting a peer.
-		owned := *last
-		owned.Children = slices.Clone(last.Children)
-		owned.Parent = unsigned
-		unsigned.Children[slices.Index(unsigned.Children, last)] = &owned
-		add(&owned, child)
 	} else {
 		add(unsigned, property)
 	}
@@ -214,24 +207,9 @@ func (v *HistoricalValidator) attachSealingEvidenceRecord(ctx context.Context, d
 		return nil, nil, err
 	}
 
-	selectedNext, err := remapBaselineElement(doc, next, selected)
+	validator, next, selectedNext, err := v.bindSealingEdit(doc, selected, next, &input, index)
 	if err != nil {
 		return nil, nil, err
-	}
-
-	validator, err := v.remapSealingValidator(doc, next)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	input.CounterSignatures = slices.Clone(input.CounterSignatures)
-	for i := range input.CounterSignatures {
-		entry := &input.CounterSignatures[i]
-
-		entry.Signature, err = remapBaselineElement(doc, next, entry.Signature)
-		if err != nil {
-			return nil, nil, err
-		}
 	}
 
 	validator.sealingIssuance = true
@@ -242,6 +220,85 @@ func (v *HistoricalValidator) attachSealingEvidenceRecord(ctx context.Context, d
 	}
 
 	return next, result, nil
+}
+
+// Keep signature and property ownership separate when publishing an edit.
+func (v *HistoricalValidator) bindSealingEdit(doc *document.Document, selected document.Element, next *document.Document, input *ValidationEvidence, index int) (*HistoricalValidator, *document.Document, document.Element, error) {
+	if p := v.baseline.Indirect; p != nil && (index >= 0 || p.Document != nil) {
+		local := *v
+
+		binding := p.clone()
+		if index >= 0 {
+			binding.Evidence[index].Document = next
+			binding.Evidence[index].Reserved = false
+		} else {
+			binding.Document = next
+		}
+
+		local.baseline.Indirect = binding
+
+		return &local, doc, selected, nil
+	}
+
+	selectedNext, err := remapBaselineElement(doc, next, selected)
+	if err != nil {
+		return nil, nil, document.Element{}, err
+	}
+
+	validator, err := v.remapSealingValidator(doc, next)
+	if err != nil {
+		return nil, nil, document.Element{}, err
+	}
+
+	input.CounterSignatures = slices.Clone(input.CounterSignatures)
+	for i := range input.CounterSignatures {
+		entry := &input.CounterSignatures[i]
+
+		entry.Signature, err = remapBaselineElement(doc, next, entry.Signature)
+		if err != nil {
+			return nil, nil, document.Element{}, err
+		}
+	}
+
+	return validator, next, selectedNext, nil
+}
+
+func (v *HistoricalValidator) sealingDraft(ctx context.Context, doc *document.Document, selected document.Element) (*document.Document, *tree.Node, error) {
+	return v.sealingDraftAt(ctx, doc, selected, -1)
+}
+
+func (v *HistoricalValidator) sealingDraftAt(ctx context.Context, doc *document.Document, selected document.Element, index int) (*document.Document, *tree.Node, error) {
+	if v.baseline.Indirect == nil {
+		return sealingUnsignedDraft(ctx, doc, selected)
+	}
+
+	owner, _ := tree.Unwrap(selected)
+	if doc == nil || doc != owner || selected.Name() != ds(lexicon.DSigElementSignature) {
+		return nil, nil, ErrProfile
+	}
+
+	layout, err := v.baseline.Indirect.layout(ctx, selected, v.baseline)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	p := v.baseline.Indirect
+	if index >= 0 {
+		d := p.Evidence[index]
+
+		target := baselineLayout{qualifying: d.Document.Root()}
+		if !d.Reserved {
+			target.unsigned = layout.additional[index]
+		}
+
+		return sealingDraftForLayout(ctx, d.Document, target)
+	}
+
+	if p.Document != nil {
+		doc = p.Document
+	}
+
+	return sealingDraftForLayout(ctx, doc, layout)
 }
 
 func (v *HistoricalValidator) remapSealingValidator(from, to *document.Document) (*HistoricalValidator, error) {
@@ -281,7 +338,14 @@ func sealingUnsignedDraft(ctx context.Context, doc *document.Document, selected 
 		return nil, nil, err
 	}
 
-	var unsigned document.Element
+	return sealingDraftForLayout(ctx, doc, layout)
+}
+
+func sealingDraftForLayout(ctx context.Context, doc *document.Document, layout baselineLayout) (*document.Document, *tree.Node, error) {
+	var (
+		unsigned document.Element
+		err      error
+	)
 	if layout.unsigned.Valid() {
 		unsigned, err = childNamed(layout.unsigned, name(nameUnsignedSignatureProperties))
 		if err != nil {
@@ -324,4 +388,40 @@ func newSealingProperty(ctx context.Context, format SealingEvidenceRecordFormat,
 	}
 
 	return property, nil
+}
+
+// Copy only the edited container. The draft's descendants still belong
+// to the original document, so replacement uses exact node identity.
+func editLastSealingProperty(draft *document.Document, unsigned, child *tree.Node, format SealingEvidenceRecordFormat, replace document.Element) error {
+	entries := tree.Wrap(draft, unsigned).Children()
+	if len(entries) == 0 || entries[len(entries)-1].Name() != sealingName(sealingProperty) {
+		return ErrEvidenceRecord
+	}
+
+	_, last := tree.Unwrap(entries[len(entries)-1])
+	if format == SealingEvidenceDER {
+		child.Prefix = last.Prefix
+	}
+
+	owned := *last
+	owned.Children = slices.Clone(last.Children)
+	owned.Parent = unsigned
+
+	unsigned.Children[slices.Index(unsigned.Children, last)] = &owned
+	if !replace.Valid() {
+		add(&owned, child)
+		return nil
+	}
+
+	_, original := tree.Unwrap(replace)
+
+	i := slices.Index(owned.Children, original)
+	if i < 0 {
+		return ErrEvidenceRecord
+	}
+
+	child.Parent = &owned
+	owned.Children[i] = child
+
+	return nil
 }

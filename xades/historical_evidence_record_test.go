@@ -354,15 +354,15 @@ func TestHistoricalSerialSealingRetainsExpiredPredecessorTrust(t *testing.T) {
 	for _, format := range []SealingEvidenceRecordFormat{SealingEvidenceDER, SealingEvidenceXML} {
 		t.Run(string(format), func(t *testing.T) {
 			t.Parallel()
-			checkHistoricalSerialSealing(t, format)
+			t.Run("direct", func(t *testing.T) { checkHistoricalSerialSealing(t, format, newSealingFixture(t)) })
+			t.Run("indirect", func(t *testing.T) { checkHistoricalSerialSealing(t, format, newIndirectSealingFixture(t)) })
 		})
 	}
 }
 
-func checkHistoricalSerialSealing(t *testing.T, format SealingEvidenceRecordFormat) {
+func checkHistoricalSerialSealing(t *testing.T, format SealingEvidenceRecordFormat, f sealingFixture) {
 	t.Helper()
 
-	f := newSealingFixture(t)
 	ctx := t.Context()
 	crl, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
 		Number: big.NewInt(9), ThisUpdate: f.at.Add(-2 * time.Hour), NextUpdate: f.at.Add(time.Hour),
@@ -373,7 +373,12 @@ func checkHistoricalSerialSealing(t *testing.T, format SealingEvidenceRecordForm
 
 	f.input.Signer.CRLs = [][]byte{crl}
 	f.input.TSA.CRLs = [][]byte{crl}
-	f.doc = addSealingFixtureRevocation(t, f.doc, f.input.TSA)
+	withStatus := addSealingFixtureRevocation(t, f)
+	if f.cfg.Baseline.Indirect == nil {
+		f.doc = withStatus
+	} else {
+		f.cfg.Baseline.Indirect.Document = withStatus
+	}
 
 	expired := f
 	expired.chain.TSAKey = testcert.Key(t)
@@ -387,23 +392,27 @@ func checkHistoricalSerialSealing(t *testing.T, format SealingEvidenceRecordForm
 	firstTime := f.at.Add(-30 * time.Minute)
 	sealTime := f.at.Add(-16 * time.Minute)
 	firstIssuer, firstID := expired.issuer(t, firstTime, 11)
-	initial, _, err := validator.AddSealingEvidenceRecord(ctx, f.doc, xmldsig.Signatures(f.doc)[0], f.chain.Leaf.Raw, sealTime, f.input, firstIssuer, SealingEvidenceRecordOptions{Format: format})
+	initial, firstResult, err := validator.AddSealingEvidenceRecord(ctx, f.doc, xmldsig.Signatures(f.doc)[0], f.chain.Leaf.Raw, sealTime, f.input, firstIssuer, SealingEvidenceRecordOptions{Format: format})
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	f.cfg.Baseline.Indirect = firstResult.Baseline().IndirectProperties()
+	validator = f.validator(t)
 	selected := xmldsig.Signatures(initial)[0]
 	if result, _, err := validator.Validate(ctx, initial, selected, f.chain.Leaf.Raw, f.at, f.input); result != nil || !errors.Is(err, ers.ErrTrust) {
 		t.Fatalf("expired initial record = %v, %v", result, err)
 	}
 
 	secondIssuer, _ := f.issuer(t, f.at.Add(-20*time.Minute), 12)
-	renewed, _, err := validator.AddSealingEvidenceRecord(ctx, initial, selected, f.chain.Leaf.Raw, sealTime, f.input, secondIssuer, SealingEvidenceRecordOptions{Format: format})
+	renewed, secondResult, err := validator.AddSealingEvidenceRecord(ctx, initial, selected, f.chain.Leaf.Raw, sealTime, f.input, secondIssuer, SealingEvidenceRecordOptions{Format: format})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	result, _, err := validator.Validate(ctx, renewed, xmldsig.Signatures(renewed)[0], f.chain.Leaf.Raw, f.at, f.input)
+	latest := f
+	latest.cfg.Baseline.Indirect = secondResult.Baseline().IndirectProperties()
+	result, _, err := latest.validator(t).Validate(ctx, renewed, xmldsig.Signatures(renewed)[0], f.chain.Leaf.Raw, f.at, f.input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,16 +454,16 @@ func checkLateSerialSeal(t *testing.T, validator *HistoricalValidator, f sealing
 	}
 }
 
-func addSealingFixtureRevocation(t *testing.T, doc *document.Document, evidence pki.Evidence) *document.Document {
+func addSealingFixtureRevocation(t *testing.T, f sealingFixture) *document.Document {
 	t.Helper()
 
 	ctx := t.Context()
-	draft, unsigned, err := sealingUnsignedDraft(ctx, doc, xmldsig.Signatures(doc)[0])
+	draft, unsigned, err := f.validator(t).sealingDraft(ctx, f.doc, xmldsig.Signatures(f.doc)[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	values, err := makeRevocationValues(ctx, evidence)
+	values, err := makeRevocationValues(ctx, f.input.TSA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,4 +599,72 @@ func TestHistoricalLocalDigestManifest(t *testing.T) {
 	if result != nil || !errors.Is(err, xmldsig.ErrDigest) || !ok || failure.Reference.URI != "#leaf" {
 		t.Fatal("nested reference", err)
 	}
+}
+
+func TestIndirectSealingEvidenceRecords(t *testing.T) {
+	t.Parallel()
+	for _, format := range []SealingEvidenceRecordFormat{SealingEvidenceDER, SealingEvidenceXML} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			f := newIndirectSealingFixture(t)
+			doc := f.doc
+			original := f.validator(t)
+			selected := xmldsig.Signatures(doc)[0]
+			at := f.at.Add(-15 * time.Second)
+			var initial [sha256.Size]byte
+			for i := range 2 {
+				issuer, digest := f.issuer(t, at.Add(time.Duration(i)*time.Second), int64(i+1))
+				next, result, err := f.validator(t).AddSealingEvidenceRecord(ctx, doc, selected, f.chain.Leaf.Raw, f.at, f.input, issuer, SealingEvidenceRecordOptions{Format: format})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i == 0 {
+					initial = *digest
+				}
+				checkSealingResult(t, result, at.Add(time.Millisecond), initial, i+1)
+				props := result.Baseline().IndirectProperties()
+				if next != doc || props.Document == f.cfg.Baseline.Indirect.Document {
+					t.Fatal("wrong edited snapshot")
+				}
+				f.cfg.Baseline.Indirect = props
+			}
+			if got, _, err := original.Validate(ctx, doc, selected, f.chain.Leaf.Raw, f.at, f.input); got != nil || !errors.Is(err, ErrEvidenceRecord) {
+				t.Fatal("original changed", err)
+			}
+			raw, err := f.cfg.Baseline.Indirect.Document.XML(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.cfg.Baseline.Indirect.Document, err = document.Parse(ctx, bytes.Replace(raw, []byte("</xadesen:SealingEvidenceRecords>"), []byte(" </xadesen:SealingEvidenceRecords>"), 1), document.DefaultLimits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _, err := f.validator(t).Validate(ctx, doc, selected, f.chain.Leaf.Raw, f.at, f.input); got != nil || !errors.Is(err, ers.ErrBinding) {
+				t.Fatal("changed preceding record", err)
+			}
+		})
+	}
+}
+
+func newIndirectSealingFixture(t *testing.T) sealingFixture {
+	t.Helper()
+	ctx := t.Context()
+	f := newSealingFixture(t)
+	payload, err := document.Parse(ctx, []byte(`<payload ID="data">hello</payload>`), document.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, baseline, err := SignBaseline(ctx, payload, payload.Root(), f.chain.LeafKey, f.chain.Leaf.Raw, BaselineSignOptions{
+		Indirect: &PropertyLocation{SignatureURI: "sig.xml", PropertiesURI: "other.xml#qp"}, SignedPropertiesID: "signed",
+		Template:   xmldsig.SignatureTemplate{ID: "sig", SignatureMethod: xmldsig.ECDSASHA256, References: []xmldsig.ReferenceTemplate{{ID: "invoice", URI: "#data", Transforms: []reference.Transform{{Algorithm: reference.EnvelopedSignature}}}}},
+		Properties: BaselineProperties{SigningTime: f.at.Add(-time.Hour)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.Baseline.Indirect = baseline.IndirectProperties()
+	f.cfg.Baseline.Signature.ExpectedURIs = []string{"#data", "other.xml#signed"}
+	f.doc = doc
+	return f
 }

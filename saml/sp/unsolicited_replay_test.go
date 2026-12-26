@@ -49,7 +49,7 @@ func TestUnsolicitedReplayCoversAlternateConfirmation(t *testing.T) {
 	}
 
 	service := &ServiceProvider{c: Config{EntityID: spEntityID, Replay: store, Limits: opt.Limits}}
-	if err := service.consumeReplay(ctx, first, opt.Issuer, at, "", time.Time{}); err != nil {
+	if err := service.consumeReplay(ctx, []*protocol.VerifiedAssertion{first}, opt.Issuer, at, "", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -59,7 +59,7 @@ func TestUnsolicitedReplayCoversAlternateConfirmation(t *testing.T) {
 		t.Fatalf("later verification did not select the longer confirmation: %v, %v", second, err)
 	}
 
-	if err := service.consumeReplay(ctx, second, opt.Issuer, opt.At, "", time.Time{}); !errors.Is(err, replay.ErrReplay) {
+	if err := service.consumeReplay(ctx, []*protocol.VerifiedAssertion{second}, opt.Issuer, opt.At, "", time.Time{}); !errors.Is(err, replay.ErrReplay) {
 		t.Fatalf("earlier replay guard expired before the last acceptance window: %v", err)
 	}
 }

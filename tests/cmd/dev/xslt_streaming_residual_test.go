@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,15 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 		t.Run(name, func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/strm/sf-snapshot/_sf-snapshot-test-set.xml", name)
 			original := streamingOriginal(t, options, item, "")
+			t.Run("saxon", func(t *testing.T) {
+				// Saxon-HE grounds the same XML input. Compare all original
+				// text nodes before applying the in-memory layout control.
+				oracle, _ := xsltResidualSaxonOriginal(t, options, item, original.Environment, nil, "")
+				actual := residualLayoutXML(t, original.Evaluation)
+				if !slices.Equal(xsltResidualXMLTokens(t, actual, false, true), xsltResidualXMLTokens(t, oracle, false, true)) {
+					t.Fatal("snapshot XML differs from Saxon", string(actual), string(oracle))
+				}
+			})
 			checkLayoutNodes(t, original.Evaluation, 0)
 			assertion := cloneResidualNode(item.node.child(suiteResultVariable))
 			expected := assertion.child("all-of").child("assert-xml")

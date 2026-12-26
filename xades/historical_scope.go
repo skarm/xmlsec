@@ -128,3 +128,19 @@ func (r *HistoricalReport) InitialCertificateAssessment() pki.CertificateAssessm
 
 	return out
 }
+
+// PastTimestampTrust returns the historical TSA decision for Timestamps()[index]
+// on an accepted signature. It returns nil for current-time decisions,
+// unaccepted timestamps and invalid indices.
+func (r *HistoricalResult) PastTimestampTrust(index int) *pki.PastCertificateResult {
+	if r == nil || r.report == nil || r.report.state == nil || index < 0 || index >= len(r.report.state.Stamps) {
+		return nil
+	}
+
+	stamp := r.report.state.Stamps[index]
+	if stamp.Indication != historical.Passed {
+		return nil
+	}
+
+	return stamp.Past
+}

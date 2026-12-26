@@ -54,18 +54,24 @@ const (
 	mappingTarget = "https://target.test/entity"
 )
 
-// Deployment uses the released OpenAM WAR with the documented test-only
-// NameIDMappingResponse serialization-order correction. All SOAP parsing, query
-// resolution, account federation, mapping and signatures are upstream code.
+// Exercise the unmodified distribution independently of the test-only
+// serializer correction. Both deployments have distinct requester and target keys.
 func TestOpenAMAuthorityHTTP(t *testing.T) {
 	selected(t, "authority-http")
 	dist, tomcat := os.Getenv("OPENAM_DIST"), os.Getenv("TOMCAT_HOME")
 	if dist == "" || tomcat == "" {
 		t.Fatal("OPENAM_DIST and TOMCAT_HOME are required")
 	}
+	t.Run("original", func(t *testing.T) { exerciseOpenAM(t, dist, tomcat, "original.war") })
+	t.Run("serializer-correction", func(t *testing.T) { exerciseOpenAM(t, dist, tomcat, "openam.war") })
+}
+
+func exerciseOpenAM(t *testing.T, dist, tomcat, war string) {
+	t.Helper()
 	f := newInteropFixture(t)
 	key := generateKey(t, f.work, nameRSASHA256)
-	base, client, cert := installOpenAM(t, f, dist, tomcat, key)
+	targetKey := hokOracleKey(t, f, "target", nameRSASHA256)
+	base, client, cert := installOpenAM(t, f, dist, tomcat, war, key, targetKey)
 	recorder := &authorityHTTPRecorder{base: client.Transport, directory: t.ArtifactDir()}
 	client.Transport = recorder
 	t.Cleanup(func() {
@@ -159,6 +165,35 @@ func TestOpenAMAuthorityHTTP(t *testing.T) {
 	mapping := protocol.NameIDMappingRequest{MessageHeader: protocol.MessageHeader{ID: "_openam_mapping"}, NameID: source.name, Policy: protocol.NameIDPolicy{Format: protocol.NameIDPersistent, SPNameQualifier: mappingTarget}}
 	t.Run("NameIDMapping/encrypted-target-identifier", func(t *testing.T) {
 		r, err := c.Map(t.Context(), mapping, time.Now().UTC())
+		if war == "original.war" {
+			if !errors.Is(err, protocol.ErrProfile) || r != nil {
+				t.Fatalf("stock mapping: %v", err)
+			}
+			path := filepath.Join(recorder.directory, fmt.Sprintf("authority-response-%d.xml", recorder.sequence.Load()))
+			message, decodeErr := binding.DecodeSOAP(t.Context(), read(t, path), binding.SOAPOptions{})
+			if decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			payload, decodeErr := message.Payload(t.Context())
+			if decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			root := payload.Root()
+			children := root.Children()
+			id, _ := root.Attribute(document.Name{Local: "InResponseTo"})
+			if root.Name() != (document.Name{Space: protocol.ProtocolNamespace, Local: "NameIDMappingResponse"}) || id != mapping.ID || len(children) < 2 || children[len(children)-2].Name() != (document.Name{Space: protocol.AssertionNamespace, Local: "EncryptedID"}) || children[len(children)-1].Name() != (document.Name{Space: protocol.ProtocolNamespace, Local: "Status"}) {
+				t.Fatal("unexpected stock mapping order")
+			}
+			code := onlyAuthorityChild(t, children[len(children)-1], protocol.ProtocolNamespace, "StatusCode")
+			if value, _ := code.Attribute(document.Name{Local: "Value"}); value != protocol.Success {
+				t.Fatal("stock mapping failed before serialization")
+			}
+			stock := c
+			stock.OpenAMMappingOrder = true
+			second := mapping
+			second.ID = "_openam_stock_mapping"
+			r, err = stock.Map(t.Context(), second, time.Now().UTC())
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +202,13 @@ func TestOpenAMAuthorityHTTP(t *testing.T) {
 		}
 		// OpenAM's released Mapping implementation encrypts to the requester. The
 		// envelope signature is verified before its explicitly configured CBC policy.
-		id, err := r.DecryptNameID(t.Context(), &protocol.DecryptionOptions{Keys: []crypto.Decrypter{key.signer.(crypto.Decrypter)}, Data: xmlenc.RSAOptions{DataAlgorithm: xmlenc.AES128CBC, AllowLegacy: true, KeyTransportAlgorithm: xmlenc.RSA15}})
+		decrypt := func(recipient testKey) (protocol.NameIdentifier, error) {
+			return r.DecryptNameID(t.Context(), &protocol.DecryptionOptions{Keys: []crypto.Decrypter{recipient.signer.(crypto.Decrypter)}, Data: xmlenc.RSAOptions{DataAlgorithm: xmlenc.AES128CBC, AllowLegacy: true, KeyTransportAlgorithm: xmlenc.RSA15}})
+		}
+		if id, err := decrypt(targetKey); err == nil || id != (protocol.NameIdentifier{}) {
+			t.Fatal("unexpected OpenAM recipient")
+		}
+		id, err := decrypt(key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,7 +361,7 @@ func authorityReadHTTP(t *testing.T, client *http.Client, req *http.Request) []b
 	return b
 }
 
-func installOpenAM(t *testing.T, f *interopFixture, dist, tomcat string, key testKey) (string, *http.Client, []byte) {
+func installOpenAM(t *testing.T, f *interopFixture, dist, tomcat, war string, key, targetKey testKey) (string, *http.Client, []byte) {
 	t.Helper()
 	home := filepath.Join(f.work, "openam-config")
 	t.Cleanup(func() {
@@ -347,7 +388,7 @@ func installOpenAM(t *testing.T, f *interopFixture, dist, tomcat string, key tes
 	if err := os.Rename(conf, filepath.Join(base, "conf")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(dist, "openam.war"), filepath.Join(base, "webapps/openam.war")); err != nil {
+	if err := os.Symlink(filepath.Join(dist, war), filepath.Join(base, "webapps/openam.war")); err != nil {
 		t.Fatal(err)
 	}
 	port := authorityFreePort(t)
@@ -364,7 +405,7 @@ func installOpenAM(t *testing.T, f *interopFixture, dist, tomcat string, key tes
 	// JVM-only name resolution keeps this test independent of the host's DNS/hosts.
 	javaOptions := "-Djdk.net.hosts.file=" + hosts
 	args := []string{openAMHeapFlag, "-Dcom.sun.identity.saml.xmlsig.xmlSigAlgorithm=" + more + "rsa-sha256", "-Dcom.sun.identity.saml.xmlsig.digestAlgorithm=" + enc + "sha256", "--add-exports=java.base/sun.security.util=ALL-UNNAMED", "--add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED", "--add-exports=java.base/sun.security.x509=ALL-UNNAMED", "--add-exports=java.base/sun.security.tools.keytool=ALL-UNNAMED", "--add-exports=java.xml/com.sun.org.apache.xerces.internal.dom=ALL-UNNAMED", "-Dcom.iplanet.services.configpath=" + home, "-Dcom.sun.identity.configuration.directory=" + home, "-Dcatalina.home=" + tomcat, "-Dcatalina.base=" + base, "-Djava.io.tmpdir=" + filepath.Join(base, "temp"), javaOptions, "-cp", filepath.Join(tomcat, "bin/bootstrap.jar") + string(os.PathListSeparator) + filepath.Join(tomcat, "bin/tomcat-juli.jar"), "org.apache.catalina.startup.Bootstrap", "start"}
-	stop := startAuthorityProcess(t, f, "openam-setup", "java", args...)
+	stop := startAuthorityProcess(t, f, "openam-setup", args...)
 	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, p, e := net.SplitHostPort(address)
 		if e != nil {
@@ -430,7 +471,11 @@ func installOpenAM(t *testing.T, f *interopFixture, dist, tomcat string, key tes
 	write(t, ext, []byte(strings.Replace(configXML, old, strings.Replace(old, "false", "true", 1), 1)))
 	adm("import-entity", "--realm", "/", "--cot", "test", "--meta-data-file", idp, "--extended-data-file", ext)
 	for i, entity := range []string{shibbolethRequester, mappingTarget} {
-		md, err := metadata.Build(t.Context(), metadata.EntityDescriptor{EntityID: entity, ValidUntil: time.Now().Add(time.Hour), SP: &metadata.RoleDescriptor{WantAssertionsSigned: true, Keys: []metadata.KeyDescriptor{{CertificateDER: key.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{"AssertionConsumerService": {{Binding: metadata.HTTPPost, Location: entity + "/acs", Index: 0, Default: true}}}}}, time.Now(), metadata.Options{})
+		certificate := key.cert.Raw
+		if entity == mappingTarget {
+			certificate = targetKey.cert.Raw
+		}
+		md, err := metadata.Build(t.Context(), metadata.EntityDescriptor{EntityID: entity, ValidUntil: time.Now().Add(time.Hour), SP: &metadata.RoleDescriptor{WantAssertionsSigned: true, Keys: []metadata.KeyDescriptor{{CertificateDER: certificate}}, Endpoints: map[string][]metadata.Endpoint{"AssertionConsumerService": {{Binding: metadata.HTTPPost, Location: entity + "/acs", Index: 0, Default: true}}}}}, time.Now(), metadata.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -446,7 +491,7 @@ func installOpenAM(t *testing.T, f *interopFixture, dist, tomcat string, key tes
 		t.Fatal("missing OpenAM signing certificate")
 	}
 	stop()
-	startAuthorityProcess(t, f, "openam", "java", args...)
+	startAuthorityProcess(t, f, "openam", args...)
 	waitAuthorityHTTP(t, client, endpoint+"/isAlive.jsp", http.StatusOK)
 	return endpoint, client, block.Bytes
 }
@@ -467,7 +512,7 @@ func authorityFreePort(t *testing.T) string {
 	return port
 }
 
-func startAuthorityProcess(t *testing.T, f *interopFixture, label, program string, args ...string) func() {
+func startAuthorityProcess(t *testing.T, f *interopFixture, label string, args ...string) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	logPath := filepath.Join(t.ArtifactDir(), label+".log")
@@ -476,7 +521,7 @@ func startAuthorityProcess(t *testing.T, f *interopFixture, label, program strin
 		cancel()
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, program, args...)
+	cmd := exec.CommandContext(ctx, "java", args...)
 	cmd.Dir = f.work
 	cmd.Stdout = log
 	cmd.Stderr = log

@@ -24,7 +24,7 @@ func rejectDeprecated(layout baselineLayout) error {
 		}
 	}
 
-	for _, item := range (&BaselineResult{unsigned: layout.unsigned}).UnsignedSignatureProperties() {
+	for _, item := range layout.unsignedEntries() {
 		switch item.Name() {
 		case name("CompleteCertificateRefs"), name("AttributeCertificateRefs"), name("SigAndRefsTimeStamp"), name("RefsOnlyTimeStamp"), name(nameArchiveTimeStamp):
 			return fmt.Errorf("%w: %w: %s", ErrProfile, ErrDeprecatedProperty, item.Name().Local)

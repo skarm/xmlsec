@@ -167,6 +167,31 @@ func clearCipherValues(t *testing.T, raw []byte) []byte {
 	return xmlBytes(t, d)
 }
 
+// xmlsec1 1.3.13 needs explicit key selection for nested key transport.
+// Only the peer template carries this locator. Both CipherValues must
+// survive its removal before the strict Go reader sees the result.
+const recipientHint = `<ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:KeyName>recipient</ds:KeyName></ds:KeyInfo>`
+
+func recipientTemplate(t *testing.T, dir string, raw []byte) string {
+	t.Helper()
+	template := clearCipherValues(t, raw)
+	pos := bytes.Index(template, []byte("<xenc:CipherData"))
+	if pos < 0 {
+		t.Fatal("missing transport CipherData")
+	}
+	return write(t, filepath.Join(dir, "recipient-template.xml"), bytes.Join([][]byte{template[:pos], []byte(recipientHint), template[pos:]}, nil))
+}
+
+func removeRecipientHint(t *testing.T, path string) {
+	t.Helper()
+	result := read(t, path)
+	hint := []byte(recipientHint)
+	if bytes.Count(result, hint) != 1 {
+		t.Fatal("unexpected recipient locator")
+	}
+	write(t, path, bytes.Replace(result, hint, nil, 1))
+}
+
 func corruptCipher(t *testing.T, raw []byte) []byte {
 	t.Helper()
 	d := xmlDoc(t, raw)

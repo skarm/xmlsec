@@ -43,11 +43,23 @@ the native validator. Both use the fixture CA, validation instant and exact
 signed XML. The [comparison](../tests/interop/dss_historical_pki_test.go)
 checks each timestamp digest, signer and generation time. The protected
 input requires the same past certificate path and the same control time
-for the signer and expired TSA. DSS must select the same CRL for each
+for the signer and expired TSA. The comparison reads `PastSignerTrust()`
+and `PastTimestampTrust(i)` independently. The index follows the report's
+timestamp order. A timestamp with no accepted historical decision has no
+past trust result. DSS must select the same CRL for each
 certificate, including its issuer, input origin and update interval.
 Removing the archive leaves both outcomes indeterminate. DSS reports
 `OUT_OF_BOUNDS_NOT_REVOKED`, while the native workflow reports
-`OUT_OF_BOUNDS_NO_POE`.
+`OUT_OF_BOUNDS_NO_POE`. The latter stops at the required expired TSA,
+before checking the signer. The comparison now checks that TSA’s XCV
+decision and the same authenticated CRL. The list predates certificate
+expiry and remains current at verification. It cannot exclude a revocation
+between issuance of that list and certificate expiry. The [native
+control](../xades/with_time_test.go) obtains `OUT_OF_BOUNDS_NOT_REVOKED`
+with a fresh post-expiry list whose signed `expiredCertsOnCRL` cutoff
+includes the certificate. Missing retention or a cutoff even one second
+after expiry leaves `OUT_OF_BOUNDS_NO_POE`. Neither code proves when
+the signature existed. See [EN 319 102-1 V1.4.1, page 40](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=40).
 
 The default DSS policy ignores freshness. Two more requests modify only
 the signer freshness constraint and the policy name in the pinned policy
@@ -57,9 +69,16 @@ minutes old. A three-day limit passes. A one-day limit produces
 past-certificate check moves the control time to the CRL's `thisUpdate`
 only in the one-day case. DSS still returns overall success under both
 policies. Its later time-sliding process retains the original control time.
-The comparison covers the freshness decision and the default-policy
-historical pair. It does not claim that both engines compose every policy
-the same way.
+The comparison checks the DSS past-certificate and validation-time-sliding
+control times under both freshness policies, as well as the default-policy
+historical pair. Running the full native workflow with the same signer
+freshness limit leaves the three-day result unchanged. At one day the
+native signer control time moves to 11:58:00 UTC on 8 October 2026.
+The earliest signature proof is at 11:59:59 UTC that day, 119 seconds
+too late for that control time. The native process therefore returns
+`INDETERMINATE/OUT_OF_BOUNDS_NO_POE`. The two engines differ in the
+application of freshness to time sliding. The comparison does not infer
+DSS internal policy choices from its final verdict.
 
 ## Closed enveloped creation and claim checks
 
@@ -125,8 +144,71 @@ check requires ordinary timestamps to validate without detached TSA status
 data. Trust anchors are still explicitly configured. The caller chooses
 the material to publish. The library never copies the external evidence
 bundle into the document automatically. Adding data to a parallel group
-is rejected because it would change the already sealed bytes. Distributed
-incorporation under 5.2.2.3 remains outside this direct profile.
+is rejected because it would change the already sealed bytes.
+
+For [indirect XAdES](xades-review.md#indirect-xades-properties), supply the
+same pinned property snapshot through `HistoricalConfig.Baseline.Indirect`.
+Sealing returns the unchanged signature document. Persist the new property
+document from `result.Baseline().IndirectProperties()` and bind it to the
+next validator. The original validator retains the previous snapshot.
+`TestIndirectSealingEvidenceRecords` checks two successive records in
+each syntax and rejects changes to a preceding property.
+`TestHistoricalSerialSealingRetainsExpiredPredecessorTrust` checks both
+layouts with a successor issued before or after TSA expiry. Distribution
+across multiple external documents uses the ordered `EvidenceLocations`
+reserved at signing. Serial issuance consumes the first empty slot, then
+appends to the last document after all slots have been used. Parallel
+issuance edits only the existing last group. Both operations preserve
+the other snapshots. Validation data is inserted in the timestamp's own
+document before requesting the seal. If that document is the signature
+itself, persist the returned signature as well.
+
+The [distributed tests](../xades/distributed_test.go) exercise DER and XML,
+both layouts, and historical validation of v1.4.1 archive timestamps.
+Current and with-time scopes reject archive inputs. The JDK and OpenSSL
+control verifies two serial groups of two DER records for each layout.
+The independent reconstruction includes the Object containing only links
+when SignedProperties is detached. For mixed placement the Object containing
+the direct QualifyingProperties is excluded. In both cases each earlier
+unsigned property contributes its canonical bytes. The control checks the
+XML signature, the ordered links and the token imprints. It does not
+exercise an independent full ERS renewal engine.
+
+[RenewSealingEvidenceRecord](../xades/historical_renew.go) updates one
+zero-based record in the final sealing property. A zero hash renews the
+timestamp. A stronger digest starts a new hash chain. Earlier properties
+remain immutable. XMLERS can attach `PreviousEvidence` to the latest stamp
+before renewal and `TimestampEvidence` to the new one. DER rejects those
+options. Trust and freshness still apply at each successor time.
+The caller supplies the original document and pinned snapshots, then
+retains the reverified result with its updated bindings.
+
+The [renewal tests](../xades/historical_renew_test.go) cover two peers, a
+timestamp renewal, a SHA-384 hash renewal, a second timestamp renewal and
+a subsequent serial seal, in both encodings and all three layouts.
+JDK independently canonicalizes the preceding XML TimeStamp including
+the newly attached status data. OpenSSL checks the new token against
+that input or the preceding DER token and rejects a truncated input.
+This comparison covers the timestamp renewal step.
+
+With `HistoricalEvidenceRecordPolicy.RequireEmbeddedValidation`, the
+[historical validator](../xades/historical_embedded.go) requires a seal,
+the signer certificate in KeyInfo, signed SigningTime and SigningCertificateV2,
+and at least one authenticated SignatureTimeStamp. Every ordinary timestamp
+must pass. The upper time bound for each signature timestamp must precede
+certificate expiry and any earlier authenticated revocation or invalidity
+date for that signer. It cannot exceed the first seal's generation time.
+Only the issuer's preflight may omit the first seal. Supply signer and TSA
+trust anchors through configuration. Supply validation data in the
+document, including any `SealingEvidenceRecordOptions.ValidationData` to
+insert at issuance. Detached signer or TSA intermediates, CRLs and OCSP
+responses are rejected even if duplicated in the document.
+
+The [tests](../xades/historical_embedded_test.go) cover both encodings and
+the expiry and revocation boundaries. The default profile can seal a signature without
+a SignatureTimeStamp. Neither mode certifies complete XAdES-E-ERS coverage.
+Other placements and lifecycle services in TS 119 132-3 sections 4.3,
+5.1.2 and 6 remain outside the tested subset.
 
 ```sh
 go test ./xades -run '^Test(AdES|HistoricalParallel)'

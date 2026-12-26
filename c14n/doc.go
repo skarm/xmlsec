@@ -23,6 +23,18 @@
 // processing itself and rejects relative namespace names accepted by that mode.
 // These contracts do not establish full XML processor conformance.
 //
+// # XML 1.1 input
+//
+// Canonical XML 1.1 is defined for XML 1.0. Setting [Options.AllowXML11]
+// explicitly enables a local preprocessing step for all three algorithms.
+// Use [document.XML11Profile] or [document.XML11DTDProfile] for snapshots.
+// [WriteOctets] applies XML 1.1 parsing to an explicit 1.1 declaration.
+// The entire parsed snapshot must fit XML 1.0 Fifth Edition and Namespaces
+// 1.0, including nodes outside a selection. The writer preserves normalized
+// values, including referenced NEL and line separator, as XML 1.0 data.
+// The output has no XML declaration. Do not reinterpret it as XML 1.1.
+// This option does not change signature processing or [WriteMinimal].
+//
 // # Algorithms and output
 //
 // An empty [Options.Algorithm] selects [Exclusive]. [Options.InclusivePrefixes]
@@ -49,8 +61,8 @@
 //   - [document.ErrMalformed] covers a nil context or writer, a missing document,
 //     an invalid element or node set, or an invalid inclusive prefix.
 //   - [document.ErrUnsupported] covers an unknown algorithm, a relative
-//     namespace name, or a nonempty inclusive prefix list used with Canonical
-//     XML 1.0 or 1.1.
+//     namespace name, an unsupported XML 1.1 snapshot, or a nonempty
+//     inclusive prefix list used with Canonical XML 1.0 or 1.1.
 //   - [document.ErrLimit] covers a negative output budget, output that would
 //     exceed the budget, or a list of more than 128 inclusive prefixes.
 //   - [context.Canceled] and [context.DeadlineExceeded] report cancellation and

@@ -44,6 +44,8 @@ const (
 const countersignedSignatureType = "http://uri.etsi.org/01903#CountersignedSignature"
 
 type baselineLayout struct {
+	additional []document.Element
+	signedURI  string
 	qualifying document.Element
 	signed     document.Element
 	signature  document.Element
@@ -83,7 +85,11 @@ func verifyBaseline(ctx context.Context, doc *document.Document, selected docume
 		return nil, err
 	}
 
-	layout, err := baselineLayoutFor(selected)
+	if legacy && options.Indirect != nil {
+		return nil, ErrProfile
+	}
+
+	layout, err := options.Indirect.layout(ctx, selected, options)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +99,9 @@ func verifyBaseline(ctx context.Context, doc *document.Document, selected docume
 	}
 
 	opt := baselineCanonicalizationOptions(options.Signature)
-	opt.AdditionalIDRules = append(opt.AdditionalIDRules, reference.IDAttributeRule{Attribute: document.Name{Local: lexicon.SecurityAttrID}, Elements: []document.Name{name(nameSignedProperties)}})
-	opt.RequiredElements = append(opt.RequiredElements, layout.signed)
+	if err := layout.bindSignature(ctx, &opt, options.DataTimestamps.MaxInputBytes); err != nil {
+		return nil, err
+	}
 
 	verified, err := xmldsig.VerifySignature(ctx, doc, selected, certificate.PublicKey, opt)
 	if err != nil {
@@ -109,7 +116,7 @@ func verifyBaseline(ctx context.Context, doc *document.Document, selected docume
 		return nil, err
 	}
 
-	if err := checkBaselineCoverage(layout, verified); err != nil {
+	if err := options.Indirect.check(ctx, verified, layout, options.DataTimestamps.MaxInputBytes); err != nil {
 		return nil, err
 	}
 
@@ -140,12 +147,16 @@ func verifyBaseline(ctx context.Context, doc *document.Document, selected docume
 	result.basic.properties = layout.signed
 	result.basic.certificate = certificate.Raw
 
+	result.indirect = options.Indirect
+
 	result.unsigned = layout.unsigned
+
+	result.additional = layout.additional
 	if err := result.readUnsignedClaims(ctx, options.Schemas != nil); err != nil {
 		return nil, err
 	}
 
-	if err := options.RevocationReferences.check(ctx, layout.unsigned, options); err != nil {
+	if err := options.RevocationReferences.check(ctx, layout.unsignedEntries(), options); err != nil {
 		return nil, err
 	}
 
@@ -155,7 +166,7 @@ func verifyBaseline(ctx context.Context, doc *document.Document, selected docume
 			return nil, err
 		}
 
-		if err := options.ValidationReferences.check(ctx, layout.unsigned, embedded, certificate.Raw, result.certificates, options); err != nil {
+		if err := options.ValidationReferences.check(ctx, layout.unsignedEntries(), embedded, certificate.Raw, result.certificates, options); err != nil {
 			return nil, err
 		}
 	}
@@ -173,8 +184,7 @@ func SignBaseline(ctx context.Context, doc *document.Document, parent document.E
 		return nil, nil, err
 	}
 
-	options.Validation, err = normalizeBaselineVerifyOptions(options.Validation)
-	if err != nil {
+	if err := normalizeSigningLayout(&options); err != nil {
 		return nil, nil, err
 	}
 
@@ -188,7 +198,14 @@ func SignBaseline(ctx context.Context, doc *document.Document, parent document.E
 		return nil, nil, err
 	}
 
-	layout, err := baselineLayoutFor(selected)
+	if len(options.EvidenceLocations) > 0 {
+		draft, selected, err = reserveEvidence(ctx, draft, selected, options.EvidenceLocations, &verification)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	layout, err := verification.Indirect.layout(ctx, selected, verification)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -206,7 +223,7 @@ func SignBaseline(ctx context.Context, doc *document.Document, parent document.E
 		return nil, nil, err
 	}
 
-	if err := verification.RevocationReferences.check(ctx, layout.unsigned, verification); err != nil {
+	if err := verification.RevocationReferences.check(ctx, layout.unsignedEntries(), verification); err != nil {
 		return nil, nil, err
 	}
 
@@ -216,7 +233,7 @@ func SignBaseline(ctx context.Context, doc *document.Document, parent document.E
 			signedRefs = append(signedRefs, CertificateReference{certificate: entry.DER})
 		}
 
-		if err := verification.ValidationReferences.check(ctx, layout.unsigned, embedded, certificate.Raw, signedRefs, verification); err != nil {
+		if err := verification.ValidationReferences.check(ctx, layout.unsignedEntries(), embedded, certificate.Raw, signedRefs, verification); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -225,13 +242,21 @@ func SignBaseline(ctx context.Context, doc *document.Document, parent document.E
 		return nil, nil, err
 	}
 
+	// Never delegate the choice of generated property bytes to a data resolver.
+	if layout.signedURI != "" && verification.Signature.External != nil {
+		if err := layout.pinProperties(ctx, &verification.Signature, verification.DataTimestamps.MaxInputBytes); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	validation, err := remapBaselineSignatureOptions(doc, draft, baselineCanonicalizationOptions(verification.Signature))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	validation.AdditionalIDRules = append(validation.AdditionalIDRules, reference.IDAttributeRule{Attribute: document.Name{Local: lexicon.SecurityAttrID}, Elements: []document.Name{name(nameSignedProperties)}})
-	validation.RequiredElements = append(validation.RequiredElements, layout.signed)
+	if err := layout.bindSignature(ctx, &validation, verification.DataTimestamps.MaxInputBytes); err != nil {
+		return nil, nil, err
+	}
 
 	preserve, err := remapBaselinePreservation(doc, draft, options.Preserve)
 	if err != nil {
@@ -346,16 +371,59 @@ func prepareBaselineTemplate(ctx context.Context, certificate *x509.Certificate,
 		return template, options.Validation, err
 	}
 
+	return addBaselineProperties(ctx, template, certificate, options)
+}
+
+func addBaselineProperties(ctx context.Context, template xmldsig.SignatureTemplate, certificate *x509.Certificate, options BaselineSignOptions) (xmldsig.SignatureTemplate, BaselineVerifyOptions, error) {
+	if options.Indirect != nil {
+		options.Properties = options.Indirect.qualify(options.Properties)
+	}
+
 	properties, err := buildBaselineProperties(ctx, certificate, template.ID, options.SignedPropertiesID, options)
 	if err != nil {
 		return template, options.Validation, err
+	}
+
+	signedURI := "#" + options.SignedPropertiesID
+	if options.Indirect != nil {
+		base, _, err := options.Indirect.split()
+		if err != nil {
+			return template, options.Validation, err
+		}
+
+		for _, ref := range template.References {
+			if baselineReferenceResource(ref.URI) == base {
+				return template, options.Validation, ErrProfile
+			}
+		}
+
+		signedURI = base + signedURI
+
+		snapshot, err := publishDraft(ctx, properties)
+		if err != nil {
+			return template, options.Validation, err
+		}
+
+		options.Validation.Indirect = &IndirectProperties{PropertyLocation: *options.Indirect, Document: snapshot}
+		link := xnode(nameQualifyingPropertiesReference)
+		link.NS = []tree.Namespace{{Prefix: prefixXAdES, URI: Namespace}}
+		attr(link, lexicon.SecurityAttrURI, options.Indirect.PropertiesURI)
+		properties = tree.FromNodes([]*tree.Node{link}, document.DefaultLimits())
 	}
 
 	appendBaselineSignerCertificate(&template, certificate.Raw)
 
 	template.Objects = append(slices.Clone(template.Objects), xmldsig.ObjectTemplate{XML: properties})
 	transform := reference.Transform{Algorithm: c14n.Exclusive}
-	template.References = append(template.References, xmldsig.ReferenceTemplate{URI: "#" + options.SignedPropertiesID, Type: SignedPropertiesType, Transforms: []reference.Transform{transform}})
+	template.References = append(template.References, xmldsig.ReferenceTemplate{URI: signedURI, Type: SignedPropertiesType, Transforms: []reference.Transform{transform}})
+
+	// The signer supplied the template, so its complete URI list is the
+	// expected coverage for the post-signing verification.
+	if options.Indirect != nil && options.Validation.Signature.ExpectedURIs == nil {
+		for _, ref := range template.References {
+			options.Validation.Signature.ExpectedURIs = append(options.Validation.Signature.ExpectedURIs, ref.URI)
+		}
+	}
 
 	return template, options.Validation, nil
 }
@@ -393,14 +461,17 @@ func baselineLayoutFor(selected document.Element) (baselineLayout, error) {
 		return out, ErrProfile
 	}
 
-	var err error
-
-	out.qualifying, err = findBaselineQualifying(selected)
+	qp, err := findBaselineQualifying(selected)
 	if err != nil {
 		return out, err
 	}
 
-	if !out.qualifying.Valid() || baselineAttrs(out.qualifying, []string{lexicon.SecurityAttrTarget}, lexicon.SecurityAttrID) != nil || localAttribute(out.qualifying, lexicon.SecurityAttrTarget) != "#"+id {
+	return parseBaselineLayout(qp, "#"+id)
+}
+
+func parseBaselineLayout(qp document.Element, target string) (baselineLayout, error) {
+	out := baselineLayout{qualifying: qp}
+	if !out.qualifying.Valid() || baselineAttrs(out.qualifying, []string{lexicon.SecurityAttrTarget}, lexicon.SecurityAttrID) != nil || localAttribute(out.qualifying, lexicon.SecurityAttrTarget) != target {
 		return out, ErrProfile
 	}
 
@@ -483,6 +554,10 @@ func cloneBaselineOptions(options BaselineVerifyOptions) BaselineVerifyOptions {
 	if options.Algorithms != nil {
 		a := *options.Algorithms
 		options.Algorithms = &a
+	}
+
+	if options.Indirect != nil {
+		options.Indirect = options.Indirect.clone()
 	}
 
 	options.DetachedCounterTargets = maps.Clone(options.DetachedCounterTargets)
@@ -828,6 +903,12 @@ func normalizeBaselineVerifyOptions(options BaselineVerifyOptions) (BaselineVeri
 		options.Algorithms = &a
 	}
 
+	if p := options.Indirect; p != nil {
+		if _, err := p.locations(); err != nil {
+			return options, ErrProfile
+		}
+	}
+
 	if len(options.CertificateValues) > maximumCertificateValues || len(options.PolicyDocument) > maximumPolicyDocumentBytes {
 		return options, ErrProfile
 	}
@@ -884,4 +965,25 @@ func boundedValidationReferences(options BaselineVerifyOptions) bool {
 	}
 
 	return true
+}
+
+func normalizeSigningLayout(options *BaselineSignOptions) error {
+	if options.Validation.Indirect != nil {
+		return ErrProfile
+	}
+
+	if options.Indirect != nil {
+		location := *options.Indirect
+		if _, _, err := location.split(); err != nil {
+			return err
+		}
+
+		options.Indirect = &location
+	}
+
+	var err error
+
+	options.Validation, err = normalizeBaselineVerifyOptions(options.Validation)
+
+	return err
 }

@@ -203,38 +203,7 @@ func (v *HistoricalValidator) validateSignature(ctx context.Context, doc *docume
 		sealing = &historicalSealingRun{policy: *v.evidenceRecords, at: at}
 	}
 
-	model, evidence, err := historicalInputWithSeals(ctx, baseline, v.baseline, v.workflow, input, v.counterSignatures != nil || enclosing != nil, sealing)
-	if err != nil {
-		if errors.Is(err, ErrEvidenceRecord) {
-			return nil, report, report.constraintFailure(clauseSealingEvidence, "sealing-evidence", err)
-		}
-
-		report.state.Cause = err
-		report.state.SubIndication = codeFormatFailure
-
-		return nil, report, err
-	}
-
-	workflow := v.workflow
-	if v.sealingIssuance && len(model.Timestamps) > 0 {
-		// Existing ERS tokens have been checked with their separate policy.
-		// Ordinary timestamps must also verify without detached status data.
-		workflow.RequireAllTimestamps = true
-
-		evidence.TSA, err = embeddedTimestampEvidence(ctx, baseline, evidence.TSA)
-		if err != nil {
-			return nil, report, err
-		}
-	}
-
-	state, err := historical.Validate(ctx, workflow, model, at, evidence.Signer, evidence.TSA)
-
-	report.state = state
-	if err := report.checkScopedStatus(ctx, workflow.Scope, evidence.Signer, err == nil); err != nil {
-		return nil, report, err
-	}
-
-	if err := v.acceptSignature(ctx, baseline, report, err); err != nil {
+	if err := v.validateHistoricalInput(ctx, baseline, report, at, input, v.counterSignatures != nil || enclosing != nil, sealing); err != nil {
 		return nil, report, err
 	}
 
@@ -534,4 +503,60 @@ func (r *HistoricalResult) PastSignerTrust() *pki.PastCertificateResult {
 	}
 
 	return r.report.state.Past
+}
+
+func (v *HistoricalValidator) validateHistoricalInput(ctx context.Context, baseline *BaselineResult, report *HistoricalReport, at time.Time, input ValidationEvidence, allowCounters bool, sealing *historicalSealingRun) error {
+	strictSeal := sealing != nil && sealing.policy.RequireEmbeddedValidation
+	if strictSeal {
+		if err := checkSealingInputs(ctx, baseline, input); err != nil {
+			return report.constraintFailure(clauseSealingEvidence, "embedded-validation", err)
+		}
+	}
+
+	model, evidence, err := historicalInputWithSeals(ctx, baseline, v.baseline, v.workflow, input, allowCounters, sealing)
+	if err != nil {
+		if errors.Is(err, ErrEvidenceRecord) {
+			return report.constraintFailure(clauseSealingEvidence, "sealing-evidence", err)
+		}
+
+		report.state.Cause = err
+		report.state.SubIndication = codeFormatFailure
+
+		return err
+	}
+
+	workflow := v.workflow
+	if strictSeal {
+		workflow.RequireAllTimestamps = true
+	}
+
+	if v.sealingIssuance && len(model.Timestamps) > 0 {
+		// Existing ERS tokens have been checked with their separate policy.
+		// Ordinary timestamps must also verify without detached status data.
+		workflow.RequireAllTimestamps = true
+
+		evidence.TSA, err = embeddedTimestampEvidence(ctx, baseline, evidence.TSA)
+		if err != nil {
+			return err
+		}
+	}
+
+	state, err := historical.Validate(ctx, workflow, model, at, evidence.Signer, evidence.TSA)
+
+	report.state = state
+	if err := report.checkScopedStatus(ctx, workflow.Scope, evidence.Signer, err == nil); err != nil {
+		return err
+	}
+
+	if err := v.acceptSignature(ctx, baseline, report, err); err != nil {
+		return err
+	}
+
+	if strictSeal {
+		if err := checkSealingTimes(model.Certificate, state, sealing.results); err != nil {
+			return report.constraintFailure(clauseSealingEvidence, "signature-timestamp", err)
+		}
+	}
+
+	return nil
 }

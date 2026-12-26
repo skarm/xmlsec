@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/skarm/xmlsec/c14n"
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/xmldsig"
 )
@@ -61,6 +62,20 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 			t.Fatal(err)
 		}
 		save([]string{"der.xml", "xml.xml"}[index], raw)
+		issuer, _ := f.issuer(t, f.at.Add(-time.Second), int64(50+index))
+		renewal := SealingRenewalOptions{RecordIndex: 1}
+		if format == SealingEvidenceXML {
+			renewal.PreviousEvidence = ValidationMaterial{CRLs: f.input.TSA.CRLs}
+		}
+		renewed, _, err := f.validator(t).RenewSealingEvidenceRecord(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, f.input, issuer, renewal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := renewed.XML(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		save([]string{"der-renewed.xml", "xml-renewed.xml"}[index], wire)
 	}
 	manifest, _ := f.manifestGroup(t, []reference.Transform{{Algorithm: c14n.Exclusive}})
 	issuer, _ := f.issuer(t, f.at.Add(-time.Minute), 23)
@@ -73,6 +88,28 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 		t.Fatal(err)
 	}
 	save("manifest.xml", raw)
+	for _, name := range []string{"external", "mixed"} {
+		test := distributedSignature(t, f, name == "mixed")
+		for i := range 4 {
+			issuer, _ := test.issuer(t, test.at.Add(time.Duration(i-10)*time.Second), int64(100+i))
+			_, result, err := test.validator(t).AddSealingEvidenceRecord(t.Context(), test.doc, xmldsig.Signatures(test.doc)[0], test.chain.Leaf.Raw, test.at, test.input, issuer, SealingEvidenceRecordOptions{Parallel: i%2 == 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.cfg.Baseline.Indirect = result.Baseline().IndirectProperties()
+		}
+		p := test.cfg.Baseline.Indirect
+		for prefix, doc := range map[string]*document.Document{"sig": test.doc, "signed": p.Document, "one": p.Evidence[0].Document, "two": p.Evidence[1].Document} {
+			if doc == nil {
+				continue
+			}
+			wire, err := doc.XML(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			save(name+"-"+prefix+".xml", wire)
+		}
+	}
 	exports := []string{"--add-exports", "java.xml.crypto/com.sun.org.apache.xml.internal.security=ALL-UNNAMED", "--add-exports", "java.xml.crypto/com.sun.org.apache.xml.internal.security.c14n=ALL-UNNAMED"}
 	if out, err := exec.CommandContext(t.Context(), "javac", append(exports, "-d", dir, "testdata/BaselineProperties.java", "testdata/AdESSealing.java")...).CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v %s", err, out)
@@ -98,7 +135,14 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 	if !indirect || !slices.Equal(ids, strings.Fields(string(load("manifest.ids")))) {
 		t.Fatalf("indirect proof %v, digest facts %v", indirect, ids)
 	}
-	for _, name := range []string{"der", "xml", "manifest"} {
+	for _, kind := range []string{"der", "xml"} {
+		input, token := load(kind+".previous"), load(kind+".renewal")
+		if kind == "der" {
+			input, token = lastSealingToken(t, input), lastSealingToken(t, token)
+		}
+		checkSealingImprint(t, dir, f.at, kind+" renewal", input, token)
+	}
+	for _, name := range []string{"der", "xml", "manifest", "external", "mixed"} {
 		count := 4
 		if name == "manifest" {
 			count = 1
@@ -108,27 +152,42 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 			group := load(name + strconv.Itoa(i/2) + ".group")
 			record := load(prefix + ".record")
 			if name != "xml" {
-				for range 4 {
-					var fields []asn1.RawValue
-					if rest, err := asn1.Unmarshal(record, &fields); len(rest) != 0 || err != nil || len(fields) == 0 {
-						t.Fatal("DER sequence", err)
-					}
-					record = fields[len(fields)-1].FullBytes
-				}
+				record = lastSealingToken(t, record)
 			}
-			save("token.der", record)
-			for _, valid := range []bool{true, false} {
-				if !valid {
-					group = group[32:]
-				}
-				save("group", group)
-				cmd := exec.CommandContext(t.Context(), "openssl", "ts", "-verify", "-token_in", "-in", "token.der", "-data", "group", "-CAfile", "root.pem", "-attime", strconv.FormatInt(f.at.Unix(), 10))
-				cmd.Dir = dir
-				out, err := cmd.CombinedOutput()
-				if (err == nil) != valid || !valid && !bytes.Contains(out, []byte("message imprint mismatch")) {
-					t.Fatalf("%s valid=%v: %v %s", prefix, valid, err, out)
-				}
-			}
+			checkSealingImprint(t, dir, f.at, prefix, group, record)
+		}
+	}
+}
+
+func lastSealingToken(t *testing.T, record []byte) []byte {
+	t.Helper()
+	for range 4 {
+		var fields []asn1.RawValue
+		if rest, err := asn1.Unmarshal(record, &fields); len(rest) != 0 || err != nil || len(fields) == 0 {
+			t.Fatal("DER sequence", err)
+		}
+		record = fields[len(fields)-1].FullBytes
+	}
+	return record
+}
+
+func checkSealingImprint(t *testing.T, dir string, at time.Time, prefix string, group, token []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "token.der"), token, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, valid := range []bool{true, false} {
+		if !valid {
+			group = group[32:]
+		}
+		if err := os.WriteFile(filepath.Join(dir, "group"), group, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "openssl", "ts", "-verify", "-token_in", "-in", "token.der", "-data", "group", "-CAfile", "root.pem", "-attime", strconv.FormatInt(at.Unix(), 10))
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != valid || !valid && !bytes.Contains(out, []byte("message imprint mismatch")) {
+			t.Fatalf("%s valid=%v: %v %s", prefix, valid, err, out)
 		}
 	}
 }

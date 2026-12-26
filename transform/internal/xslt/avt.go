@@ -246,6 +246,10 @@ func stringifyAVTContent(ctx context.Context, seq xdm.Sequence, backwards bool) 
 		return stringifySimpleContent(ctx, seq, " ")
 	}
 
+	return stringifyFirstAtomic(ctx, seq)
+}
+
+func stringifyFirstAtomic(ctx context.Context, seq xdm.Sequence) (string, error) {
 	state := simpleContentState{ctx: ctx, depthLimit: xpath.DepthLimit(ctx, simpleContentDepthFallback), firstOnly: true}
 	if err := state.appendSequence(seq, 0, false); err != nil {
 		return "", err

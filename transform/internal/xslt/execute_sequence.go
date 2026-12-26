@@ -81,10 +81,10 @@ func (ec *execContext) evaluateValueOfSelect(ctx context.Context, inst *valueOfI
 	}
 
 	seq := result.Sequence()
-	// XSLT 1.0 behavior (backwards-compatible processing): with a select and no
-	// explicit separator, xsl:value-of outputs the string value of the FIRST
-	// item only; the rest are discarded after atomization (§3.10.1).
-	if inst.Separator == nil && seq != nil && xdm.SequenceLen(seq) > 1 && ec.isCompatExpr(inst.Select) {
+	// Under XSLT 1.0 behavior with no explicit separator, §11.3 keeps
+	// the first atomic value. One input item can yield zero or many atoms.
+	firstOnly := inst.Separator == nil && ec.isCompatExpr(inst.Select)
+	if firstOnly && ec.stylesheet.processorLanguage() == processorXSLT10 && xdm.SequenceLen(seq) > 1 {
 		seq = xdm.ItemSlice{seq.Get(0)}
 	}
 
@@ -105,14 +105,13 @@ func (ec *execContext) evaluateValueOfSelect(ctx context.Context, inst *valueOfI
 		if err != nil {
 			return "", false, err
 		}
+	} else if firstOnly {
+		value, err = stringifyFirstAtomic(ctx, filtered)
 	} else {
 		value, err = stringifySimpleContent(ctx, filtered, separator)
-		if err != nil {
-			return "", false, err
-		}
 	}
 
-	return value, emptySequence, nil
+	return value, emptySequence, err
 }
 
 func (ec *execContext) evaluateValueOfBody(ctx context.Context, inst *valueOfInst) (string, error) {

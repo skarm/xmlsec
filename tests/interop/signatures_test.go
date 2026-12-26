@@ -862,6 +862,12 @@ func TestXAdESBaselineDataTimestampInputs(t *testing.T) {
 					t.Fatalf("XMLSec exact canonical reference input missing: stdout=%s stderr=%s", output, stderr)
 				}
 				expected := buffers[0][1]
+				if !bytes.HasPrefix(expected, []byte("<")) {
+					expected, err = decodeDigestHex(expected)
+					if err != nil {
+						t.Fatalf("invalid XMLSec reference dump: %v", err)
+					}
+				}
 				request, err := timestamp.CreateRequest(t.Context(), expected, timestamp.RequestOptions{Hash: crypto.SHA384})
 				if err != nil {
 					t.Fatal(err)
@@ -1372,6 +1378,10 @@ func sameDigestDump(data, want []byte) bool {
 	if bytes.Equal(data, want) {
 		return true
 	}
-	decoded, err := hex.DecodeString(strings.ReplaceAll(string(data), "\n", ""))
+	decoded, err := decodeDigestHex(data)
 	return err == nil && bytes.Equal(decoded, want)
+}
+
+func decodeDigestHex(data []byte) ([]byte, error) {
+	return hex.DecodeString(strings.ReplaceAll(string(data), "\n", ""))
 }

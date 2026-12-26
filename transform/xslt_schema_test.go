@@ -2191,3 +2191,36 @@ func TestXSLTStreamedConstructorDefersAccumulatorError(t *testing.T) {
 		}
 	}
 }
+
+func TestXSLTCompatibleTypedAtomization(t *testing.T) {
+	t.Parallel()
+	const style = `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:t="urn:typed">
+	<xsl:import-schema namespace="urn:typed"/>
+	<xsl:output method="text"/>
+	<xsl:template match="t:account">
+		<xsl:number value="(t:note, t:amounts, t:balance)"/><xsl:text>|</xsl:text>
+		<xsl:number version="1.0" value="(t:note, t:amounts, t:balance)"/><xsl:text>|</xsl:text>
+		<xsl:number version="1.0" value="t:amounts"/><xsl:text>|</xsl:text>
+		<xsl:number version="1.0" value="t:note"/><xsl:text>|</xsl:text>
+		<xsl:value-of version="1.0" select="(t:note, t:amounts)"/><xsl:text>|</xsl:text>
+		<xsl:value-of version="1.0" select="t:amounts"/><xsl:text>|</xsl:text>
+		<xsl:value-of version="1.0" select="t:amounts" separator=","/>
+	</xsl:template>
+	</xsl:stylesheet>`
+	e, snapshot := newTypedEngine(t)
+	typed, err := e.ValidateXML(t.Context(), snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := sheet.Transform(t.Context(), typed, transform.XSLTContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(output.Primary); got != "1.2.2|1|1|NaN|1|1|1,2.25" {
+		t.Fatalf("formatted values after atomization = %q", got)
+	}
+}

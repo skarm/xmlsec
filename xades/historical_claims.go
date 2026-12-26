@@ -62,10 +62,15 @@ func (c HistoricalClaimConstraints) check(b *BaselineResult, report *HistoricalR
 	}
 
 	if c.ObjectReference != "" {
+		want := c.ObjectReference
+		if b != nil && b.indirect != nil && b.indirect.Document != nil {
+			want = b.indirect.SignatureURI + want
+		}
+
 		match := false
 
 		for _, format := range b.DataObjects() {
-			if format.ObjectReference == c.ObjectReference && format.MIMEType == c.MIMEType {
+			if format.ObjectReference == want && format.MIMEType == c.MIMEType {
 				match = true
 				break
 			}

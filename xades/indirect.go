@@ -29,6 +29,10 @@ type QualifyingPropertySet struct {
 // canonical octets matching the external element, with no transforms or one
 // canonicalization transform. No trust in individual claims is implied.
 func ResolveQualifyingProperties(ctx context.Context, options IncludeOptions) (QualifyingPropertySet, error) {
+	return resolveQualifyingProperties(ctx, options, false)
+}
+
+func resolveQualifyingProperties(ctx context.Context, options IncludeOptions, allowReserved bool) (QualifyingPropertySet, error) {
 	var empty QualifyingPropertySet
 	if ctx == nil || options.Signature == nil || !options.Signature.Signature().Valid() || len(options.Properties) > maximumTimestampObjectReferences {
 		return empty, ErrProfile
@@ -43,7 +47,7 @@ func ResolveQualifyingProperties(ctx context.Context, options IncludeOptions) (Q
 		return empty, err
 	}
 
-	state := includeWriter{options: options, indexes: make(map[*document.Document]*reference.SameDocumentResolver)}
+	state := includeWriter{allowReserved: allowReserved, options: options, indexes: make(map[*document.Document]*reference.SameDocumentResolver)}
 
 	bound, err := state.bindProperties(ctx)
 	if err != nil {
@@ -220,11 +224,11 @@ func (b *propertyBinding) bindContents(ctx context.Context, state *includeWriter
 	}
 
 	values, err := baselineContent(qp)
-	if err != nil || len(values) == 0 || len(values) > 2 {
+	if err != nil || len(values) == 0 && (!state.allowReserved || base == "") || len(values) > 2 {
 		return ErrProfile
 	}
 
-	if values[0].Name() == name(nameSignedProperties) {
+	if len(values) > 0 && values[0].Name() == name(nameSignedProperties) {
 		if b.Signed.Valid() {
 			return ErrProfile
 		}

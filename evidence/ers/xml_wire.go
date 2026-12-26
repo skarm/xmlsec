@@ -58,6 +58,7 @@ const (
 )
 
 type xmlArchiveRecord struct {
+	encryption document.Element
 	sequence   document.Element
 	chains     []xmlArchiveChain
 	supporting pki.Evidence
@@ -71,10 +72,11 @@ type xmlArchiveChain struct {
 }
 
 type xmlArchiveStamp struct {
-	timestamp document.Element
-	token     *timestamp.Token
-	tree      [][][]byte
-	evidence  pki.Evidence
+	alternative document.Element
+	timestamp   document.Element
+	token       *timestamp.Token
+	tree        [][][]byte
+	evidence    pki.Evidence
 }
 
 func xmlArchiveLimits() document.Limits {
@@ -135,8 +137,14 @@ func parseXMLArchiveElement(ctx context.Context, element document.Element) (*xml
 		return nil, ErrFormat
 	}
 
-	if children[0].Name() == xmlERSName("EncryptionInformation") {
-		return nil, fmt.Errorf("%w: XMLERS re-encryption", ErrPolicy)
+	var encryption document.Element
+	if children[0].Name() == xmlERSName(xmlEncryption) {
+		encryption = children[0]
+
+		children = children[1:]
+		if len(children) == 0 {
+			return nil, ErrFormat
+		}
 	}
 
 	var supporting pki.Evidence
@@ -158,6 +166,7 @@ func parseXMLArchiveElement(ctx context.Context, element document.Element) (*xml
 		return nil, err
 	}
 
+	record.encryption = encryption
 	record.supporting = supporting
 
 	return record, nil
@@ -267,7 +276,11 @@ func parseXMLStamp(ctx context.Context, element document.Element, index, digestS
 	}
 
 	stamp.timestamp = children[0]
+
 	stamp.token, stamp.evidence, err = parseXMLTime(ctx, children[0])
+	if err == nil && stamp.token == nil {
+		stamp.alternative = children[0].Children()[0]
+	}
 
 	return stamp, err
 }
@@ -340,7 +353,11 @@ func parseXMLTime(ctx context.Context, element document.Element) (*timestamp.Tok
 	}
 
 	if kind != xmlTokenType {
-		return nil, evidence, fmt.Errorf("%w: XMLERS token type %q", ErrPolicy, kind)
+		if len(children) != 1 {
+			return nil, evidence, ErrPolicy
+		}
+
+		return nil, evidence, nil
 	}
 
 	raw, err := xmlERSBytes(ctx, children[0], maximumXMLTokenBytes)

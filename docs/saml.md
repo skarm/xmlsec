@@ -57,6 +57,18 @@ response ID. A separate `Authorize` callback can enforce browser or account poli
 and inspect opaque RelayState before consumption. Establish the application
 session and choose a local destination only after consumption succeeds.
 
+### Multiple assertions at login
+
+The SP accepts a single assertion by default. Set
+`sp.Config.AllowMultipleAssertions` to accept a signed response containing
+up to eight plaintext login assertions for one subject and session.
+The SP selects the first assertion unless `SelectAssertion` returns a
+different zero-based index. It supplies copies in signed order to this
+callback and reserves all IDs in one replay transaction. Only the selected
+assertion supplies claims. Wait for the consume operation to succeed before
+creating an application session. The [selection rules](saml-core-review.md#multiple-bearer-assertions-e26)
+also apply to unsolicited login.
+
 ### Basic attributes in Web SSO
 
 Set `protocol.Attribute.NameFormat` to `protocol.AttributeBasic` for the
@@ -257,6 +269,23 @@ exclusion outside W3C reference processing; generic xmlsec1 and JDK verification
 reject its Reference digest. The declared-transform API follows W3C XMLDSig;
 its full CS01 status remains unresolved. See the [selected standards](standards.md)
 and [independent tests](testing.md#saml-interoperability).
+
+For a generic XMLDSig peer, agree on the declared
+[enveloped-signature transform](https://www.w3.org/TR/xmldsig-core1/#sec-EnvelopedSignature)
+before the exchange. A Reference without transforms covers the proof itself
+under ordinary empty-URI processing. `TestECPProofJava` checks that the
+compatibility signature value validates while its intact Reference fails.
+A separate JSR 105 check then removes exactly the proof Signature from the
+DOM and verifies the same Reference with the nested SAML signature still
+present. This identifies the processing difference without changing the
+library's verification policy or inferring a standards ruling.
+
+`TestOpenSAMLHoKECPReturn` exercises the declared-transform exchange with
+a separate HTTPS test IdP running OpenSAML 5.2.3. The IdP checks the SP
+signature, issuer, destination, ACS and presenter proof against pinned
+test identities. The return proof uses JSR 105. The SP rejects an unrelated
+browser, a different proof key and reuse. This test exercises one configured
+IdP policy. It does not certify other products or every ECP authentication mode.
 
 The IdP's `AcceptECP` receives independently derived channel bindings and checks every
 supplied client/IdP binding. These headers omit the SOAP actor; client/SP channel

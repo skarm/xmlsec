@@ -34,7 +34,7 @@ chooses ID attributes. A bare-name target excludes comments. For a ds:Reference
 with referencedData set to true, replay uses the matching verified reference.
 False or omitted values select the Reference element itself. The caller must
 discard output after an error and separately validate the encompassing property
-and timestamp trust. Baseline verification still rejects indirect incorporation.
+and timestamp trust. The default Baseline layout requires direct incorporation.
 
 Run `go test -count=1 -tags interop ./xades -run '^TestExplicitIncludes'`.
 The [JDK comparison](../xades/testdata/IncludeInput.java) checks canonical bytes
@@ -172,7 +172,19 @@ the Go and JDK placement comparisons and material checks.
 
 `BaselineVerifyOptions.RevocationReferences` selects separate complete and attribute status sets. Signing and verification require exactly one digest per supplied CRL or full OCSPResponse and enforce in-signature copies when the relevant value containers or v1.4.1 archive are present. The caller identifies applicable evidence, excluding trust-anchor status, and checks issuer authority and freshness separately. This strict profile does not use digest-free OCSP references or opaque OtherRefs. The JDK exchange checks both roles, full response bytes and issuer-signed CRLs. The Go tests reject substitution of an inner BasicOCSPResponse digest.
 
-`ResolveQualifyingProperties` checks the single-Object rule and pins indirect references to explicitly supplied documents, unique IDs and matching Target values. Detached SignedProperties must match the canonical replay of exactly one typed XML signature reference. Unsigned children remain untrusted. The JDK exchange independently resolves the external signed element and rejects changing its SigningTime. This low-level API does not change the direct-only layout of SignBaseline or VerifyBaseline.
+`ResolveQualifyingProperties` checks the single-Object rule and pins indirect references to explicitly supplied documents, unique IDs and matching Target values. Detached SignedProperties must match the canonical replay of exactly one typed XML signature reference. Unsigned children remain untrusted. The JDK exchange independently resolves the external signed element and rejects changing its SigningTime. The high-level profile pins the order of every container and identifies one signed property root.
+
+## Indirect XAdES properties
+
+The default `SignBaseline` and `VerifyBaseline` profile requires direct incorporation under clause 6.3. The explicit `Indirect` option reuses the signed-claim checks for a separate XAdES format outside that Baseline clause.
+
+1. Pass `BaselineSignOptions.Indirect` a `PropertyLocation`, for example with `SignatureURI` set to `sig.xml` and `PropertiesURI` set to `other.xml#qp`. Use local fragments such as `#invoice` in the input claims. The signer qualifies them with the signature URI.
+2. Keep the signature and the XML from `result.IndirectProperties().Document` together. The latter has a single QualifyingProperties root. Only its SignedProperties subtree is authenticated by the XML signature.
+3. For verification, pin the two URI strings and the parsed property document in `BaselineVerifyOptions.Indirect`. Configure XMLDSig application coverage, for example with `Signature.ExpectedURIs` containing both the payload URI and `other.xml#signed` for SignedProperties Id `signed`. Without a custom resolver the only external resource is that exact signed subtree. With a custom resolver the verified digest input must also match the pinned subtree.
+
+The [tests](../xades/baseline_indirect_test.go) cover schema validation, changed claims, conflicting identifiers, resolver disagreement, policy selection and certificate discovery. JSR 105 independently checks the emitted signature in `TestIndirectBaselineJDK`. For distributed signatures, set `BaselineSignOptions.EvidenceLocations` to an ordered list of external roots. Leave `Indirect` nil for direct SignedProperties and local object references, or specify the external primary document as above. All locations must share the same literal signature URI and use distinct resources. The generated links occupy the same Object as the primary container or its link. The primary comes first. The external roots have no signed claims of their own.
+
+Persist every document and its binding from `BaselineResult.IndirectProperties()`, including the ordered `Evidence` slice and each `Reserved` flag. Supply the entire snapshot on verification. Reserved roots have no property children. Populated ones carry only UnsignedProperties. The verifier rejects gaps, duplicate resources, reordered links, conflicting targets and a reserved root substituted for a populated one. The caller must protect the latest binding against rollback. XMLDSig alone does not authenticate unsigned containers. `UnsignedProperties()` describes the primary root. Use `UnsignedContainers()` or `UnsignedSignatureProperties()` to inspect the full sequence. See the [distributed tests](../xades/distributed_test.go) and [historical review](ades-review.md).
 
 `BaselineVerifyOptions.DetachedCounterTargets` pins exact resource URIs to separately verified parent signatures. For detached CountersignedSignature typed references it checks the unique ID of the parent SignatureValue and compares its complete canonical form against the replayed signed input. JSR 105 accepts the original and rejects a substituted value. This does not confer authority on the counter-signer.
 

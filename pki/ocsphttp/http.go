@@ -1,4 +1,5 @@
 // Package ocsphttp implements explicit OCSP request and response transport.
+// StaplePolicy integrates TLS status requests and LimitResponder meters HTTP traffic.
 // Certificate trust, endpoint selection, HTTP transport policy and responder
 // status records belong to the application. Importing it performs no I/O.
 package ocsphttp

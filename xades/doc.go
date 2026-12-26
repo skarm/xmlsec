@@ -20,7 +20,9 @@
 // Every typed SignedProperties Reference must itself cover the complete selected
 // property subtree. Application coverage and external resources remain explicit
 // XMLDSig policy. Baseline properties use direct incorporation, as required by
-// clause 6.3; indirect QualifyingPropertiesReference is rejected.
+// clause 6.3. Setting Indirect or EvidenceLocations selects a separate
+// XAdES profile outside clause 6.3. External property documents and their
+// order are pinned explicitly. No URI is fetched implicitly.
 //
 // The signed claims include SigningCertificateV2 (additional DER references and
 // issuer hints), complete format/object identifiers, commitments, production

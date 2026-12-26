@@ -20,13 +20,33 @@ DH exchange and a deployment side-channel audit were outside this run.
   Windows-1258 regression includes a 64-mark combining sequence.
 - OpenSSL, Java JCE and xmlsec1 1.3.10 checked encryption profiles. The four
   published XML schemas and RFC 9879 input matched the repository hashes.
-- Four suites failed with xmlsec1 1.3.13 (TestXMLSecEncryption,
-  TestXMLSecSelectedEncryption, TestXMLSecLegacyEncryption and
-  TestXMLSecEncryptedSAML). Verbose output for the first RSA-OAEP case
-  reported key lookup failure in the peer. The passing baseline uses 1.3.10.
-  These results do not establish interoperability with 1.3.13.
-- Known peer differences remain for RSA KeySize, empty XML replacement and
-  zero-length CBC padding. The register identifies the alternative controls.
+- Four suites initially failed with xmlsec1 1.3.13. On 2026-12-26,
+  `TestXMLSecEncryption`, `TestXMLSecSelectedEncryption`,
+  `TestXMLSecLegacyEncryption` and `TestXMLSecEncryptedSAML` passed locally
+  with both 1.3.10 and 1.3.13 (OpenSSL backend). The peer templates name
+  the transport or wrapping key explicitly. The harness removes only this
+  test locator before Go processes the ciphertext.
+- Nine more XML Encryption suites passed on both versions, including ECDH
+  agreement and key graphs. For these graph comparisons the 1.3.13 CLI
+  allows up to three key-processing levels to accommodate two nested
+  EncryptedKey elements and an AgreementMethod. The Go limits are unchanged.
+- In `TestXMLSecEncryptionMethodKeySize`, Go decrypts the document with
+  AES-GCM KeySize 256 and RSA-OAEP KeySize 2048. Both xmlsec1 versions
+  reject the explicit RSA size in the Go document and in an encryption
+  template with a named recipient. Verbose diagnostics identify
+  `xmlSecTransformRsaOaepParamsRead` rejecting the KeySize node before
+  decryption reports `KEY-NOT-FOUND`. A separate control with only the AES
+  size succeeds in both directions. The RSA-size cases record a difference.
+- For all twelve empty-content cases in `TestXMLSecSelectedEncryption`,
+  both versions authenticate zero bytes through the buffer API. The CLI
+  fails at `xmlSecReplaceNodeBuffer` and emits no document. Go restores
+  the original XML. Version 1.3.10 cannot encrypt the empty content.
+  Version 1.3.13 can, but fails at replacement even for its own output,
+  which Go decrypts successfully.
+- `TestXMLSecLegacyEncryption` checks AES-128/192/256-CBC and TripleDES-CBC
+  with independently prepared final blocks. Go and 1.3.13 reject a zero
+  padding length. Version 1.3.10 returns the full block including its final
+  zero byte. All three remove exactly one byte for a padding length of one.
 - OpenSSL OCSP, timestamp and CMS messages exercised policy, freshness,
   signed attributes, path validation and container boundaries. Mail and
   socket tests used encoded messages and framing controls. No production

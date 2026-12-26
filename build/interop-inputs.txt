@@ -17,3 +17,10 @@ e0f0293ba0fdbcbc52b8554d3ff0b3cba0a59bec0b2f0f1d35b1ea9efdf029a7 https://github.
 408b0e739af1eb8c52734903a4b695db38825d8de8a6543dc918e189d22dc734 https://codeload.github.com/googlegsa/library/zip/refs/tags/v4.1.4 gsa-source.zip
 
 cd62823e5bae65d17ddcf612ec6e57f0aff170ce5abb8bc987f444d759fc6326 https://raw.githubusercontent.com/OpenIdentityPlatform/OpenAM/16.1.4/openam-federation/openam-federation-library/src/main/java/com/sun/identity/saml2/protocol/impl/NameIDMappingResponseImpl.java OpenAM-NameIDMappingResponseImpl.java
+d102ad3df7664c307e0c2c776ba4a90513b1969974d8a940bae1a77f9f21e15d https://www.w3.org/TR/2013/REC-xmldsig-core1-20130411/xmldsig-core-schema.xsd dsig/xmldsig-core-schema.xsd
+5e01d78590a7d362a14b743be118dc0d1a4b184a26dd4ca56d6db1536a342de2 https://www.w3.org/TR/2013/REC-xmldsig-core1-20130411/xmldsig11-schema.xsd dsig/xmldsig11-schema.xsd
+006eb7553843cb7baa9b08da2a9d444346c0e982fb9d9293babe08ede680924b https://docs.oasis-open.org/security/saml/v2.0/saml-schema-assertion-2.0.xsd saml/saml-schema-assertion-2.0.xsd
+204bc7991055dbb889307abbd2ff58022753897dd7064a4d1ca13eb737d2617a https://docs.oasis-open.org/security/saml/v2.0/saml-schema-metadata-2.0.xsd saml/saml-schema-metadata-2.0.xsd
+554250583cd5eacc6ce5f094f6ff50fc2547972c436dc96e2e7eb41abf2c817e https://docs.oasis-open.org/security/saml/v2.0/saml-schema-protocol-2.0.xsd saml/saml-schema-protocol-2.0.xsd
+61960fb3131e38022caad5360e2f33a3382578ab3c80cd58bd74320ede61b20c https://www.w3.org/2001/xml.xsd saml/xml.xsd
+ce279b5acb753f58661756b6dcacdcc4dee76748cff04d2abf14edcc7e26a8de https://repo.maven.apache.org/maven2/dnsjava/dnsjava/3.6.3/dnsjava-3.6.3.jar dnsjava.jar

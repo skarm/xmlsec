@@ -7568,3 +7568,27 @@ func TestStreamMergeFirstActionErrorBeforeLateInversion(t *testing.T) {
 		}
 	}
 }
+
+const compatibleArrayTemplate = `<xsl:template name="start">
+	<xsl:variable name="v" select="[[], [3.5, 6], 7]"/>
+	<xsl:number version="1.0" value="$v"/><xsl:text>|</xsl:text>
+	<xsl:value-of version="1.0" select="$v"/><xsl:text>|</xsl:text>
+	<xsl:value-of version="1.0" select="$v" separator=","/><xsl:text>|</xsl:text>
+	<xsl:number value="$v"/>
+</xsl:template>`
+
+func TestXSLTCompatibleArrayAtomization(t *testing.T) {
+	t.Parallel()
+	e := engine(t, transform.Config{})
+	style, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, compatibleArrayTemplate)), transform.XSLTOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := style.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: "start"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(output.Primary); got != "4|3.5|3.5,6,7|4.6.7" {
+		t.Fatalf("array content = %q", got)
+	}
+}

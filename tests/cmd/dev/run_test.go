@@ -4154,13 +4154,18 @@ func xsltResidualSaxonOriginal(t *testing.T, options suiteOptions, item suiteCas
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inputPath == "" {
+	if inputPath == "" && input != nil {
 		inputPath = filepath.Join(t.TempDir(), "source.xml")
 		if err := os.WriteFile(inputPath, input, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	arguments := []string{"-cp", classpath, "net.sf.saxon.Transform", "-xsl:" + main, "-s:" + inputPath, "-strip:none", "!indent=no", "!omit-xml-declaration=yes", "!encoding=UTF-8"}
+	arguments := []string{"-cp", classpath, "net.sf.saxon.Transform", "-xsl:" + main, "-strip:none", "!indent=no", "!omit-xml-declaration=yes", "!encoding=UTF-8"}
+	// A named initial template can read its own source documents. Preserve
+	// an absent principal input for those publisher cases.
+	if inputPath != "" {
+		arguments = append(arguments, "-s:"+inputPath)
+	}
 	for _, entry := range []struct {
 		element string
 		option  string
@@ -4198,7 +4203,7 @@ func xsltResidualSaxonOriginal(t *testing.T, options suiteOptions, item suiteCas
 		case strings.HasPrefix(argument, "-xsl:"):
 			arguments[3] = argument
 		case strings.HasPrefix(argument, "-strip:"):
-			arguments[5] = argument
+			arguments[4] = argument
 		default:
 			arguments = append(arguments, argument)
 		}

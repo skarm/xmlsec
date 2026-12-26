@@ -27,7 +27,7 @@ type XMLIssueOptions struct {
 	// Canonicalization defaults to Canonical XML 1.0 at issuance and inherits
 	// the preceding chain's method on renewal. It may change on hash renewal.
 	Canonicalization string
-	// Issuer supplies an RFC 3161 token for the exact prepared imprint.
+	// Issuer supplies a timestamp token for the exact prepared imprint.
 	Issuer TokenIssuer
 	// Verification pins trust, the current observation time and constraints.
 	Verification VerifyOptions
@@ -52,10 +52,12 @@ func IssueXML(ctx context.Context, objects []XMLObject, options XMLIssueOptions)
 		return nil, err
 	}
 
-	if err := validateXMLObjects(ctx, objects); err != nil {
+	objects, err = options.Verification.prepareXML(ctx, objects)
+	if err != nil {
 		return nil, err
 	}
 
+	options.Verification.ciphertext = true
 	budget := xmlHashBudget{remaining: maximumXMLHashedBytes}
 
 	values, err := budget.objects(ctx, objects, options.Hash, options.Canonicalization)
@@ -74,6 +76,7 @@ func IssueXML(ctx context.Context, objects []XMLObject, options XMLIssueOptions)
 	chain := newXMLArchiveChain("", 1, options)
 	xmlArchiveAppend(chain, stamp)
 	xmlArchiveAppend(sequence, chain)
+	options.Verification.Encryption.appendXML(root)
 	xmlArchiveAppend(root, sequence)
 
 	return serializeVerifiedXMLArchive(ctx, tree.FromNodes([]*tree.Node{root}, xmlArchiveLimits()), objects, options.Verification)
@@ -97,13 +100,20 @@ func RenewXML(ctx context.Context, raw []byte, objects []XMLObject, options XMLI
 		return nil, err
 	}
 
+	if err := options.Verification.Encryption.checkXML(ctx, record.encryption); err != nil {
+		return nil, err
+	}
+
 	if err := validateXMLRenewal(record, options.Hash); err != nil {
 		return nil, err
 	}
 
-	if err := validateXMLObjects(ctx, objects); err != nil {
+	objects, err = options.Verification.prepareXML(ctx, objects)
+	if err != nil {
 		return nil, err
 	}
+
+	options.Verification.ciphertext = true
 
 	return renewXMLArchive(ctx, doc, objects, options)
 }
@@ -159,7 +169,7 @@ func validateXMLRenewal(record *xmlArchiveRecord, algorithm crypto.Hash) error {
 }
 
 func xmlIssuePolicy(ctx context.Context, options XMLIssueOptions, previous *xmlArchiveChain) (XMLIssueOptions, error) {
-	if ctx == nil || nilcheck.IsNil(options.Issuer) || options.Verification.Verifier == nil || options.Verification.Now.IsZero() {
+	if ctx == nil || nilcheck.IsNil(options.Issuer) || options.Verification.checkTimestampPolicy(true) != nil || options.Verification.Now.IsZero() {
 		return XMLIssueOptions{}, ErrPolicy
 	}
 
@@ -185,6 +195,10 @@ func xmlIssuePolicy(ctx context.Context, options XMLIssueOptions, previous *xmlA
 	}
 
 	if previous != nil && (options.Hash.Size() < previous.hash.Size() || options.Hash == previous.hash && options.Canonicalization != previous.c14n) {
+		return XMLIssueOptions{}, ErrPolicy
+	}
+
+	if options.Verification.Alternative != nil && (xmlEvidenceCount(options.TimestampEvidence) != 0 || xmlEvidenceCount(options.PreviousEvidence) != 0) {
 		return XMLIssueOptions{}, ErrPolicy
 	}
 
@@ -294,7 +308,13 @@ func issueXMLStamp(ctx context.Context, prefix string, position int, values [][]
 	}
 
 	time := newXMLArchiveNode(prefix, xmlTimeName)
-	xmlArchiveAppend(time, newXMLArchiveBinary(prefix, xmlTokenName, token, xmlArchiveAttribute(xmlTypeAttr, xmlTokenType)))
+
+	payload, err := options.Verification.xmlToken(ctx, prefix, token)
+	if err != nil {
+		return nil, err
+	}
+
+	xmlArchiveAppend(time, payload)
 	xmlArchiveAppend(stamp, time)
 
 	if err := appendXMLTimestampEvidence(time, options.TimestampEvidence); err != nil {

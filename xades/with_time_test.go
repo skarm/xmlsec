@@ -1594,3 +1594,77 @@ func appendContainerText(container *tree.Node, mixed bool) {
 		&tree.Node{Kind: tree.CommentNode, Data: "permitted comment", Parent: container},
 		&tree.Node{Kind: tree.PINode, Name: document.Name{Local: "allowed"}, Data: "instruction", Parent: container})
 }
+
+// A list issued before expiry cannot exclude revocation during the
+// remaining validity interval. A post-expiry list needs signed retention.
+func TestHistoricalExpiredStatusEvidence(t *testing.T) {
+	chain, archived, doc, tsa := historicalArchivePair(t)
+	zero := time.Duration(0)
+	cfg := xades.HistoricalConfig{SignerPKI: pki.HistoricalConfig{PKI: pki.Config{Roots: [][]byte{chain.Root.Raw}, Revocation: pki.RequireCRL}}, TSA: tsa, MissingTSAAccuracy: &zero, RequireAllTimestamps: true, Baseline: xades.BaselineVerifyOptions{Signature: xmldsig.SignatureOptions{IDAttribute: document.Name{Local: "ID"}}}}
+	at := testcert.Now().Add(48 * time.Hour)
+	old := base64.StdEncoding.EncodeToString(historicalEmbeddedCRL(t, doc))
+	raw := string(mustXML(t, doc))
+	for _, tc := range []struct {
+		name           string
+		issued, cutoff time.Time
+		want           string
+	}{
+		{"pre-expiry", chain.Leaf.NotAfter.Add(-time.Second), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
+		{"retained", at.Add(-time.Minute), chain.Leaf.NotAfter, "OUT_OF_BOUNDS_NOT_REVOKED"},
+		{"excluded", at.Add(-time.Minute), chain.Leaf.NotAfter.Add(time.Second), "OUT_OF_BOUNDS_NO_POE"},
+		{"no retention", at.Add(-time.Minute), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := &x509.RevocationList{Number: big.NewInt(2), ThisUpdate: tc.issued, NextUpdate: at.Add(time.Hour)}
+			if !tc.cutoff.IsZero() {
+				list.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 60}, Value: der.Wrap(0, asn1.TagGeneralizedTime, false, []byte(tc.cutoff.UTC().Format("20060102150405Z")))}}
+			}
+			crl, err := x509.CreateRevocationList(rand.Reader, list, chain.Root, chain.RootKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated := strings.ReplaceAll(raw, old, base64.StdEncoding.EncodeToString(crl))
+			if updated == raw {
+				t.Fatal("missing CRL")
+			}
+			input := baselineDocument(t, updated)
+			result, report, err := newHistoricalValidator(t, cfg).Validate(t.Context(), input, xmldsig.Signatures(input)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
+			a := report.TimestampCertificateAssessment(0)
+			if a.SubIndication != tc.want || !a.At.Equal(at) || !report.SignerCertificateAssessment().At.IsZero() {
+				t.Fatal("wrong assessment phase", a.SubIndication)
+			}
+			if tc.name == "retained" && (len(a.Evidence) != 1 || !bytes.Equal(a.Evidence[0].DER(), crl)) {
+				t.Fatal("missing retained status")
+			}
+			if err == nil || result != nil || report.Indication() != xades.Indeterminate || report.SubIndication() != tc.want {
+				t.Fatal("unexpected expired verdict")
+			}
+		})
+	}
+	for _, days := range []int{1, 3} {
+		limit := time.Duration(days) * 24 * time.Hour
+		cfg.SignerPKI.RevocationFreshness = &limit
+		result, report, err := newHistoricalValidator(t, cfg).Validate(t.Context(), archived, xmldsig.Signatures(archived)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
+		if days == 3 {
+			if err != nil || result == nil || !report.ValidationTime().Equal(at) {
+				t.Fatal("three-day policy", err)
+			}
+			continue
+		}
+		if err == nil || result != nil || report.SubIndication() != "OUT_OF_BOUNDS_NO_POE" {
+			t.Fatal("one-day policy", err)
+		}
+		found := 0
+		for _, step := range report.Steps() {
+			if step.Action == "freshness" {
+				found++
+				if !step.Before.Equal(at) || !step.After.Equal(testcert.Now().Add(-2*time.Minute)) || !report.BestSignatureTime().After(step.After) {
+					t.Fatal("wrong control time", step)
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatal("missing or duplicate freshness transition")
+		}
+	}
+}

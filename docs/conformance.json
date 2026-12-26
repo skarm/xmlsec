@@ -3257,7 +3257,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "Explicit XML 1.1 profile for lexical characters, line endings and namespace scope with optional bounded nonvalidating DTD handling. The XMLDSig parser and canonicalization retain their XML 1.0 contracts.",
+      "gap": "The XML 1.1 parser handles restricted references, normalized line ends, namespace scopes and selected DTD features. Explicit canonicalization accepts only trees representable in XML 1.0. XMLDSig keeps its XML 1.0 input contract.",
       "closure": "Expand clause-level implementation and independent coverage where additional capabilities are selected.",
       "matrix": [
         {
@@ -7408,8 +7408,8 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "Pinned endpoints and authenticated cache behavior are tested with OpenSSL. Profile inventory and independent deployment guidance review remain separate.",
-      "closure": "Review deployment guidance and errata before claiming full profile coverage.",
+      "gap": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions.",
+      "closure": "Validate the configured production service and complete the remaining deployment guidance review.",
       "matrix": [
         {
           "document": "RFC9919",
@@ -7424,14 +7424,15 @@
             "N-OCSP-9919-NONCE",
             "N-OCSP-9919-HTTP",
             "N-OCSP-9919-CLIENT-CACHE",
-            "N-OCSP-9919-RESPONDER-CACHE"
+            "N-OCSP-9919-RESPONDER-CACHE",
+            "N-OCSP-9919-STAPLING",
+            "N-OCSP-9919-ADMISSION"
           ],
           "unmapped_clauses": [
-            "7.3 TLS stapling integration",
-            "8.4 deployment-level request metering"
+            "8.4 and 8.6 deployment-specific mitigation and access controls beyond one responder"
           ],
-          "reason": "The selected runtime exposes a direct HTTP client and responder with explicit application trust, time and status interfaces.",
-          "closure": "Review TLS stapling and deployment-level rate controls as separate integrations."
+          "reason": "Exercise a TLS client and server with verified signed status, and a responder with per-IP, aggregate and concurrent request limits.",
+          "closure": "Verify shared proxy, multi-instance and production authorization policies separately."
         }
       ]
     },
@@ -8344,8 +8345,8 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The selected direct data binding and renewal profiles cover RFC 3161 tokens and explicit offline trust. Encryption reconstruction and alternate token mechanisms are outside the profile.",
-      "closure": "Extend clause traceability and independent controls for additional optional mechanisms if selected.",
+      "gap": "Default RFC 3161 validation and explicit encrypted-object, application timestamp and CMS extensions. Interoperability with deployed alternative TSAs and arbitrary encryption metadata remains unverified.",
+      "closure": "Compare additional registered encryption and timestamp profiles with independent archives.",
       "matrix": [
         {
           "document": "RFC4998",
@@ -8360,10 +8361,10 @@
             "N-ERS-DER-RENEW"
           ],
           "unmapped_clauses": [
-            "6; Appendix A"
+            "6 encryption formats beyond pinned public parameters and Appendix A CMS layouts beyond the selected DER containers"
           ],
-          "reason": "Selected profile binds direct archive inputs and checks timestamp and hash renewal. Optional encryption and alternate token syntax are separate.",
-          "closure": "Extend the matrix if the additional encryption, transport or token profiles are selected."
+          "reason": "Reconstruct exact archived ciphertext before hashing and authenticate the complete record before recovery. The caller pins a provider for alternative timestamp syntax.",
+          "closure": "Compare additional registered encryption and timestamp profiles with independent archives."
         },
         {
           "document": "RFC6283",
@@ -8378,10 +8379,10 @@
             "N-ERS-XML-RENEW"
           ],
           "unmapped_clauses": [
-            "Alternate timestamp types and encrypted-data processing"
+            "Additional XML timestamp types and encryption profiles beyond the pinned binary object format"
           ],
-          "reason": "Selected profile binds direct archive inputs and checks timestamp and hash renewal. Optional encryption and alternate token syntax are separate.",
-          "closure": "Extend the matrix if the additional encryption, transport or token profiles are selected."
+          "reason": "Reconstruct exact archived ciphertext before hashing and authenticate the complete record before recovery. The caller pins a provider for alternative timestamp syntax.",
+          "closure": "Compare additional registered encryption and timestamp profiles with independent archives."
         }
       ]
     },
@@ -8406,7 +8407,7 @@
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "The bounded offline workflow covers exact-object proof, authenticated PKI and revocation, per-material temporal crypto constraints, archive and sealing records, and selected countersignature and signer-attribute trust. Wider preservation and qualifying property incorporation, remaining indication and CA assurance branches and full independent policy agreement remain open.",
+      "gap": "The bounded offline workflow covers exact-object proof, authenticated PKI and revocation, per-material temporal crypto constraints, archive and sealing records, and selected countersignature and signer-attribute trust. Preservation forms beyond ordered pinned property documents, remaining indication and CA assurance branches and full independent policy agreement remain open.",
       "closure": "Close every linked applicable implementation/evidence gap before expanding the conformance claim; a complete inventory does not imply full standards implementation.",
       "matrix": [
         {
@@ -8470,7 +8471,7 @@
     },
     {
       "id": "xades-sealing-ers",
-      "title": "Direct XAdES sealing evidence records",
+      "title": "XAdES sealing evidence records",
       "role": "XAdES sealing evidence record implementation",
       "modes": [
         "generate",
@@ -8490,7 +8491,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services.",
+      "gap": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Broader placement, lifecycle services and full XAdES-E-ERS remain open.",
       "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim.",
       "matrix": [
         {
@@ -8505,11 +8506,11 @@
             "N-XADES-SEALING-ERS-COVERAGE"
           ],
           "unmapped_clauses": [
-            "4.3; 5.1.2 validation material incorporation and life-cycle services",
-            "5.2.2.3 indirect incorporation",
+            "4.3 and 5.1.2 material placement in SignedData and lifecycle operations beyond the selected last-property renewals",
+            "5.2.2.3 indirect incorporation outside the selected ordered property layout",
             "6 complete XAdES-E-ERS signature level"
           ],
-          "reason": "Evaluate direct sealing syntax, exact protected objects and historical evidence use, with standalone RFC 4998 and RFC 6283 traced separately.",
+          "reason": "Verify signature and reference coverage, earlier records and manifest leaves. Separately exercise distributed placement with pinned snapshots and serial and parallel records.",
           "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim."
         }
       ]
@@ -10023,15 +10024,19 @@
         "internal/tree/stream_xml.go",
         "internal/tree/parse.go",
         "internal/tree/dtd.go",
-        "internal/tree/write.go"
+        "internal/tree/write.go",
+        "c14n/c14n.go",
+        "internal/tree/c14n.go"
       ],
       "tests": [
         "document/xml11_test.go",
         "document/xml11_dtd_test.go",
         "transform/xml11_test.go",
-        "tests/interop/xml11_test.go"
+        "tests/interop/xml11_test.go",
+        "c14n/xml11_test.go",
+        "c14n/xml11_interop_test.go"
       ],
-      "notes": "Explicit XML 1.1 profile for lexical characters, line endings and namespace scope with optional bounded nonvalidating DTD handling. The XMLDSig parser and canonicalization retain their XML 1.0 contracts."
+      "notes": "The XML 1.1 parser handles restricted references, normalized line ends, namespace scopes and selected DTD features. Explicit canonicalization accepts only trees representable in XML 1.0. XMLDSig keeps its XML 1.0 input contract."
     },
     {
       "id": "XML-SCHEMA-VALIDATION",
@@ -10046,7 +10051,8 @@
       "tests": [
         "xsd/schema_test.go",
         "xsd/default_qname_test.go",
-        "xsd/interop_test.go"
+        "xsd/interop_test.go",
+        "tests/cmd/xmlprofile/residual_xerces_test.go"
       ],
       "notes": "Selected XSD 1.0 and 1.1 validation through the pinned pure-Go schema backend. Explicit schema selection and resolver policy apply. Complete W3C schema-suite coverage remains open."
     },
@@ -10612,7 +10618,7 @@
         "pki/ocsp_profile.go",
         "pki/ocsphttp"
       ],
-      "limitations": "Explicit HTTP client and application-backed responder. Issuer and requester trust, clock accuracy and deployment policies are supplied by the caller. Go FIPS policy excludes SHA-1 byKey.",
+      "limitations": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions.",
       "standards": [
         "RFC9919",
         "RFC6960",
@@ -10620,7 +10626,10 @@
       ],
       "tests": [
         "pki/ocsp_profile_internal_test.go",
-        "pki/ocsphttp/http_test.go"
+        "pki/ocsphttp/http_test.go",
+        "tests/interop/ocsp_http_test.go",
+        "pki/ocsphttp/staple_test.go",
+        "pki/ocsphttp/limits_test.go"
       ],
       "title": "Lightweight online OCSP transactions"
     },
@@ -10699,7 +10708,8 @@
         "saml/protocol",
         "saml/sp",
         "saml/idp",
-        "saml/state"
+        "saml/state",
+        "saml/sp/login.go"
       ],
       "limitations": "The separately selected capabilities cover unsolicited bearer SSO and WebSSO proxying. SLO, Artifact/ECP and authority/mapping have separate APIs. RSA encryption recipients must be metadata-authorized. Protocol HMAC uses separately provisioned secrets.",
       "standards": [
@@ -10714,7 +10724,8 @@
         "saml/protocol/encryption_test.go",
         "saml/protocol/legacy_test.go",
         "saml/sp/consume_post_encryption_test.go",
-        "tests/interop/saml_encryption_test.go"
+        "tests/interop/saml_encryption_test.go",
+        "saml/sp/login_test.go"
       ],
       "title": "Solicited SAML WebSSO"
     },
@@ -10731,7 +10742,8 @@
         "saml/metadata/metadata.go",
         "saml/sp/sp.go",
         "saml/artifact/artifact.go",
-        "saml/binding/artifact.go"
+        "saml/binding/artifact.go",
+        "saml/sp/login.go"
       ],
       "tests": [
         "saml/protocol/unsolicited_test.go",
@@ -10739,9 +10751,10 @@
         "saml/sp/consume_artifact_test.go",
         "saml/metadata/metadata_test.go",
         "saml/sp/unsolicited_replay_test.go",
-        "tests/interop/saml_unsolicited_test.go"
+        "tests/interop/saml_unsolicited_test.go",
+        "saml/sp/login_test.go"
       ],
-      "notes": "Explicit partner opt-in enables the bounded one-assertion bearer profile over HTTP-POST and HTTP-Artifact. The IdP selects the default metadata ACS across supported bindings unless an explicit binding or index narrows selection. The SP requires trusted routing, absent InResponseTo, an authenticated assertion under the selected signature policy and replay protection. RelayState is opaque to the protocol. Strict FIPS Artifact uses an explicitly configured SourceID."
+      "notes": "Explicit partner opt-in enables the bounded bearer profile with one assertion by default and optional verified sets over HTTP-POST and HTTP-Artifact. The IdP selects the default metadata ACS across supported bindings unless an explicit binding or index narrows selection. The SP requires trusted routing, absent InResponseTo, an authenticated assertion under the selected signature policy and replay protection. RelayState is opaque to the protocol. Strict FIPS Artifact uses an explicitly configured SourceID."
     },
     {
       "id": "SAML-BOUNDED-WEBSSO-PROXY",
@@ -11381,11 +11394,11 @@
         "tests/interop/evidence_test.go",
         "tests/interop/dss_historical_validation_test.go"
       ],
-      "limitations": "Selected direct sealing, countersignatures and signer-attribute trust have separately traced capabilities. The full EN process, distributed preservation forms, unimplemented indication and CA assurance branches and complete independent policy agreement remain open. Explicit TSA accuracy assumption applies when absent. Acquisition and claimed signing times confer no proof of existence."
+      "limitations": "Selected sealing, countersignatures and signer-attribute trust have separately traced capabilities. The full EN process, other preservation forms, unimplemented indication and CA assurance branches and complete independent policy agreement remain open. Explicit TSA accuracy assumption applies when absent. Acquisition and claimed signing times confer no proof of existence."
     },
     {
       "id": "XADES-DIRECT-SEALING-EVIDENCE-RECORDS",
-      "title": "Direct XAdES sealing with DER and XML evidence records",
+      "title": "XAdES sealing with DER and XML evidence records",
       "source": "https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf",
       "status": "implemented-restricted",
       "implementation": [
@@ -11394,15 +11407,21 @@
         "xades/historical_input.go",
         "internal/historical/workflow.go",
         "evidence/ers/der_verify.go",
-        "evidence/ers/xml_verify.go"
+        "evidence/ers/xml_verify.go",
+        "xades/distributed.go",
+        "xades/historical_embedded.go",
+        "xades/historical_renew.go"
       ],
       "tests": [
         "xades/historical_evidence_record_test.go",
         "xades/historical_evidence_record_counter_test.go",
         "evidence/ers/der_test.go",
-        "evidence/ers/xml_test.go"
+        "evidence/ers/xml_test.go",
+        "xades/distributed_test.go",
+        "xades/historical_embedded_test.go",
+        "xades/historical_renew_test.go"
       ],
-      "notes": "The opt-in direct profile issues, attaches and verifies homogeneous RFC 4998 DER or RFC 6283 XML sealing records. It checks the authenticated signature and reference group, including signed Manifest descendants, and bounded serial and parallel evidence. The caller supplies TSA issuance and required offline validation material. The profile does not assess distributed incorporation, the full XAdES-E-ERS level or all validation material placement and evidence life-cycle services."
+      "notes": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Broader placement, lifecycle services and full XAdES-E-ERS remain open."
     },
     {
       "id": "XADES-HISTORICAL-COUNTERSIGNATURES",
@@ -11444,13 +11463,18 @@
         "evidence/ers/der_verify.go",
         "evidence/ers/der_issue.go",
         "internal/historical/archive_tokens.go",
-        "pki/historical_past.go"
+        "pki/historical_past.go",
+        "evidence/ers/encryption.go",
+        "evidence/ers/alternative.go",
+        "evidence/ers/cms.go"
       ],
       "tests": [
         "evidence/ers/der_test.go",
-        "internal/historical/archive_tokens_test.go"
+        "internal/historical/archive_tokens_test.go",
+        "evidence/ers/extensions_test.go",
+        "tests/interop/ers_extensions_test.go"
       ],
-      "notes": "The bounded RFC 3161 profile uses exact archived octets, a matching SHA-2 imprint and DER hash-tree digest and checks each predecessor at its immediate successor's trusted time. A timestamp renewal after a hash-tree renewal requires the original archived objects. RFC 4998 §5.2 step 4 and Bouncy Castle determine the default digest pair order. Figure 4 order is explicit. EncryptionInfo reconstruction and alternate timestamp formats are outside this profile."
+      "notes": "The bounded RFC 3161 profile uses exact archived octets, a matching SHA-2 imprint and DER hash-tree digest and checks each predecessor at its immediate successor's trusted time. A timestamp renewal after a hash-tree renewal requires the original archived objects. RFC 4998 §5.2 step 4 and Bouncy Castle determine the default digest pair order. Figure 4 order is explicit. Default RFC 3161 validation and explicit encrypted-object, application timestamp and CMS extensions. Interoperability with deployed alternative TSAs and arbitrary encryption metadata remains unverified."
     },
     {
       "id": "ERS-XML",
@@ -11463,15 +11487,19 @@
         "evidence/ers/xml_issue.go",
         "internal/historical/archive_tokens.go",
         "pki/historical_past.go",
-        "timestamp/authenticate.go"
+        "timestamp/authenticate.go",
+        "evidence/ers/encryption.go",
+        "evidence/ers/alternative.go"
       ],
       "tests": [
         "evidence/ers/xml_test.go",
         "tests/interop/xmlers_test.go",
         "internal/historical/archive_tokens_test.go",
-        "timestamp/external_signer_test.go"
+        "timestamp/external_signer_test.go",
+        "evidence/ers/extensions_test.go",
+        "tests/interop/ers_extensions_test.go"
       ],
-      "notes": "The bounded RFC 3161 profile covers raw octets or caller-pinned XML elements, reduced n-ary paths, timestamp and hash-tree renewal, and selected offline validation attachments. A certificate attached to the record can be a signer candidate for certReq=false. SupportingInformationList certificates and revocation material support current trust without backdating proof. EncryptionInformation reconstruction, alternate timestamp formats and automatic discovery are outside this profile."
+      "notes": "The bounded RFC 3161 profile covers raw octets or caller-pinned XML elements, reduced n-ary paths, timestamp and hash-tree renewal, and selected offline validation attachments. A certificate attached to the record can be a signer candidate for certReq=false. SupportingInformationList certificates and revocation material support current trust without backdating proof. Default RFC 3161 validation and explicit encrypted-object, application timestamp and CMS extensions. Interoperability with deployed alternative TSAs and arbitrary encryption metadata remains unverified."
     },
     {
       "id": "SAML-QUERY-MAPPING",
@@ -16068,7 +16096,8 @@
           "transform/internal/xslt/schema.go",
           "transform/internal/xslt/compile_types.go",
           "transform/internal/schematypes/declarations.go",
-          "internal/transform/xpath/functions_node.go"
+          "internal/transform/xpath/functions_node.go",
+          "transform/internal/xslt/execute_number.go"
         ]
       },
       "tests": {
@@ -16122,6 +16151,14 @@
           {
             "file": "transform/xdm_profile_test.go",
             "name": "TestSchemaHostWhitespaceIsolation"
+          },
+          {
+            "file": "transform/xslt_schema_test.go",
+            "name": "TestXSLTCompatibleTypedAtomization"
+          },
+          {
+            "file": "transform/xslt_test.go",
+            "name": "TestXSLTCompatibleArrayAtomization"
           }
         ],
         "negative": [
@@ -16185,6 +16222,10 @@
           {
             "file": "transform/xdm_profile_interop_test.go",
             "name": "TestSchemaCopiesJAXP"
+          },
+          {
+            "file": "transform/xpath_xslt_interop_test.go",
+            "name": "TestCompareSaxonCompatibleArrayAtomization"
           }
         ],
         "fixtures": [
@@ -16227,14 +16268,17 @@
         "status": "implemented",
         "apis": [
           "document.ParseOptions.ParseReader",
-          "document.ParseOptions.ReadRecords"
+          "document.ParseOptions.ReadRecords",
+          "c14n.WriteOctets"
         ],
         "code": [
           "document/parse_options.go",
           "internal/tree/stream_xml.go",
           "internal/tree/parse.go",
           "internal/tree/dtd.go",
-          "internal/tree/write.go"
+          "internal/tree/write.go",
+          "c14n/c14n.go",
+          "internal/tree/c14n.go"
         ]
       },
       "tests": {
@@ -16268,6 +16312,14 @@
           {
             "file": "document/xml11_dtd_test.go",
             "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11Canonicalization"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11CanonicalizationOctetProfile"
           }
         ],
         "negative": [
@@ -16298,6 +16350,14 @@
           {
             "file": "document/xml11_dtd_test.go",
             "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11CanonicalizationBoundary"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11CanonicalizationOctetProfile"
           }
         ]
       },
@@ -16307,12 +16367,17 @@
           {
             "file": "tests/interop/xml11_test.go",
             "name": "TestXML11JAXP"
+          },
+          {
+            "file": "c14n/xml11_interop_test.go",
+            "name": "TestXML11CanonicalizationJDK"
           }
         ],
         "fixtures": [
-          "tests/interop/testdata/XML11Oracle.java"
+          "tests/interop/testdata/XML11Oracle.java",
+          "c14n/testdata/XML11Canonicalization.java"
         ],
-        "reason": "Selected behavior compared with an independent implementation."
+        "reason": "JAXP checks parsing and namespace behavior. JDK canonicalization checks XML 1.0-compatible trees from XML 1.1 across six algorithms."
       },
       "policy": {
         "default": {
@@ -16348,14 +16413,17 @@
         "status": "implemented",
         "apis": [
           "document.ParseOptions.ParseReader",
-          "document.ParseOptions.ReadRecords"
+          "document.ParseOptions.ReadRecords",
+          "c14n.WriteOctets"
         ],
         "code": [
           "document/parse_options.go",
           "internal/tree/stream_xml.go",
           "internal/tree/parse.go",
           "internal/tree/dtd.go",
-          "internal/tree/write.go"
+          "internal/tree/write.go",
+          "c14n/c14n.go",
+          "internal/tree/c14n.go"
         ]
       },
       "tests": {
@@ -16389,6 +16457,14 @@
           {
             "file": "document/xml11_dtd_test.go",
             "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11Canonicalization"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11CanonicalizationOctetProfile"
           }
         ],
         "negative": [
@@ -16419,6 +16495,14 @@
           {
             "file": "document/xml11_dtd_test.go",
             "name": "TestXML11DTDExternalEntityVersionAndNormalization"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11CanonicalizationBoundary"
+          },
+          {
+            "file": "c14n/xml11_test.go",
+            "name": "TestXML11CanonicalizationOctetProfile"
           }
         ]
       },
@@ -16428,12 +16512,17 @@
           {
             "file": "tests/interop/xml11_test.go",
             "name": "TestXML11JAXP"
+          },
+          {
+            "file": "c14n/xml11_interop_test.go",
+            "name": "TestXML11CanonicalizationJDK"
           }
         ],
         "fixtures": [
-          "tests/interop/testdata/XML11Oracle.java"
+          "tests/interop/testdata/XML11Oracle.java",
+          "c14n/testdata/XML11Canonicalization.java"
         ],
-        "reason": "Selected behavior compared with an independent implementation."
+        "reason": "JAXP checks parsing and namespace behavior. JDK canonicalization checks XML 1.0-compatible trees from XML 1.1 across six algorithms."
       },
       "policy": {
         "default": {
@@ -16792,13 +16881,18 @@
           {
             "file": "tests/cmd/xmlprofile/declared_test.go",
             "name": "TestXSDDeclaredAttributesXerces"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_xerces_test.go",
+            "name": "TestXSDResidualXerces"
           }
         ],
         "fixtures": [
           "xsd/interop_test.go",
           "tests/cmd/xmlprofile/testdata/DeclaredAttributes.java",
           "docs/xsd-open-cases.tsv",
-          "docs/xsd-skipped.tsv"
+          "docs/xsd-skipped.tsv",
+          "tests/cmd/xmlprofile/testdata/ResidualCases.java"
         ],
         "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications."
       },
@@ -17193,13 +17287,18 @@
           {
             "file": "tests/cmd/xmlprofile/declared_test.go",
             "name": "TestXSDDeclaredAttributesXerces"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_xerces_test.go",
+            "name": "TestXSDResidualXerces"
           }
         ],
         "fixtures": [
           "xsd/interop_test.go",
           "tests/cmd/xmlprofile/testdata/DeclaredAttributes.java",
           "docs/xsd-open-cases.tsv",
-          "docs/xsd-skipped.tsv"
+          "docs/xsd-skipped.tsv",
+          "tests/cmd/xmlprofile/testdata/ResidualCases.java"
         ],
         "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications."
       },
@@ -17324,6 +17423,10 @@
           {
             "file": "transform/xdm_profile_test.go",
             "name": "TestSchemaHostWhitespaceIsolation"
+          },
+          {
+            "file": "transform/schema_test.go",
+            "name": "TestXPathTypedCardinalityAfterAtomization"
           }
         ]
       },
@@ -17430,6 +17533,10 @@
           {
             "file": "transform/stream_profile_test.go",
             "name": "TestBoundedStreamHosts"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamableBooleanPredicates"
           }
         ],
         "negative": [
@@ -17464,6 +17571,10 @@
           {
             "file": "transform/stream_profile_test.go",
             "name": "TestBoundedStreamHosts"
+          },
+          {
+            "file": "transform/streamable_test.go",
+            "name": "TestGuaranteedStreamablePredicateLimits"
           }
         ]
       },
@@ -17477,6 +17588,10 @@
           {
             "file": "transform/stream_profile_interop_test.go",
             "name": "TestStreamHostsSaxonStAX"
+          },
+          {
+            "file": "transform/streamable_interop_test.go",
+            "name": "TestCompareSaxonStreamableBooleanPredicates"
           }
         ],
         "fixtures": [
@@ -17530,7 +17645,7 @@
     },
     {
       "id": "N-XADES-SEALING-ERS-GENERATE",
-      "statement": "Issue or attach a new direct SealingEvidenceRecords property over the exact selected XAdES data group.",
+      "statement": "Issue or attach a new SealingEvidenceRecords property over the exact selected XAdES data group.",
       "norm": {
         "document": "XADES1323",
         "clause": "5.1.1; 5.2.1; 5.2.2.1; 5.2.2.2",
@@ -17543,7 +17658,7 @@
         "role": "XAdES sealing evidence record implementation",
         "mode": "generate",
         "status": "applicable",
-        "reason": "The explicit sealing policy selects direct incorporation for the XAdES signature."
+        "reason": "The sealing policy binds a single signature to direct, mixed or ordered external properties."
       },
       "implementation": {
         "status": "implemented",
@@ -17552,7 +17667,8 @@
           "xades.HistoricalValidator.AttachSealingEvidenceRecord",
           "xades.HistoricalEvidenceRecordPolicy",
           "xades.HistoricalValidator.Validate",
-          "xades.HistoricalResult.EvidenceRecords"
+          "xades.HistoricalResult.EvidenceRecords",
+          "xades.HistoricalValidator.RenewSealingEvidenceRecord"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -17564,7 +17680,10 @@
           "xades/historical.go",
           "xades/historical_sealing_data.go",
           "xades/baseline_validation.go",
-          "xades/baseline_data_time.go"
+          "xades/baseline_data_time.go",
+          "xades/distributed.go",
+          "xades/historical_embedded.go",
+          "xades/historical_renew.go"
         ]
       },
       "tests": {
@@ -17597,6 +17716,30 @@
           {
             "file": "xades/historical_evidence_record_test.go",
             "name": "TestHistoricalSerialSealingRetainsExpiredPredecessorTrust"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestIndirectSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealValidation"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealTimeBounds"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestRenewSealingEvidenceRecord"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealRevocationBoundary"
           }
         ],
         "negative": [
@@ -17627,9 +17770,37 @@
           {
             "file": "xades/historical_evidence_record_test.go",
             "name": "TestHistoricalSerialSealingRetainsExpiredPredecessorTrust"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestIndirectSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealValidation"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealTimeBounds"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestRenewSealingEvidenceRecord"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestSealingRenewalBudget"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealRevocationBoundary"
           }
         ],
-        "reason": "The direct profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."
+        "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."
       },
       "interop": {
         "status": "covered",
@@ -17643,7 +17814,7 @@
           "xades/testdata/AdESSealing.java",
           "xades/testdata/BaselineProperties.java"
         ],
-        "reason": "JSR 105 verifies signatures and a two-level signed Manifest, rejecting a changed payload. JDK canonicalization and SHA-256 independently assemble serial groups including the earlier seal, timestamp and validation data with exact certificate and CRL. OpenSSL checks nine token imprints across XML and DER and rejects missing leaves. Coverage is direct under 5.2.2.1 and 5.2.2.2. Distributed incorporation under 5.2.2.3 is outside these requirements."
+        "reason": "JSR 105 verifies signatures and a two-level signed Manifest, rejecting a changed payload. JDK canonicalization and SHA-256 independently assemble serial groups including the earlier seal, timestamp and validation data with exact certificate and CRL. OpenSSL checks nine token imprints across XML and DER and rejects missing leaves. Coverage is direct under 5.2.2.1 and 5.2.2.2. Distributed incorporation under 5.2.2.3 is outside these requirements. The JDK and OpenSSL controls also reconstruct the XML and DER timestamp renewal input and reject a truncated predecessor."
       },
       "policy": {
         "default": {
@@ -17673,14 +17844,15 @@
         "role": "XAdES sealing evidence record implementation",
         "mode": "historical",
         "status": "applicable",
-        "reason": "The explicit sealing policy selects direct incorporation for the XAdES signature."
+        "reason": "The sealing policy binds a single signature to direct, mixed or ordered external properties."
       },
       "implementation": {
         "status": "implemented",
         "apis": [
           "xades.HistoricalEvidenceRecordPolicy",
           "xades.HistoricalValidator.Validate",
-          "xades.HistoricalResult.EvidenceRecords"
+          "xades.HistoricalResult.EvidenceRecords",
+          "xades.HistoricalValidator.RenewSealingEvidenceRecord"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -17688,7 +17860,10 @@
           "xades/historical_input.go",
           "internal/historical/workflow.go",
           "evidence/ers/der_verify.go",
-          "evidence/ers/xml_verify.go"
+          "evidence/ers/xml_verify.go",
+          "xades/distributed.go",
+          "xades/historical_embedded.go",
+          "xades/historical_renew.go"
         ]
       },
       "tests": {
@@ -17706,6 +17881,30 @@
           {
             "file": "xades/historical_parallel_test.go",
             "name": "TestHistoricalParallelIssuance"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestIndirectSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealValidation"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealTimeBounds"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestRenewSealingEvidenceRecord"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealRevocationBoundary"
           }
         ],
         "negative": [
@@ -17724,6 +17923,34 @@
           {
             "file": "xades/historical_parallel_test.go",
             "name": "TestHistoricalParallelSyntax"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestIndirectSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealValidation"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealTimeBounds"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestRenewSealingEvidenceRecord"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestSealingRenewalBudget"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealRevocationBoundary"
           }
         ]
       },
@@ -17739,7 +17966,7 @@
           "xades/testdata/AdESSealing.java",
           "xades/testdata/BaselineProperties.java"
         ],
-        "reason": "JSR 105 verifies the signed object. JDK canonicalization and SHA-256 reconstruct the two direct groups independently for each representation. OpenSSL checks eight token imprints and rejects missing leaves. The DOM control rejects empty properties and mixed serial or parallel syntax."
+        "reason": "JSR 105 verifies the signed object. JDK canonicalization and SHA-256 reconstruct the two direct groups independently for each representation. OpenSSL checks eight token imprints and rejects missing leaves. The DOM control rejects empty properties and mixed serial or parallel syntax. The JDK and OpenSSL controls also reconstruct the XML and DER timestamp renewal input and reject a truncated predecessor."
       },
       "policy": {
         "default": {
@@ -17752,11 +17979,11 @@
         }
       },
       "gap": "",
-      "closure": "Require nonempty homogeneous records both within each property and across every direct sealing property. Verify parallel groups and reject mixed forms before assigning proof."
+      "closure": "Require nonempty homogeneous records both within each property and across every selected sealing property. Verify parallel groups and reject mixed forms before assigning proof."
     },
     {
       "id": "N-XADES-SEALING-ERS-COVERAGE",
-      "statement": "Verify exact direct reference and qualifying-property coverage, including signed Manifest leaves and previously incorporated sealing properties.",
+      "statement": "Verify exact reference and qualifying-property coverage, including signed Manifest leaves and previously incorporated sealing properties.",
       "norm": {
         "document": "XADES1323",
         "clause": "5.2.2.1; 5.2.2.2",
@@ -17769,14 +17996,15 @@
         "role": "XAdES sealing evidence record implementation",
         "mode": "historical",
         "status": "applicable",
-        "reason": "The explicit sealing policy selects direct incorporation for the XAdES signature."
+        "reason": "The sealing policy binds a single signature to direct, mixed or ordered external properties."
       },
       "implementation": {
         "status": "implemented",
         "apis": [
           "xades.HistoricalEvidenceRecordPolicy",
           "xades.HistoricalValidator.Validate",
-          "xades.HistoricalResult.EvidenceRecords"
+          "xades.HistoricalResult.EvidenceRecords",
+          "xades.HistoricalValidator.RenewSealingEvidenceRecord"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -17788,7 +18016,10 @@
           "xades/historical.go",
           "xades/historical_sealing_data.go",
           "xades/baseline_validation.go",
-          "xades/baseline_data_time.go"
+          "xades/baseline_data_time.go",
+          "xades/distributed.go",
+          "xades/historical_embedded.go",
+          "xades/historical_renew.go"
         ]
       },
       "tests": {
@@ -17821,6 +18052,30 @@
           {
             "file": "xades/historical_sealing_data_test.go",
             "name": "TestHistoricalSealingContentData"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestIndirectSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealValidation"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealTimeBounds"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestRenewSealingEvidenceRecord"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealRevocationBoundary"
           }
         ],
         "negative": [
@@ -17851,9 +18106,37 @@
           {
             "file": "xades/historical_sealing_data_test.go",
             "name": "TestHistoricalSealingContentData"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/historical_evidence_record_test.go",
+            "name": "TestIndirectSealingEvidenceRecords"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealValidation"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealTimeBounds"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestRenewSealingEvidenceRecord"
+          },
+          {
+            "file": "xades/historical_renew_test.go",
+            "name": "TestSealingRenewalBudget"
+          },
+          {
+            "file": "xades/historical_embedded_test.go",
+            "name": "TestEmbeddedSealRevocationBoundary"
           }
         ],
-        "reason": "The direct profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."
+        "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."
       },
       "interop": {
         "status": "covered",
@@ -17867,7 +18150,7 @@
           "xades/testdata/AdESSealing.java",
           "xades/testdata/BaselineProperties.java"
         ],
-        "reason": "JSR 105 verifies signatures and a two-level signed Manifest, rejecting a changed payload. JDK canonicalization and SHA-256 independently assemble serial groups including the earlier seal, timestamp and validation data with exact certificate and CRL. OpenSSL checks nine token imprints across XML and DER and rejects missing leaves. Coverage is direct under 5.2.2.1 and 5.2.2.2. Distributed incorporation under 5.2.2.3 is outside these requirements."
+        "reason": "JSR 105 verifies signatures and a two-level signed Manifest, rejecting a changed payload. JDK canonicalization and SHA-256 independently assemble serial groups including the earlier seal, timestamp and validation data with exact certificate and CRL. OpenSSL checks nine token imprints across XML and DER and rejects missing leaves. Coverage is direct under 5.2.2.1 and 5.2.2.2. Distributed incorporation under 5.2.2.3 is outside these requirements. The JDK and OpenSSL controls also reconstruct the XML and DER timestamp renewal input and reject a truncated predecessor."
       },
       "policy": {
         "default": {
@@ -18176,14 +18459,16 @@
           "saml/idp.IdentityProvider.Issue",
           "saml/sp.ServiceProvider.ConsumePOST",
           "saml/protocol.VerifyResponse",
-          "saml/protocol.VerifyResponseSet"
+          "saml/protocol.VerifyResponseSet",
+          "saml/protocol.VerifyUnsolicitedResponseSet"
         ],
         "code": [
           "saml/sp/sp.go",
           "saml/idp/idp.go",
           "saml/protocol/request.go",
           "saml/protocol/response.go",
-          "saml/protocol/create_response.go"
+          "saml/protocol/create_response.go",
+          "saml/sp/login.go"
         ]
       },
       "tests": {
@@ -18220,6 +18505,14 @@
           {
             "file": "saml/sp/sp_test.go",
             "name": "TestResponseMetadataSignaturePolicy"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumePOSTAssertionSet"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumeUnsolicitedPOSTAssertionSet"
           }
         ],
         "negative": [
@@ -18254,6 +18547,14 @@
           {
             "file": "saml/sp/sp_test.go",
             "name": "TestResponseMetadataSignaturePolicy"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumePOSTAssertionSet"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumeUnsolicitedPOSTAssertionSet"
           }
         ],
         "reason": "Solicited login with signed requests and responses, metadata endpoint selection, recipient, time, audience, session, authentication class, error, browser correlation and one-use assertions."
@@ -18288,7 +18589,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -18704,7 +19005,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -87283,7 +87584,7 @@
       "statement": "Bind the archived object or object group to the initial authenticated archive timestamp.",
       "norm": {
         "document": "RFC4998",
-        "clause": "3.2; 4.2",
+        "clause": "3.2; 4.2; 4.1; 6; Appendix A",
         "level": "normative",
         "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
         "errata": []
@@ -87301,19 +87602,23 @@
           "evidence/ers.IssueDER",
           "evidence/ers.VerifyDER",
           "evidence/ers.RenewTimestampDER",
-          "evidence/ers.RenewHashTreeDER"
+          "evidence/ers.RenewHashTreeDER",
+          "evidence/ers.IssueCMS"
         ],
         "code": [
           "evidence/ers/der_wire.go",
           "evidence/ers/der_verify.go",
           "evidence/ers/der_issue.go",
           "internal/historical/archive_tokens.go",
-          "pki/historical_past.go"
+          "pki/historical_past.go",
+          "evidence/ers/encryption.go",
+          "evidence/ers/alternative.go",
+          "evidence/ers/cms.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Selected RFC 3161 profile with exact object binding and authenticated history. Encryption reconstruction and alternate token formats are outside these contracts.",
+        "reason": "Selected RFC 3161 profile plus pinned AES-GCM vector recovery and renewal, an Ed25519 test TSA with explicit trust, and refusal of ambiguous policy. Test CMS selection on both supported container types.",
         "positive": [
           {
             "file": "evidence/ers/der_test.go",
@@ -87326,6 +87631,22 @@
           {
             "file": "evidence/ers/der_test.go",
             "name": "TestDERHashRenewalUsesWholeEncodedSequence"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveSelectionAndRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveDotNetProjection"
           }
         ],
         "negative": [
@@ -87336,6 +87657,26 @@
           {
             "file": "evidence/ers/der_test.go",
             "name": "TestDERRecordHistoricalTrustNeedsProtectingRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveSelectionAndRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampTrustBoundary"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveRejectsAmbiguousFirstSigner"
           }
         ]
       },
@@ -87349,14 +87690,23 @@
           {
             "file": "tests/interop/xmlers_test.go",
             "name": "TestERSGroupBindings"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSCMSOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSEncryptedOpenSSL"
           }
         ],
         "fixtures": [
           "evidence/ers/testdata/bouncycastle-ers.der",
           "evidence/ers/testdata/GenerateBouncyCastleERS.java",
-          "tests/interop/xmlers_test.go"
+          "tests/interop/xmlers_test.go",
+          "cms/testdata/countersignature-dotnet.der"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test."
       },
       "policy": {
         "default": {
@@ -87376,7 +87726,7 @@
       "statement": "Verify the exact archive proof path, archive timestamp chain, chronology and caller-selected TSA trust.",
       "norm": {
         "document": "RFC4998",
-        "clause": "3.3; 4.3; 5.3",
+        "clause": "3.3; 4.3; 5.3; 4.1; 6; Appendix A",
         "level": "normative",
         "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
         "errata": []
@@ -87394,19 +87744,24 @@
           "evidence/ers.IssueDER",
           "evidence/ers.VerifyDER",
           "evidence/ers.RenewTimestampDER",
-          "evidence/ers.RenewHashTreeDER"
+          "evidence/ers.RenewHashTreeDER",
+          "evidence/ers.VerifyCMS",
+          "evidence/ers.RecoverDER"
         ],
         "code": [
           "evidence/ers/der_wire.go",
           "evidence/ers/der_verify.go",
           "evidence/ers/der_issue.go",
           "internal/historical/archive_tokens.go",
-          "pki/historical_past.go"
+          "pki/historical_past.go",
+          "evidence/ers/encryption.go",
+          "evidence/ers/alternative.go",
+          "evidence/ers/cms.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Selected RFC 3161 profile with exact object binding and authenticated history. Encryption reconstruction and alternate token formats are outside these contracts.",
+        "reason": "Selected RFC 3161 profile plus pinned AES-GCM vector recovery and renewal, an Ed25519 test TSA with explicit trust, and refusal of ambiguous policy. Test CMS selection on both supported container types.",
         "positive": [
           {
             "file": "evidence/ers/der_test.go",
@@ -87419,6 +87774,22 @@
           {
             "file": "evidence/ers/der_test.go",
             "name": "TestDERHashRenewalUsesWholeEncodedSequence"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveSelectionAndRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveDotNetProjection"
           }
         ],
         "negative": [
@@ -87433,6 +87804,26 @@
           {
             "file": "internal/historical/archive_tokens_test.go",
             "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveSelectionAndRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampTrustBoundary"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveRejectsAmbiguousFirstSigner"
           }
         ]
       },
@@ -87446,14 +87837,23 @@
           {
             "file": "tests/interop/xmlers_test.go",
             "name": "TestERSGroupBindings"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSCMSOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSEncryptedOpenSSL"
           }
         ],
         "fixtures": [
           "evidence/ers/testdata/bouncycastle-ers.der",
           "evidence/ers/testdata/GenerateBouncyCastleERS.java",
-          "tests/interop/xmlers_test.go"
+          "tests/interop/xmlers_test.go",
+          "cms/testdata/countersignature-dotnet.der"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test."
       },
       "policy": {
         "default": {
@@ -87473,7 +87873,7 @@
       "statement": "Renew timestamp or hash-tree protection using the corresponding exact encoding of the previous history.",
       "norm": {
         "document": "RFC4998",
-        "clause": "5.2",
+        "clause": "5.2; 4.1; 6; Appendix A",
         "level": "normative",
         "source": "https://www.rfc-editor.org/rfc/rfc4998.html",
         "errata": []
@@ -87492,19 +87892,23 @@
           "evidence/ers.VerifyDER",
           "evidence/ers.RenewTimestampDER",
           "evidence/ers.RenewHashTreeDER",
-          "evidence/ers.RenewTimestampDERWithObjects"
+          "evidence/ers.RenewTimestampDERWithObjects",
+          "evidence/ers.RenewCMS"
         ],
         "code": [
           "evidence/ers/der_wire.go",
           "evidence/ers/der_verify.go",
           "evidence/ers/der_issue.go",
           "internal/historical/archive_tokens.go",
-          "pki/historical_past.go"
+          "pki/historical_past.go",
+          "evidence/ers/encryption.go",
+          "evidence/ers/alternative.go",
+          "evidence/ers/cms.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Selected RFC 3161 profile with exact object binding and authenticated history. Encryption reconstruction and alternate token formats are outside these contracts.",
+        "reason": "Selected RFC 3161 profile plus pinned AES-GCM vector recovery and renewal, an Ed25519 test TSA with explicit trust, and refusal of ambiguous policy. Test CMS selection on both supported container types.",
         "positive": [
           {
             "file": "evidence/ers/der_test.go",
@@ -87517,6 +87921,22 @@
           {
             "file": "evidence/ers/der_test.go",
             "name": "TestDERHashRenewalUsesWholeEncodedSequence"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveSelectionAndRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveDotNetProjection"
           }
         ],
         "negative": [
@@ -87535,6 +87955,26 @@
           {
             "file": "internal/historical/archive_tokens_test.go",
             "name": "TestArchivePredecessorTrustUsesImmediateSuccessorTime"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveSelectionAndRenewal"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampTrustBoundary"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestCMSArchiveRejectsAmbiguousFirstSigner"
           }
         ]
       },
@@ -87548,14 +87988,23 @@
           {
             "file": "tests/interop/xmlers_test.go",
             "name": "TestERSGroupBindings"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSCMSOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSEncryptedOpenSSL"
           }
         ],
         "fixtures": [
           "evidence/ers/testdata/bouncycastle-ers.der",
           "evidence/ers/testdata/GenerateBouncyCastleERS.java",
-          "tests/interop/xmlers_test.go"
+          "tests/interop/xmlers_test.go",
+          "cms/testdata/countersignature-dotnet.der"
         ],
-        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data."
+        "reason": "Bouncy Castle independently generated a reduced object group and both renewal kinds with SHA-256 and SHA-384. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. OpenSSL also verifies an embedded token over the original .NET CMS bytes and checks the CMS signature before and after insertion. Alternative TSA exchange remains a local provider test."
       },
       "policy": {
         "default": {
@@ -87575,7 +88024,7 @@
       "statement": "Bind the archived object or object group to the initial authenticated archive timestamp.",
       "norm": {
         "document": "RFC6283",
-        "clause": "3.2; 4.1",
+        "clause": "3.2; 4.1; 3.1.2; 5",
         "level": "normative",
         "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
         "errata": []
@@ -87601,12 +88050,14 @@
           "evidence/ers/xml_issue.go",
           "internal/historical/archive_tokens.go",
           "pki/historical_past.go",
-          "timestamp/authenticate.go"
+          "timestamp/authenticate.go",
+          "evidence/ers/encryption.go",
+          "evidence/ers/alternative.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Selected RFC 3161 profile with exact object binding and authenticated history. Encryption reconstruction and alternate token formats are outside these contracts.",
+        "reason": "Selected RFC 3161 profile plus pinned AES-GCM vector recovery and renewal, an Ed25519 test TSA with explicit trust, and refusal of ambiguous policy.",
         "positive": [
           {
             "file": "evidence/ers/xml_test.go",
@@ -87619,6 +88070,14 @@
           {
             "file": "evidence/ers/xml_test.go",
             "name": "TestXMLERSEmbeddedAndEvidence"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
           }
         ],
         "negative": [
@@ -87629,6 +88088,18 @@
           {
             "file": "evidence/ers/xml_test.go",
             "name": "TestXMLERSLimitsAndIssuerValidation"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampTrustBoundary"
           }
         ]
       },
@@ -87642,12 +88113,16 @@
           {
             "file": "tests/interop/xmlers_test.go",
             "name": "TestERSGroupBindings"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSEncryptedOpenSSL"
           }
         ],
         "fixtures": [
           "tests/interop/xmlers_test.go"
         ],
-        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data."
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Alternative TSA exchange remains a local provider test."
       },
       "policy": {
         "default": {
@@ -87667,7 +88142,7 @@
       "statement": "Verify the exact archive proof path, archive timestamp chain, chronology and caller-selected TSA trust.",
       "norm": {
         "document": "RFC6283",
-        "clause": "3.3; 4.3",
+        "clause": "3.3; 4.3; 3.1.2; 5",
         "level": "normative",
         "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
         "errata": []
@@ -87685,7 +88160,8 @@
           "evidence/ers.IssueXML",
           "evidence/ers.VerifyXML",
           "evidence/ers.VerifyXMLElement",
-          "evidence/ers.RenewXML"
+          "evidence/ers.RenewXML",
+          "evidence/ers.RecoverXML"
         ],
         "code": [
           "evidence/ers/xml_wire.go",
@@ -87693,12 +88169,14 @@
           "evidence/ers/xml_issue.go",
           "internal/historical/archive_tokens.go",
           "pki/historical_past.go",
-          "timestamp/authenticate.go"
+          "timestamp/authenticate.go",
+          "evidence/ers/encryption.go",
+          "evidence/ers/alternative.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Selected RFC 3161 profile with exact object binding and authenticated history. Encryption reconstruction and alternate token formats are outside these contracts.",
+        "reason": "Selected RFC 3161 profile plus pinned AES-GCM vector recovery and renewal, an Ed25519 test TSA with explicit trust, and refusal of ambiguous policy.",
         "positive": [
           {
             "file": "evidence/ers/xml_test.go",
@@ -87719,6 +88197,14 @@
           {
             "file": "evidence/ers/xml_test.go",
             "name": "TestXMLERSCertReqFalseUsesAttachedSignerCertificate"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
           }
         ],
         "negative": [
@@ -87741,6 +88227,18 @@
           {
             "file": "timestamp/external_signer_test.go",
             "name": "TestAuthenticateWithCertificatesUntrustedSignerCandidates"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampTrustBoundary"
           }
         ]
       },
@@ -87754,12 +88252,16 @@
           {
             "file": "tests/interop/xmlers_test.go",
             "name": "TestERSGroupBindings"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSEncryptedOpenSSL"
           }
         ],
         "fixtures": [
           "tests/interop/xmlers_test.go"
         ],
-        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data."
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Alternative TSA exchange remains a local provider test."
       },
       "policy": {
         "default": {
@@ -87779,7 +88281,7 @@
       "statement": "Renew timestamp or hash-tree protection using the corresponding exact encoding of the previous history.",
       "norm": {
         "document": "RFC6283",
-        "clause": "4.2.1; 4.2.2",
+        "clause": "4.2.1; 4.2.2; 3.1.2; 5",
         "level": "normative",
         "source": "https://www.rfc-editor.org/rfc/rfc6283.html",
         "errata": []
@@ -87805,12 +88307,14 @@
           "evidence/ers/xml_issue.go",
           "internal/historical/archive_tokens.go",
           "pki/historical_past.go",
-          "timestamp/authenticate.go"
+          "timestamp/authenticate.go",
+          "evidence/ers/encryption.go",
+          "evidence/ers/alternative.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Selected RFC 3161 profile with exact object binding and authenticated history. Encryption reconstruction and alternate token formats are outside these contracts.",
+        "reason": "Selected RFC 3161 profile plus pinned AES-GCM vector recovery and renewal, an Ed25519 test TSA with explicit trust, and refusal of ambiguous policy.",
         "positive": [
           {
             "file": "evidence/ers/xml_test.go",
@@ -87831,6 +88335,14 @@
           {
             "file": "evidence/ers/xml_test.go",
             "name": "TestXMLERSCertReqFalseUsesAttachedSignerCertificate"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
           }
         ],
         "negative": [
@@ -87853,6 +88365,18 @@
           {
             "file": "timestamp/external_signer_test.go",
             "name": "TestAuthenticateWithCertificatesUntrustedSignerCandidates"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestEncryptedArchiveLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampLifecycle"
+          },
+          {
+            "file": "evidence/ers/extensions_test.go",
+            "name": "TestAlternativeTimestampTrustBoundary"
           }
         ]
       },
@@ -87866,12 +88390,16 @@
           {
             "file": "tests/interop/xmlers_test.go",
             "name": "TestERSGroupBindings"
+          },
+          {
+            "file": "tests/interop/ers_extensions_test.go",
+            "name": "TestERSEncryptedOpenSSL"
           }
         ],
         "fixtures": [
           "tests/interop/xmlers_test.go"
         ],
-        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data."
+        "reason": "libxml2 and OpenSSL independently validate the canonicalized input and RFC 3161 bindings for the initial stamp and both renewal kinds. Native checks cover three archived objects, renewal with SHA-512, and rejection of missing data. OpenSSL verifies the initial imprint against fixed ciphertext and rejects a changed byte. Alternative TSA exchange remains a local provider test."
       },
       "policy": {
         "default": {
@@ -95745,7 +96273,7 @@
         "fixtures": [
           "tests/interop/encryption_test.go"
         ],
-        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. RSA KeySize 2048 remains a peer key-search difference."
+        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. xmlsec1 1.3.10 and 1.3.13 reject RSA KeySize 2048 during OAEP parameter parsing in both directions. The positive control has only an AES key size."
       },
       "policy": {
         "default": {
@@ -96879,7 +97407,7 @@
         "fixtures": [
           "tests/interop/encryption_test.go"
         ],
-        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. RSA KeySize 2048 remains a peer key-search difference."
+        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. xmlsec1 1.3.10 and 1.3.13 reject RSA KeySize 2048 during OAEP parameter parsing in both directions. The positive control has only an AES key size."
       },
       "policy": {
         "default": {
@@ -97737,7 +98265,7 @@
         "fixtures": [
           "tests/interop/encryption_test.go"
         ],
-        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. RSA KeySize 2048 remains a peer key-search difference."
+        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. xmlsec1 1.3.10 and 1.3.13 reject RSA KeySize 2048 during OAEP parameter parsing in both directions. The positive control has only an AES key size."
       },
       "policy": {
         "default": {
@@ -100563,7 +101091,7 @@
         "fixtures": [
           "tests/interop/encryption_test.go"
         ],
-        "reason": "OpenSSL constructs controlled zero and one endings. xmlsec1 accepts zero contrary to the padding rule. Both reject truncated blocks."
+        "reason": "OpenSSL constructs controlled zero and one endings. Go and xmlsec1 1.3.13 reject zero. Version 1.3.10 accepts zero contrary to the padding rule. All reject truncated blocks."
       },
       "policy": {
         "default": {
@@ -801388,6 +801916,145 @@
       "closure": "The HTTP responder relies on the application for authoritative status and clock input. External shared proxy and deployment behavior remains open."
     },
     {
+      "id": "N-OCSP-9919-ADMISSION",
+      "statement": "Mitigate request floods with explicit responder admission limits.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "8.4",
+        "level": "SHOULD",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-8.4",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "implemented",
+        "apis": [
+          "pki/ocsphttp.LimitResponder",
+          "pki/ocsphttp.LimitedResponder.ServeHTTP",
+          "pki/ocsphttp.LimitedResponder.Stats"
+        ],
+        "code": [
+          "pki/ocsphttp/limits.go"
+        ]
+      },
+      "tests": {
+        "status": "covered",
+        "reason": "Mitigate request floods with explicit responder admission limits.",
+        "positive": [
+          {
+            "file": "pki/ocsphttp/limits_test.go",
+            "name": "TestResponderLimits"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsphttp/limits_test.go",
+            "name": "TestResponderLimits"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/ocsp_http_test.go",
+            "name": "TestOCSPStapleOpenSSL"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/ocsp_http_test.go"
+        ],
+        "reason": "An OpenSSL OCSP request consumes the configured per-IP budget. The next request receives HTTP 429 before status lookup."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Applications install the TLS callbacks or wrap a responder with explicit request budgets."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "",
+      "closure": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions."
+    },
+    {
+      "id": "N-OCSP-9919-STAPLING",
+      "statement": "Support the TLS certificate status request extension on the client and server.",
+      "norm": {
+        "document": "RFC9919",
+        "clause": "7.3",
+        "level": "SHOULD",
+        "source": "https://www.rfc-editor.org/rfc/rfc9919.html#section-7.3",
+        "errata": []
+      },
+      "applies": {
+        "profile": "pki-ocsp-lightweight",
+        "role": "lightweight OCSP client and responder",
+        "mode": "online",
+        "status": "applicable",
+        "reason": "Applies to the explicitly selected lightweight transaction and the relevant endpoint role."
+      },
+      "implementation": {
+        "status": "implemented",
+        "apis": [
+          "pki/ocsphttp.StaplePolicy.GetCertificate",
+          "pki/ocsphttp.StaplePolicy.VerifyConnection"
+        ],
+        "code": [
+          "pki/ocsphttp/staple.go"
+        ]
+      },
+      "tests": {
+        "status": "covered",
+        "reason": "Support the TLS certificate status request extension on the client and server.",
+        "positive": [
+          {
+            "file": "pki/ocsphttp/staple_test.go",
+            "name": "TestStapleHandshake"
+          }
+        ],
+        "negative": [
+          {
+            "file": "pki/ocsphttp/staple_test.go",
+            "name": "TestStapleHandshake"
+          }
+        ]
+      },
+      "interop": {
+        "status": "covered",
+        "tests": [
+          {
+            "file": "tests/interop/ocsp_http_test.go",
+            "name": "TestOCSPStapleOpenSSL"
+          }
+        ],
+        "fixtures": [
+          "tests/interop/ocsp_http_test.go"
+        ],
+        "reason": "OpenSSL requests status and checks the TLS peer. Go also checks a response issued by OpenSSL."
+      },
+      "policy": {
+        "default": {
+          "status": "opt-in",
+          "reason": "Applications install the TLS callbacks or wrap a responder with explicit request budgets."
+        },
+        "compatibility": {
+          "status": "not-applicable",
+          "reason": "Selection uses the operation's explicit policy."
+        }
+      },
+      "gap": "",
+      "closure": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions."
+    },
+    {
       "id": "N-PKI-10007-CRL-SIGNING-USAGE",
       "statement": "For a v3 CRL issuer certificate, require keyUsage to be present and cRLSign to be set before accepting its CRL.",
       "norm": {
@@ -804132,13 +804799,19 @@
         "status": "implemented",
         "apis": [
           "xades.ResolveQualifyingProperties",
+          "xades.SignBaseline",
+          "xades.VerifyBaseline",
+          "xades.BaselineResult.IndirectProperties",
           "xades.IncludeOptions",
-          "xades.QualifyingPropertySet"
+          "xades.QualifyingPropertySet",
+          "xades.EvidenceDocument"
         ],
         "code": [
           "xades/indirect.go",
+          "xades/baseline_indirect.go",
           "xades/include.go",
-          "xades/validation_time.go"
+          "xades/validation_time.go",
+          "xades/distributed.go"
         ]
       },
       "tests": {
@@ -804150,14 +804823,34 @@
             "name": "TestIndirectProperties"
           },
           {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestIndirectBaseline"
+          },
+          {
             "file": "xades/validation_time_test.go",
             "name": "TestValidationTimeInputs"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestDistributedBaselineSchemas"
           }
         ],
         "negative": [
           {
             "file": "xades/indirect_test.go",
             "name": "TestIndirectProperties"
+          },
+          {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestIndirectBaseline"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
           }
         ]
       },
@@ -804167,6 +804860,10 @@
           {
             "file": "xades/indirect_interop_test.go",
             "name": "TestIndirectPropertiesJDK"
+          },
+          {
+            "file": "xades/indirect_interop_test.go",
+            "name": "TestIndirectBaselineJDK"
           }
         ],
         "fixtures": [
@@ -804187,7 +804884,7 @@
         }
       },
       "gap": "",
-      "closure": "Offline property resolution and binding. Indirect storage, arbitrary external transforms and domain-specific trust of claims are outside the contract."
+      "closure": "The explicit profile supports a direct or external signed root and ordered, pinned external evidence documents. The Baseline clause 6.3 profile keeps its direct layout. Storage, arbitrary external transforms and domain-specific trust of claims are outside the contract."
     },
     {
       "id": "N-XADES-INDIRECT-PROPERTIES-CURRENT-TIME",
@@ -804210,13 +804907,19 @@
         "status": "implemented",
         "apis": [
           "xades.ResolveQualifyingProperties",
+          "xades.SignBaseline",
+          "xades.VerifyBaseline",
+          "xades.BaselineResult.IndirectProperties",
           "xades.IncludeOptions",
-          "xades.QualifyingPropertySet"
+          "xades.QualifyingPropertySet",
+          "xades.EvidenceDocument"
         ],
         "code": [
           "xades/indirect.go",
+          "xades/baseline_indirect.go",
           "xades/include.go",
-          "xades/validation_time.go"
+          "xades/validation_time.go",
+          "xades/distributed.go"
         ]
       },
       "tests": {
@@ -804228,14 +804931,34 @@
             "name": "TestIndirectProperties"
           },
           {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestIndirectBaseline"
+          },
+          {
             "file": "xades/validation_time_test.go",
             "name": "TestValidationTimeInputs"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestDistributedBaselineSchemas"
           }
         ],
         "negative": [
           {
             "file": "xades/indirect_test.go",
             "name": "TestIndirectProperties"
+          },
+          {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestIndirectBaseline"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
           }
         ]
       },
@@ -804245,6 +804968,10 @@
           {
             "file": "xades/indirect_interop_test.go",
             "name": "TestIndirectPropertiesJDK"
+          },
+          {
+            "file": "xades/indirect_interop_test.go",
+            "name": "TestIndirectBaselineJDK"
           }
         ],
         "fixtures": [
@@ -804265,7 +804992,7 @@
         }
       },
       "gap": "",
-      "closure": "Offline property resolution and binding. Indirect storage, arbitrary external transforms and domain-specific trust of claims are outside the contract."
+      "closure": "The explicit profile supports a direct or external signed root and ordered, pinned external evidence documents. The Baseline clause 6.3 profile keeps its direct layout. Storage, arbitrary external transforms and domain-specific trust of claims are outside the contract."
     },
     {
       "id": "N-XADES-INDIRECT-PROPERTIES-WITH-TIME",
@@ -804288,13 +805015,19 @@
         "status": "implemented",
         "apis": [
           "xades.ResolveQualifyingProperties",
+          "xades.SignBaseline",
+          "xades.VerifyBaseline",
+          "xades.BaselineResult.IndirectProperties",
           "xades.IncludeOptions",
-          "xades.QualifyingPropertySet"
+          "xades.QualifyingPropertySet",
+          "xades.EvidenceDocument"
         ],
         "code": [
           "xades/indirect.go",
+          "xades/baseline_indirect.go",
           "xades/include.go",
-          "xades/validation_time.go"
+          "xades/validation_time.go",
+          "xades/distributed.go"
         ]
       },
       "tests": {
@@ -804306,14 +805039,34 @@
             "name": "TestIndirectProperties"
           },
           {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestIndirectBaseline"
+          },
+          {
             "file": "xades/validation_time_test.go",
             "name": "TestValidationTimeInputs"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
+          },
+          {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestDistributedBaselineSchemas"
           }
         ],
         "negative": [
           {
             "file": "xades/indirect_test.go",
             "name": "TestIndirectProperties"
+          },
+          {
+            "file": "xades/baseline_indirect_test.go",
+            "name": "TestIndirectBaseline"
+          },
+          {
+            "file": "xades/distributed_test.go",
+            "name": "TestDistributedSeals"
           }
         ]
       },
@@ -804323,6 +805076,10 @@
           {
             "file": "xades/indirect_interop_test.go",
             "name": "TestIndirectPropertiesJDK"
+          },
+          {
+            "file": "xades/indirect_interop_test.go",
+            "name": "TestIndirectBaselineJDK"
           }
         ],
         "fixtures": [
@@ -804343,7 +805100,7 @@
         }
       },
       "gap": "",
-      "closure": "Offline property resolution and binding. Indirect storage, arbitrary external transforms and domain-specific trust of claims are outside the contract."
+      "closure": "The explicit profile supports a direct or external signed root and ordered, pinned external evidence documents. The Baseline clause 6.3 profile keeps its direct layout. Storage, arbitrary external transforms and domain-specific trust of claims are outside the contract."
     },
     {
       "id": "N-XADES-PROPERTY-C14N-GENERATE",
@@ -839538,7 +840295,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "Core query responses support zero or multiple payloads. The separate browser login profile accepts exactly one primary assertion and never merges subjects. Extension statements require a profile and are not treated as login claims."
+          "reason": "Core query responses support zero or multiple payloads. The browser login profile selects one assertion and never merges subjects. The opt-in SP set path authenticates a common subject and session for every member. Extension statements require a profile and are not treated as login claims."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -842318,7 +843075,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "Core query responses support zero or multiple payloads. The separate browser login profile accepts exactly one primary assertion and never merges subjects. Extension statements require a profile and are not treated as login claims."
+          "reason": "Core query responses support zero or multiple payloads. The browser login profile selects one assertion and never merges subjects. The opt-in SP set path authenticates a common subject and session for every member. Extension statements require a profile and are not treated as login claims."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -857211,7 +857968,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -857361,7 +858118,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -857507,7 +858264,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -877471,14 +878228,16 @@
           "saml/idp.IdentityProvider.Issue",
           "saml/sp.ServiceProvider.ConsumePOST",
           "saml/protocol.VerifyResponse",
-          "saml/protocol.VerifyResponseSet"
+          "saml/protocol.VerifyResponseSet",
+          "saml/protocol.VerifyUnsolicitedResponseSet"
         ],
         "code": [
           "saml/sp/sp.go",
           "saml/idp/idp.go",
           "saml/protocol/request.go",
           "saml/protocol/response.go",
-          "saml/protocol/create_response.go"
+          "saml/protocol/create_response.go",
+          "saml/sp/login.go"
         ]
       },
       "tests": {
@@ -877515,6 +878274,14 @@
           {
             "file": "saml/sp/sp_test.go",
             "name": "TestResponseMetadataSignaturePolicy"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumePOSTAssertionSet"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumeUnsolicitedPOSTAssertionSet"
           }
         ],
         "negative": [
@@ -877549,6 +878316,14 @@
           {
             "file": "saml/sp/sp_test.go",
             "name": "TestResponseMetadataSignaturePolicy"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumePOSTAssertionSet"
+          },
+          {
+            "file": "saml/sp/login_test.go",
+            "name": "TestConsumeUnsolicitedPOSTAssertionSet"
           }
         ],
         "reason": "Solicited login with signed requests and responses, metadata endpoint selection, recipient, time, audience, session, authentication class, error, browser correlation and one-use assertions."
@@ -877583,7 +878358,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -880672,7 +881447,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -892413,7 +893188,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "Core query responses support zero or multiple payloads. The separate browser login profile accepts exactly one primary assertion and never merges subjects. Extension statements require a profile and are not treated as login claims."
+          "reason": "Core query responses support zero or multiple payloads. The browser login profile selects one assertion and never merges subjects. The opt-in SP set path authenticates a common subject and session for every member. Extension statements require a profile and are not treated as login claims."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -895193,7 +895968,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "Core query responses support zero or multiple payloads. The separate browser login profile accepts exactly one primary assertion and never merges subjects. Extension statements require a profile and are not treated as login claims."
+          "reason": "Core query responses support zero or multiple payloads. The browser login profile selects one assertion and never merges subjects. The opt-in SP set path authenticates a common subject and session for every member. Extension statements require a profile and are not treated as login claims."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -910086,7 +910861,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -910236,7 +911011,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -910382,7 +911157,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -930447,7 +931222,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -933537,7 +934312,7 @@
       "policy": {
         "default": {
           "status": "enabled",
-          "reason": "One primary assertion. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
+          "reason": "One assertion by default. Explicit login sets select one assertion after subject and session agreement and reserve every ID together. Both signatures by default. A single signature requires explicit policy and must protect the consumed assertion."
         },
         "compatibility": {
           "status": "not-applicable",
@@ -955027,7 +955802,8 @@
           "saml/protocol.VerifyNameIDMappingRequest",
           "saml/protocol.SignNameIDMappingResponse",
           "saml/protocol.VerifyNameIDMappingResponse",
-          "saml/authority.NewService"
+          "saml/authority.NewService",
+          "saml/protocol.VerifyOpenAMMappingResponse"
         ],
         "code": [
           "saml/authority/authority.go",
@@ -955047,12 +955823,20 @@
           {
             "file": "saml/protocol/mapping_test.go",
             "name": "TestNameIDMapping"
+          },
+          {
+            "file": "saml/protocol/mapping_test.go",
+            "name": "TestOpenAMMappingOrder"
           }
         ],
         "negative": [
           {
             "file": "saml/protocol/mapping_test.go",
             "name": "TestNameIDMapping"
+          },
+          {
+            "file": "saml/protocol/mapping_test.go",
+            "name": "TestOpenAMMappingOrder"
           }
         ]
       },
@@ -955112,7 +955896,8 @@
           "saml/protocol.VerifyNameIDMappingRequest",
           "saml/protocol.SignNameIDMappingResponse",
           "saml/protocol.VerifyNameIDMappingResponse",
-          "saml/authority.NewService"
+          "saml/authority.NewService",
+          "saml/protocol.VerifyOpenAMMappingResponse"
         ],
         "code": [
           "saml/authority/authority.go",
@@ -955140,6 +955925,10 @@
           {
             "file": "saml/protocol/mapping_test.go",
             "name": "TestLimitedUseMappedIdentifier"
+          },
+          {
+            "file": "saml/protocol/mapping_test.go",
+            "name": "TestOpenAMMappingOrder"
           }
         ],
         "negative": [
@@ -955150,6 +955939,10 @@
           {
             "file": "saml/protocol/mapping_test.go",
             "name": "TestLimitedUseMappedIdentifier"
+          },
+          {
+            "file": "saml/protocol/mapping_test.go",
+            "name": "TestOpenAMMappingOrder"
           }
         ]
       },
@@ -955175,7 +955968,7 @@
           "build/patch-openam.sh",
           "tests/interop/saml_encryption_test.go"
         ],
-        "reason": "OpenSAML verifies signed mapping messages. Native xmlsec1 checks the encrypted subject-only assertion. OpenAM requires a test serializer patch as documented."
+        "reason": "OpenSAML verifies signed mapping messages. Native xmlsec1 checks the encrypted subject-only assertion. The stock OpenAM 16.1.4 response requires explicit signed SOAP order compatibility. A separate serializer control exercises strict order."
       },
       "policy": {
         "default": {

@@ -175,23 +175,25 @@ func (ec *execContext) evaluateNumberValues(ctx context.Context, inst *numberIns
 		return nil, false, err
 	}
 
-	seq := result.Sequence()
-	if ec.isCompatExpr(inst.Value) {
-		number, err := compatNumberValue(seq)
-		if err != nil {
-			return nil, false, err
-		}
+	// XSLT 3.0 §12.2 discards all but the first value in compatibility
+	// mode *after* atomization. Nilled nodes contribute no values, and
+	// list-typed nodes and arrays can contribute more than one.
+	atoms, err := xpath.FnAtomize(ctx, result.Sequence())
+	if err != nil {
+		return nil, false, err
+	}
 
-		if number == nil {
+	if ec.isCompatExpr(inst.Value) {
+		if len(atoms) == 0 {
 			return nil, true, nil
 		}
 
-		return []*big.Int{number}, false, nil
-	}
+		// In backwards-compatible mode XTDE0980 becomes the literal NaN.
+		if number, err := atomicToBigInt(atoms[0]); err == nil {
+			return []*big.Int{number}, false, nil
+		}
 
-	atoms, err := xpath.AtomizeSequence(seq)
-	if err != nil {
-		return nil, false, err
+		return nil, true, nil
 	}
 
 	numbers := make([]*big.Int, 0, len(atoms))
@@ -1315,26 +1317,6 @@ func execNumberStartAt(ctx context.Context, inst *numberInst, ec *execContext, b
 	}
 
 	return nil
-}
-
-func compatNumberValue(seq xdm.Sequence) (*big.Int, error) {
-	// XSLT 1.0 uses only the first atomized item. An empty or invalid
-	// numeric value outputs NaN before evaluating any formatting AVTs.
-	for item := range xdm.SequenceItems(seq) {
-		av, err := xpath.AtomizeItem(item)
-		if err != nil {
-			return nil, dynamicError(errCodeXTDE0980, "xsl:number value is not numeric")
-		}
-
-		number, err := atomicToBigInt(av)
-		if err != nil {
-			return nil, nil
-		}
-
-		return number, nil
-	}
-
-	return nil, nil
 }
 
 // atomicToBigInt implements xs:integer(round(number($V))) (REC §12.2).

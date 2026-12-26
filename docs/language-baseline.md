@@ -77,6 +77,24 @@ empty profile only after checking the pinned catalog's applicability and
 confirming that both current local controls passed. Other profiles require a
 passing publisher case.
 
+## Typed values and XSLT 1.0 behavior in a 3.0 stylesheet
+
+`TestSchemaAwareXPath` and `TestXPathTypedCardinalityAfterAtomization`
+exercise [XPath atomization](https://www.w3.org/TR/xpath-31/#id-atomization)
+on a validated document. A list of user-defined decimal values contributes
+two atoms. A nilled element contributes none. The tests cover comparisons,
+casts, aggregates, type checks, arrays and function argument conversion,
+including cardinality errors.
+
+`TestXSLTCompatibleTypedAtomization` checks the same inputs with
+[`xsl:value-of`](https://www.w3.org/TR/xslt-30/#value-of) and
+[`xsl:number`](https://www.w3.org/TR/xslt-30/#number). Local 1.0 behavior
+selects the first value after atomization. An explicit separator on
+`xsl:value-of` retains all values. `TestXSLTCompatibleArrayAtomization`
+covers the Basic processor with nested arrays and empty members.
+`TestCompareSaxonCompatibleArrayAtomization` checks that Basic case
+independently with Saxon-HE under the `interop` build tag.
+
 ## Results and evidence
 
 Reports bind outcomes to source, catalog and configuration identities. The

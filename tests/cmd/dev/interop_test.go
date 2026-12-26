@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,5 +98,54 @@ func TestInteropCompletionGate(t *testing.T) {
 				t.Fatalf("passed=%d error=%v; want %d passed", passed, err, tc.passed)
 			}
 		})
+	}
+}
+
+func TestInteropRunnerDiscovery(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("interop runner requires Bash")
+	}
+	root, err := repositoryRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFixture(t, dir, "go.mod", "module example.test/discovery\n\ngo 1.27\n")
+	const tagged = "//go:build interop\n\npackage sample\nimport \"testing\"\n"
+	const ordinary = "package sample\nimport \"testing\"\nfunc TestOrdinary(t *testing.T) { t.Fatal() }\n"
+	for _, pkg := range []string{"nested/pkg", "transform"} {
+		writeFixture(t, dir, pkg+"/local_test.go", ordinary)
+	}
+	writeFixture(t, dir, "standalone/peer_test.go", tagged+"func TestStandalone(t *testing.T) {}\n")
+	writeFixture(t, dir, "nested/pkg/peer_test.go", tagged+"func TestPeer(t *testing.T) {}\n")
+	writeFixture(t, dir, "transform/peer_test.go", tagged+`
+func TestCompareExample(t *testing.T) {}
+func TestOtherName(t *testing.T) {}
+`)
+	writeFixture(t, dir, "tests/interop/suite_test.go", tagged+`
+import "flag"
+var suite = flag.String("suite", "", "")
+func TestSuite(t *testing.T) { if *suite != "all" { t.Fatal() } }
+func TestLineProcessDiagnosticsProcess(t *testing.T) { t.Fatal() }
+`)
+	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(root, "build", "interop.sh"), "-suite=all")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GO=go", "XMLSEC_INTEROP_MODE=all",
+		"XMLSEC_INTEROP_TRANSFORM_PARTS=1", "XMLSEC_INTEROP_TRANSFORM_PART=1", "XMLSEC_REQUIRE_INTEROP=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	passes := make(map[string]int)
+	for line := range strings.SplitSeq(string(out), "\n") {
+		var event languageProofEvent
+		if json.Unmarshal([]byte(line), &event) == nil && event.Action == "pass" {
+			passes[event.Test]++
+		}
+	}
+	for _, name := range []string{"TestPeer", "TestStandalone", "TestCompareExample", "TestOtherName", "TestSuite"} {
+		if passes[name] != 1 {
+			t.Errorf("expected exactly one pass for %s\n%s", name, out)
+		}
 	}
 }

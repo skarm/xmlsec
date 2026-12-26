@@ -4704,3 +4704,8 @@ func compareSerializationURICell(t *testing.T, binary, classpath, edition, metho
 	}
 	saxonProofAgreement(t, binary, classpath, true)
 }
+
+func TestCompareSaxonCompatibleArrayAtomization(t *testing.T) {
+	classpath, binary := saxonRuntime(t)
+	compareSaxonStylesheet(t, t.Context(), engine(t, transform.Config{}), binary, classpath, compatibleArrayTemplate, "4|3.5|3.5,6,7|4.6.7")
+}

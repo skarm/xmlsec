@@ -1,0 +1,107 @@
+# Evidence record extensions
+
+The `evidence/ers` defaults remain RFC 3161 and exact archived objects.
+Applications opt into each extension. The record never selects a key, trust
+anchor, network address or executable provider. Keep all input slices and
+options stable for the duration of a call.
+
+## Reproducing and recovering ciphertext
+
+[RFC 4998 §6](https://www.rfc-editor.org/rfc/rfc4998.html#section-6)
+and [RFC 6283 §5](https://www.rfc-editor.org/rfc/rfc6283.html#section-5)
+leave the encryption method to an application profile.
+`VerifyOptions.Encryption` pins the method OID, nonempty public parameters
+(up to 1 MiB) and an `ArchiveCipher` bound to that exact archive.
+[encryption.go](../evidence/ers/encryption.go) uses an IMPLICIT [1] containing
+an OID and an OCTET STRING in DER. XMLERS stores the dotted OID as the text
+of `EncryptionInformationType` and the base64 parameters as the text of
+`EncryptionInformationValue`. RFC 6283 §8 restricts the second OID arc to
+0 through 39. Choose a registered application OID defining this encoding.
+
+The metadata sits outside the timestamp sequence. Retain the expected values
+in trusted storage and compare them on each use. Never construct this policy
+from untrusted record fields. The application must retain the key and bind
+the parameters to its identity, algorithm, authenticated context, object
+order and original randomness. Keep secrets out of the public record.
+A provider must guarantee a unique plaintext interpretation over the
+retention period. In particular, do not encrypt arbitrary new inputs using
+a reused nonce. Reject mismatched inputs before reusing a nonce with a
+nonce-sensitive scheme.
+
+- Pass plaintext to `IssueDER`, `VerifyDER`, `RenewTimestampDERWithObjects`,
+  `RenewHashTreeDER`, `IssueXML`, `VerifyXML`, `VerifyXMLElement` and
+  `RenewXML`. The library reproduces and hashes the ciphertext. Supply
+  the complete ordered group. For XMLERS use binary `XMLObject.Data`,
+  preserving the exact pre-encryption encoding.
+- Use `RecoverDER` or `RecoverXML` with the ciphertext group. These verify
+  the full record first, authenticate each object through `Open`, then
+  check that re-encryption reproduces every archived octet. Failure returns
+  no plaintext. The ordinary object limits apply in both directions.
+- Without encryption metadata, pass archived ciphertext directly if only
+  its existence matters. No plaintext claim follows from that operation.
+
+`TestEncryptedArchiveLifecycle` checks the AES-GCM known-answer ciphertext,
+the independently decoded ASN.1 field, both renewal operations, metadata
+replacement, failure before decryption and all-or-nothing recovery.
+
+## Other timestamp formats
+
+[RFC 4998 §4.1](https://www.rfc-editor.org/rfc/rfc4998.html#section-4.1)
+and [RFC 6283 §3.1.2](https://www.rfc-editor.org/rfc/rfc6283.html#section-3.1.2)
+allow alternative TSA confirmations. [alternative.go](../evidence/ers/alternative.go)
+uses one explicit `AlternativeTimestamp` per record. DER requires a pinned
+ContentInfo OID distinct from CMS SignedData. XMLERS requires an exact Type
+and a single namespaced XML token. Use a registered type for interchange.
+For XMLENTRUST the token root must be an XMLDSig Signature.
+
+The issuer returns complete DER or one self-contained XML element. The
+application verifier receives DER or exclusive canonical XML with comments.
+It must authenticate the complete assertion, including its TSA, timestamp
+and imprint, and enforce current algorithm, key and revocation policy.
+It supplies a trusted accuracy bound. The library independently checks the
+SHA-2 imprint against the archive tree, timestamp identities, chronology,
+uncertainty bounds and all renewal links. The token identity is SHA-256
+over the bytes passed to the verifier. Mixed formats, RFC 3161 policy
+settings and historical PKI evidence for alternative tokens are rejected.
+The application must still trust each alternative assertion at verification
+time. No alternative TSA implementation or registration is implied.
+
+`TestAlternativeTimestampLifecycle` uses an independent Ed25519 test TSA
+and a private test protocol. `TestAlternativeTimestampTrustBoundary` covers
+ambiguous policy, a reserved type, missing accuracy and reversed chronology.
+
+## CMS placement
+
+[RFC 4998 Appendix A](https://www.rfc-editor.org/rfc/rfc4998.html#appendix-A)
+is implemented in [cms.go](../evidence/ers/cms.go). Use `IssueCMS`,
+`VerifyCMS` and `RenewCMS` for embedded records. Nil content selects
+id-aa-er-internal (1.2.840.113549.1.9.16.2.49). Non-nil content selects
+id-aa-er-external (1.2.840.113549.1.9.16.2.50) and supplies the signed
+content or ciphertext as a separate group member. The first hash list
+always contains the CMS ContentInfo digest. For a separate record use
+`IssueDER` and `VerifyDER` directly over the exact CMS encoding.
+
+This profile supports DER SignedData with one SignerInfo and DER
+EnvelopedData whose version permits unprotected attributes. DER SET order
+cannot establish the first signer. Adding an attribute to version 0
+EnvelopedData would require changing the encoded version. Use separate
+records for those cases. The embedded methods archive the CMS octets
+directly and reject an additional ERS encryption transform. Verify CMS
+signatures, signer trust and recipient policy separately.
+
+The projection retains unrelated attributes and all earlier records.
+Only the affected containers and their length fields are rebuilt. Up to
+eight records of one selection method must fit the 16 MiB container,
+aggregate timestamp budget and chronological DER ordering. Renewal
+extends the newest record. Plain CMS readers may reject repeated attribute
+OIDs, so prefer a single record with renewals for interchange.
+
+`TestCMSArchiveSelectionAndRenewal` covers both OIDs and both containers.
+`TestCMSArchiveDotNetProjection` compares the original and preceding record
+digests using the [independent .NET CMS fixture](../cms/testdata/countersignature-dotnet/Program.cs).
+`TestCMSArchiveRejectsAmbiguousFirstSigner` checks the signer restriction.
+These [tests](../evidence/ers/extensions_test.go) exercise independent
+primitives and encodings. [OpenSSL checks](../tests/interop/ers_extensions_test.go) verify the token
+imprints and the original .NET CMS signature independently.
+Cross-vendor ERS extension interoperability
+remains unverified.

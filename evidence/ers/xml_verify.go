@@ -61,11 +61,20 @@ func VerifyXMLElement(ctx context.Context, record document.Element, objects []XM
 }
 
 func verifyXMLArchive(ctx context.Context, record *xmlArchiveRecord, objects []XMLObject, options VerifyOptions) (*Result, error) {
-	if err := validateXMLObjects(ctx, objects); err != nil {
+	if err := options.Encryption.checkXML(ctx, record.encryption); err != nil {
 		return nil, err
 	}
 
-	bindings, err := record.bindings(ctx, objects)
+	objects, err := options.prepareXML(ctx, objects)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := options.checkTimestampPolicy(true); err != nil {
+		return nil, err
+	}
+
+	bindings, err := record.bindings(ctx, objects, options)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +90,7 @@ func verifyXMLArchive(ctx context.Context, record *xmlArchiveRecord, objects []X
 		// Feed its signed PKI candidates into the ordinary current observation
 		// set. Unlike CryptographicInformation on a protected timestamp, none
 		// of these bytes gains an earlier proof-of-existence time.
-		if options.Verifier == nil {
+		if options.Verifier == nil || options.Alternative != nil {
 			return nil, ErrPolicy
 		}
 
@@ -144,7 +153,7 @@ func validateXMLObjects(ctx context.Context, objects []XMLObject) error {
 	return ctx.Err()
 }
 
-func (r *xmlArchiveRecord) bindings(ctx context.Context, objects []XMLObject) ([]archiveBinding, error) {
+func (r *xmlArchiveRecord) bindings(ctx context.Context, objects []XMLObject, options VerifyOptions) ([]archiveBinding, error) {
 	var bindings []archiveBinding
 
 	budget := xmlHashBudget{remaining: maximumXMLHashedBytes}
@@ -155,6 +164,10 @@ func (r *xmlArchiveRecord) bindings(ctx context.Context, objects []XMLObject) ([
 		}
 
 		for stampIndex, stamp := range chain.stamps {
+			if options.MaxTimestamps > 0 && len(bindings) >= options.MaxTimestamps {
+				return nil, ErrLimit
+			}
+
 			values := first
 
 			if stampIndex != 0 {
@@ -173,13 +186,17 @@ func (r *xmlArchiveRecord) bindings(ctx context.Context, objects []XMLObject) ([
 				return nil, fmt.Errorf("XMLERS chain %d timestamp %d: %w", chainIndex+1, stampIndex+1, err)
 			}
 
-			imprint := stamp.token.UnverifiedInfo().Imprint()
+			imprint, proof, err := stamp.imprint(ctx, options)
+			if err != nil {
+				return nil, err
+			}
+
 			if imprint.Hash != chain.hash || !bytes.Equal(imprint.Digest, root) {
 				return nil, fmt.Errorf("XMLERS chain %d timestamp %d: %w", chainIndex+1, stampIndex+1, ErrBinding)
 			}
 
 			bindings = append(bindings, archiveBinding{
-				token: stamp.token, imprint: timestamp.Imprint{Hash: chain.hash, Digest: root},
+				token: stamp.token, alternative: proof, imprint: timestamp.Imprint{Hash: chain.hash, Digest: root},
 				chainStart: stampIndex == 0, evidence: stamp.evidence,
 			})
 		}
@@ -379,4 +396,21 @@ func xmlArchiveError(err error) error {
 	default:
 		return fmt.Errorf("%w: %w", ErrFormat, err)
 	}
+}
+
+func (s xmlArchiveStamp) imprint(ctx context.Context, o VerifyOptions) (timestamp.Imprint, *alternativeProof, error) {
+	if !s.alternative.Valid() {
+		if o.Alternative != nil {
+			return timestamp.Imprint{}, nil, ErrPolicy
+		}
+
+		return s.token.UnverifiedInfo().Imprint(), nil, nil
+	}
+
+	proof, err := o.alternativeXML(ctx, s.alternative)
+	if err != nil {
+		return timestamp.Imprint{}, nil, err
+	}
+
+	return proof.imprint, proof, nil
 }

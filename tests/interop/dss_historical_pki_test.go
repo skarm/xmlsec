@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +32,11 @@ import (
 
 func dssNativeValidation(t *testing.T, dir string, raw []byte, at time.Time, anchor string) (*xades.HistoricalResult, *xades.HistoricalReport, error) {
 	t.Helper()
+	return dssNativeWithFreshness(t, dir, raw, at, anchor, nil)
+}
+
+func dssNativeWithFreshness(t *testing.T, dir string, raw []byte, at time.Time, anchor string, freshness *time.Duration) (*xades.HistoricalResult, *xades.HistoricalReport, error) {
+	t.Helper()
 	ca := os.Getenv("XMLSEC_DSS_CA_PEM")
 	if ca == "" {
 		ca = "root.pem"
@@ -49,7 +55,7 @@ func dssNativeValidation(t *testing.T, dir string, raw []byte, at time.Time, anc
 		t.Fatal(err)
 	}
 	zero := time.Duration(0)
-	validator, err := xades.NewHistoricalValidator(xades.HistoricalConfig{SignerPKI: pki.HistoricalConfig{PKI: trust}, TSA: tsa, MissingTSAAccuracy: &zero, RequireAllTimestamps: true, Baseline: xades.BaselineVerifyOptions{Signature: xmldsig.SignatureOptions{VerifyLocalDigestsFirst: true, IDAttribute: document.Name{Local: "ID"}}}})
+	validator, err := xades.NewHistoricalValidator(xades.HistoricalConfig{SignerPKI: pki.HistoricalConfig{PKI: trust, HistoricalOptions: pki.HistoricalOptions{RevocationFreshness: freshness}}, TSA: tsa, MissingTSAAccuracy: &zero, RequireAllTimestamps: true, Baseline: xades.BaselineVerifyOptions{Signature: xmldsig.SignatureOptions{VerifyLocalDigestsFirst: true, IDAttribute: document.Name{Local: "ID"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +126,8 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 		t.Fatal("different token counts")
 	}
 	var oldID, oldCert, oldDigest string
-	for _, stamp := range stamps {
+	var oldTrust *pki.PastCertificateResult
+	for i, stamp := range stamps {
 		matches := 0
 		for _, token := range peer.DiagnosticData.Timestamps {
 			if token.DigestAlgoAndValue.DigestMethod != "SHA256" || hex.EncodeToString(token.DigestAlgoAndValue.DigestValue) != stamp.TokenSHA256 {
@@ -140,6 +147,12 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 			}
 			if !stamp.Archive {
 				oldID, oldCert, oldDigest = token.ID, token.SigningCertificate.Certificate, stamp.TokenSHA256
+				if success {
+					oldTrust = result.PastTimestampTrust(i)
+					if oldTrust == nil || !oldTrust.ValidationTime().Equal(stamp.ValidationTime) {
+						t.Fatal("missing or inconsistent past TSA decision")
+					}
+				}
 			}
 			matches++
 		}
@@ -154,6 +167,7 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 		if want.SubIndication != "OUT_OF_BOUNDS_NOT_REVOKED" {
 			t.Fatal("unexpected DSS negative cause")
 		}
+		dssCompareExpiredTSA(t, native, peer, oldID, oldCert, manifest.ValidationTime)
 		return
 	}
 	recovered := make(map[string]bool)
@@ -200,11 +214,21 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 	if rev.ID != sourceID || rev.Type != "CRL" || rev.Origin != "INPUT_DOCUMENT" || !rev.ThisUpdate.Equal(crl.ThisUpdate()) || !rev.NextUpdate.Equal(crl.NextUpdate()) || !dssTrue(rev.BasicSignature.Valid) || !dssTrue(rev.BasicSignature.Intact) || rev.SigningCertificate.Certificate != peerChain[1].ID {
 		t.Fatal("DSS CRL provenance or validity differs")
 	}
-	for id, cert := range map[string]string{oldID: oldCert, peer.SimpleReport.Tokens[0].Signature.ID: peerChain[0].ID} {
+	for id, trust := range map[string]*pki.PastCertificateResult{oldID: oldTrust, peer.SimpleReport.Tokens[0].Signature.ID: past} {
+		cert := peerChain[0].ID
+		if id == oldID {
+			cert = oldCert
+		}
+		path := trust.Path().ChainDER()
+		evidence := trust.Evidence()
+		if len(path) != 2 || fmt.Sprintf("C-%X", sha256.Sum256(path[0])) != cert || fmt.Sprintf("C-%X", sha256.Sum256(path[1])) != peerChain[1].ID ||
+			len(evidence) != 1 || "C-"+strings.ToUpper(evidence[0].TargetCertificateSHA256()) != cert || "R-"+strings.ToUpper(evidence[0].FingerprintSHA256()) != rev.ID {
+			t.Fatalf("historical path or CRL binding differs for %s", id)
+		}
 		matches := 0
 		for _, block := range peer.DetailedReport.BasicBuildingBlocks {
 			if block.ID == id {
-				if !block.matches(cert, peerChain[1].ID, sourceID, past.ValidationTime()) {
+				if !block.matches(cert, peerChain[1].ID, rev.ID, trust.ValidationTime()) {
 					t.Fatalf("DSS past validation differs for %s", id)
 				}
 				matches++
@@ -228,7 +252,9 @@ type dssRevocation struct {
 type dssPKIBlock struct {
 	CV  dssProcess
 	XCV struct {
+		dssProcess
 		SubXCV []struct {
+			dssProcess
 			ID  string `json:"Id"`
 			RFC struct {
 				dssProcess
@@ -325,6 +351,9 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 		if block.ID != report.SimpleReport.Tokens[0].Signature.ID {
 			continue
 		}
+		if !block.PCV.ControlTime.Equal(at) || !block.VTS.ControlTime.Equal(at) {
+			t.Fatalf("DSS freshness %s days: PCV %v, VTS %v, expected %v", days, block.PCV.ControlTime, block.VTS.ControlTime, at)
+		}
 		for _, check := range block.XCV.SubXCV {
 			if check.ID != certID || check.RFC.ID != sourceID {
 				continue
@@ -338,6 +367,29 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 	}
 	if found != 1 {
 		t.Fatal("missing or duplicate freshness check")
+	}
+	// Run the entire native process with the same signer limit before
+	// isolating the certificate sub-process. TSA freshness remains unchanged.
+	full, detailFull, fullErr := dssNativeWithFreshness(t, dir, input, at, manifest.TrustAnchorSHA256, &limit)
+	if !detailFull.BestSignatureTime().Equal(want.BestSignatureTime) {
+		t.Fatal("changed signature proof")
+	}
+	transitions := 0
+	for _, step := range detailFull.Steps() {
+		if step.Action != "freshness" {
+			continue
+		}
+		transitions++
+		if !step.Before.Equal(at) || !step.After.Equal(source.ThisUpdate()) || step.SourceSHA256 != source.FingerprintSHA256() || step.ObjectSHA256 != source.TargetCertificateSHA256() {
+			t.Fatalf("unexpected full-process transition: %+v", step)
+		}
+	}
+	if days == "1" {
+		if fullErr == nil || full != nil || detailFull.Indication() != xades.Indeterminate || detailFull.SubIndication() != "OUT_OF_BOUNDS_NO_POE" || transitions != 1 || !detailFull.BestSignatureTime().After(source.ThisUpdate()) {
+			t.Fatal("expected insufficient proof at shifted time", fullErr)
+		}
+	} else if fullErr != nil || full == nil || transitions != 0 || !full.PastSignerTrust().ValidationTime().Equal(at) {
+		t.Fatal("unexpected native three-day outcome", fullErr)
 	}
 	// The certificate and signed CRL were observed at the validation time.
 	// No earlier existence is asserted in this isolated time-sliding check.
@@ -363,4 +415,48 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 		t.Fatal("unexpected native transition")
 	}
 	t.Logf("DSS signer freshness %s/%s, limit %v, CRL %s, native control time %v", ind, sub, limit, sourceID, result.ValidationTime())
+}
+
+// Without an archive, the required TSA fails before signer recovery.
+// Compare the same certificate and authenticated pre-expiry CRL at XCV.
+func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *dssReports, id, certID string, at time.Time) {
+	t.Helper()
+	a := native.TimestampCertificateAssessment(0)
+	if len(native.Timestamps()) != 1 || !native.SignerCertificateAssessment().At.IsZero() || a.Path == nil || len(a.Path.ChainDER()) != 2 || !a.At.Equal(at) || a.SubIndication != "OUT_OF_BOUNDS_NO_POE" || len(a.Evidence) != 1 {
+		t.Fatal("unexpected native failure phase")
+	}
+	leaf, err := x509.ParseCertificate(a.Path.ChainDER()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	crl := a.Evidence[0]
+	if fmt.Sprintf("C-%X", sha256.Sum256(leaf.Raw)) != certID || "C-"+strings.ToUpper(crl.TargetCertificateSHA256()) != certID || !crl.ThisUpdate().Before(leaf.NotAfter) || !leaf.NotAfter.Before(at) || !at.Before(crl.NextUpdate()) {
+		t.Fatal("wrong expiry or status interval")
+	}
+	sourceID := "R-" + strings.ToUpper(crl.FingerprintSHA256())
+	if len(peer.DiagnosticData.Revocation) != 1 {
+		t.Fatal("ambiguous DSS status")
+	}
+	rev := peer.DiagnosticData.Revocation[0]
+	if rev.ID != sourceID || !rev.ThisUpdate.Equal(crl.ThisUpdate()) || !rev.NextUpdate.Equal(crl.NextUpdate()) || !dssTrue(rev.BasicSignature.Valid) || !dssTrue(rev.BasicSignature.Intact) {
+		t.Fatal("different CRL")
+	}
+	matches := 0
+	for _, block := range peer.DetailedReport.BasicBuildingBlocks {
+		if block.ID != id {
+			continue
+		}
+		for _, check := range block.XCV.SubXCV {
+			if check.ID != certID {
+				continue
+			}
+			matches++
+			if block.XCV.Conclusion.Indication != "INDETERMINATE" || block.XCV.Conclusion.SubIndication != "OUT_OF_BOUNDS_NOT_REVOKED" || check.Conclusion.SubIndication != block.XCV.Conclusion.SubIndication || check.RFC.ID != sourceID || check.RFC.Conclusion.Indication != "PASSED" {
+				t.Fatal("different DSS certificate decision")
+			}
+		}
+	}
+	if matches != 1 {
+		t.Fatal("missing or duplicated DSS TSA assessment")
+	}
 }

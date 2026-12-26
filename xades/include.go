@@ -36,11 +36,12 @@ type IncludeOptions struct {
 }
 
 type includeWriter struct {
-	checkTarget func(document.Element) error
-	options     IncludeOptions
-	method      reference.Transform
-	indexes     map[*document.Document]*reference.SameDocumentResolver
-	refs        map[string]baselineDataReference
+	allowReserved bool
+	checkTarget   func(document.Element) error
+	options       IncludeOptions
+	method        reference.Transform
+	indexes       map[*document.Document]*reference.SameDocumentResolver
+	refs          map[string]baselineDataReference
 }
 
 // WriteIncludeInput writes the imprint input from an explicit timestamp

@@ -100,6 +100,26 @@ func encryptionRecipes() []encryptionRecipe {
 	return recipes
 }
 
+func beforeXMLSec1313(t *testing.T, fixture *interopFixture) bool {
+	t.Helper()
+	version, _ := command(t, fixture, true, nil, xmlsecExecutable(), "--version")
+	var major, minor, patch int
+	if _, err := fmt.Sscanf(string(version), "xmlsec1 %d.%d.%d", &major, &minor, &patch); err != nil {
+		t.Fatal(err)
+	}
+	return major == 1 && (minor < 3 || minor == 3 && patch < 13)
+}
+
+// These fixtures exercise up to three key-processing levels (two nested
+// EncryptedKey elements and AgreementMethod). The 1.3.13 default is one.
+func nativeKeyGraph(t *testing.T, fixture *interopFixture, success bool, mode string, args ...string) {
+	t.Helper()
+	if !beforeXMLSec1313(t, fixture) {
+		args = append([]string{"--max-encrypted-key-level", "3"}, args...)
+	}
+	native(t, fixture, success, mode, args...)
+}
+
 func TestXMLSecSelectedEncryption(t *testing.T) {
 	fixture := newInteropFixture(t)
 	selected(t, "xmlsec")
@@ -161,8 +181,7 @@ func TestXMLSecLegacyEncryption(t *testing.T) {
 				denied["AllowLegacy"] = false
 				probe(t, fixture, "nextprobe", denied, false)
 				// Incomplete CBC blocks are rejected in both implementations.
-				// Pad-length-zero acceptance differs in xmlsec1; exact padding
-				// validation is covered separately by the normative native cases.
+				// The direct-key cases above isolate zero padding length.
 				raw := read(t, scenario.theirs)
 				doc := xmlDoc(t, raw)
 				cv := legacyDataCipherValue(t, doc)
@@ -199,32 +218,68 @@ func TestXMLSecEncryptionMethodKeySize(t *testing.T) {
 				raw = bytes.Replace(raw, []byte(method), []byte(method+`<xenc:KeySize>`+size+`</xenc:KeySize>`), 1)
 			}
 			insertKeySize(enc11+"aes256-gcm", "256")
-			if recipe.mode != nameDirect {
-				algorithm, size := enc11+"rsa-oaep", "2048"
-				if recipe.mode == nameWrap {
-					algorithm, size = enc+"kw-aes128", "128"
-				}
-				insertKeySize(algorithm, size)
+			switch recipe.mode {
+			case nameWrap:
+				insertKeySize(enc+"kw-aes128", "128")
+			case nameRSA:
+				// Generate the positive control before adding the transport size.
+				// Never rewrite either peer input to get past a rejection.
+				suite.checkKeySize(t, scenario, raw, false)
+				insertKeySize(enc11+"rsa-oaep", "2048")
 			}
-			write(t, scenario.ours, raw)
-			scenario.task[nameMode] = "decrypt" + scenario.suffix
-			scenario.task[nameInput] = scenario.ours
-			scenario.task[nameKey] = scenario.decryptKey
-			comparePlain(t, fixture, probeData(t, fixture, "nextprobe", scenario.task), scenario.plain, false)
-			if recipe.mode == nameRSA {
-				// XMLENC3.2 permits KeySize; the explicitly supplied RSA key
-				// has a2048-bit modulus. This native key-search outcome is a
-				// diagnostic, rather than agreement for the RSA-size branch.
-				os.Remove(scenario.output)
-				native(t, fixture, false, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
-				noOutput(t, scenario.output)
-				withoutRSAKeySize := bytes.Replace(raw, []byte(`<xenc:KeySize>2048</xenc:KeySize>`), nil, 1)
-				write(t, scenario.ours, withoutRSAKeySize)
-				t.Log("DIAGNOSTIC xmlsec1 rejects RSA-OAEP KeySize2048 during key search; removing only this optional parameter succeeds. Excluded from RSA KeySize agreement.")
-			}
-			native(t, fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
-			comparePlain(t, fixture, read(t, scenario.output), scenario.plain, false)
+			suite.checkKeySize(t, scenario, raw, recipe.mode == nameRSA)
 		})
+	}
+}
+
+func (suite *encryptionSuite) checkKeySize(t *testing.T, scenario *encryptionCase, raw []byte, explicitRSA bool) {
+	t.Helper()
+	dir := t.TempDir()
+	input := write(t, filepath.Join(dir, "sized.xml"), raw)
+	output := filepath.Join(dir, "restored")
+	task := copyTask(scenario.task)
+	task[nameMode] = "decrypt" + scenario.suffix
+	task[nameInput] = input
+	task[nameKey] = scenario.decryptKey
+	comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", task), scenario.plain, false)
+
+	if explicitRSA {
+		rejectEncryption(t, suite.fixture, "decrypt", output, input, []string{"xmlSecTransformRsaOaepParamsRead", "unexpected node:node=KeySize", "KEY-NOT-FOUND"}, scenario.decryptArg, scenario.decryptKey)
+	} else {
+		native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", output, input)
+		comparePlain(t, suite.fixture, read(t, output), scenario.plain, false)
+	}
+
+	if scenario.recipe.mode == nameRSA {
+		pattern := recipientTemplate(t, dir, raw)
+		encrypted := filepath.Join(dir, "encrypted.xml")
+		args := []string{scenario.encryptArg + ":recipient", scenario.keyfile, "--session-key", "aes-256", "--binary-data", scenario.source}
+		if explicitRSA {
+			rejectEncryption(t, suite.fixture, "encrypt", encrypted, pattern, []string{"xmlSecTransformRsaOaepParamsRead", "unexpected node:node=KeySize"}, args...)
+			t.Log("DIAGNOSTIC xmlsec1 rejects explicit RSA-OAEP KeySize 2048 when decrypting and encrypting")
+		} else {
+			native(t, suite.fixture, true, "encrypt", append(args, "--output", encrypted, pattern)...)
+			removeRecipientHint(t, encrypted)
+			task[nameInput] = encrypted
+			comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", task), scenario.plain, false)
+		}
+	}
+}
+
+// A non-zero exit alone cannot distinguish the known differences from
+// unrelated key, environment or command-line errors.
+func rejectEncryption(t *testing.T, fixture *interopFixture, mode, output, input string, want []string, args ...string) {
+	t.Helper()
+	all := append([]string{mode, "--verbose", "--lax-key-search"}, args...)
+	stdout, diagnostic := command(t, fixture, false, nil, xmlsecExecutable(), append(all, "--output", output, input)...)
+	noOutput(t, output)
+	if len(stdout) != 0 {
+		t.Fatal("unexpected standard output after rejection")
+	}
+	for _, part := range want {
+		if !bytes.Contains(diagnostic, []byte(part)) {
+			t.Fatalf("xmlsec1 %s: missing %q in diagnostic: %s", mode, part, diagnostic)
+		}
 	}
 }
 
@@ -308,7 +363,7 @@ func TestXMLSecECDHLegacyData(t *testing.T) {
 			}
 			input := write(t, filepath.Join(fixture.work, "ecdh-3des.xml"), raw)
 			output := filepath.Join(fixture.work, "ecdh-3des-plain.bin")
-			native(t, fixture, true, "decrypt", "--enabled-key-data", ecdhKeyData+",des", "--privkey-pem:recipient", private, "--output", output, input)
+			nativeKeyGraph(t, fixture, true, "decrypt", "--enabled-key-data", ecdhKeyData+",des", "--privkey-pem:recipient", private, "--output", output, input)
 			if !bytes.Equal(read(t, output), plain) {
 				t.Fatal("xmlsec TripleDES decrypt differs")
 			}
@@ -449,7 +504,7 @@ func TestXMLSecKeyGraph(t *testing.T) {
 			keyfile := write(t, filepath.Join(t.TempDir(), "kek.bin"), kek)
 			output := filepath.Join(t.TempDir(), "plaintext.bin")
 			if kind == "carried" {
-				native(t, fixture, false, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--aeskey:master", keyfile, path)
+				nativeKeyGraph(t, fixture, false, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--aeskey:master", keyfile, path)
 				t.Log("DIAGNOSTIC xmlsec1 does not discover this sibling through CarriedKeyName alone; explicit RetrievalMethod control is compared separately")
 				controlled := strings.Replace(wire, `<ds:KeyName>session</ds:KeyName>`, `<ds:RetrievalMethod URI="#key" Type="`+enc+`EncryptedKey"/>`, 1)
 				if controlled == wire {
@@ -462,7 +517,7 @@ func TestXMLSecKeyGraph(t *testing.T) {
 				}
 				path = write(t, filepath.Join(t.TempDir(), "carried-retrieval-control.xml"), []byte(controlled))
 			}
-			native(t, fixture, true, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--aeskey:master", keyfile, "--output", output, path)
+			nativeKeyGraph(t, fixture, true, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--aeskey:master", keyfile, "--output", output, path)
 			if !bytes.Equal(read(t, output), plain) {
 				t.Fatal("xmlsec graph plaintext differs")
 			}
@@ -539,7 +594,7 @@ func TestXMLSecECDHKeyGraph(t *testing.T) {
 			path := write(t, filepath.Join(t.TempDir(), "ecdh-graph.xml"), wire)
 			output := filepath.Join(t.TempDir(), "plain.bin")
 			if kind == "nested" {
-				native(t, fixture, false, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--enabled-key-data", ecdhKeyData+",retrieval-method", "--privkey-pem:recipient", private, path)
+				nativeKeyGraph(t, fixture, false, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--enabled-key-data", ecdhKeyData+",retrieval-method", "--privkey-pem:recipient", private, path)
 				t.Log("DIAGNOSTIC xmlsec1 refuses this two-hop RetrievalMethod chain; one-hop control with the same outer ECDH key inline is compared separately")
 				controlled := strings.Replace(string(wire), `<ds:RetrievalMethod URI="#outer" Type="`+enc+`EncryptedKey"/>`, outerwire, 1)
 				// Remove the detached copy after moving that exact key inline, preserving unique IDs.
@@ -555,7 +610,7 @@ func TestXMLSecECDHKeyGraph(t *testing.T) {
 				}
 				path = write(t, filepath.Join(t.TempDir(), "single-hop-control.xml"), []byte(controlled))
 			}
-			native(t, fixture, true, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--enabled-key-data", ecdhKeyData+",retrieval-method", "--privkey-pem:recipient", private, "--output", output, path)
+			nativeKeyGraph(t, fixture, true, "decrypt", "--id-attr:Id", enc+":EncryptedKey", "--enabled-key-data", ecdhKeyData+",retrieval-method", "--privkey-pem:recipient", private, "--output", output, path)
 			if !bytes.Equal(read(t, output), plain) {
 				t.Fatal("xmlsec ECDH graph plaintext differs")
 			}
@@ -807,10 +862,13 @@ func (suite *encryptionSuite) exchange(t *testing.T, scenario *encryptionCase) {
 	write(t, scenario.ours, raw)
 	native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
 	comparePlain(t, suite.fixture, read(t, scenario.output), scenario.plain, scenario.xml)
-	pattern := write(t, filepath.Join(suite.dir, "template.xml"), clearCipherValues(t, raw))
-
+	var pattern string
 	args := []string{scenario.encryptArg, scenario.keyfile}
-	if scenario.recipe.mode != nameDirect {
+	if scenario.recipe.mode == nameDirect {
+		pattern = write(t, filepath.Join(suite.dir, "template.xml"), clearCipherValues(t, raw))
+	} else {
+		pattern = recipientTemplate(t, suite.dir, raw)
+		args[0] += ":recipient"
 		session := fmt.Sprintf("aes-%d", scenario.recipe.bits)
 		if scenario.recipe.data == enc+"tripledes-cbc" {
 			session = "des-192"
@@ -824,6 +882,9 @@ func (suite *encryptionSuite) exchange(t *testing.T, scenario *encryptionCase) {
 	}
 
 	native(t, suite.fixture, true, "encrypt", append(args, inputArg, scenario.source, "--output", scenario.theirs, pattern)...)
+	if scenario.recipe.mode != nameDirect {
+		removeRecipientHint(t, scenario.theirs)
+	}
 
 	scenario.task[nameMode] = "decrypt" + scenario.suffix
 	scenario.task[nameInput] = scenario.theirs
@@ -967,9 +1028,15 @@ func (suite *encryptionSuite) checkZeroCBCPadding(t *testing.T, scenario *encryp
 		check[nameInput] = path
 		if length == 0 {
 			probe(t, suite.fixture, "nextprobe", check, false)
-			native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, path)
-			comparePlain(t, suite.fixture, read(t, scenario.output), plain, false)
-			t.Log("DIAGNOSTIC xmlsec1 accepts a zero XMLENC CBC padding length; one-octet correction to1 restores valid Go/native agreement. Zero-length acceptance is excluded from agreement.")
+			legacy := beforeXMLSec1313(t, suite.fixture)
+			os.Remove(scenario.output)
+			if legacy {
+				native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, path)
+				comparePlain(t, suite.fixture, read(t, scenario.output), plain, false)
+				t.Log("DIAGNOSTIC xmlsec1 before 1.3.13 accepts zero CBC padding length")
+			} else {
+				rejectEncryption(t, suite.fixture, "decrypt", scenario.output, path, []string{"invalid padding length"}, scenario.decryptArg, scenario.decryptKey)
+			}
 		} else {
 			comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", check), plain[:len(plain)-1], false)
 			native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, path)
@@ -984,8 +1051,9 @@ func (suite *encryptionSuite) exchangeTripleDESWrap(t *testing.T, scenario *encr
 	write(t, scenario.ours, raw)
 	native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
 	comparePlain(t, suite.fixture, read(t, scenario.output), scenario.plain, false)
-	pattern := write(t, filepath.Join(suite.dir, "template.xml"), clearCipherValues(t, raw))
-	native(t, suite.fixture, true, "encrypt", scenario.encryptArg, scenario.keyfile, "--session-key", "des-192", "--binary-data", scenario.source, "--output", scenario.theirs, pattern)
+	pattern := recipientTemplate(t, suite.dir, raw)
+	native(t, suite.fixture, true, "encrypt", scenario.encryptArg+":recipient", scenario.keyfile, "--session-key", "des-192", "--binary-data", scenario.source, "--output", scenario.theirs, pattern)
+	removeRecipientHint(t, scenario.theirs)
 	foreign := xmlDoc(t, read(t, scenario.theirs))
 	ek := one(t, tree.Root(foreign), enc, "EncryptedKey")
 	cv := one(t, ek, enc, "CipherValue")
@@ -1146,10 +1214,8 @@ func (suite *selectedEncryptionSuite) decryptOurs(t *testing.T, scenario *select
 	}
 
 	os.Remove(scenario.output)
-	native(t, suite.fixture, !scenario.empty, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
-
 	if scenario.empty {
-		noOutput(t, scenario.output)
+		suite.checkEmptyReplacement(t, scenario.ours, scenario.decryptArg, scenario.decryptKey)
 
 		self := copyTask(scenario.task)
 		self[nameMode] = "decrypt-content" + scenario.suffix
@@ -1162,8 +1228,15 @@ func (suite *selectedEncryptionSuite) decryptOurs(t *testing.T, scenario *select
 
 		t.Log("DIAGNOSTIC authenticated empty buffer valid; xmlsec1 empty XML replacement fails (excluded from exchanges)")
 	} else {
+		native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
 		equalXML(t, suite.fixture, scenario.original, read(t, scenario.output))
 	}
+}
+
+func (suite *selectedEncryptionSuite) checkEmptyReplacement(t *testing.T, input, keyArg, key string) {
+	t.Helper()
+	rejectEncryption(t, suite.fixture, "decrypt", filepath.Join(t.TempDir(), "restored.xml"), input,
+		[]string{"xmlSecEncCtxDecrypt", "xmlSecReplaceNodeBuffer"}, keyArg, key)
 }
 
 func (suite *selectedEncryptionSuite) encryptTheirs(t *testing.T, scenario *selectedEncryptionCase) {
@@ -1171,15 +1244,22 @@ func (suite *selectedEncryptionSuite) encryptTheirs(t *testing.T, scenario *sele
 
 	d := xmlDoc(t, scenario.raw)
 	envelope := one(t, tree.Root(d), enc, nameEncryptedData)
-	pattern := write(t, filepath.Join(suite.dir, "template.xml"), clearCipherValues(t, xmlElement(t, d, envelope)))
+	pattern := recipientTemplate(t, suite.dir, xmlElement(t, d, envelope))
 
 	os.Remove(scenario.theirs)
-	args := []string{scenario.encryptArg, scenario.keyfile, "--session-key", fmt.Sprintf("aes-%d", scenario.recipe.bits), "--xml-data", scenario.source, "--node-xpath", "//*[local-name()='secret']", "--output", scenario.theirs, pattern}
-	native(t, suite.fixture, !scenario.empty, "encrypt", args...)
+	args := []string{scenario.encryptArg + ":recipient", scenario.keyfile, "--session-key", fmt.Sprintf("aes-%d", scenario.recipe.bits), "--xml-data", scenario.source, "--node-xpath", "//*[local-name()='secret']", "--output", scenario.theirs, pattern}
+	// 1.3.13 can encrypt empty content even though CLI replacement
+	// on decryption still fails. Verify the reverse exchange in Go.
+	unsupported := scenario.empty && beforeXMLSec1313(t, suite.fixture)
+	native(t, suite.fixture, !unsupported, "encrypt", args...)
 
-	if scenario.empty {
+	if unsupported {
 		noOutput(t, scenario.theirs)
 	} else {
+		if scenario.empty {
+			suite.checkEmptyReplacement(t, scenario.theirs, scenario.decryptArg+":recipient", scenario.decryptKey)
+		}
+		removeRecipientHint(t, scenario.theirs)
 		scenario.task[nameMode] = "decrypt-" + suite.kind + scenario.suffix
 		scenario.task[nameInput] = scenario.theirs
 		scenario.task["Selection"] = nameEncryptedData
@@ -1194,7 +1274,9 @@ func (suite *selectedEncryptionSuite) encryptTheirs(t *testing.T, scenario *sele
 			native(t, suite.fixture, true, nameVerify, flagPublicKeyPEM, suite.key.public, flagIDAttrID, "urn:shadow:secret", flagEnabledReferenceURIs, "same-doc", scenario.output)
 		}
 
-		suite.count++
+		if !scenario.empty {
+			suite.count++
+		}
 	}
 }
 
@@ -1257,7 +1339,7 @@ func ecdhExchange(t *testing.T, fixture *interopFixture, recipient *ecdh.Private
 	output := filepath.Join(fixture.work, "ecdh-plain.bin")
 	// Modern xmlsec intentionally disables KeyValue data by default. Enable only
 	// this fixture's finite EC/agreement/key-wrap vocabulary explicitly.
-	native(t, fixture, true, "decrypt", "--enabled-key-data", ecdhKeyData, "--privkey-pem:recipient", private, "--output", output, ours)
+	nativeKeyGraph(t, fixture, true, "decrypt", "--enabled-key-data", ecdhKeyData, "--privkey-pem:recipient", private, "--output", output, ours)
 	if !bytes.Equal(read(t, output), plain) {
 		t.Fatal("xmlsec decrypt differs")
 	}
@@ -1271,7 +1353,7 @@ func ecdhExchange(t *testing.T, fixture *interopFixture, recipient *ecdh.Private
 	command(t, fixture, true, nil, "openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:"+curve, "-out", sender)
 	input := write(t, filepath.Join(fixture.work, "ecdh-input.bin"), plain)
 	theirs := filepath.Join(fixture.work, "ecdh-theirs.xml")
-	native(t, fixture, true, "encrypt", "--enabled-key-data", ecdhKeyData, "--privkey-pem:originator", sender, "--pubkey-pem:recipient", public, "--session-key", "aes-"+strconv.Itoa(dataBits), "--binary-data", input, "--output", theirs, template)
+	nativeKeyGraph(t, fixture, true, "encrypt", "--enabled-key-data", ecdhKeyData, "--privkey-pem:originator", sender, "--pubkey-pem:recipient", public, "--session-key", "aes-"+strconv.Itoa(dataBits), "--binary-data", input, "--output", theirs, template)
 	external := read(t, theirs)
 	imported, err := document.Parse(t.Context(), external, document.DefaultLimits())
 	if err != nil {
@@ -1284,7 +1366,7 @@ func ecdhExchange(t *testing.T, fixture *interopFixture, recipient *ecdh.Private
 	if options.KDF == nil && dataBits == 128 && kekBytes == 32 && strings.HasSuffix(options.Data.DataAlgorithm, "-gcm") {
 		corrupt := corruptCipher(t, raw)
 		path := write(t, filepath.Join(fixture.work, "ecdh-corrupt.xml"), corrupt)
-		native(t, fixture, false, "decrypt", "--enabled-key-data", ecdhKeyData, "--privkey-pem:recipient", private, path)
+		nativeKeyGraph(t, fixture, false, "decrypt", "--enabled-key-data", ecdhKeyData, "--privkey-pem:recipient", private, path)
 		if got, err := xmlenc.DecryptBytesWithECDH(t.Context(), xmlDoc(t, corrupt), recipient, options, xmlenc.DecryptOptions{}); got != nil || err == nil {
 			t.Fatal(got, err)
 		}

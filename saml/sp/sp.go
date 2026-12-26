@@ -46,6 +46,16 @@ var (
 // Config supplies trusted metadata, signing keys, request and replay stores, and
 // response validation policy.
 type Config struct {
+	// AllowMultipleAssertions accepts up to eight complete plaintext login
+	// assertions in a signed response. All must identify the same subject and
+	// session. By default the first assertion supplies application claims. All IDs
+	// are consumed together. Applies to solicited and unsolicited login.
+	AllowMultipleAssertions bool
+	// SelectAssertion optionally chooses a zero-based index from multiple
+	// verified assertions in signed order. Receives copies after session
+	// checks, before replay consumption. Return an error to reject the set.
+	// Only create a session after the consume operation has succeeded.
+	SelectAssertion func(context.Context, []protocol.VerifiedAssertion) (int, error)
 	// AllowContextDeclaration accepts inline and referenced declarations. A requested class still has to match.
 	AllowContextDeclaration bool
 	// AllowUUIDXML permits opaque structured values on UUID-named attributes.
@@ -599,7 +609,7 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 
 	responseMetadataPolicy(pending.NameIDFormat, own, &opt)
 
-	result, e := protocol.VerifyResponse(ctx, message, other.SigningKeys(), opt)
+	results, e := s.verifyLogin(ctx, message, other, opt, false)
 	if e != nil {
 		if status, ok := errors.AsType[*protocol.StatusError](e); ok {
 			if id := status.VerifiedResponseID(message); id != "" {
@@ -612,15 +622,16 @@ func (s *ServiceProvider) consumeDocument(ctx context.Context, message *document
 		return nil, e
 	}
 
-	if len(other.Endpoints(metadata.SingleLogoutService)) > 0 && result.SessionIndex() == "" {
-		return nil, protocol.ErrProfile
-	}
-
-	if e = s.consumeReplay(ctx, result, pending.IDP, o.At, pending.RequestID, pending.ExpiresAt); e != nil {
+	selected, e := s.selectAssertion(ctx, results)
+	if e != nil {
 		return nil, e
 	}
 
-	return result, nil
+	if e = s.consumeReplay(ctx, results, pending.IDP, o.At, pending.RequestID, pending.ExpiresAt); e != nil {
+		return nil, e
+	}
+
+	return selected, nil
 }
 
 // A signed refusal is terminal for this browser-bound request. Consume the

@@ -188,6 +188,10 @@ type PolicySpecificationDigest func(ctx context.Context, specification ObjectIde
 // CertificateValues provides untrusted candidates for additional certificate
 // references. Each reference must bind actual DER before verification succeeds.
 type BaselineVerifyOptions struct {
+	// Indirect requires an exact external property binding. Nil requires
+	// direct incorporation. Without Signature.External only the pinned
+	// SignedProperties subtree is available to the XMLDSig resolver.
+	Indirect *IndirectProperties
 	// Algorithms additionally enforces an explicit algorithm schedule before
 	// signing and on the authenticated signature during verification.
 	Algorithms *AlgorithmCheck
@@ -231,6 +235,16 @@ type BaselineVerifyOptions struct {
 // Template selects placement, data References and Objects. SignBaseline adds the
 // properties Object and its exact Reference.
 type BaselineSignOptions struct {
+	// Indirect creates a separate property document, available through
+	// BaselineResult.IndirectProperties. Use local Reference fragments in
+	// the input claims. They are qualified with SignatureURI on output.
+	// An explicit Validation.Signature.External policy must allow the
+	// generated SignedProperties URI and leave BaseURI empty. Its resolver
+	// handles application data only when signing.
+	Indirect *PropertyLocation
+	// EvidenceLocations reserves ordered external documents for serial seals.
+	// All locations share the signature URI. Nil Indirect keeps signed properties direct.
+	EvidenceLocations []PropertyLocation
 	// Template supplies signature placement, algorithms, data References and Objects.
 	// Include unavailable path-building certificates in Template.Certificates,
 	// including intermediates up to the selected Trusted List CA. The caller
@@ -301,6 +315,8 @@ func (r CertificateReference) URI() string { return r.uri }
 // grants no PKIX, timestamp, role, policy or legal trust. Closed enveloped APIs
 // retain their separate, stricter contracts.
 type BaselineResult struct {
+	indirect   *IndirectProperties
+	additional []document.Element
 	// dataTimestamps retains signed data-timestamp bindings awaiting timestamp
 	// trust checks.
 	dataTimestamps []DataTimestamp
@@ -360,7 +376,7 @@ func (r *BaselineResult) CertificateReferences() []CertificateReference {
 	return slices.Clone(r.certificates)
 }
 
-// UnsignedProperties returns an unverified evidence container. Its content does
+// UnsignedProperties returns the primary unverified evidence container. Its content does
 // not become trusted through the XML signature or this format result.
 func (r *BaselineResult) UnsignedProperties() document.Element {
 	if r == nil {
@@ -377,17 +393,35 @@ func (r *BaselineResult) UnsignedSignatureProperties() []document.Element {
 }
 
 func (r *BaselineResult) unsignedEntries(container string) []document.Element {
-	if r == nil || !r.unsigned.Valid() {
+	if r == nil {
 		return nil
 	}
 
-	for _, child := range r.unsigned.Children() {
-		if child.Name() == name(container) {
-			return child.Children()
+	var entries []document.Element
+
+	for _, u := range r.UnsignedContainers() {
+		for _, c := range u.Children() {
+			if c.Name() == name(container) {
+				entries = append(entries, c.Children()...)
+			}
 		}
 	}
 
-	return nil
+	return entries
+}
+
+// UnsignedContainers returns all populated unsigned containers in evidence order.
+func (r *BaselineResult) UnsignedContainers() []document.Element {
+	if r == nil {
+		return nil
+	}
+
+	var out []document.Element
+	if r.unsigned.Valid() {
+		out = append(out, r.unsigned)
+	}
+
+	return append(out, r.additional...)
 }
 
 // UnsignedDataObjectProperties returns the original ordered, unverified
