@@ -100,6 +100,14 @@ Xerces replay classified all 20 input failures. Six failed while parsing
 instances, eight while parsing schema XML and six while compiling schemas.
 The original publisher outcomes remain visible.
 
+XSD 1.0 now preserves the selected gMonth member during instance
+annotation of lists and unions. The cast and default-value rules are
+unchanged. Isolated controls for all 18 cases where Xerces agreed with
+the publisher include 14 category patterns. Xerces accepted all 31
+BMP characters and rejected 22 supplementary characters. JDK Pattern
+matched all 53 in the shared syntax. The remaining four controls isolate
+gMonth, late location hints and NOTATION validation.
+
 ## 5. OCSP and PKI
 
 [TLS stapling and responder admission](../pki/ocsphttp/README.md)

@@ -421,7 +421,7 @@ func (c *annotationCollector) elementAnnotation(elem *xdm.Element, td *typeDefin
 		namespaces = instanceNamespaceBindings(elem)
 	}
 
-	values, normalized, err := c.typer.values(effectiveContentSimpleType(td), value, namespaces)
+	values, normalized, err := c.typer.values(effectiveContentSimpleType(td), value, namespaces, !a.Defaulted)
 	a.Values, a.Normalized = values, normalized
 	a.HasTypedValue = a.Values != nil
 	a.HasNormalizedValue = a.HasTypedValue
@@ -475,7 +475,7 @@ func (c *annotationCollector) recordAttributes(elem *xdm.Element, original docum
 			}
 		}
 
-		values, normalized, err := c.typer.values(attributeType, value, namespaces)
+		values, normalized, err := c.typer.values(attributeType, value, namespaces, present)
 		if err != nil {
 			return err
 		}
@@ -577,7 +577,7 @@ func (t *valueTyper) charge(items, bytes int) error {
 	return nil
 }
 
-func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]string, allowLegacyGMonth bool) ([]AtomicValue, string, error) {
 	if err := t.ctx.Err(); err != nil {
 		return nil, value, err
 	}
@@ -585,9 +585,9 @@ func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]stri
 	for base := td; base != nil; base = base.BaseType {
 		switch {
 		case base.ItemType != nil:
-			return t.listValues(base.ItemType, value, ns)
+			return t.listValues(base.ItemType, value, ns, allowLegacyGMonth && typeChainHasNoFacets(td))
 		case len(base.MemberTypes) != 0:
-			return t.unionValues(td, value, ns)
+			return t.unionValues(td, value, ns, allowLegacyGMonth && typeChainHasNoFacets(td))
 		case base.Name.NS == Namespace && builtinTypeAvailable(base.Name.Local, t.schema.version):
 			if itemName := builtinListItem(base.Name.Local); itemName != "" {
 				item, ok := t.schema.typeDef(xsdName(itemName))
@@ -595,7 +595,7 @@ func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]stri
 					return nil, value, ErrSchema
 				}
 
-				return t.listValues(item, value, ns)
+				return t.listValues(item, value, ns, false)
 			}
 
 			return t.atomicValue(td, base.Name.Local, value, ns)
@@ -611,7 +611,7 @@ func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]stri
 
 // A schema-for-schemas defines types in the XML Schema namespace in addition
 // to the processor's built-in types. Follow their actual base declarations.
-func (t *valueTyper) listValues(itemType *typeDefinition, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) listValues(itemType *typeDefinition, value string, ns map[string]string, allowLegacyGMonth bool) ([]AtomicValue, string, error) {
 	normalized := xmlchar.CollapseSpace(value)
 	if err := t.charge(0, len(normalized)); err != nil {
 		return nil, value, err
@@ -619,7 +619,7 @@ func (t *valueTyper) listValues(itemType *typeDefinition, value string, ns map[s
 
 	values := make([]AtomicValue, 0)
 	for token := range strings.FieldsFuncSeq(normalized, xmlchar.IsSpace) {
-		item, _, err := t.values(itemType, token, ns)
+		item, _, err := t.values(itemType, token, ns, allowLegacyGMonth)
 		if err != nil || item == nil {
 			return nil, normalized, err
 		}
@@ -630,32 +630,18 @@ func (t *valueTyper) listValues(itemType *typeDefinition, value string, ns map[s
 	return values, normalized, nil
 }
 
-func (t *valueTyper) unionValues(td *typeDefinition, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) unionValues(td *typeDefinition, value string, ns map[string]string, allowLegacyGMonth bool) ([]AtomicValue, string, error) {
 	for _, member := range resolveUnionMembers(td) {
 		if err := t.ctx.Err(); err != nil {
 			return nil, value, err
 		}
 
-		if t.acceptsMember(member, value, ns) {
-			return t.values(member, value, ns)
+		if unionMemberAccepts(t.ctx, value, ns, member, t.schema, t.schema.version, allowLegacyGMonth) {
+			return t.values(member, value, ns, allowLegacyGMonth)
 		}
 	}
 
 	return nil, value, nil
-}
-
-func (t *valueTyper) acceptsMember(member *typeDefinition, value string, ns map[string]string) bool {
-	if member.Name.Local != "" {
-		return t.schema.validateCast(t.ctx, typeName(member), value, ns) == nil
-	}
-
-	if t.schema.version == Version10 {
-		return member.validateLexicalValue(t.ctx, value, ns) == nil
-	}
-
-	probe, err := t.schema.makeValueElement(t.ctx, value, ns)
-
-	return err == nil && member.validateElement(t.ctx, probe, t.schema) == nil
 }
 
 func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns map[string]string) ([]AtomicValue, string, error) {

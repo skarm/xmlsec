@@ -469,6 +469,38 @@ entity resolution. Only the diagnostic catalog opts into treating absent
 locations as contributing no components. The library does not dereference
 instance hints.
 
+### Reductions for the 18 cases where Xerces agrees with the publisher
+
+The [peer replay](../tests/cmd/xmlprofile/residual_xerces_test.go) keeps
+the 46 original verdicts separate from the following controls.
+
+- **14 Unicode category patterns.** The [Java probe](../tests/cmd/xmlprofile/testdata/ResidualCases.java)
+  reads the pattern facet and the text of each original `elem`. JDK
+  `Pattern` matches all 14 strings and all 53 individual code points
+  (counting repetitions). It rejects `!` for every pattern. With the
+  original schemas and one character per instance, Xerces accepts all 31
+  BMP characters and rejects all 22 supplementary characters with
+  `cvc-pattern-valid`. This isolates the difference to supplementary
+  characters in these category escapes. JDK regex is an independent
+  check of this common syntax only.
+- **Two gMonth values.** A single XSD 1.1 element reproduces both
+  disagreements. Xerces accepts the legacy suffix with and without a
+  timezone. Both processors accept `--05-05:00` and reject `--13--`.
+  [TestGMonthUnionAnnotation](../xsd/catalog_test.go) found a related
+  XSD 1.0 error. Validation selected gMonth for the legacy values in a
+  union of gMonth and string, but annotation used cast rules and reported
+  string. Annotations now preserve instance selection through lists and
+  unions. The compatibility rule excludes restricted lists with facets,
+  schema defaults and explicit casts. XSD 1.1 retains its lexical rules.
+- **addB163.v.** With a precompiled root and no network access, Xerces
+  accepts both an identical and a changed late location for `foo`.
+  Go rejects both in 1.0. Both accept the initial hint alone. The peer
+  result supplies no evidence for a special exception based on URL equality.
+- **particlesZ007.** With just a declared jpeg notation and a union
+  containing only bare NOTATION, Go rejects the 1.1 schema. Xerces compiles
+  it and rejects the literal `jpeg` at validation. This isolates a difference
+  in rejection stage without the other union members of the original case.
+
 ## Reproduction
 
 Use an isolated directory D containing these inputs. The command reads

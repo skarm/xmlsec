@@ -62,7 +62,7 @@ func (s *Schema) ValidateAttribute(ctx context.Context, name document.Name, valu
 		td, _ = s.typeDef(xsdName(lexicon.TypeAnySimpleType))
 	}
 
-	return s.annotateAtomic(ctx, td, value, namespaces)
+	return s.annotateAtomic(ctx, td, value, namespaces, true)
 }
 
 // ValidateAttributeType checks a standalone attribute against an explicitly
@@ -82,7 +82,7 @@ func (s *Schema) ValidateAttributeType(ctx context.Context, name document.Name, 
 		return Annotation{}, err
 	}
 
-	return s.annotateAtomic(ctx, td, value, namespaces)
+	return s.annotateAtomic(ctx, td, value, namespaces, false)
 }
 
 func (s *Schema) valueNamespaces(ctx context.Context, value string, namespaces map[string]string) (map[string]string, error) {
@@ -160,8 +160,8 @@ func (s *Schema) makeValueElement(ctx context.Context, value string, namespaces 
 	return elem, nil
 }
 
-func (s *Schema) annotateAtomic(ctx context.Context, td *typeDefinition, value string, namespaces map[string]string) (Annotation, error) {
-	items, lexical, err := newValueTyper(ctx, s).values(td, value, namespaces)
+func (s *Schema) annotateAtomic(ctx context.Context, td *typeDefinition, value string, namespaces map[string]string, allowLegacyGMonth bool) (Annotation, error) {
+	items, lexical, err := newValueTyper(ctx, s).values(td, value, namespaces, allowLegacyGMonth)
 
 	return Annotation{Type: typeName(td), Values: items, Normalized: lexical, HasTypedValue: items != nil, HasNormalizedValue: items != nil}, err
 }

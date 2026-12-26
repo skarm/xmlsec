@@ -457,14 +457,7 @@ func primitiveValueSpaceFamily(builtinLocal string) (string, bool, bool) {
 // consistent with validation.
 func fixedUnionActiveMember(ctx context.Context, value string, valueNS map[string]string, members []*typeDefinition, schema *Schema, version Version, allowXSD10LegacyGMonthInstance bool) *typeDefinition {
 	for _, member := range members {
-		vc := &validationContext{
-			schema:                         schema,
-			errorHandler:                   discardDiagnostics{},
-			suppressDepth:                  1,
-			version:                        version,
-			allowXSD10LegacyGMonthInstance: allowXSD10LegacyGMonthInstance,
-		}
-		if validateValue(ctx, value, valueNS, member, "", "", 0, vc) != nil {
+		if !unionMemberAccepts(ctx, value, valueNS, member, schema, version, allowXSD10LegacyGMonthInstance) {
 			continue
 		}
 		// The member accepts the value. If it is itself a union, recurse to find
@@ -480,6 +473,20 @@ func fixedUnionActiveMember(ctx context.Context, value string, valueNS map[strin
 	}
 
 	return nil
+}
+
+// Use the same lexical rules for union annotations and value comparisons.
+// A cast would lose the 1.0 instance exception for unfaceted gMonth values.
+func unionMemberAccepts(ctx context.Context, value string, valueNS map[string]string, member *typeDefinition, schema *Schema, version Version, allowXSD10LegacyGMonthInstance bool) bool {
+	vc := &validationContext{
+		schema:                         schema,
+		errorHandler:                   discardDiagnostics{},
+		suppressDepth:                  1,
+		version:                        version,
+		allowXSD10LegacyGMonthInstance: allowXSD10LegacyGMonthInstance,
+	}
+
+	return validateValue(ctx, value, valueNS, member, "", "", 0, vc) == nil
 }
 
 // fixedAtomicMatches compares two already whitespace-normalized atomic values in
@@ -888,25 +895,6 @@ func (vc *validationContext) reportValidityErrorAttr(ctx context.Context, file s
 		Message:       msg,
 	}
 	vc.errorHandler.Handle(ctx, newLeveledValidationError(ve, errorLevel))
-}
-
-// Validate validates a lexical value against this simple type definition.
-// nsMap provides prefix-to-URI mappings for QName/NOTATION resolution and may be nil.
-func (td *typeDefinition) validateLexicalValue(ctx context.Context, value string, nsMap map[string]string) error {
-	if td == nil {
-		return errors.New("nil type definition")
-	}
-
-	if td.ContentType != contentTypeSimple {
-		return fmt.Errorf("type %q is not a simple type", typeQualifiedName(td))
-	}
-	// Standalone simple-type validation has no schema context, so it applies the
-	// default (Version10) lexical rules.
-	vc := &validationContext{
-		errorHandler: discardDiagnostics{},
-	}
-
-	return validateValue(ctx, value, nsMap, td, "", "", 0, vc)
 }
 
 // ValidateElement validates an element's content against this type definition.

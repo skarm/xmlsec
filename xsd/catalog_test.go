@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/resource"
 	"github.com/skarm/xmlsec/xsd"
 )
@@ -220,4 +221,51 @@ func TestNotationInstanceTypes(t *testing.T) {
 	check(s, "mixed", "jpeg", false)
 	check(s, "mixed", "undeclared", false)
 	check(s, "mixed", "42", true)
+}
+
+func TestGMonthUnionAnnotation(t *testing.T) {
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:simpleType name="monthOrText"><xs:union memberTypes="xs:gMonth xs:string"/></xs:simpleType>
+		<xs:simpleType name="months"><xs:list itemType="monthOrText"/></xs:simpleType>
+		<xs:simpleType name="restricted"><xs:restriction base="months"><xs:length value="1"/></xs:restriction></xs:simpleType>
+		<xs:attribute name="month" type="monthOrText"/>
+		<xs:element name="doc" type="months"/>
+		<xs:element name="limited" type="restricted"/>
+		<xs:element name="fallback" type="monthOrText" default="--03--"/>
+	</xs:schema>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s := schema(t, source, xsd.CompileOptions{Version: v})
+		check := func(raw string, want ...string) {
+			t.Helper()
+			doc := xml(t, raw)
+			result, err := s.Validate(t.Context(), doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, ok := result.Annotation(doc.Root().Node())
+			if !ok || !a.HasTypedValue || len(a.Values) != len(want) {
+				t.Fatalf("%v %s: %+v", v, raw, a)
+			}
+			for i, typ := range want {
+				if got := a.Values[i].Type.Local; got != typ {
+					t.Errorf("%v %s item %d: got %s, want %s", v, raw, i, got, typ)
+				}
+			}
+		}
+		legacy := "string"
+		if v == xsd.Version10 {
+			legacy = "gMonth"
+		}
+		check("<doc>--03-- --05---05:00 --03 --13--</doc>", legacy, legacy, "gMonth", "string")
+		check("<limited>--03--</limited>", "string")
+		check("<fallback/>", "string")
+		attr, err := s.ValidateAttribute(t.Context(), document.Name{Local: "month"}, "--03--", nil)
+		if err != nil || len(attr.Values) != 1 || attr.Values[0].Type.Local != legacy {
+			t.Errorf("%v declared attribute: %+v, %v", v, attr, err)
+		}
+		cast, err := s.ValidateAttributeType(t.Context(), document.Name{Local: "monthOrText"}, "--03--", nil)
+		if err != nil || len(cast.Values) != 1 || cast.Values[0].Type.Local != "string" {
+			t.Errorf("%v cast: %+v, %v", v, cast, err)
+		}
+	}
 }

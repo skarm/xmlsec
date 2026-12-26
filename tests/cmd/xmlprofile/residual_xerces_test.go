@@ -25,6 +25,7 @@ func TestXSDResidualXerces(t *testing.T) {
 	}
 	dir := t.TempDir()
 	var input, want strings.Builder
+	var categories int
 	residualCases(t, s, func(t *testing.T, g group, instance test, row []string) {
 		file := path.Join("xsdtests", path.Dir(row[2]), row[4])
 		key := row[0]
@@ -72,12 +73,21 @@ func TestXSDResidualXerces(t *testing.T) {
 				copyInput(path.Join(path.Dir(schema), name), "-"+name)
 			}
 		}
-		fmt.Fprintln(&input, key, row[1], instance.Name != "")
+		control := "-"
+		if row[5] == row[9] && row[10] == "validation" && strings.HasPrefix(instance.Name, "reJ") {
+			control = "category"
+			categories++
+		}
+		fmt.Fprintln(&input, key, row[1], instance.Name != "", control)
 		fmt.Fprintln(&want, key, row[9], row[10])
 	})
+	if categories != 14 {
+		t.Fatalf("expected 14 category comparisons, got %d", categories)
+	}
 	if t.Failed() {
 		return
 	}
+	residualPeerControls(t, s, dir, &input, &want)
 	cmd := exec.CommandContext(t.Context(), "java", "-cp", cp, "testdata/ResidualCases.java", dir)
 	cmd.Stdin = strings.NewReader(input.String())
 	var stderr bytes.Buffer
@@ -85,6 +95,50 @@ func TestXSDResidualXerces(t *testing.T) {
 	out, err := cmd.Output()
 	if err != nil || strings.ReplaceAll(string(out), "\r\n", "\n") != want.String() {
 		t.Fatalf("Xerces %v: %s\n%s\nwant %s", err, stderr.String(), out, want.String())
+	}
+}
+
+// Isolate the other four disagreements with the publisher and Xerces.
+// These synthetic controls are separate from the scored catalog copies.
+func residualPeerControls(t *testing.T, s suite, dir string, input, want *strings.Builder) {
+	t.Helper()
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">`
+	const tail = `</xs:schema>`
+	const month = head + `<xs:element name="m" type="xs:gMonth"/>` + tail
+	const hint = head + `<xs:element name="root"/>` + tail
+	const start = `<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:f="foo"><f:a xsi:schemaLocation="foo a.xsd"/>`
+	const notation = head + `<xs:notation name="jpeg" public="image/jpeg"/>
+        <xs:simpleType name="no"><xs:union memberTypes="xs:NOTATION"/></xs:simpleType>
+        <xs:element name="n" type="no"/>` + tail
+	for _, tc := range []struct {
+		key, version, principal, instance, peer string
+		goValid                                 bool
+	}{
+		{"month", edition11, month, "<m>--03--</m>", "valid", false},
+		{"offset", edition11, month, "<m>--05---05:00</m>", "valid", false},
+		{"current", edition11, month, "<m>--05-05:00</m>", "valid", true},
+		{"range", edition11, month, "<m>--13--</m>", "invalid", false},
+		{"same", "1.0", hint, start + `<c xsi:schemaLocation="foo a.xsd"/></root>`, "valid", false},
+		{"changed", "1.0", hint, start + `<c xsi:schemaLocation="foo b.xsd"/></root>`, "valid", false},
+		{"early", "1.0", hint, start + `<c/></root>`, "valid", true},
+		{"notation", edition11, notation, "<n>jpeg</n>", "invalid", false},
+	} {
+		file := tc.key + ".xsd"
+		schema, err := xsd.Compile(t.Context(), residualDocument(t, file, []byte(tc.principal)), s.options(file, tc.version, false))
+		if tc.key == "notation" {
+			checkValidity(t, err, xsd.ErrSchema, false)
+		} else {
+			checkValidity(t, err, xsd.ErrSchema, true)
+			_, err = schema.Validate(t.Context(), residualDocument(t, tc.key+".xml", []byte(tc.instance)))
+			checkValidity(t, err, xsd.ErrValidation, tc.goValid)
+		}
+		for ext, raw := range map[string]string{".xsd": tc.principal, ".xml": tc.instance} {
+			if err := os.WriteFile(filepath.Join(dir, tc.key+ext), []byte(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fmt.Fprintln(input, tc.key, tc.version, true, "-")
+		fmt.Fprintln(want, tc.key, tc.peer, "validation")
 	}
 }
 

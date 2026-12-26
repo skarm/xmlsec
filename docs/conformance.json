@@ -16726,6 +16726,10 @@
           {
             "file": "tests/cmd/xmlprofile/unscored_test.go",
             "name": "TestXSDUnscored"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthUnionAnnotation"
           }
         ],
         "negative": [
@@ -16894,7 +16898,7 @@
           "docs/xsd-skipped.tsv",
           "tests/cmd/xmlprofile/testdata/ResidualCases.java"
         ],
-        "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications."
+        "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications. Isolated Xerces controls cover all 18 cases where it agrees with the publisher, including 22 supplementary character checks against JDK Pattern."
       },
       "policy": {
         "default": {
