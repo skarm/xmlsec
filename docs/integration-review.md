@@ -19,9 +19,9 @@ the CMS signature before and after the edit.
 
 The caller supplies material for every parallel record before serial
 sealing. Automatic collection, full XAdES-E-ERS lifecycle coverage and
-cross-vendor end-to-end preservation remain open. Authority, signer role, countersignature,
-policy, algorithm and historical indication checks retain their documented
-scope.
+cross-vendor end-to-end preservation remain open. Authority, signer role,
+countersignature, policy, algorithm and historical indication checks retain
+their documented scope.
 
 [The DSS comparison](ades-review.md#historical-pki-controls) records two
 differences with EU DSS 6.5.1. Without an archive, both decisions are
@@ -59,10 +59,19 @@ after atomization. Bounded boolean predicates extend forward streaming.
 Saxon-HE 12.10 checked selected controls. Licensed Saxon-EE and complete
 Basic XSLT verification remain open.
 
-The [open cases](xslt-open-cases.md) track 47 schema-aware and 28
-streaming differences. The original expectations remain in the pinned
-catalog. The [suite runner](language-suites.md) uses local resource
-snapshots for the two HTTP-dependent unparsed-text cases.
+Full runs with [offline resource snapshots](language-suites.md) and
+original publisher assertions completed without a timeout.
+
+- Basic XSLT passed 8,052 of 8,091 applicable cases. The earlier run
+  timed out in `catalog-006b` and `catalog-007`. Both now pass.
+  Of the 39 remaining differences, 36 also occur with schema awareness.
+  The three additional cases are `mode-1439`, `context-item-903` and
+  `json-to-xml-typed-010`. They report static schema capability errors.
+- Schema-aware XSLT passed 8,761 of 8,808 applicable cases, including
+  `catalog-005b`. Streaming passed 2,829 of 2,857 selected cases.
+  The differences match all 47 and 28 [tracked cases](xslt-open-cases.md).
+  Separate runs of these sets passed all 75 reviewed expectations.
+  The reviewed runs do not change the original results.
 
 ## 4. XML and XSD
 
@@ -81,10 +90,14 @@ the edition choices and unresolved publisher differences.
 
 ## 5. OCSP and PKI
 
-[TLS stapling and responder admission](../pki/ocsphttp/README.md) were
-exercised with Go TLS and OpenSSL. Limits are per responder instance.
-Production clock, refresh scheduling, shared budgets, key custody and
-durable TSA serial allocation remain application responsibilities.
+[TLS stapling and responder admission](../pki/ocsphttp/README.md)
+support opt-in polling and a shared in-process request budget.
+The refresher stops serving on an error, a negative status, expiry,
+clock rollback or cancellation. Tests exercise full TLS handshakes
+under a virtual clock. The [TSA journal checks](profile-review-211.md)
+include concurrent issuer processes after an incomplete reservation.
+Cross-process limits, refresh intervals, production clocks, key custody
+and durable storage for both local journals remain deployment decisions.
 
 ## 6. ERS
 
@@ -114,10 +127,11 @@ These peer differences remain visible.
 
 ## Verification
 
-The local checks included Go tests, targeted race tests, vet, lint and
-the documentation checker. The isolated Linux native interoperability
-run reported 2,364 passing tests across 13 reports and zero skips.
-The latest XAdES renewal checks also ran separately with JDK and OpenSSL
-on Linux. The native run used the locally cached image with pinned
-dnsjava and stock OpenAM inputs mounted read-only. Remote workflow and
+Go tests, targeted race tests, vet with the interop build tag, lint,
+module verification and the documentation checker passed. The isolated
+Linux interoperability run reported 2,387 passing tests across 13 reports
+and zero skips. It used the cached native image with pinned dnsjava and
+stock OpenAM inputs mounted read-only. Independent JDK and OpenSSL checks
+also ran on the host. The W3C results above use the combined language and
+schema code and retain the publisher differences. Remote workflow and
 release packaging results are separate from these local checks.

@@ -7408,7 +7408,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions.",
+      "gap": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions.",
       "closure": "Validate the configured production service and complete the remaining deployment guidance review.",
       "matrix": [
         {
@@ -10618,7 +10618,7 @@
         "pki/ocsp_profile.go",
         "pki/ocsphttp"
       ],
-      "limitations": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions.",
+      "limitations": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions.",
       "standards": [
         "RFC9919",
         "RFC6960",
@@ -801994,7 +801994,10 @@
         "apis": [
           "pki/ocsphttp.LimitResponder",
           "pki/ocsphttp.LimitedResponder.ServeHTTP",
-          "pki/ocsphttp.LimitedResponder.Stats"
+          "pki/ocsphttp.LimitedResponder.Stats",
+          "pki/ocsphttp.NewRequestBudget",
+          "pki/ocsphttp.RequestBudget.Limit",
+          "pki/ocsphttp.RequestBudget.Stats"
         ],
         "code": [
           "pki/ocsphttp/limits.go"
@@ -802040,7 +802043,7 @@
         }
       },
       "gap": "",
-      "closure": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions."
+      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions."
     },
     {
       "id": "N-OCSP-9919-STAPLING",
@@ -802063,10 +802066,14 @@
         "status": "implemented",
         "apis": [
           "pki/ocsphttp.StaplePolicy.GetCertificate",
-          "pki/ocsphttp.StaplePolicy.VerifyConnection"
+          "pki/ocsphttp.StaplePolicy.VerifyConnection",
+          "pki/ocsphttp.NewStapleRefresher",
+          "pki/ocsphttp.StapleRefresher.Run",
+          "pki/ocsphttp.StapleRefresher.GetCertificate"
         ],
         "code": [
-          "pki/ocsphttp/staple.go"
+          "pki/ocsphttp/staple.go",
+          "pki/ocsphttp/refresh.go"
         ]
       },
       "tests": {
@@ -802076,12 +802083,24 @@
           {
             "file": "pki/ocsphttp/staple_test.go",
             "name": "TestStapleHandshake"
+          },
+          {
+            "file": "pki/ocsphttp/refresh_test.go",
+            "name": "TestStapleRefresher"
           }
         ],
         "negative": [
           {
             "file": "pki/ocsphttp/staple_test.go",
             "name": "TestStapleHandshake"
+          },
+          {
+            "file": "pki/ocsphttp/refresh_test.go",
+            "name": "TestStapleRefresher"
+          },
+          {
+            "file": "pki/ocsphttp/refresh_test.go",
+            "name": "TestStapleRefresherConfig"
           }
         ]
       },
@@ -802109,7 +802128,7 @@
         }
       },
       "gap": "",
-      "closure": "The selected operations include TLS stapling and per-process HTTP admission limits. Cross-instance accounting, production clock, cache refresh and network policy remain deployment decisions."
+      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions."
     },
     {
       "id": "N-PKI-10007-CRL-SIGNING-USAGE",

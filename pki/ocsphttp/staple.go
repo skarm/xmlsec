@@ -72,14 +72,8 @@ func (p StaplePolicy) verify(ctx context.Context, target pki.OCSPTarget, raw []b
 	}
 
 	opts.Profile = pki.OCSPRFC9919
-	targets := []pki.OCSPTarget{target}
-	// Reconstruct the nonce-free SHA-256 CertID locally, without contacting AIA.
-	der, err := pki.CreateOCSPRequestMessage(ctx, targets, pki.OCSPRequestOptions{})
-	if err != nil {
-		return nil, err
-	}
 
-	request, err := pki.ParseOCSPRequestMessage(der)
+	request, err := stapleRequest(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -89,14 +83,28 @@ func (p StaplePolicy) verify(ctx context.Context, target pki.OCSPTarget, raw []b
 		now = time.Now
 	}
 
-	results, err := pki.VerifyOCSPBatch(ctx, request, raw, targets, now(), opts)
+	results, err := pki.VerifyOCSPBatch(ctx, request, raw, []pki.OCSPTarget{target}, now(), opts)
 	if err != nil {
 		return nil, err
 	}
 
-	switch results[0].Report().Status {
+	return goodStaple(results[0])
+}
+
+func stapleRequest(ctx context.Context, target pki.OCSPTarget) (*pki.OCSPRequestMessage, error) {
+	// Reconstruct the nonce-free SHA-256 CertID locally, without contacting AIA.
+	der, err := pki.CreateOCSPRequestMessage(ctx, []pki.OCSPTarget{target}, pki.OCSPRequestOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	return pki.ParseOCSPRequestMessage(der)
+}
+
+func goodStaple(result *pki.OCSPResult) (*pki.OCSPResult, error) {
+	switch result.Report().Status {
 	case pki.OCSPGood:
-		return results[0], nil
+		return result, nil
 	case pki.OCSPRevoked:
 		return nil, pki.ErrRevoked
 	default:

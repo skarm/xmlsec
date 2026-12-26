@@ -9,7 +9,7 @@ import (
 	"github.com/skarm/xmlsec/pki"
 )
 
-// RequestLimits defines fixed-window budgets for a single responder instance.
+// RequestLimits defines fixed-window budgets for one or more responders.
 // All limits must be positive. Now defaults to time.Now.
 type RequestLimits struct {
 	Window        time.Duration
@@ -30,21 +30,38 @@ type RequestStats struct {
 }
 
 // LimitedResponder meters a responder before body reads or signing.
-// Use LimitResponder to construct it. Do not copy it after first use.
+// Use LimitResponder or RequestBudget.Limit to construct it.
 type LimitedResponder struct {
 	responder *Responder
-	limits    RequestLimits
-	mu        sync.Mutex
-	stats     RequestStats
-	start     time.Time
-	used      int
-	peers     map[netip.Addr]int
+	budget    *RequestBudget
 }
 
-// LimitResponder applies process-local HTTP admission limits. The peer key
-// comes from RemoteAddr only. Forwarding headers are never trusted.
+// RequestBudget shares one window, peer map and concurrency limit across
+// responders in this process. Use NewRequestBudget and share the pointer.
+// Do not copy a RequestBudget.
+type RequestBudget struct {
+	limits RequestLimits
+	mu     sync.Mutex
+	stats  RequestStats
+	start  time.Time
+	used   int
+	peers  map[netip.Addr]int
+}
+
+// LimitResponder applies a private process-local budget to one responder.
 func LimitResponder(r *Responder, limits RequestLimits) (*LimitedResponder, error) {
-	if r == nil || r.config.StatusSource == nil || limits.Window <= 0 || limits.MaxRequests <= 0 || limits.MaxPerIP <= 0 || limits.MaxConcurrent <= 0 {
+	budget, err := NewRequestBudget(limits)
+	if err != nil {
+		return nil, err
+	}
+
+	return budget.Limit(r)
+}
+
+// NewRequestBudget creates a process-local admission budget. If supplied,
+// Now must be safe for concurrent calls from all attached responders.
+func NewRequestBudget(limits RequestLimits) (*RequestBudget, error) {
+	if limits.Window <= 0 || limits.MaxRequests <= 0 || limits.MaxPerIP <= 0 || limits.MaxConcurrent <= 0 {
 		return nil, pki.ErrPolicy
 	}
 
@@ -52,15 +69,34 @@ func LimitResponder(r *Responder, limits RequestLimits) (*LimitedResponder, erro
 		limits.Now = time.Now
 	}
 
-	return &LimitedResponder{responder: r, limits: limits, peers: make(map[netip.Addr]int)}, nil
+	return &RequestBudget{limits: limits, peers: make(map[netip.Addr]int)}, nil
+}
+
+// Limit binds r to this budget. Only RemoteAddr identifies the transport
+// peer. Forwarding headers are never trusted.
+func (b *RequestBudget) Limit(r *Responder) (*LimitedResponder, error) {
+	if b == nil || b.peers == nil || r == nil || r.config.StatusSource == nil {
+		return nil, pki.ErrPolicy
+	}
+
+	return &LimitedResponder{responder: r, budget: b}, nil
+}
+
+// Stats returns the aggregate counters across all responders bound to the budget.
+func (l *LimitedResponder) Stats() RequestStats {
+	if l == nil || l.budget == nil {
+		return RequestStats{}
+	}
+
+	return l.budget.Stats()
 }
 
 // Stats returns a consistent snapshot without disclosing peer addresses.
-func (l *LimitedResponder) Stats() RequestStats {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (b *RequestBudget) Stats() RequestStats {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 
-	return l.stats
+	return b.stats
 }
 
 // ServeHTTP returns 429 on budget exhaustion, 503 on saturation and 400
@@ -71,52 +107,53 @@ func (l *LimitedResponder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if status := l.admit(r.RemoteAddr); status != 0 {
+	budget := l.budget
+	if status := budget.admit(r.RemoteAddr); status != 0 {
 		writeHTTPError(w, status)
 		return
 	}
 	defer func() {
-		l.mu.Lock()
-		l.stats.InFlight--
-		l.mu.Unlock()
+		budget.mu.Lock()
+		budget.stats.InFlight--
+		budget.mu.Unlock()
 	}()
 
 	l.responder.ServeHTTP(w, r)
 }
 
-func (l *LimitedResponder) admit(remote string) int {
+func (b *RequestBudget) admit(remote string) int {
 	peer, err := netip.ParseAddrPort(remote)
-	now := l.limits.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	now := b.limits.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 
 	if err != nil {
-		l.stats.InvalidPeer++
+		b.stats.InvalidPeer++
 		return http.StatusBadRequest
 	}
 	// Never grant another window on a clock rollback. At most MaxRequests
 	// distinct addresses can enter the map, even with a rotating source.
-	if l.used == 0 || now.Sub(l.start) >= l.limits.Window {
-		l.start = now
-		l.used = 0
-		clear(l.peers)
+	if b.used == 0 || now.Sub(b.start) >= b.limits.Window {
+		b.start = now
+		b.used = 0
+		clear(b.peers)
 	}
 
 	addr := peer.Addr().Unmap().WithZone("")
-	if l.used >= l.limits.MaxRequests || l.peers[addr] >= l.limits.MaxPerIP {
-		l.stats.RateLimited++
+	if b.used >= b.limits.MaxRequests || b.peers[addr] >= b.limits.MaxPerIP {
+		b.stats.RateLimited++
 		return http.StatusTooManyRequests
 	}
 
-	if l.stats.InFlight >= l.limits.MaxConcurrent {
-		l.stats.Busy++
+	if b.stats.InFlight >= b.limits.MaxConcurrent {
+		b.stats.Busy++
 		return http.StatusServiceUnavailable
 	}
 
-	l.used++
-	l.peers[addr]++
-	l.stats.InFlight++
-	l.stats.Accepted++
+	b.used++
+	b.peers[addr]++
+	b.stats.InFlight++
+	b.stats.Accepted++
 
 	return 0
 }

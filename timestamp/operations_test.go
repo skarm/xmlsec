@@ -257,25 +257,53 @@ func TestSerialProcessExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		id, err := next(t.Context())
-		if err != nil || id.Uint64() != 1<<32 {
-			t.Fatal(id, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stdout.WriteString(id.String()); err != nil {
+			t.Fatal(err)
 		}
 		os.Exit(37)
 	}
+
 	a, b := journal(t), journal(t)
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSerialProcessExit$")
-	cmd.Env = append(os.Environ(), helper+"=1", "XMLSEC_TEST_PRIMARY="+a.Name(), "XMLSEC_TEST_WITNESS="+b.Name())
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 37 {
-		t.Fatalf("%v %s", err, out)
+	// Model an interrupted reservation after only the first create.
+	if err := a.WriteFile("tsa-range-1", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const replicas = 3
+	ids := make(chan string, replicas)
+	var wg sync.WaitGroup
+	for range replicas {
+		wg.Go(func() {
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSerialProcessExit$")
+			cmd.Env = append(os.Environ(), helper+"=1", "XMLSEC_TEST_PRIMARY="+a.Name(), "XMLSEC_TEST_WITNESS="+b.Name())
+			out, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 37 {
+				t.Errorf("%v %s", err, out)
+				return
+			}
+			ids <- string(out)
+		})
+	}
+	wg.Wait()
+	close(ids)
+	seen := map[string]bool{}
+	for id := range ids {
+		seen[id] = true
+	}
+	for epoch := int64(2); epoch < 2+replicas; epoch++ {
+		if !seen[big.NewInt(epoch<<32).String()] {
+			t.Fatalf("missing range %d among %v", epoch, seen)
+		}
 	}
 	next, err := timestamp.ReserveSerialRange(t.Context(), a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id, err := next(t.Context())
-	if err != nil || id.Uint64() != 2<<32 {
+	if err != nil || id.Uint64() != (2+replicas)<<32 {
 		t.Fatal(id, err)
 	}
 }

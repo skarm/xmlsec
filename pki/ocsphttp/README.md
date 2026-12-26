@@ -44,6 +44,61 @@ when needed. Keep both clocks synchronized and leave ClockSkew at zero
 for strict expiry. Go FIPS mode prevents issuance with the required SHA-1
 byKey identifier.
 
+## Managed server refresh
+
+For one server identity, the application can delegate cache management to
+`StapleRefresher`. Provide a trusted endpoint and an HTTP client whose
+transport honors request cancellation. The refresher ignores certificate
+AIA and uses the same bounded HTTP exchange, signer restrictions and batch
+verification as `Client.Fetch`.
+
+```go
+source, err := ocsphttp.NewClient(ocsphttp.ClientConfig{
+    Endpoint: "https://ocsp.example/status", HTTPClient: httpClient,
+    Profile: pki.OCSPRFC9919, Timeout: 10 * time.Second,
+})
+if err != nil {
+    return err
+}
+refresh, err := ocsphttp.NewStapleRefresher(
+    source, keyPair, issuerDER, ocsphttp.StaplePolicy{}, 5*time.Minute,
+)
+if err != nil {
+    return err
+}
+server := &tls.Config{
+    GetCertificate: refresh.GetCertificate, SessionTicketsDisabled: true,
+}
+ctx, stop := context.WithCancel(parent)
+done := make(chan error, 1)
+go func() { done <- refresh.Run(ctx) }()
+defer func() {
+    stop()
+    <-done
+}()
+// Use server while this scope is active.
+```
+
+Call Run once. It starts immediately and waits the full interval (at least
+one second) after each attempt, including failures. Each attempt makes one
+HTTP exchange with `Cache-Control: no-cache`, bypassing the client's local
+cache. No handshake starts a fetch. Choose the interval according to the
+responder's publication schedule and max-age, leaving time for request
+latency and retries before nextUpdate and any stricter MaxAge deadline.
+The timer does not adapt to response headers or signed times. If the
+interval is too long, handshakes can fail between updates.
+
+Monitor `LastError()` for refresh failures. It initially returns
+`pki.ErrUnavailable`. During a fetch the previous assertion remains subject
+to verification at every handshake. The refresher requires zero ClockSkew
+and stops serving at nextUpdate, including equality. A failed refresh,
+a detected wall clock rollback, revoked or unknown status, or shutdown
+clears the staple. A new successful refresh is required to resume service.
+The signed thisUpdate and producedAt times cannot move backwards. After a
+negative assertion both must advance before GOOD can be served again.
+These bounds are local to the refresher and do not survive restart.
+Cancellation stops the loop and Run returns the context error.
+
 ## Responder admission and monitoring
 
 [RFC 9919 §8.4](https://www.rfc-editor.org/rfc/rfc9919.html#section-8.4)
@@ -60,7 +115,14 @@ if err != nil {
 }
 ```
 
-Each wrapper shares one fixed window across GET and POST. Boundary bursts
+`LimitResponder` creates a private budget. To share the same peer counts,
+total requests and in-flight limit across routes or signing keys in one
+process, create one `budget, err := ocsphttp.NewRequestBudget(limits)`.
+Call `budget.Limit(responder)` for each responder and check each error
+before registering the handlers. Every handler reports the same aggregate
+`budget.Stats()`. Export that snapshot once.
+
+Each budget shares one fixed window across GET and POST. Boundary bursts
 can reach twice a window's budget. Each admitted request consumes one slot
 even on parsing or signing failure. At most MaxRequests peer addresses are
 tracked per window. In-flight work carries across window boundaries. Export
