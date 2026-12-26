@@ -84,10 +84,28 @@ var (
 	ErrResource = errors.New("XML Encryption resource failure")
 )
 
+// SerializationOptions controls optional wire representations when generating
+// EncryptedData. Decryption always checks every declared key size against
+// the selected algorithm and key, independent of these output preferences.
+type SerializationOptions struct {
+	// DataKeySize emits the data key length in bits.
+	DataKeySize bool
+	// TransportKeySize emits the wrapping key length or RSA modulus length
+	// when the profile includes a nested EncryptedKey. Leave this off for
+	// RSA recipients using xmlsec1 1.3.10 or 1.3.13.
+	TransportKeySize bool
+	// EmptyContentCDATA encodes empty XML Content as an empty CDATA section
+	// for peers that cannot replace a zero-byte fragment. Its twelve bytes
+	// count against the plaintext limit. Other plaintext is unchanged.
+	EmptyContentCDATA bool
+}
+
 // CipherOptions selects the data cipher and plaintext budget. The zero value
 // uses AES256GCM and the default budget. Decryption requires the XML Algorithm to
 // match the selected cipher.
 type CipherOptions struct {
+	// Serialization selects optional output forms during encryption.
+	Serialization SerializationOptions
 	// AllowLegacy permits supported legacy CBC ciphers and TripleDES key wrap
 	// when the caller explicitly selects them.
 	// CBC plaintext is unauthenticated. Callers must establish any required
@@ -109,6 +127,8 @@ type CipherOptions struct {
 // RSAOptions selects the data cipher and RSA key transport. The zero value
 // uses AES-256-GCM and RSA-OAEP with SHA-256 for both hashes and an empty label.
 type RSAOptions struct {
+	// Serialization selects optional output forms during encryption.
+	Serialization SerializationOptions
 	// DataAlgorithm selects the data cipher as in [CipherOptions.DataAlgorithm].
 	DataAlgorithm string
 	// OctetStreamType selects the byte representation, as in CipherOptions.
@@ -130,6 +150,7 @@ type RSAOptions struct {
 
 func (o RSAOptions) cipherOptions() CipherOptions {
 	return CipherOptions{
+		Serialization: o.Serialization,
 		DataAlgorithm: o.DataAlgorithm, OctetStreamType: o.OctetStreamType, MaxPlaintextBytes: o.MaxPlaintextBytes, AllowLegacy: o.AllowLegacy,
 	}
 }

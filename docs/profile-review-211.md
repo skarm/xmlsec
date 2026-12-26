@@ -12,8 +12,17 @@ its interoperability checks or fixed vector tests. Later additions appear
 in the [integration review](integration-review.md). See the register for file paths, local test
 names, policy and the scope of each comparison. A peer can supply an input
 or a positive control while rejection of unsupported inputs is checked
-locally. Fixed DH vectors were replayed. A fresh independent finite-field
-DH exchange and a deployment side-channel audit were outside this run.
+locally. The original review replayed fixed DH vectors. The follow-up
+also exchanges fresh keys with OpenJDK. Deployment timing remains outside
+this review.
+
+## Finite-field DH exchange
+
+`TestFFDHOpenJDK` in the portable suite exercises both directions with
+2048- and 3072-bit groups. For each group it uses the legacy KDF, ConcatKDF
+and PBKDF2, each with direct AES-256-GCM and with AES-256 key wrap. The
+Java test peer uses JCE key agreement and AES. Its PBKDF2 loop uses
+HMAC-SHA-256 over the binary secret, with 2000 iterations for the fixture.
 
 ## Independent checks and differences
 
@@ -59,8 +68,7 @@ DH exchange and a deployment side-channel audit were outside this run.
 - `TestXMLSecLegacyEncryption` checks AES-128/192/256-CBC and TripleDES-CBC
   with independently prepared final blocks. Go and 1.3.13 reject a zero
   padding length. Version 1.3.10 returns the full block including its final
-  zero byte. Both versions and Go strip one byte or a full block when
-  requested. All reject a length one greater than the block size, even
+  zero byte. Both versions and Go strip every valid padding length. All reject a length one greater than the block size, even
   with two blocks of decrypted data.
 - OpenSSL OCSP, timestamp and CMS messages exercised policy, freshness,
   signed attributes, path validation and container boundaries. Mail and
@@ -110,10 +118,9 @@ diagnostics above separate from the following exchanges.
   returns a restored document.
 - The four direct CBC algorithms use the same OpenSSL final-block generator
   as the xmlsec1 controls. Santuario uses Bouncy Castle for CBC. Both readers
-  reject lengths zero and block size plus one. Both strip one byte or a
-  full block for the valid lengths. Java must report a padding exception
+  reject lengths zero and block size plus one. Both strip all 56 valid padding cases. Java must report a padding exception
   for each invalid block. Go also decrypts fresh Java CBC ciphertext for
-  both valid plaintexts.
+  each valid case.
 
 ## XML Encryption failure handling follow-up
 

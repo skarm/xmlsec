@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/skarm/xmlsec/internal/tree"
+	"github.com/skarm/xmlsec/xmlenc"
 )
 
 func TestSantuarioEncryption(t *testing.T) {
@@ -30,9 +31,8 @@ func TestSantuarioEncryption(t *testing.T) {
 				algorithm, size = enc+"kw-aes128", "128"
 			}
 			c := suite.prepare(t, recipe, false)
+			c.task["Serialization"] = xmlenc.SerializationOptions{DataKeySize: true, TransportKeySize: true}
 			raw := probeData(t, f, "nextprobe", c.task)
-			raw = insertKeySize(t, raw, enc11+"aes256-gcm", "256")
-			raw = insertKeySize(t, raw, algorithm, size)
 			write(t, c.ours, raw)
 			run(t, "binary", recipe.mode, c.decryptKey, c.ours, c.output, c.theirs, 256)
 			comparePlain(t, f, read(t, c.output), c.plain, false)
@@ -70,6 +70,12 @@ func TestSantuarioEncryption(t *testing.T) {
 			if r.wrap > 0 {
 				kind = nameWrap
 			}
+			compat := copyTask(c.task)
+			compat["Serialization"] = xmlenc.SerializationOptions{DataKeySize: true, TransportKeySize: r.wrap > 0, EmptyContentCDATA: true}
+			wire := probeData(t, f, "nextprobe", compat)
+			compatFile := write(t, filepath.Join(t.TempDir(), "empty-cdata.xml"), wire)
+			run(t, nameContent, kind, c.decryptKey, compatFile, c.output, c.theirs, r.bits)
+			equalXML(t, f, c.original, read(t, c.output))
 			run(t, nameContent, kind, c.decryptKey, c.ours, c.output, c.theirs, r.bits)
 			equalXML(t, f, c.original, read(t, c.output))
 			c.task[nameMode] = "decrypt-content" + c.suffix

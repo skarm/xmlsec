@@ -40,6 +40,7 @@ type task struct {
 	Method          string
 	Relay           string
 	At              string
+	Serialization   xmlenc.SerializationOptions
 	DataAlgorithm   string
 	KeyAlgorithm    string
 	Selection       string
@@ -119,7 +120,7 @@ func loadPublicKey(path string) (crypto.PublicKey, error) {
 }
 
 func encryptionOptions(t task) (xmlenc.RSAOptions, error) {
-	opts := xmlenc.RSAOptions{DataAlgorithm: t.DataAlgorithm, AllowLegacy: t.AllowLegacy}
+	opts := xmlenc.RSAOptions{Serialization: t.Serialization, DataAlgorithm: t.DataAlgorithm, AllowLegacy: t.AllowLegacy}
 	if t.OAEPHash != "" || t.OAEPMGFHash != "" || t.OAEPAlgorithm != "" || t.OAEPAllowLegacy || len(t.OAEPLabel) != 0 {
 		hash, err := oaepHash(t.OAEPHash)
 		if err != nil {
@@ -138,7 +139,7 @@ func encryptionOptions(t task) (xmlenc.RSAOptions, error) {
 }
 
 func (t task) cipherOptions() xmlenc.CipherOptions {
-	return xmlenc.CipherOptions{DataAlgorithm: t.DataAlgorithm, AllowLegacy: t.AllowLegacy}
+	return xmlenc.CipherOptions{Serialization: t.Serialization, DataAlgorithm: t.DataAlgorithm, AllowLegacy: t.AllowLegacy}
 }
 
 func decryptionOptions(t task) xmlenc.DecryptOptions {

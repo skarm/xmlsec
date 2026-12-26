@@ -114,6 +114,11 @@ func encryptContent(ctx context.Context, doc *document.Document, parent *tree.No
 	}
 	defer clear(storage)
 
+	if len(raw) == 0 && p.options.Serialization.EmptyContentCDATA {
+		raw = []byte("<![CDATA[]]>")
+		storage = nil
+	}
+
 	if err := contentEncoding(ctx, raw); err != nil {
 		if errors.Is(err, ErrFormat) {
 			err = ErrPolicy

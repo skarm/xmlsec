@@ -209,16 +209,12 @@ func TestXMLSecEncryptionMethodKeySize(t *testing.T) {
 	for _, recipe := range []encryptionRecipe{{mode: nameDirect, bits: 256}, {mode: nameWrap, bits: 256, wrap: 128}, {mode: nameRSA, bits: 256}} {
 		t.Run(recipe.mode, func(t *testing.T) {
 			scenario := suite.prepare(t, recipe, false)
+			scenario.task["Serialization"] = xmlenc.SerializationOptions{DataKeySize: true, TransportKeySize: recipe.mode == nameWrap}
 			raw := probeData(t, fixture, "nextprobe", scenario.task)
-			raw = insertKeySize(t, raw, enc11+"aes256-gcm", "256")
-			switch recipe.mode {
-			case nameWrap:
-				raw = insertKeySize(t, raw, enc+"kw-aes128", "128")
-			case nameRSA:
-				// Generate the positive control before adding the transport size.
-				// Never rewrite either peer input to get past a rejection.
+			if recipe.mode == nameRSA {
 				suite.checkKeySize(t, scenario, raw, false)
-				raw = insertKeySize(t, raw, enc11+"rsa-oaep", "2048")
+				scenario.task["Serialization"] = xmlenc.SerializationOptions{DataKeySize: true, TransportKeySize: true}
+				raw = probeData(t, fixture, "nextprobe", scenario.task)
 			}
 			suite.checkKeySize(t, scenario, raw, recipe.mode == nameRSA)
 			if recipe.mode != nameDirect {
@@ -302,7 +298,8 @@ func (suite *encryptionSuite) keySizeOrder(t *testing.T, c *encryptionCase, peer
 	t.Helper()
 	task := copyTask(c.task)
 	task[nameInput], task[nameMode], task[nameKey], task["OAEPLabel"] = c.source, "encrypt", c.keyfile, []byte("order")
-	raw := insertKeySize(t, probeData(t, suite.fixture, "nextprobe", task), enc11+"rsa-oaep", "2048")
+	task["Serialization"] = xmlenc.SerializationOptions{TransportKeySize: true}
+	raw := probeData(t, suite.fixture, "nextprobe", task)
 	const size = "<xenc:KeySize>2048</xenc:KeySize>"
 	const digest = `<ds:DigestMethod Algorithm="` + enc + `sha256"></ds:DigestMethod>`
 	const mgf = `<xenc11:MGF Algorithm="` + enc11 + `mgf1sha256"></xenc11:MGF>`
@@ -1167,7 +1164,7 @@ func (suite *encryptionSuite) cbcPaddingCases(t *testing.T, scenario *encryption
 	output := filepath.Join(suite.dir, "padding-ciphertext")
 	cv := legacyDataCipherValue(t, xmlDoc(t, wire))
 	// Two blocks distinguish a block-size check from a total-length check.
-	for _, length := range []int{0, 1, blockBytes, blockBytes + 1} {
+	for length := 0; length <= blockBytes+1; length++ {
 		n := blockBytes
 		if length >= blockBytes {
 			n *= 2
@@ -1353,6 +1350,7 @@ func (suite *selectedEncryptionSuite) decryptOurs(t *testing.T, scenario *select
 		self[nameKey] = scenario.decryptKey
 		equalXML(t, suite.fixture, scenario.original, probeData(t, suite.fixture, "nextprobe", self))
 
+		suite.checkEmptyCDATA(t, scenario)
 		suite.emptyCount++
 
 		t.Log("DIAGNOSTIC authenticated empty buffer valid; xmlsec1 empty XML replacement fails (excluded from exchanges)")
@@ -1360,6 +1358,22 @@ func (suite *selectedEncryptionSuite) decryptOurs(t *testing.T, scenario *select
 		native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, scenario.ours)
 		equalXML(t, suite.fixture, scenario.original, read(t, scenario.output))
 	}
+}
+
+func (suite *selectedEncryptionSuite) checkEmptyCDATA(t *testing.T, c *selectedEncryptionCase) {
+	t.Helper()
+	task := copyTask(c.task)
+	task["Serialization"] = xmlenc.SerializationOptions{DataKeySize: true, TransportKeySize: c.recipe.wrap > 0, EmptyContentCDATA: true}
+	raw := probeData(t, suite.fixture, "nextprobe", task)
+	dir := t.TempDir()
+	input := write(t, filepath.Join(dir, "empty.xml"), raw)
+	out := filepath.Join(dir, "restored.xml")
+	native(t, suite.fixture, true, "decrypt", c.decryptArg, c.decryptKey, "--output", out, input)
+	equalXML(t, suite.fixture, c.original, read(t, out))
+	bad := write(t, filepath.Join(dir, "invalid.xml"), corruptCipher(t, raw))
+	fail := filepath.Join(dir, "invalid-output.xml")
+	native(t, suite.fixture, false, "decrypt", c.decryptArg, c.decryptKey, "--output", fail, bad)
+	noOutput(t, fail)
 }
 
 func (suite *selectedEncryptionSuite) checkEmptyReplacement(t *testing.T, input, keyArg, key string) {

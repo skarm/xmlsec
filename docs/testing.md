@@ -345,6 +345,7 @@ is described in [Evidence record extensions](ers-extensions.md).
 
 ```sh
 go test -count=1 ./evidence/ers
+go test -count=1 -tags interop ./tests/interop -run '^Test(ERSXMLAlternativeJDK|ERSSeparateEncryptedDataOpenSSL|FFDHOpenJDK)$' -args -suite portable,opensaml
 go test -count=1 -tags interop ./tests/interop -run '^Test(ERSBouncyCastle|ERSEnveloped.*)$' -args -suite portable,opensaml
 go test -count=1 -tags interop ./tests/interop -run '^Test(ERSGroupBindings|XMLERSNativeRenewals|ERSEncryptedOpenSSL|ERSCMSOpenSSL)$' -args -suite portable
 ```

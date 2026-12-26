@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"strconv"
 
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -64,11 +65,22 @@ func encodeCipherData(ctx context.Context, ciphertext []byte) (*tree.Node, error
 	return data, nil
 }
 
+func appendKeySize(method *tree.Node, bits int) {
+	size := encryptedElement(nameKeySize)
+	appendChild(size, &tree.Node{Kind: tree.TextNode, Data: strconv.Itoa(bits)})
+	appendChild(method, size)
+}
+
 func encodeProfile(ctx context.Context, wrapped, encrypted []byte, p profile, typ string) (*document.Document, error) {
 	root := encryptedElement(lexicon.XMLEncElementEncryptedData)
 
 	method := encryptedElement(nameEncryptionMethod)
 	setAttribute(method, lexicon.SecurityAttrAlgorithm, p.options.DataAlgorithm)
+
+	if p.options.Serialization.DataKeySize {
+		appendKeySize(method, p.keyBytes*keyOctetBits)
+	}
+
 	appendChild(root, method)
 
 	if p.transport.directAgreement {
@@ -78,6 +90,10 @@ func encodeProfile(ctx context.Context, wrapped, encrypted []byte, p profile, ty
 		encryptedKey := encryptedElement(nameEncryptedKey)
 		keyMethod := encryptedElement(nameEncryptionMethod)
 		setAttribute(keyMethod, lexicon.SecurityAttrAlgorithm, p.transport.algorithm)
+
+		if p.options.Serialization.TransportKeySize {
+			appendKeySize(keyMethod, p.transport.keyBits)
+		}
 
 		if rsaOAEPAlgorithm(p.transport.algorithm) {
 			encodeOAEP(keyMethod, p.transport.oaep)

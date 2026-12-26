@@ -272,8 +272,12 @@ and assert these differences separately:
   Go rejects that padding. See the [native controls](profile-review-211.md).
 - xmlsec1 XML replacement rejects empty plaintext, while its `DecryptToBuffer`
   API authenticates empty GCM input and returns size zero. Empty Go byte/Content
-  plaintext is supported. Empty native XML replacements are diagnostic cases,
-  excluded from successful exchanges.
+  plaintext is supported. For CLI recipients, set
+  `SerializationOptions.EmptyContentCDATA` on the encryption options.
+  The empty CDATA section counts as 12 plaintext bytes. Set `DataKeySize`
+  for explicit data sizes and `TransportKeySize` for AES wrap. Leave
+  `TransportKeySize` off for RSA with these xmlsec1 versions. All three
+  options default to false. Readers still check declared sizes.
 - Saxon HE 12.10 accepts a malformed encoding name in `fn:parse-xml` after
   removing the encoding pseudo-attribute. The native character-input parser
   retains XML 1.0 production [81] validation and reports `FODC0006`. This case is

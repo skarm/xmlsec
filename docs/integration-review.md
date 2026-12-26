@@ -201,9 +201,25 @@ also restored its own twelve inputs through the adapter.
 
 All tested implementations accepted a full block of CBC padding and
 rejected a length one byte beyond it. Only xmlsec1 1.3.10 accepted zero.
-The Go policy remains unchanged.
+The Go policy remains unchanged. The expanded set covers every valid
+padding length across three AES sizes and TripleDES, plus eight invalid cases.
+
+With `EmptyContentCDATA`, both xmlsec1 releases and Santuario restore
+all twelve empty Content inputs directly. The Go writer can emit data
+and transport key sizes independently, so RSA recipients using xmlsec1
+can receive the data size alone. Scheduled RSA decryption now shares a
+single concurrency limit and release schedule for bytes, XML elements
+and XML content. Tests use a simulated clock.
+
+The [OpenJDK peer](profile-review-211.md#finite-field-dh-exchange)
+completed all twelve finite-field DH combinations in both directions.
 
 ## Verification
+
+The ERS and XML Encryption follow-up from `8b72c04` ran the complete Go
+test suite, race tests for both packages, a build without cgo, vet with
+interop tests enabled and the targeted peer exchanges above. No Saxon-EE
+checks ran.
 
 The XSD and persistence follow-up from `b676ae4` ran the complete Go test
 suite, targeted race tests, lint, vet, the documentation checker, both XSD
