@@ -24,6 +24,12 @@ public class ECPProofOracle {
         Element security = (Element)doc.getElementsByTagNameNS(WSSE, "Security").item(0);
         Element signature = (Element)security.getElementsByTagNameNS(XMLSignature.XMLNS,"Signature").item(0);
         var key = (java.security.PublicKey)DetachedOracle.key(Path.of(args[1]), false);
+        verifyProjection(signature, key);
+    }
+
+    static void verifyProjection(Element signature, java.security.PublicKey key) throws Exception {
+        Document doc = signature.getOwnerDocument();
+        Node security = signature.getParentNode();
         var factory = XMLSignatureFactory.getInstance("DOM");
         var ctx = new DOMValidateContext(key,signature);
         ctx.setProperty("org.jcp.xml.dsig.secureValidation", true);

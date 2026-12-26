@@ -1,7 +1,7 @@
 //go:build interop
 
 // Package interop_test runs optional comparisons against independent engines.
-// Keys and inputs are generated locally; tests never resolve network resources.
+// External HoK traffic requires an explicit -hok-peer configuration.
 package interop_test
 
 import (

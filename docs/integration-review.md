@@ -32,11 +32,15 @@ the native signer control time precedes the earliest signature proof by
 ## 2. SAML
 
 The SP optionally accepts up to eight correlated plaintext assertions,
-selects one session and consumes the IDs atomically. The HTTPS HoK IdP
-and signed authorization service are test implementations built with
-OpenSAML. A production HoK deployment and the CS01 proof interpretation
-remain open. The [Authority review](saml-authority.md) covers the selected
-roles. Stock OpenAM needs an explicit signed mapping order exception and
+selects one session and consumes the IDs atomically. The OpenSAML HTTPS
+test IdP accepts separate enveloped and CS01-compatible proof formats.
+Both paths check the presenter, recipient, signed response, session and
+replay. [Configured peer testing](saml.md#ecp-2013-holder-of-key) takes
+explicit certificate pins and an HTTPS endpoint. The tests used loopback.
+Production HoK deployment and the CS01 proof interpretation remain open.
+
+The [Authority review](saml-authority.md) covers the selected roles.
+Stock OpenAM needs an explicit signed mapping order exception and
 encrypts for the requester. Target-only decryption is a local control.
 GSA returns HTTP 400 with Destination and an unsigned response without it.
 The SP still requires the configured signatures.

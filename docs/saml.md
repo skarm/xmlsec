@@ -280,12 +280,66 @@ DOM and verifies the same Reference with the nested SAML signature still
 present. This identifies the processing difference without changing the
 library's verification policy or inferring a standards ruling.
 
-`TestOpenSAMLHoKECPReturn` exercises the declared-transform exchange with
-a separate HTTPS test IdP running OpenSAML 5.2.3. The IdP checks the SP
-signature, issuer, destination, ACS and presenter proof against pinned
-test identities. The return proof uses JSR 105. The SP rejects an unrelated
-browser, a different proof key and reuse. This test exercises one configured
-IdP policy. It does not certify other products or every ECP authentication mode.
+The [OASIS ECP 2.0 profile](https://docs.oasis-open.org/security/saml/Post2.0/saml-ecp/v2.0/saml-ecp-v2.0.pdf)
+repeats the restriction in §2.3.11. The tests below establish how the two
+processing rules behave. The standards interpretation remains open.
+
+`TestOpenSAMLHoKECPReturn` runs an HTTPS test IdP built with OpenSAML 5.2.3.
+Two endpoints require different proof formats. Both check the SP signature,
+issuer, destination, ACS and registered presenter. The compatibility endpoint
+uses custom JSR 105 processing that removes only the outer proof after
+checking its SignatureValue. The nested AuthnRequest signature remains in
+the digest input. This is a test policy, with no claim of stock OpenSAML
+support for the projection. Each endpoint rejects the other format. Go
+checks both return formats, session binding and replay. An additional
+declared-transform return uses JSR 105 as the producer.
+
+**Testing a configured HTTPS IdP**
+
+Use an authorized test account with a stable NameID. Register the SP entity
+ID, ACS and signing certificate with the IdP and associate the presenter
+certificate with that account. The IdP must accept signed SOAP AuthnRequests
+with XML proof and issue a signed Response with a signed HoK assertion.
+This test uses no HTTP login, client TLS certificate or channel bindings.
+
+Save a private JSON file outside the repository. Use absolute paths to PEM
+files. Each signing certificate is a single explicit pin, checked for time
+and signing usage. The three roles require distinct keys. The two private
+keys must match their respective certificates. Only `Roots` supplies HTTPS
+trust anchors. Keep private keys readable only by the test operator.
+
+```json
+{
+  "Issuer": "https://idp.example.org/entity",
+  "Audience": "https://sp.example.org/entity",
+  "ACS": "https://sp.example.org/acs",
+  "Endpoint": "https://idp.example.org/ecp",
+  "Proof": "enveloped",
+  "NameID": "alice",
+  "Roots": "/private/test/https-ca.pem",
+  "IDPCert": "/private/test/idp.pem",
+  "SPCert": "/private/test/sp.pem",
+  "SPKey": "/private/test/sp-key.pem",
+  "PresenterCert": "/private/test/client.pem",
+  "PresenterKey": "/private/test/client-key.pem"
+}
+```
+
+```sh
+go test -count=1 -tags interop ./tests/interop -run '^TestOpenSAMLHoKECPReturn$' -v \
+  -args -hok-peer=/private/test/peer.json
+```
+
+The explicit flag replaces the local Java fixture for this test. Only
+`Endpoint` receives an HTTPS POST. Redirects are disabled. The SP challenge
+and ACS processing run in memory. A successful `configured-peer` subtest
+requires a matching NameID and presenter certificate, a valid signed
+response bound to this request and recipient, and rejection of a different
+session and replay. Use `cs01-compat` only by prior agreement. The test
+never retries with a different format. Without the flag, the OpenSAML
+suite uses loopback only and additionally tests a changed ACS and a
+modified assertion under a fresh presenter signature. The loopback run
+does not establish interoperability with a deployed IdP.
 
 The IdP's `AcceptECP` receives independently derived channel bindings and checks every
 supplied client/IdP binding. These headers omit the SOAP actor; client/SP channel

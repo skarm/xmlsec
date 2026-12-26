@@ -169,7 +169,10 @@ six C14N forms.
 
 `TestOpenSAMLHoKECPReturn` runs an independent OpenSAML 5.2.3 JVM as a
 loopback HTTPS IdP and authorization service. The IdP checks the destination,
-the SP's signed request and an enveloped XML proof for a pinned presenter.
+the SP's signed request and the XML proof for a pinned presenter. Separate
+routes exercise enveloped and CS01-compatible proof. Each rejects the
+other format. The [external peer option](saml.md#ecp-2013-holder-of-key)
+replaces the Java fixture only when an operator supplies `-hok-peer`.
 The Go SP consumes the signed response with a JDK-generated proof over HTTPS. The
 alternative KeyInfo case uses files. The same server checks a signed
 AuthzDecisionQuery with Destination and issues two signed Permit assertions

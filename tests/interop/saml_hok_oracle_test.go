@@ -9,7 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
+	"flag"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -229,6 +231,10 @@ func TestOpenSAMLChannelBindings(t *testing.T) {
 }
 
 func TestOpenSAMLHoKECPReturn(t *testing.T) {
+	if path := flag.Lookup("hok-peer").Value.String(); path != "" {
+		t.Run("configured-peer", func(t *testing.T) { exerciseHoKPeer(t, path, false) })
+		return
+	}
 	selected(t, "opensaml")
 	f := newInteropFixture(t)
 	oracle := openSAMLOracle(t, f)
@@ -242,34 +248,21 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 	defer server.Close()
 	recipient := server.URL + "/acs"
 	origin, transport := startOpenSAMLServer(t, f, idpKey, spKey, client, issuer, audience, recipient)
-	var aggregate bytes.Buffer
-	aggregate.WriteString(`<md:EntitiesDescriptor xmlns:md="` + metadata.Namespace + `">`)
-	for _, spec := range []metadata.EntityDescriptor{
-		{EntityID: issuer, PDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.AuthzService: {{Binding: metadata.SOAP, Location: origin + "/pdp"}}}}, ValidUntil: at.Add(time.Hour), IDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.SingleSignOnService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.SOAP, Location: origin + "/sso"}}}}},
-		{EntityID: audience, ValidUntil: at.Add(time.Hour), SP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: spKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.AssertionConsumerService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.PAOS, Location: recipient, Indexed: true}}}}},
-	} {
-		d, err := metadata.Build(t.Context(), spec, at, metadata.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		aggregate.Write(xmlBytes(t, d))
-	}
-	aggregate.WriteString(`</md:EntitiesDescriptor>`)
-	partners, err := metadata.ParseTrusted(t.Context(), aggregate.Bytes(), at, metadata.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	requests, err := state.NewMemoryStore(state.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	replays, err := replay.NewMemoryStore(replay.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := sp.NewServiceProvider(sp.Config{EntityID: audience, Metadata: partners, Signing: protocol.SigningKey{Key: spKey.signer}, Requests: requests, Replay: replays})
-	if err != nil {
-		t.Fatal(err)
+	pdp := &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.AuthzService: {{Binding: metadata.SOAP, Location: origin + "/pdp"}}}}
+	service, partners, replays := newHoKPeerSP(t, issuer, audience, recipient, origin+"/sso", idpKey.cert.Raw, spKey.cert.Raw, spKey.signer, pdp)
+	for _, mode := range []string{"enveloped", "cs01-compat"} {
+		t.Run("peer-"+mode, func(t *testing.T) {
+			endpoint := origin + "/sso"
+			if mode == "cs01-compat" {
+				endpoint = origin + "/cs01"
+			}
+			cfg := hokPeer{Issuer: issuer, Audience: audience, ACS: recipient, Endpoint: endpoint, Proof: mode, NameID: "alice", Roots: filepath.Join(f.work, "server.pem"), IDPCert: idpKey.certificate, SPCert: spKey.certificate, SPKey: spKey.private, PresenterCert: client.certificate, PresenterKey: client.private}
+			data, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exerciseHoKPeer(t, write(t, filepath.Join(f.work, mode+".json"), data), true)
+		})
 	}
 	t.Run("signed-PDP-with-Destination", func(t *testing.T) {
 		c := authority.Client{EntityID: audience, Peer: issuer, Role: metadata.PolicyDecisionPoint, Metadata: partners, Signing: protocol.SigningKey{Key: spKey.signer}, Replay: replays, SOAP: binding.SOAPClient{Client: transport}}
@@ -439,4 +432,39 @@ func mountHoKService(mux *http.ServeMux, service *sp.ServiceProvider, issuer str
 		}
 		w.WriteHeader(http.StatusOK)
 	})
+}
+
+func newHoKPeerSP(t *testing.T, issuer, audience, recipient, sso string, idpDER, spDER []byte, signer crypto.Signer, pdpRole *metadata.RoleDescriptor) (*sp.ServiceProvider, *metadata.Snapshot, *replay.MemoryStore) {
+	t.Helper()
+	at := time.Now().UTC()
+	var aggregate bytes.Buffer
+	aggregate.WriteString(`<md:EntitiesDescriptor xmlns:md="` + metadata.Namespace + `">`)
+	for _, spec := range []metadata.EntityDescriptor{
+		{EntityID: issuer, PDP: pdpRole, ValidUntil: at.Add(time.Hour), IDP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpDER}}, Endpoints: map[string][]metadata.Endpoint{metadata.SingleSignOnService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.SOAP, Location: sso}}}}},
+		{EntityID: audience, ValidUntil: at.Add(time.Hour), SP: &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: spDER}}, Endpoints: map[string][]metadata.Endpoint{metadata.AssertionConsumerService: {{Binding: metadata.HoKSSO, ProtocolBinding: metadata.PAOS, Location: recipient, Indexed: true}}}}},
+	} {
+		d, err := metadata.Build(t.Context(), spec, at, metadata.Options{})
+		if err != nil {
+			t.Fatal("invalid peer metadata")
+		}
+		aggregate.Write(xmlBytes(t, d))
+	}
+	aggregate.WriteString(`</md:EntitiesDescriptor>`)
+	partners, err := metadata.ParseTrusted(t.Context(), aggregate.Bytes(), at, metadata.Options{})
+	if err != nil {
+		t.Fatal("cannot initialize HoK service provider")
+	}
+	requests, err := state.NewMemoryStore(state.Config{})
+	if err != nil {
+		t.Fatal("cannot initialize HoK service provider")
+	}
+	replays, err := replay.NewMemoryStore(replay.Config{})
+	if err != nil {
+		t.Fatal("cannot initialize HoK service provider")
+	}
+	service, err := sp.NewServiceProvider(sp.Config{EntityID: audience, Metadata: partners, Signing: protocol.SigningKey{Key: signer}, Requests: requests, Replay: replays})
+	if err != nil {
+		t.Fatal("cannot initialize HoK service provider")
+	}
+	return service, partners, replays
 }

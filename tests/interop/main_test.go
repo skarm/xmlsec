@@ -13,6 +13,7 @@ import (
 func TestMain(m *testing.M) {
 	suites := flag.String("suite", "portable", "comma-separated optional suites: portable,xmlsec,opensaml,shibboleth,authority-http,all")
 	flag.String("xmlsec1", envDefault("XMLSEC1", "xmlsec1"), "external xmlsec1 executable")
+	flag.String("hok-peer", "", "explicit HTTPS HoK peer configuration file for TestOpenSAMLHoKECPReturn")
 	flag.Parse()
 
 	for _, s := range strings.Split(*suites, ",") {

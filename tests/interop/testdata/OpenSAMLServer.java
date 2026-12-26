@@ -30,12 +30,16 @@ public class OpenSAMLServer {
         return (Element)list.item(0);
     }
 
-    static void presenter(Element header, String certificate) throws Exception {
+    static void presenter(Element header, String certificate, boolean compat) throws Exception {
         var cert = OpenSAMLHoKOracle.certificate(certificate);
         Element sig = only(only(header, SECURITY, "Security"), DS, "Signature");
         Element data = only(only(sig, DS, "KeyInfo"), DS, "X509Data");
         byte[] der = Base64.getMimeDecoder().decode(only(data, DS, "X509Certificate").getTextContent());
         if (!Arrays.equals(cert.getEncoded(), der)) throw new GeneralSecurityException("unregistered presenter");
+        if (compat) {
+            ECPProofOracle.verifyProjection(sig, cert.getPublicKey());
+            return;
+        }
         var factory = XMLSignatureFactory.getInstance("DOM");
         var ctx = new DOMValidateContext(cert.getPublicKey(), sig);
         ctx.setProperty("org.jcp.xml.dsig.secureValidation", true);
@@ -50,7 +54,8 @@ public class OpenSAMLServer {
 
     static byte[] reply(HttpExchange exchange, String[] a) throws Exception {
         String path = exchange.getRequestURI().toString();
-        boolean login = path.equals("/sso");
+        boolean compat = path.equals("/cs01");
+        boolean login = compat || path.equals("/sso");
         if (!login && !path.equals("/pdp")) throw new IllegalArgumentException(path);
         byte[] raw = exchange.getRequestBody().readNBytes(1024*1024);
         if (raw.length == 1024*1024) throw new IllegalArgumentException("size limit");
@@ -60,7 +65,7 @@ public class OpenSAMLServer {
             throw new IllegalArgumentException("SOAP");
         Element body = only(env, SOAP, "Body");
         Element message = only(body, OpenSAMLAuthorityOracle.NS, login?"AuthnRequest":"AuthzDecisionQuery");
-        if (login) presenter(only(env, SOAP, "Header"), a[4]);
+        if (login) presenter(only(env, SOAP, "Header"), a[4], compat);
         var request = (RequestAbstractType)XMLObjectSupport.getUnmarshaller(message).unmarshall(message);
         OpenSAMLAuthorityOracle.verify(request, OpenSAMLHoKOracle.certificate(a[3]).getPublicKey());
         if (!a[6].equals(request.getIssuer().getValue()) || !(a[0]+path).equals(request.getDestination()) ||
