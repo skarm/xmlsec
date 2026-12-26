@@ -38,6 +38,30 @@ functional tests may use `t.Parallel`; cleanup must wait for their subtests.
 `make docs` checks Markdown links and the [conformance register](conformance.md).
 It does not execute cited tests or prove standards conformance.
 
+## Review the offline XML Schema catalog
+
+Use the [pinned XML Schema inputs](xml-profile-review.md#reproduction)
+in `$D`. Run from the repository root.
+
+```sh
+go run ./tests/cmd/xmlprofile xsd-review "$D" > "$D/exceptions.tsv"
+go run ./tests/cmd/xmlprofile xsd "$D" > "$D/default.tsv"
+go run ./tests/cmd/xmlprofile xsd-consistent "$D" > "$D/consistent.tsv"
+```
+
+The review command checks the default policy. It compares each exception
+with the two published review files in `docs`, including multiplicity,
+the input failure stage or the outcome of an unscored probe. Output columns
+are status, edition, set, test, expected validity, path, publisher status
+or exclusion reason, and observed outcome. A zero exit means the recorded
+outcomes were reproduced. Rows marked FAIL still disagree with the publisher.
+
+For each edition the command also checks the SHA-256 digest of the ordered
+`ok` rows, using columns 1 through 8 of the raw TSV with LF endings. A change
+in a successful case cannot hide behind an unchanged count. Review the
+raw differences before updating any expected outcomes. Keep the optional
+single-location comparison separate from the default catalog results.
+
 ## Performance
 
 See [performance](performance.md#measure-the-current-code) for benchmarks,

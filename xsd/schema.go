@@ -72,14 +72,20 @@ type CompileOptions struct {
 	MaxSchemaDocuments int
 	// MaxSchemaBytes bounds the total loaded schema bytes. Zero selects 16 MiB.
 	MaxSchemaBytes int
+	// RequireConsistentLocations rejects different instance hints for the
+	// same namespace, including the absent namespace. It compares URI strings
+	// after XSD whitespace collapse, without resolving them against a base.
+	// XSD 1.0 also rejects late hints even when the locations agree.
+	RequireConsistentLocations bool
 }
 
 // Schema is an immutable compiled schema, safe to validate concurrently.
 type Schema struct {
-	namespaces        map[string]struct{}
-	limits            document.Limits
-	version           Version
-	attributeDefaults bool
+	namespaces                 map[string]struct{}
+	limits                     document.Limits
+	version                    Version
+	attributeDefaults          bool
+	requireConsistentLocations bool
 
 	targetNamespace   string
 	elemFormQualified bool // elementFormDefault="qualified"
@@ -199,6 +205,7 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 	compiled.namespaces = namespaces.result()
 	compiled.limits = options.XMLLimits
 	compiled.attributeDefaults = attributeDefaults
+	compiled.requireConsistentLocations = options.RequireConsistentLocations
 
 	return compiled, nil
 }

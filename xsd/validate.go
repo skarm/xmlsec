@@ -217,8 +217,18 @@ func (s *Schema) validateInstance(ctx context.Context, instance *document.Docume
 	var diag firstDiagnostic
 
 	root := owned.DocumentElement()
-	if s.version == Version10 {
-		if err := checkLocationOrder(ctx, root, map[string]bool{}); err != nil {
+
+	if s.version == Version10 || s.requireConsistentLocations {
+		var hints instanceLocations
+		if s.version == Version10 {
+			hints.used = make(map[string]bool)
+		}
+
+		if s.requireConsistentLocations {
+			hints.locations = make(map[string]string)
+		}
+
+		if err := hints.check(ctx, root); err != nil {
 			return nil, errors.Join(ErrValidation, err)
 		}
 	}
@@ -667,32 +677,62 @@ func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns m
 	return []AtomicValue{item}, normalized, nil
 }
 
-// XSD 1.0 §4.3.2 checks instance hints in document order, even when
-// the application supplies the schema. No location is dereferenced.
-func checkLocationOrder(ctx context.Context, e *xdm.Element, seen map[string]bool) error {
+// XSD 1.0 §4.3.2 constrains the order of hints and namespace use.
+// Applications may independently require a single location per namespace.
+// Both maps are scoped to one assessment. Neither mode dereferences hints.
+type instanceLocations struct {
+	used      map[string]bool
+	locations map[string]string
+}
+
+func (h instanceLocations) record(namespace, location string) error {
+	if h.used[namespace] {
+		if namespace == "" {
+			return errors.New("late xsi:noNamespaceSchemaLocation")
+		}
+
+		return errors.New("late xsi:schemaLocation")
+	}
+
+	if h.locations != nil {
+		if prior, ok := h.locations[namespace]; ok && prior != location {
+			return errors.New("conflicting schema locations for one namespace")
+		}
+
+		h.locations[namespace] = location
+	}
+
+	return nil
+}
+
+func (h instanceLocations) check(ctx context.Context, e *xdm.Element) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	if seen[""] && e.GetAttributeNodeNS(attrNoNSSchemaLocation, InstanceNamespace) != nil {
-		return errors.New("late xsi:noNamespaceSchemaLocation")
+	if value, ok := e.GetAttributeNS(attrNoNSSchemaLocation, InstanceNamespace); ok {
+		if err := h.record("", lexical.NormalizeWhiteSpace(value, lexical.WhiteSpaceCollapse)); err != nil {
+			return err
+		}
 	}
 
 	if value, ok := e.GetAttributeNS(attrSchemaLocation, InstanceNamespace); ok {
 		tokens := xsiSchemaLocationTokens(value)
 		for i := 0; i+1 < len(tokens); i += 2 {
-			if seen[tokens[i]] {
-				return errors.New("late xsi:schemaLocation")
+			if err := h.record(tokens[i], tokens[i+1]); err != nil {
+				return err
 			}
 		}
 	}
 
-	seen[e.URI()] = true
-	e.ForEachAttributeValue(func(_, ns, _ string) bool { seen[ns] = true; return true })
+	if h.used != nil {
+		h.used[e.URI()] = true
+		e.ForEachAttributeValue(func(_, ns, _ string) bool { h.used[ns] = true; return true })
+	}
 
 	for child := range xdm.Children(e) {
 		if n, ok := xdm.AsNode[*xdm.Element](child); ok {
-			if err := checkLocationOrder(ctx, n, seen); err != nil {
+			if err := h.check(ctx, n); err != nil {
 				return err
 			}
 		}

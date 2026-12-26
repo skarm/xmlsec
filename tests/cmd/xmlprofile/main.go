@@ -18,10 +18,13 @@ import (
 )
 
 const (
-	inputError = "input"
-	origin     = "https://suite.invalid/"
-	edition11  = "1.1"
-	skipped    = "skip"
+	inputError   = "input"
+	edition10    = "1.0"
+	disagreement = "FAIL"
+	accepted     = "valid"
+	origin       = "https://suite.invalid/"
+	edition11    = "1.1"
+	skipped      = "skip"
 )
 
 // Large catalog documents and character-class fixtures exceed the host
@@ -35,11 +38,14 @@ func catalogLimits() document.Limits {
 	return l
 }
 
-type suite struct{ root *os.Root }
+type suite struct {
+	root                       *os.Root
+	requireConsistentLocations bool
+}
 
 func main() {
 	if len(os.Args) != 3 {
-		panic("usage: xmlprofile xml|xsd DIRECTORY")
+		panic("usage: xmlprofile xml|xsd|xsd-consistent|xsd-review DIRECTORY")
 	}
 
 	root, e := os.OpenRoot(os.Args[2])
@@ -48,14 +54,22 @@ func main() {
 	}
 	defer func() { _ = root.Close() }()
 
-	s := suite{root}
+	s := suite{root: root}
 
 	var err error
 
 	switch os.Args[1] {
 	case "xml":
 		err = s.xmlCatalog(context.Background())
-	case "xsd":
+	case "xsd-review":
+		var counts map[string]int
+
+		counts, err = s.review(context.Background(), os.DirFS("docs"), os.Stdout)
+		if err == nil {
+			fmt.Fprintln(os.Stderr, "Reviewed XSD observations", counts)
+		}
+	case "xsd", "xsd-consistent":
+		s.requireConsistentLocations = os.Args[1] == "xsd-consistent"
 		err = s.schemas(context.Background(), printObservation)
 	default:
 		panic("unknown catalog")
@@ -189,7 +203,7 @@ func (s suite) xmlCase(ctx context.Context, base string, a map[string]string) {
 		if errors.As(err, &pe) || errors.Is(err, document.ErrLimit) {
 			status = inputError
 		} else if (err != nil) != (a["TYPE"] == "not-wf") {
-			status = "FAIL"
+			status = disagreement
 		}
 	}
 

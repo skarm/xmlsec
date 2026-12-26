@@ -688,6 +688,8 @@ func (vc *validationContext) canonicalValueKey(ctx context.Context, raw string, 
 	// through that same chain.
 	switch resolveVariety(td) {
 	case typeVarietyList:
+		defer vc.scopeLegacyGMonth(td)()
+
 		item := resolveItemType(td)
 		if item == nil {
 			return raw
@@ -695,6 +697,8 @@ func (vc *validationContext) canonicalValueKey(ctx context.Context, raw string, 
 
 		return vc.canonicalListKey(ctx, raw, fieldNode, item)
 	case typeVarietyUnion:
+		defer vc.scopeLegacyGMonth(td)()
+
 		// The active member of a union value is the first DIRECT member
 		// (declaration order, descending nested unions only when the value
 		// validates against the wrapper) the value actually VALIDATES against —

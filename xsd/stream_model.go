@@ -18,7 +18,8 @@ type StreamDocumentModel struct {
 // attributes on the envelope are outside this model.
 func (s *Schema) PlanStreamDocument(root, namedType document.Name) (StreamDocumentModel, bool) {
 	var model StreamDocumentModel
-	if s == nil || s.elements == nil {
+	// Location consistency requires shared state across records.
+	if s == nil || s.elements == nil || s.requireConsistentLocations {
 		return model, false
 	}
 

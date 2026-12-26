@@ -300,5 +300,53 @@ func reviewSuite(t *testing.T) suite {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	return suite{root}
+	return suite{root: root}
+}
+
+// Compare both policies on the same publisher groups. Two stable tests
+// deliberately expect acceptance where five queried tests expect rejection.
+func TestXSDConsistentLocations(t *testing.T) {
+	s := reviewSuite(t)
+	const ref = "msMeta/Additional_w3c.xml"
+	var catalog set
+	if err := s.readXML(ref, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{
+		"addB156.i": "stable", "addB158.i": "stable",
+		"addB159.i": "queried", "addB161.i": "queried", "addB162.i": "queried",
+		"addB164.i": "queried", "addB166.i": "queried",
+	}
+	for _, g := range catalog.Groups {
+		for _, instance := range g.Instances {
+			state, ok := expected[instance.Name]
+			if !ok {
+				continue
+			}
+			delete(expected, instance.Name)
+			if instance.Current.Status != state || (instance.expected(edition11) == accepted) != (state == "stable") {
+				t.Fatal(instance.Name, "publisher metadata changed")
+			}
+			for _, strict := range []bool{false, true} {
+				s.requireConsistentLocations = strict
+				seen := false
+				s.runGroup(t.Context(), ref, g, edition11, func(o observation) {
+					if o.entry.Name != instance.Name {
+						return
+					}
+					seen = true
+					checkValidity(t, o.err, xsd.ErrValidation, !strict)
+					if (o.status == "ok") != (strict == (state == "queried")) || (o.status != "ok" && o.status != disagreement) {
+						t.Errorf("%s strict=%t: %s (%v)", instance.Name, strict, o.status, o.err)
+					}
+				})
+				if !seen {
+					t.Fatal(instance.Name, "missing observation")
+				}
+			}
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatal("missing groups", expected)
+	}
 }

@@ -388,16 +388,20 @@ func resolveUnionMembers(td *typeDefinition) []*typeDefinition {
 	return nil
 }
 
+// A restricted list or union disables the legacy instance spelling for
+// all nested members. Preserve the same choice when building identity keys.
+func (vc *validationContext) scopeLegacyGMonth(td *typeDefinition) func() {
+	previous := vc.allowXSD10LegacyGMonthInstance
+	vc.allowXSD10LegacyGMonthInstance = previous && vc.version == Version10 && typeChainHasNoFacets(td)
+
+	return func() { vc.allowXSD10LegacyGMonthInstance = previous }
+}
+
 // validateUnionValue validates a value against a union type by trying each member type.
 // If all member types fail, a union-level error is reported.
 func validateUnionValue(ctx context.Context, value string, valueNS map[string]string, td *typeDefinition, elemName, filename string, line int, vc *validationContext) error {
 	members := resolveUnionMembers(td)
-	oldAllowLegacyGMonth := vc.allowXSD10LegacyGMonthInstance
-
-	vc.allowXSD10LegacyGMonthInstance = oldAllowLegacyGMonth && typeChainHasNoFacets(td)
-	defer func() {
-		vc.allowXSD10LegacyGMonthInstance = oldAllowLegacyGMonth
-	}()
+	defer vc.scopeLegacyGMonth(td)()
 
 	// First, check restriction facets on the union type itself (e.g., enumeration).
 	// If the type has facets and the value doesn't match them, that's the error.
@@ -546,12 +550,7 @@ func resolveVariety(td *typeDefinition) typeVariety {
 
 // validateListValue validates a space-separated list value against a list type.
 func validateListValue(ctx context.Context, value string, valueNS map[string]string, td *typeDefinition, elemName, filename string, line int, vc *validationContext) error {
-	oldAllowLegacyGMonth := vc.allowXSD10LegacyGMonthInstance
-
-	vc.allowXSD10LegacyGMonthInstance = oldAllowLegacyGMonth && typeChainHasNoFacets(td)
-	defer func() {
-		vc.allowXSD10LegacyGMonthInstance = oldAllowLegacyGMonth
-	}()
+	defer vc.scopeLegacyGMonth(td)()
 
 	// Split value into items by XSD whitespace only (space, tab, CR, LF). Using
 	// strings.Fields would also split on NBSP and other Unicode whitespace,

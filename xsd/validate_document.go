@@ -89,7 +89,13 @@ func fixedValueMatchesInternal(ctx context.Context, instance, fixed string, td *
 	// ever sees it. The union path therefore receives the raw values and lets
 	// each member normalize with its own facet. List and atomic types keep their
 	// type-level normalization.
-	if resolveVariety(td) == typeVarietyUnion {
+	variety := resolveVariety(td)
+	if variety == typeVarietyList || variety == typeVarietyUnion {
+		// Match the member selection made during instance validation.
+		allowXSD10LegacyGMonthInstance = allowXSD10LegacyGMonthInstance && version == Version10 && typeChainHasNoFacets(td)
+	}
+
+	if variety == typeVarietyUnion {
 		return fixedUnionMatches(ctx, instance, fixed, td, instanceNS, fixedNS, schema, version, allowXSD10LegacyGMonthInstance)
 	}
 
@@ -97,7 +103,7 @@ func fixedValueMatchesInternal(ctx context.Context, instance, fixed string, td *
 	ni := lexical.NormalizeWhiteSpace(instance, ws)
 	nf := lexical.NormalizeWhiteSpace(fixed, ws)
 
-	if resolveVariety(td) == typeVarietyList {
+	if variety == typeVarietyList {
 		return fixedListMatches(ctx, ni, nf, td, instanceNS, fixedNS, schema, version, allowXSD10LegacyGMonthInstance)
 	}
 

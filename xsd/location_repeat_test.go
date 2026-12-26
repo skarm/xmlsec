@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/xsd"
 )
 
@@ -24,6 +25,51 @@ func TestRepeatedLocationOrder(t *testing.T) {
 					t.Errorf("edition %v, %s: %v", v, body, err)
 				}
 			}
+		}
+	}
+}
+
+func TestConsistentLocations(t *testing.T) {
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="root"/></xs:schema>`
+	const head = `<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:p="urn:p" `
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s := schema(t, src, xsd.CompileOptions{Version: v, RequireConsistentLocations: true})
+		for _, tc := range []struct {
+			body  string
+			valid bool
+		}{
+			{`xsi:schemaLocation="urn:p a urn:p b"/>`, false},
+			{`xsi:schemaLocation="urn:p a urn:q b"/>`, true},
+			{`xsi:schemaLocation="urn:p a urn:q b"><x xsi:schemaLocation="urn:q b urn:p a"/></root>`, true},
+			{`xsi:schemaLocation="urn:p a"><x><y xsi:schemaLocation="urn:q c urn:p ./a"/></x></root>`, false},
+			{`><x xsi:schemaLocation="urn:p a"/><y xsi:schemaLocation="urn:p b"/></root>`, false},
+			{`xsi:schemaLocation="urn:p a"><p:x/><y xsi:schemaLocation="urn:p a"/></root>`, v == xsd.Version11},
+			{`xsi:noNamespaceSchemaLocation="a b"><x xsi:noNamespaceSchemaLocation="  a&#x9; b  "/></root>`, v == xsd.Version11},
+			{`xsi:noNamespaceSchemaLocation="a"><x xsi:noNamespaceSchemaLocation="b"/></root>`, false},
+			{`xsi:schemaLocation="urn:p b"/>`, true},
+		} {
+			doc := xml(t, head+tc.body)
+			_, err := s.Validate(t.Context(), doc)
+			if tc.valid && err != nil || !tc.valid && !errors.Is(err, xsd.ErrValidation) {
+				t.Errorf("edition %v, %s: %v", v, tc.body, err)
+			}
+		}
+	}
+}
+
+func TestConsistentLocationsRequireWholeInput(t *testing.T) {
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:element name="part" type="xs:string"/>
+		<xs:element name="root"><xs:complexType><xs:sequence>
+		<xs:element ref="part" maxOccurs="unbounded"/>
+		</xs:sequence></xs:complexType></xs:element></xs:schema>`
+	for _, strict := range []bool{false, true} {
+		s := schema(t, src, xsd.CompileOptions{Version: xsd.Version11, RequireConsistentLocations: strict})
+		root := document.Name{Local: "root"}
+		_, envelope := s.PlanStreamEnvelope(root, document.Name{})
+		_, records := s.PlanStreamDocument(root, document.Name{})
+		if envelope == strict || records == strict {
+			t.Errorf("strict=%t: envelope=%t records=%t", strict, envelope, records)
 		}
 	}
 }

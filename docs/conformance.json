@@ -16730,6 +16730,30 @@
           {
             "file": "xsd/catalog_test.go",
             "name": "TestGMonthUnionAnnotation"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocations"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocationsRequireWholeInput"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_test.go",
+            "name": "TestXSDConsistentLocations"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedFixedComparison"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedUnique"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestNotationUnionFallback"
           }
         ],
         "negative": [
@@ -16872,6 +16896,38 @@
           {
             "file": "tests/cmd/xmlprofile/unscored_test.go",
             "name": "TestXSDUnscored"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocations"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocationsRequireWholeInput"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_test.go",
+            "name": "TestXSDConsistentLocations"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/review_gate_test.go",
+            "name": "TestReviewChanges"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/review_gate_test.go",
+            "name": "TestReviewProbeChanges"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedFixedComparison"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedUnique"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestNotationUnionFallback"
           }
         ]
       },
@@ -16898,7 +16954,7 @@
           "docs/xsd-skipped.tsv",
           "tests/cmd/xmlprofile/testdata/ResidualCases.java"
         ],
-        "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications. Isolated Xerces controls cover all 18 cases where it agrees with the publisher, including 22 supplementary character checks against JDK Pattern."
+        "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications. Isolated Xerces controls cover all 18 cases where it agrees with the publisher, including 22 supplementary character checks against JDK Pattern. The optional single-location policy changes seven XSD 1.1 results. Five queried cases agree and two stable cases disagree under that policy."
       },
       "policy": {
         "default": {
@@ -17120,6 +17176,34 @@
           {
             "file": "tests/cmd/xmlprofile/unscored_test.go",
             "name": "TestXSDUnscored"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocations"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocationsRequireWholeInput"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_test.go",
+            "name": "TestXSDConsistentLocations"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedFixedComparison"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedUnique"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestNotationUnionFallback"
+          },
+          {
+            "file": "xsd/catalog_datatypes_test.go",
+            "name": "TestSupplementaryPatternPartitions"
           }
         ],
         "negative": [
@@ -17278,6 +17362,42 @@
           {
             "file": "tests/cmd/xmlprofile/unscored_test.go",
             "name": "TestXSDUnscored"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocations"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocationsRequireWholeInput"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_test.go",
+            "name": "TestXSDConsistentLocations"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/review_gate_test.go",
+            "name": "TestReviewChanges"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/review_gate_test.go",
+            "name": "TestReviewProbeChanges"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedFixedComparison"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestGMonthRestrictedUnique"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestNotationUnionFallback"
+          },
+          {
+            "file": "xsd/catalog_datatypes_test.go",
+            "name": "TestSupplementaryPatternPartitions"
           }
         ]
       },
@@ -17304,7 +17424,7 @@
           "docs/xsd-skipped.tsv",
           "tests/cmd/xmlprofile/testdata/ResidualCases.java"
         ],
-        "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications."
+        "reason": "Xerces agrees on 54 declared-root controls. The original catalogue retains 80,983 binary matches, 46 differences, 20 input errors and 177 exceptions across both editions. See docs/xml-profile-review.md for independent classifications. The optional single-location policy changes seven XSD 1.1 results. Five queried cases agree and two stable cases disagree under that policy."
       },
       "policy": {
         "default": {

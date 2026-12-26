@@ -269,3 +269,88 @@ func TestGMonthUnionAnnotation(t *testing.T) {
 		}
 	}
 }
+
+func TestGMonthRestrictedFixedComparison(t *testing.T) {
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:simpleType name="monthOrText"><xs:union memberTypes="xs:gMonth xs:string"/></xs:simpleType>
+		<xs:simpleType name="months"><xs:list itemType="monthOrText"/></xs:simpleType>
+		<xs:simpleType name="limited"><xs:restriction base="months"><xs:length value="1"/></xs:restriction></xs:simpleType>
+		<xs:simpleType name="patterned"><xs:restriction base="monthOrText"><xs:pattern value=".*"/></xs:restriction></xs:simpleType>
+		<xs:element name="list" type="limited" fixed="--03--"/>
+		<xs:element name="union" type="patterned" fixed="--03--"/>
+		<xs:element name="modern" type="limited" fixed="--03"/>
+		<xs:element name="plain" type="months" fixed="--03"/>
+	</xs:schema>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s := schema(t, source, xsd.CompileOptions{Version: v})
+		for _, name := range []string{"list", "union", "modern", "plain"} {
+			_, err := s.Validate(t.Context(), xml(t, "<"+name+">--03--</"+name+">"))
+			valid := name == "list" || name == "union" || name == "plain" && v == xsd.Version10
+			if valid && err != nil || !valid && !errors.Is(err, xsd.ErrValidation) {
+				t.Errorf("edition %v %s: valid=%t got %v", v, name, valid, err)
+			}
+		}
+	}
+}
+
+func TestGMonthRestrictedUnique(t *testing.T) {
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:simpleType name="monthOrText"><xs:union memberTypes="xs:gMonth xs:string"/></xs:simpleType>
+		<xs:simpleType name="months"><xs:list itemType="monthOrText"/></xs:simpleType>
+		<xs:simpleType name="limited"><xs:restriction base="months"><xs:length value="1"/></xs:restriction></xs:simpleType>
+		<xs:element name="root"><xs:complexType><xs:sequence>
+		<xs:element name="m" type="limited" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
+		<xs:unique name="u"><xs:selector xpath="m"/><xs:field xpath="."/></xs:unique>
+		</xs:element></xs:schema>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		for _, restricted := range []bool{false, true} {
+			src := source
+			if !restricted {
+				src = strings.Replace(src, `type="limited"`, `type="months"`, 1)
+			}
+			s := schema(t, src, xsd.CompileOptions{Version: v})
+			for _, second := range []string{"--03", "--03--"} {
+				_, err := s.Validate(t.Context(), xml(t, "<root><m>--03--</m><m>"+second+"</m></root>"))
+				valid := second == "--03" && (restricted || v == xsd.Version11)
+				if valid && err != nil || !valid && !errors.Is(err, xsd.ErrValidation) {
+					t.Errorf("edition %v restricted=%t second=%q valid=%t got %v", v, restricted, second, valid, err)
+				}
+			}
+		}
+	}
+}
+
+// A bare NOTATION member cannot claim a value merely because the
+// notation exists. The following enumerated type or string may claim it.
+func TestNotationUnionFallback(t *testing.T) {
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+		<xs:notation name="jpeg" public="image/jpeg"/>
+		<xs:notation name="png" public="image/png"/>
+		<xs:simpleType name="image"><xs:restriction base="xs:NOTATION">
+			<xs:enumeration value="jpeg"/>
+		</xs:restriction></xs:simpleType>
+		<xs:simpleType name="format"><xs:union memberTypes="xs:NOTATION image xs:string"/></xs:simpleType>
+		<xs:simpleType name="formats"><xs:list itemType="format"/></xs:simpleType>
+		<xs:element name="doc" type="formats"/>
+	</xs:schema>`
+	s := schema(t, source, xsd.CompileOptions{Version: xsd.Version10})
+	const values = "jpeg png undeclared"
+	doc := xml(t, "<doc>"+values+"</doc>")
+	result, err := s.Validate(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := result.Annotation(doc.Root().Node())
+	if !ok {
+		t.Fatal("missing document annotation")
+	}
+	cast, err := s.ValidateAttributeType(t.Context(), document.Name{Local: "formats"}, values, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, annotation := range []xsd.Annotation{a, cast} {
+		if len(annotation.Values) != 3 || annotation.Values[0].Type.Local != "image" || annotation.Values[0].QName.Local != "jpeg" || annotation.Values[1].Primitive.Local != "string" || annotation.Values[2].Primitive.Local != "string" {
+			t.Errorf("unexpected active members: %+v", annotation.Values)
+		}
+	}
+}

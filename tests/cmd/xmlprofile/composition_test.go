@@ -17,7 +17,7 @@ func TestOfflineComposition(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	s := suite{root}
+	s := suite{root: root}
 	if err = root.Mkdir("xsdtests", 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestOfflineComposition(t *testing.T) {
 	if got := len(d.Root().Children()); got != 2 {
 		t.Fatal(got)
 	}
-	for _, loc := range []string{"base.xsd", "../base.xsd", "https://example.test/base.xsd", "%2fbase.xsd", "missing.xsd", "base.xsd#x"} {
+	for _, loc := range []string{"base.xsd", "../base.xsd", "https://example.test/base.xsd", "%2fbase.xsd", "missing.xsd", "base.xsd#x", "base.xsd\u00a0"} {
 		doc, err := (document.ParseOptions{}).ParseText(t.Context(), `<x xmlns="urn:a" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:a `+loc+`">1</x>`)
 		if err != nil {
 			t.Fatal(err)
@@ -63,7 +63,7 @@ func TestCatalogInternalEntities(t *testing.T) {
 	}
 	defer func() { _ = root.Close() }()
 
-	s := suite{root}
+	s := suite{root: root}
 	const prefix = `<!DOCTYPE schema [<!ENTITY x `
 	const suffix = `>]><schema xmlns="http://www.w3.org/2001/XMLSchema"><element name="&x;"/></schema>`
 
@@ -106,7 +106,7 @@ func TestStandaloneCatalog(t *testing.T) {
 	if err = root.WriteFile("xsdtests/broken.xsd", []byte("<bad>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := suite{root}
+	s := suite{root: root}
 	const head = `<r xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema"`
 	const inline = `><xs:schema><xs:element name="x" type="xs:int"/></xs:schema>`
 	for _, tc := range []struct {

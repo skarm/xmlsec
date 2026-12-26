@@ -41,7 +41,8 @@ type StreamAttribute struct {
 // PlanStreamEnvelope returns a model (when possible) composed of ordered,
 // distinct particles and independently assessable record parts.
 func (s *Schema) PlanStreamEnvelope(root, namedType document.Name) (*StreamEnvelope, bool) {
-	if s == nil || s.elements == nil {
+	// Location consistency requires shared state across records.
+	if s == nil || s.elements == nil || s.requireConsistentLocations {
 		return nil, false
 	}
 

@@ -107,12 +107,21 @@ instances, eight while parsing schema XML and six while compiling schemas.
 The original publisher outcomes remain visible.
 
 XSD 1.0 now preserves the selected gMonth member during instance
-annotation of lists and unions. The cast and default-value rules are
-unchanged. Isolated controls for all 18 cases where Xerces agreed with
+annotation of lists and unions. Fixed-value comparisons and identity constraints now use the same
+member selection for restricted lists and unions. The cast and default-value
+rules are unchanged. Isolated controls for all 18 cases where Xerces agreed with
 the publisher include 14 category patterns. Xerces accepted all 31
 BMP characters and rejected 22 supplementary characters. JDK Pattern
 matched all 53 in the shared syntax. The remaining four controls isolate
 gMonth, late location hints and NOTATION validation.
+
+The [catalog review command](testing.md#review-the-offline-xml-schema-catalog)
+checks all matched rows and 243 exceptions. The optional
+`CompileOptions.RequireConsistentLocations` policy rejects different
+location strings for one namespace. Both runs covered 81,226 observations.
+The policy changed seven XSD 1.1 verdicts. Five queried cases matched and
+two stable cases diverged, giving 80,986 matches and 43 differences.
+The default policy remains unchanged.
 
 ## 5. OCSP and PKI
 

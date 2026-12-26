@@ -116,6 +116,44 @@ totals stay constant. The separate controls below classify those observations
 and exercise the missing configurations. A successful review leaves the 46
 publisher disagreements and 197 non-binary assessments in the raw results.
 
+### Optional consistency check for instance hints
+
+[CompileOptions.RequireConsistentLocations](../xsd/schema.go) enforces an
+application policy across one validation. Each namespace, including the
+absent namespace, can have only one location string after XSD whitespace
+collapse. A repeat is allowed subject to the existing XSD 1.0 ordering
+rule. Relative references are compared as strings, without resolving
+against a base or accessing the network. The check cannot establish
+that two strings refer to the same resource. It disables plans that
+would validate independent records without sharing the hint history.
+The catalog resolver also uses XML whitespace when splitting pairs.
+A non-breaking space stays part of the location.
+
+A full replay with this policy produced **80,986 matches and 43
+differences**. The 20 input failures and 177 other exclusions stayed
+unchanged. All seven changed results were XSD 1.1 instances. The five
+queried addB159, 161, 162, 164 and 166 now match the expected rejection.
+The two stable addB156 and 158 expect acceptance despite different
+locations for the same namespace. The stricter policy rejects those two
+as well. [TestXSDConsistentLocations](../tests/cmd/xmlprofile/residual_test.go)
+checks both policies against those seven original instances. The
+[default XSD 1.1 policy](https://www.w3.org/TR/xmlschema11-1/#schema-loc)
+continues to ignore later hints, and the registers above report only
+that default run.
+
+### Fixed values and unique keys for legacy gMonth instances
+
+The [restricted list and union controls](../xsd/catalog_test.go) reproduced
+four errors in XSD 1.0. With a facet on the enclosing type, a union of
+gMonth and string selects string for `--03--`. Previously the fixed-value
+comparison selected gMonth again, rejecting the identical fixed string for
+both containers and accepting the list against `fixed="--03"`. The same
+selection error made a unique key collide with `--03`. Both comparisons
+now preserve the original choice of member. An unrestricted 1.0 list
+still compares the two month spellings as equal. XSD 1.1 keeps them
+distinct. These controls leave both original 1.1 gMonth differences
+visible.
+
 ### Changes since the 80,914-match run
 
 The first replay resolved 45 of 89 differences. The offline resolver accounts for
@@ -180,7 +218,10 @@ against [UnicodeData 17.0](https://www.unicode.org/Public/17.0.0/ucd/UnicodeData
 (SHA-256 `2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c`).
 The four PrivateUse patterns use the three historical ranges listed in
 [XSD 1.1 §G.4.2.3](https://www.w3.org/TR/xmlschema11-2/#cces-blockesc).
-All 22 match. Separate regression tests enforce the property grammar.
+All 22 match. [TestSupplementaryPatternPartitions](../xsd/catalog_datatypes_test.go)
+checks each category, the historical block and the digit escape against
+their complements with a one-character length facet. These controls
+run without a catalog checkout. Separate regression tests enforce the property grammar.
 They reject script names and malformed block escapes while preserving
 the wildcard behavior of syntactically valid unknown blocks in 1.1.
 
@@ -218,7 +259,10 @@ compilation from decisions about individual values.
   passed validation. They cover dynamic `xsi:type` in both editions and
   list items and union members in 1.0. An empty list, an integer selected
   through another union member and an enumerated notation still pass.
-  The disputed 1.1 declaration remains a compilation failure.
+  TestNotationUnionFallback checks the active member in typed lists and
+  attribute casts when a bare member precedes an enumerated restriction
+  and a string alternative. The disputed 1.1 declaration remains a
+  compilation failure.
 - **Unicode.** [XSD 1.1 §G.4.2.3–4](https://www.w3.org/TR/xmlschema11-2/#cces-blockesc)
   preserves case and hyphens. The 1.1 processor now uses the shared
   Unicode 17 block table with exact names. The previous reduced table
@@ -519,9 +563,11 @@ the catalogs offline. Its larger XML limits apply only to diagnostics.
 (cd "$D/xmlconf" && xmllint --nonet --noent --dtdattr xmlconf.xml > ../catalog.xml)
 go run ./tests/cmd/xmlprofile xml "$D" > "$D/xml.tsv"
 go run ./tests/cmd/xmlprofile xsd "$D" > "$D/xsd.tsv"
+go run ./tests/cmd/xmlprofile xsd-review "$D" > "$D/review.tsv"
+go run ./tests/cmd/xmlprofile xsd-consistent "$D" > "$D/consistent.tsv"
 # Put the three Xerces replay jars listed above in D/peer and use a JDK with source-file launch.
 XMLSEC_XMLPROFILE_DIR="$D" XMLSEC_XERCES_CLASSPATH="$D/peer/*" \
-  go test -count=1 -v -run '^TestXSD(CatalogReview|Residual(Causes|Xerces)|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?)$' ./tests/cmd/xmlprofile
+  go test -count=1 -v -run '^TestXSD(CatalogReview|ConsistentLocations|Residual(Causes|Xerces)|InputStagesXerces|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?)$' ./tests/cmd/xmlprofile
 go test -count=1 -tags interop ./c14n -run TestXML11Canonicalization
 go test -count=1 -tags interop ./document -run 'TestXMLContracts|TestXMLListTypesLibxml'
 go test -count=1 -tags interop ./tests/interop -run TestXML11JAXP -suite portable,xmlsec

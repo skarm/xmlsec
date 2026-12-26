@@ -70,7 +70,7 @@ func (s suite) schemas(ctx context.Context, emit func(observation)) error {
 		}
 
 		for _, g := range tests.Groups {
-			for _, v := range []string{"1.0", edition11} {
+			for _, v := range []string{edition10, edition11} {
 				if tests.includes(g, v) {
 					s.runGroup(ctx, r.Href, g, v, emit)
 				}
@@ -160,8 +160,8 @@ func (s suite) runGroup(ctx context.Context, ref string, g group, v string, emit
 			}
 
 			status, reason = "unscored", why
-		} else if status == "ok" && (err == nil) != (want == "valid") {
-			status = "FAIL"
+		} else if status == "ok" && (err == nil) != (want == accepted) {
+			status = disagreement
 		}
 
 		emit(observation{status, v, ref, want, p, reason, t, err})
@@ -188,7 +188,7 @@ func (t test) unscored(v, want string) string {
 		return "no expectation for edition"
 	}
 
-	if want != "valid" && want != "invalid" {
+	if want != accepted && want != "invalid" {
 		return want
 	}
 
@@ -215,7 +215,7 @@ func (s suite) options(file, v string, composed bool) xsd.CompileOptions {
 		file = "__catalog__.xsd"
 	}
 
-	opt := xsd.CompileOptions{XMLLimits: catalogLimits(), BaseURI: origin + file, Resolver: resource.ResolverFunc(s.schemaSource)}
+	opt := xsd.CompileOptions{RequireConsistentLocations: s.requireConsistentLocations, XMLLimits: catalogLimits(), BaseURI: origin + file, Resolver: resource.ResolverFunc(s.schemaSource)}
 	if v == edition11 {
 		opt.Version = xsd.Version11
 	}

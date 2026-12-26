@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/internal/transform/xdm/lexical"
 	"github.com/skarm/xmlsec/xsd"
 )
 
@@ -192,13 +193,13 @@ func (s suite) instanceSchema(ctx context.Context, schema *xsd.Schema, roots []l
 	}
 	pairs, _ := doc.Root().Attribute(document.Name{Space: xsd.InstanceNamespace, Local: schemaHint})
 
-	fields := strings.Fields(pairs)
+	fields := lexical.XSDFields(pairs)
 	for i := 1; i < len(fields); i += 2 {
 		add(fields[i-1], fields[i])
 	}
 
 	if loc, ok := doc.Root().Attribute(document.Name{Space: xsd.InstanceNamespace, Local: "noNamespaceSchemaLocation"}); ok {
-		add("", strings.TrimSpace(loc))
+		add("", lexical.NormalizeWhiteSpace(loc, lexical.WhiteSpaceCollapse))
 	}
 
 	if schema == nil && hintErr != nil {
