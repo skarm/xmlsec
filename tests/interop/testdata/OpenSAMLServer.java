@@ -1,4 +1,4 @@
-// Loopback test IdP and PDP. A single pinned presenter represents alice.
+// Loopback test IdP, mapping service and PDP. A single pinned presenter represents alice.
 import com.sun.net.httpserver.*;
 import java.io.*;
 import java.net.*;
@@ -56,9 +56,10 @@ public class OpenSAMLServer {
         String path = exchange.getRequestURI().toString();
         boolean compat = path.equals("/cs01");
         boolean login = compat || path.equals("/sso");
-        if (!login && !path.equals("/pdp")) throw new IllegalArgumentException(path);
         byte[] raw = exchange.getRequestBody().readNBytes(1024*1024);
         if (raw.length == 1024*1024) throw new IllegalArgumentException("size limit");
+        if (a.length == 6) return OpenSAMLMapping.reply(raw, path, a, seen);
+        if (!login && !path.equals("/pdp")) throw new IllegalArgumentException(path);
         var doc = DetachedOracle.builder().parse(new ByteArrayInputStream(raw));
         Element env = doc.getDocumentElement();
         if (!SOAP.equals(env.getNamespaceURI()) || !"Envelope".equals(env.getLocalName()))

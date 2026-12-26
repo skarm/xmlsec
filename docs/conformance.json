@@ -845187,13 +845187,18 @@
           {
             "file": "tests/interop/saml_authority_test.go",
             "name": "TestOpenSAMLAuthorityContracts"
+          },
+          {
+            "file": "tests/interop/saml_mapping_http_test.go",
+            "name": "TestOpenSAMLMappingHTTPS"
           }
         ],
         "fixtures": [
           "tests/interop/testdata/OpenSAMLAuthorityOracle.java",
-          "tests/interop/testdata/OpenSAMLMapping.java"
+          "tests/interop/testdata/OpenSAMLMapping.java",
+          "tests/interop/testdata/OpenSAMLServer.java"
         ],
-        "reason": "OpenSAML and Go exchange independently produced mapping requests and replies, including failure handling. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response."
+        "reason": "OpenSAML and Go exchange independently produced mapping requests and replies, including failure handling. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response. The loopback OpenSAML mapping service selects the target key from signed metadata and rejects stale or untrusted metadata, a non-encryption key and replay."
       },
       "policy": {
         "default": {
@@ -845284,13 +845289,18 @@
           {
             "file": "tests/interop/saml_authority_test.go",
             "name": "TestOpenSAMLAuthorityContracts"
+          },
+          {
+            "file": "tests/interop/saml_mapping_http_test.go",
+            "name": "TestOpenSAMLMappingHTTPS"
           }
         ],
         "fixtures": [
           "tests/interop/testdata/OpenSAMLAuthorityOracle.java",
-          "tests/interop/testdata/OpenSAMLMapping.java"
+          "tests/interop/testdata/OpenSAMLMapping.java",
+          "tests/interop/testdata/OpenSAMLServer.java"
         ],
-        "reason": "OpenSAML and Go exchange independently produced mapping requests and replies, including failure handling. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response."
+        "reason": "OpenSAML and Go exchange independently produced mapping requests and replies, including failure handling. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response. The loopback OpenSAML mapping service selects the target key from signed metadata and rejects stale or untrusted metadata, a non-encryption key and replay."
       },
       "policy": {
         "default": {
@@ -865060,14 +865070,19 @@
           {
             "file": "tests/interop/saml_authority_test.go",
             "name": "TestOpenSAMLAuthorityContracts"
+          },
+          {
+            "file": "tests/interop/saml_mapping_http_test.go",
+            "name": "TestOpenSAMLMappingHTTPS"
           }
         ],
         "fixtures": [
           "tests/interop/testdata/OpenSAMLAuthorityOracle.java",
           "tests/interop/saml_authority_test.go",
-          "tests/interop/testdata/OpenSAMLMapping.java"
+          "tests/interop/testdata/OpenSAMLMapping.java",
+          "tests/interop/testdata/OpenSAMLServer.java"
         ],
-        "reason": "OpenSAML reads IdP mapping metadata and exchanges signed requests, responses and failure. Wrong destination, wrong correlation and wrong target federation fail. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response."
+        "reason": "OpenSAML reads IdP mapping metadata and exchanges signed requests, responses and failure. Wrong destination, wrong correlation and wrong target federation fail. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response. The loopback OpenSAML mapping service selects the target key from signed metadata and rejects stale or untrusted metadata, a non-encryption key and replay."
       },
       "policy": {
         "default": {
@@ -865242,13 +865257,18 @@
           {
             "file": "tests/interop/saml_authority_test.go",
             "name": "TestOpenSAMLAuthorityContracts"
+          },
+          {
+            "file": "tests/interop/saml_mapping_http_test.go",
+            "name": "TestOpenSAMLMappingHTTPS"
           }
         ],
         "fixtures": [
           "tests/interop/saml_encryption_test.go",
-          "tests/interop/testdata/OpenSAMLMapping.java"
+          "tests/interop/testdata/OpenSAMLMapping.java",
+          "tests/interop/testdata/OpenSAMLServer.java"
         ],
-        "reason": "xmlsec1 decrypts the EncryptedID and verifies the nested authority signature. Go rejects the wrong audience. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response."
+        "reason": "xmlsec1 decrypts the EncryptedID and verifies the nested authority signature. Go rejects the wrong audience. Go and OpenSAML exchange signed SOAP files containing a NameID or limited assertion encrypted for a distinct target. The requester cannot decrypt either response. The loopback OpenSAML mapping service selects the target key from signed metadata and rejects stale or untrusted metadata, a non-encryption key and replay."
       },
       "policy": {
         "default": {
@@ -865340,13 +865360,19 @@
           {
             "file": "tests/interop/saml_authority_test.go",
             "name": "TestOpenSAMLAuthorityContracts"
+          },
+          {
+            "file": "tests/interop/saml_mapping_http_test.go",
+            "name": "TestOpenSAMLMappingHTTPS"
           }
         ],
         "fixtures": [
           "tests/interop/testdata/OpenSAMLAuthorityOracle.java",
-          "tests/interop/saml_authority_test.go"
+          "tests/interop/saml_authority_test.go",
+          "tests/interop/testdata/OpenSAMLServer.java",
+          "tests/interop/testdata/OpenSAMLMapping.java"
         ],
-        "reason": "OpenSAML reads IdP mapping metadata and exchanges signed requests, responses and failure. Wrong destination, wrong correlation and wrong target federation fail."
+        "reason": "OpenSAML reads IdP mapping metadata and exchanges signed requests, responses and failure. Wrong destination, wrong correlation and wrong target federation fail. The loopback OpenSAML mapping service selects the target key from signed metadata and rejects stale or untrusted metadata, a non-encryption key and replay."
       },
       "policy": {
         "default": {

@@ -247,9 +247,9 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 	server := httptest.NewTLSServer(mux)
 	defer server.Close()
 	recipient := server.URL + "/acs"
-	origin, transport := startOpenSAMLServer(t, f, idpKey, spKey, client, issuer, audience, recipient)
+	origin, transport := startOpenSAMLServer(t, f, idpKey, spKey, client.certificate, issuer, audience, recipient)
 	pdp := &metadata.RoleDescriptor{Keys: []metadata.KeyDescriptor{{Use: "signing", CertificateDER: idpKey.cert.Raw}}, Endpoints: map[string][]metadata.Endpoint{metadata.AuthzService: {{Binding: metadata.SOAP, Location: origin + "/pdp"}}}}
-	service, partners, replays := newHoKPeerSP(t, issuer, audience, recipient, origin+"/sso", idpKey.cert.Raw, spKey.cert.Raw, spKey.signer, pdp)
+	envelopedSP, partners, replays := newHoKPeerSP(t, issuer, audience, recipient, origin+"/sso", idpKey.cert.Raw, spKey.cert.Raw, spKey.signer, pdp)
 	for _, mode := range []string{"enveloped", "cs01-compat"} {
 		t.Run("peer-"+mode, func(t *testing.T) {
 			endpoint := origin + "/sso"
@@ -285,14 +285,19 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			}
 		}
 	})
-	for _, scenario := range []string{"single-keyinfo", "alternative-keyinfo", "jdk-cs01-compat"} {
+	for _, scenario := range []string{"single-keyinfo", "alternative-keyinfo", "jdk-cs01-compat", "jdk-cs01-alternative-keyinfo"} {
 		t.Run(scenario, func(t *testing.T) {
-			alternative := scenario != "single-keyinfo"
+			alternative := scenario == "alternative-keyinfo" || scenario == "jdk-cs01-alternative-keyinfo"
+			compat := scenario == "jdk-cs01-compat" || scenario == "jdk-cs01-alternative-keyinfo"
+			service := envelopedSP
+			if compat {
+				service, _, _ = newHoKPeerSP(t, issuer, audience, recipient, origin+"/cs01", idpKey.cert.Raw, spKey.cert.Raw, spKey.signer, nil)
+			}
 			browser := bytes.Repeat([]byte{31}, 32)
 			var challenge []byte
 			var requestID string
 			resource := server.URL + "/resource"
-			if alternative {
+			if alternative || compat {
 				out, err := service.Begin(t.Context(), sp.BeginOptions{IDP: issuer, Binding: metadata.PAOS, HolderOfKey: true, At: at, BrowserBinding: browser})
 				if err != nil {
 					t.Fatal(err)
@@ -317,7 +322,24 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 				t.Fatal(err)
 			}
 			var raw []byte
-			if alternative {
+			if compat && !alternative {
+				request, err := x.ToIDP(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				input := write(t, filepath.Join(f.work, "jdk-idp-input.xml"), xmlBytes(t, request))
+				output := filepath.Join(f.work, "jdk-idp-proof.xml")
+				java(t, f, "ECPProofOracle", client.private, client.certificate, input, output, c14n.Exclusive, client.method, "cs01-compat")
+				signed := read(t, output)
+				if _, err := ecp.VerifyEnvelopedXML(t.Context(), signed, proof.Options{}); err == nil {
+					t.Fatal("CS01 request accepted as enveloped")
+				}
+				if _, err := ecp.VerifyCS01CompatXML(t.Context(), signed, proof.Options{}); err != nil {
+					t.Fatal(err)
+				}
+				raw = postHoK(t, transport, origin+"/cs01", signed, http.StatusOK)
+				postHoK(t, transport, origin+"/cs01", signed, http.StatusForbidden)
+			} else if alternative {
 				output := filepath.Join(f.work, "opensaml-response.xml")
 				oracle(t, "issue", idpKey.private, idpKey.certificate, client.certificate, output, issuer, audience, recipient, requestID, at.Format(time.RFC3339Nano), spKey.certificate)
 				raw = read(t, output)
@@ -341,7 +363,7 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			proofFile := filepath.Join(f.work, "jdk-paos-proof.xml")
 			mode := "enveloped"
 			verify, reject := ecp.VerifyEnvelopedXML, ecp.VerifyCS01CompatXML
-			if scenario == "jdk-cs01-compat" {
+			if compat {
 				mode = "cs01-compat"
 				verify, reject = reject, verify
 			}
@@ -366,7 +388,7 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 			if _, err := service.ConsumeECP(t.Context(), wrong, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: browser}); err == nil {
 				t.Fatal("independent HoK return accepted proof of another key")
 			}
-			if alternative {
+			if alternative || compat {
 				assertion, err := service.ConsumeECP(t.Context(), p, sp.ConsumeOptions{At: time.Now().UTC(), BrowserBinding: browser})
 				if err != nil || assertion.NameID() != "alice" || !bytes.Equal(assertion.HolderOfKeyCertificate(), client.cert.Raw) {
 					t.Fatalf("independently produced HoK return: %v", err)
@@ -386,7 +408,7 @@ func TestOpenSAMLHoKECPReturn(t *testing.T) {
 	}
 }
 
-func startOpenSAMLServer(t *testing.T, f *interopFixture, idpKey, spKey, client testKey, issuer, audience, recipient string) (string, *http.Client) {
+func startOpenSAMLServer(t *testing.T, f *interopFixture, idpKey, spKey testKey, serverArgs ...string) (string, *http.Client) {
 	t.Helper()
 	cp := f.work + string(os.PathListSeparator) + os.Getenv("OPENSAML_CLASSPATH")
 	compileAuthorityOracle(t, f, cp, filepath.Join(f.root, "tests/interop/testdata/OpenSAMLServer.java"))
@@ -402,7 +424,9 @@ func startOpenSAMLServer(t *testing.T, f *interopFixture, idpKey, spKey, client 
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
 	t.Cleanup(transport.CloseIdleConnections)
 	httpClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	startAuthorityProcess(t, f, "opensaml", "-Djavax.net.ssl.keyStore="+p12, "-Djavax.net.ssl.keyStorePassword=changeit", "-Dlogback.configurationFile="+filepath.Join(f.work, "oracle-logback.xml"), "-cp", cp, "OpenSAMLServer", origin, idpKey.private, idpKey.certificate, spKey.certificate, client.certificate, issuer, audience, recipient)
+	args := make([]string, 0, 10+len(serverArgs))
+	args = append(args, "-Djavax.net.ssl.keyStore="+p12, "-Djavax.net.ssl.keyStorePassword=changeit", "-Dlogback.configurationFile="+filepath.Join(f.work, "oracle-logback.xml"), "-cp", cp, "OpenSAMLServer", origin, idpKey.private, idpKey.certificate, spKey.certificate)
+	startAuthorityProcess(t, f, "opensaml", append(args, serverArgs...)...)
 	waitAuthorityHTTP(t, httpClient, origin+"/sso", http.StatusMethodNotAllowed)
 	return origin, httpClient
 }

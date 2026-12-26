@@ -247,8 +247,25 @@ The test uses AES-256-GCM and RSA-OAEP with SHA-256 and MGF1-SHA256.
 Go also rejects a different signing key, destination, request ID, audience
 or expired assertion. The target explicitly consumes the assertion ID
 in a replay store and rejects a second use. Decryption alone does not
-consume OneTimeUse. The test pins the target key directly and does not
-exercise a deployed mapping service's metadata selection or HTTP transport.
+consume OneTimeUse. The file exchange pins the target key directly.
+
+[`TestOpenSAMLMappingHTTPS`](../tests/interop/saml_mapping_http_test.go)
+runs `authority.Client.Map` against a loopback HTTPS service in a separate
+OpenSAML 5.2.3 JVM. Go selects the SOAP endpoint and verification key from
+locally trusted IdP metadata. For each authorized request the service reads
+a local SP descriptor, verifies its signature with a separate publisher pin
+and checks its entity ID, validity and SAML 2.0 SP role. The test policy
+requires one explicit encryption key. The first descriptor key belongs to
+the requester and is marked for signing. Only the target can decrypt either
+the NameID or the signed limited-use assertion with the tested keys.
+
+The service rejects a wrong requester key, repeated request ID, untrusted
+metadata signer, expired descriptor, wrong entity and signing-only keys.
+Go rejects a response signed by a key outside its IdP metadata. A request
+to map into the requester's namespace receives a signed Requester status
+with subordinate InvalidNameIDPolicy. Go exposes no identifier for that
+failure. This exercises custom test policy and local metadata provisioning.
+Production IdP policy, remote metadata refresh and rollover remain untested.
 
 Deployed-server tests cover Shibboleth AttributeQuery, OpenAM AuthnQuery,
 AssertionIDRequest and Mapping, and Google GSA AuthzDecisionQuery.

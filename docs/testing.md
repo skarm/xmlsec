@@ -176,7 +176,8 @@ other format. The [external peer option](saml.md#ecp-2013-holder-of-key)
 replaces the Java fixture only when an operator supplies `-hok-peer`.
 The Go SP consumes the signed response with a JDK-generated proof over HTTPS. The
 alternative KeyInfo case uses files. A separate JSR 105 producer supplies
-the CS01-compatible proof with an explicit reference digest. The same server checks a signed
+CS01-compatible request and return proofs with an explicit reference
+digest. The same server checks a signed
 AuthzDecisionQuery with Destination and issues two signed Permit assertions
 in a signed response. This exercise uses a purpose-built test IdP. A
 production HoK deployment and full CS01 conformance remain unverified.
@@ -215,7 +216,11 @@ The fixture permits AES-128-CBC/RSA-v1.5 only under an authenticated envelope.
 The loopback connector uses explicit HTTP permission.
 `TestOpenSAMLAuthorityContracts/TargetOnlyMapping` exchanges signed SOAP
 files with separate requester, authority and target keys. Only the target
-can decrypt the NameID or limited assertion. The Go protocol check is
+can decrypt the NameID or limited assertion. `TestOpenSAMLMappingHTTPS`
+exercises both responses through the Go authority client and loopback
+HTTPS. The service reads signed target metadata with a pinned publisher.
+It rejects the wrong entity, expired metadata, invalid signing key, missing
+encryption key and duplicate request ID. The Go protocol check is
 `saml/protocol.TestNameIDMapping`.
 
 Google GSA 4.1.4 returns HTTP 400 for AuthzDecisionQuery with Destination.

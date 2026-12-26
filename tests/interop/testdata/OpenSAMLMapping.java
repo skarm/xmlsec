@@ -1,5 +1,10 @@
 // Fixed SOAP exchange with separate requester, mapping authority and target pins.
-import java.nio.file.Path;
+import java.io.*;
+import java.nio.file.*;
+import java.util.UUID;
+import org.opensaml.saml.saml2.metadata.EntityDescriptor;
+import org.opensaml.security.credential.UsageType;
+import org.opensaml.xmlsec.keyinfo.KeyInfoSupport;
 import java.security.PublicKey;
 import java.time.Instant;
 import javax.xml.transform.TransformerFactory;
@@ -31,8 +36,8 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
             .newValidator().validate(new DOMSource(payload.getDOM()));
     }
 
-    static XMLObject payload(String file, PublicKey pin) throws Exception {
-        var root = DetachedOracle.builder().parse(Path.of(file).toFile()).getDocumentElement();
+    static XMLObject payload(byte[] raw, PublicKey pin) throws Exception {
+        var root = DetachedOracle.builder().parse(new ByteArrayInputStream(raw)).getDocumentElement();
         Envelope soap = (Envelope) XMLObjectSupport.getUnmarshaller(root).unmarshall(root);
         var items = soap.getBody().getUnknownXMLObjects();
         require(soap.getHeader() == null && items.size() == 1);
@@ -44,7 +49,7 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
 
     static Assertion limited(NameID name, Instant at, BasicX509Credential authority) throws Exception {
         Assertion assertion = (Assertion)object(Assertion.DEFAULT_ELEMENT_NAME);
-        assertion.setID("_limited_java");
+        assertion.setID("_limited_"+UUID.randomUUID());
         assertion.setVersion(SAMLVersion.VERSION_20);
         assertion.setIssueInstant(at);
         assertion.setIssuer(issuer(AUTHORITY));
@@ -65,13 +70,12 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
         return assertion;
     }
 
-    static void issue(NameIDMappingRequest request, BasicX509Credential authority,
-                      BasicX509Credential target, boolean restricted, String output) throws Exception {
+    static EncryptedID encrypt(Instant at, BasicX509Credential authority,
+                               BasicX509Credential target, boolean restricted) throws Exception {
         NameID name = (NameID)object(NameID.DEFAULT_ELEMENT_NAME);
         name.setValue("mapped-alice");
         name.setFormat(NameID.PERSISTENT);
         name.setSPNameQualifier(TARGET);
-        Instant at = request.getIssueInstant();
         XMLObject value = restricted ? limited(name, at, authority) : name;
         var data = new DataEncryptionParameters();
         data.setAlgorithm("http://www.w3.org/2009/xmlenc11#aes256-gcm");
@@ -83,15 +87,29 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
             "http://www.w3.org/2009/xmlenc11#mgf1sha256", null));
         EncryptedID id = (EncryptedID)object(EncryptedID.DEFAULT_ELEMENT_NAME);
         id.setEncryptedData(new Encrypter().encryptElement(value, data, key));
+        return id;
+    }
+
+    static byte[] issue(NameIDMappingRequest request, BasicX509Credential authority,
+                        BasicX509Credential target, boolean restricted, Instant at) throws Exception {
         NameIDMappingResponse response = (NameIDMappingResponse)object(NameIDMappingResponse.DEFAULT_ELEMENT_NAME);
-        response.setID(restricted ? "_java_limited" : "_java_name");
+        response.setID("_java_"+UUID.randomUUID());
         response.setVersion(SAMLVersion.VERSION_20);
         response.setIssueInstant(at);
         response.setIssuer(issuer(AUTHORITY));
         response.setDestination(REQUESTER);
         response.setInResponseTo(request.getID());
-        response.setStatus(status(StatusCode.SUCCESS));
-        response.setEncryptedID(id);
+        if (target == null) {
+            var failure = status(StatusCode.REQUESTER);
+            var reason = (StatusCode)object(StatusCode.DEFAULT_ELEMENT_NAME);
+            reason.setValue(StatusCode.INVALID_NAMEID_POLICY);
+            failure.getStatusCode().setStatusCode(reason);
+            response.setStatus(failure);
+            response.setNameID((NameID)XMLObjectSupport.cloneXMLObject(request.getNameID()));
+        } else {
+            response.setStatus(status(StatusCode.SUCCESS));
+            response.setEncryptedID(encrypt(at, authority, target, restricted));
+        }
         Envelope soap = (Envelope)object(Envelope.DEFAULT_ELEMENT_NAME);
         Body body = (Body)object(Body.DEFAULT_ELEMENT_NAME);
         soap.setBody(body);
@@ -100,8 +118,38 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
         var root = XMLObjectSupport.marshall(soap);
         org.opensaml.xmlsec.signature.support.Signer.signObject(response.getSignature());
         schema(response);
-        TransformerFactory.newInstance().newTransformer().transform(new DOMSource(root),
-            new StreamResult(Path.of(output).toFile()));
+        var out = new ByteArrayOutputStream();
+        TransformerFactory.newInstance().newTransformer().transform(new DOMSource(root), new StreamResult(out));
+        return out.toByteArray();
+    }
+
+    // A locally provisioned metadata document, revalidated for every exchange.
+    static BasicX509Credential recipient(String file, PublicKey pin) throws Exception {
+        var entity = (EntityDescriptor)read(file);
+        verify(entity, pin);
+        require(TARGET.equals(entity.getEntityID()) && Instant.now().isBefore(entity.getValidUntil()));
+        var role = entity.getSPSSODescriptor(NS);
+        require(role != null && role.isValid());
+        var keys = role.getKeyDescriptors().stream().filter(k -> k.getUse() == UsageType.ENCRYPTION).toList();
+        require(keys.size() == 1);
+        var certs = KeyInfoSupport.getCertificates(keys.get(0).getKeyInfo());
+        require(certs.size() == 1);
+        return new BasicX509Credential(certs.get(0));
+    }
+
+    static byte[] reply(byte[] raw, String path, String[] args, java.util.Set<String> seen) throws Exception {
+        require(path.equals("/map") || path.equals("/limited"));
+        var request = (NameIDMappingRequest)payload(raw, OpenSAMLHoKOracle.certificate(args[3]).getPublicKey());
+        require((args[0]+path).equals(request.getDestination()) && REQUESTER.equals(request.getIssuer().getValue())
+            && "alice".equals(request.getNameID().getValue())
+            && java.time.Duration.between(request.getIssueInstant(), Instant.now()).abs().toSeconds() < 60
+            && seen.add(request.getID()));
+        var policy = request.getNameIDPolicy();
+        var authority = credential(args[1], args[2]);
+        if (!TARGET.equals(policy.getSPNameQualifier()) || !NameID.PERSISTENT.equals(policy.getFormat())
+            || !Boolean.TRUE.equals(policy.getAllowCreate())) return issue(request, authority, null, false, Instant.now());
+        var target = recipient(args[4], OpenSAMLHoKOracle.certificate(args[5]).getPublicKey());
+        return issue(request, authority, target, path.equals("/limited"), Instant.now());
     }
 
     static XMLObject open(EncryptedID id, BasicX509Credential key) throws DecryptionException {
@@ -115,14 +163,14 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
         var requester = credential(args[2], args[3]);
         var authority = credential(args[4], args[5]);
         var target = credential(args[6], args[7]);
-        var request = (NameIDMappingRequest)payload(args[1], requester.getPublicKey());
+        var request = (NameIDMappingRequest)payload(Files.readAllBytes(Path.of(args[1])), requester.getPublicKey());
         var policy = request.getNameIDPolicy();
         require(ENDPOINT.equals(request.getDestination()) && REQUESTER.equals(request.getIssuer().getValue())
             && "alice".equals(request.getNameID().getValue()) && NameID.PERSISTENT.equals(policy.getFormat())
             && TARGET.equals(policy.getSPNameQualifier()) && Boolean.TRUE.equals(policy.getAllowCreate()));
         for (String kind : new String[]{"name", "limited"}) {
             boolean restricted = kind.equals("limited");
-            var response = (NameIDMappingResponse)payload(args[8]+kind, authority.getPublicKey());
+            var response = (NameIDMappingResponse)payload(Files.readAllBytes(Path.of(args[8]+kind)), authority.getPublicKey());
             require(request.getID().equals(response.getInResponseTo()) && REQUESTER.equals(response.getDestination())
                 && AUTHORITY.equals(response.getIssuer().getValue()) && StatusCode.SUCCESS.equals(response.getStatus().getStatusCode().getValue()));
             try {
@@ -144,7 +192,7 @@ class OpenSAMLMapping extends OpenSAMLAuthorityOracle {
             NameID name = (NameID)value;
             require("mapped-alice".equals(name.getValue()) && NameID.PERSISTENT.equals(name.getFormat())
                 && TARGET.equals(name.getSPNameQualifier()));
-            issue(request, authority, new BasicX509Credential(target.getEntityCertificate()), restricted, args[9]+kind);
+            Files.write(Path.of(args[9]+kind), issue(request, authority, new BasicX509Credential(target.getEntityCertificate()), restricted, request.getIssueInstant()));
         }
     }
 }

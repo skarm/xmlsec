@@ -294,8 +294,11 @@ support for the projection. Each endpoint rejects the other format. Go
 checks both return formats, session binding and replay.
 
 The [JDK proof producer](../tests/interop/testdata/ECPProofOracle.java)
-also generates both return formats over OpenSAML responses. For
-`jdk-cs01-compat` it obtains the digest from an enveloped signature,
+also generates both return formats over OpenSAML responses. In
+`jdk-cs01-compat` the JDK signs both the request to the HTTPS test IdP and
+the return to the Go SP. Go checks the request against both proof formats.
+The IdP accepts the compatibility proof once and rejects the repeated
+request with HTTP 403. On each hop the JDK obtains the digest from an enveloped signature,
 removes that outer signature and supplies the same digest to JSR 105
 when signing a new SignedInfo without Reference transforms. Go accepts
 the resulting proof only through the compatibility verifier. The test
