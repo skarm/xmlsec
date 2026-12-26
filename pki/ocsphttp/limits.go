@@ -37,15 +37,16 @@ type LimitedResponder struct {
 }
 
 // RequestBudget shares one window, peer map and concurrency limit across
-// responders in this process. Use NewRequestBudget and share the pointer.
+// responders in this process. Share the pointer returned by the constructor.
 // Do not copy a RequestBudget.
 type RequestBudget struct {
-	limits RequestLimits
-	mu     sync.Mutex
-	stats  RequestStats
-	start  time.Time
-	used   int
-	peers  map[netip.Addr]int
+	limits         RequestLimits
+	maxReservation time.Duration
+	mu             sync.Mutex
+	stats          RequestStats
+	start          time.Time
+	used           int
+	peers          map[netip.Addr]int
 }
 
 // LimitResponder applies a private process-local budget to one responder.

@@ -188,9 +188,46 @@ Cancellation cannot forcibly interrupt blocking I/O or a signer.
 
 Monitor the owner's Stats and limit connections separately on both
 listeners, including pending admissions. The budget lives in memory.
-Restarting the owner resets counters and reservations. Drain workers and
-allow the previous window to expire before admitting traffic on a replacement.
-Independent owners each grant a full budget.
+With `NewRequestBudget`, restarting the owner immediately resets counters
+and reservations. Drain workers and allow the previous window to expire
+before admitting traffic on a replacement. Independent owners each grant
+a full budget.
+
+### Cold starts after a broker crash
+
+For a single owner with bounded worker lifetimes, use this constructor
+on **every** start, including the first. Stop the previous owner and ensure
+it cannot resume before calling it. Start accepting connections only after
+success. Keep workers on the broker path throughout the outage.
+
+```go
+const reservation = 15 * time.Second
+budget, err := ocsphttp.NewColdStartBudget(ctx, limits, reservation)
+if err != nil {
+    return err
+}
+// Use budget.ServeAdmission(conn, reservation) in the accept loop.
+```
+
+The constructor waits for the longer of `limits.Window` and `reservation`.
+Both intervals start after the last possible grant. Even if the old owner
+failed just after filling a window, that window and any outstanding permits
+have expired by the time the new budget becomes available. The cost is
+the full delay on each attempt, even after long downtime. Cancellation
+during the wait returns a context error and no budget. Retry from scratch.
+There is no persisted state to restore or validate. Stats start at zero.
+Leave `limits.Now` nil. The wait and subsequent windows use Go's monotonic
+clock so wall clock adjustments cannot shorten them.
+
+Keep the window at least as long as the previous window and the reservation
+at least as long as all prior broker and worker timeouts. Do not shorten
+these bounds during handover. The new owner closes streams with a longer
+ServeAdmission timeout before admission. It cannot verify earlier settings,
+worker deadlines or exclusive ownership. Keep worker timeouts shorter than
+the broker timeout and bound all work, including response writes, within
+the reservation. If a worker can outlive that bound, drain or stop it before
+replacement to preserve MaxConcurrent. The wait cannot prevent overlapping
+owners or terminate blocked workers.
 
 ## Operational review
 

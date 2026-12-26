@@ -26,9 +26,44 @@ const (
 	release       = 'R'
 )
 
+// NewColdStartBudget waits out a previous owner's window and reservations
+// before returning an empty budget. Stop the old owner before calling this
+// on every start. Window and maxReservation must cover the previous window
+// and all broker and worker timeouts respectively. The two intervals run
+// concurrently. A custom Now is forbidden so elapsed time is monotonic.
+// Cancellation during startup returns no budget. The context has no effect
+// after startup. This does not coordinate owners or stop uncooperative workers.
+func NewColdStartBudget(ctx context.Context, limits RequestLimits, maxReservation time.Duration) (*RequestBudget, error) {
+	if nilcheck.IsNil(ctx) || limits.Now != nil || maxReservation <= 0 {
+		return nil, pki.ErrPolicy
+	}
+
+	budget, err := NewRequestBudget(limits)
+	if err != nil {
+		return nil, err
+	}
+
+	budget.maxReservation = maxReservation
+
+	timer := time.NewTimer(max(limits.Window, maxReservation))
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		return budget, nil
+	}
+}
+
 // ServeAdmission owns and closes one authenticated worker connection.
 // Call it concurrently on accepted streams from a private listener. The
 // positive timeout caps the entire reservation, including initial reads.
+// A cold-start budget rejects timeouts above its maxReservation.
 // Never expose this protocol on the public OCSP listener.
 func (b *RequestBudget) ServeAdmission(conn net.Conn, timeout time.Duration) {
 	if nilcheck.IsNil(conn) {
@@ -36,7 +71,15 @@ func (b *RequestBudget) ServeAdmission(conn net.Conn, timeout time.Duration) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if b == nil || b.peers == nil || timeout <= 0 || conn.SetDeadline(time.Now().Add(timeout)) != nil {
+	if b == nil || b.peers == nil || timeout <= 0 {
+		return
+	}
+
+	if b.maxReservation > 0 && timeout > b.maxReservation {
+		return
+	}
+
+	if conn.SetDeadline(time.Now().Add(timeout)) != nil {
 		return
 	}
 

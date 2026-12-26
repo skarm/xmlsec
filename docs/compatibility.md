@@ -96,9 +96,10 @@ rejected. The supported profiles below define the scope of interoperability.
   signed freshness, and HTTP caching. Its responder requires a SHA-1 `byKey`
   identifier, which Go FIPS mode disallows. Status lookup, requester trust and
   clock accuracy are application responsibilities.
-  [StaplePolicy and LimitResponder](../pki/ocsphttp/README.md) enable verified
-  TLS status and per-instance HTTP limits. The application refreshes staples
-  and chooses request, address and concurrency budgets.
+  [TLS stapling and responder admission](../pki/ocsphttp/README.md)
+  support optional refresh, process-local limits and a shared private
+  broker. Applications may use a cold-start delay after stopping the
+  previous owner. They choose request, address and concurrency budgets.
 - Standalone historical certificate validation through `pki/history`, using exact
   DER certificates and CRLs or OCSP responses covered by validated RFC 3161 tokens.
   The caller supplies the past validation time, observation time and offline TSA

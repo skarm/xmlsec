@@ -106,8 +106,11 @@ The original publisher outcomes remain visible.
 support opt-in polling and a shared request budget. A private broker
 can enforce the same limits across workers. Process tests cover worker
 exit, timeout, lost connections and missing confirmation. A broker restart
-resets in-memory counters. Deployments must authenticate the transport
-and bound connections and server I/O.
+resets in-memory counters. The optional `NewColdStartBudget` waits for
+the longer of the previous window and maximum reservation lifetime
+before granting a fresh budget. Cancellation returns no budget. Deployments
+must prevent simultaneous owners, bound worker lifetimes, authenticate
+the transport and limit connections and server I/O.
 
 The refresher checks both MaxAge and NextUpdate at publication and use.
 The [TSA journal checks](profile-review-211.md) include concurrent issuer

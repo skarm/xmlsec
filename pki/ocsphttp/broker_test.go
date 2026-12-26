@@ -244,3 +244,104 @@ func TestBrokerMissingConfirmation(t *testing.T) {
 		t.Fatalf("unexpected response: %v", rec)
 	}
 }
+
+func TestColdStartBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limits := ocsphttp.RequestLimits{
+			Window: time.Minute, MaxRequests: 2, MaxConcurrent: 1, MaxPerIP: 1,
+		}
+		for _, reservation := range []time.Duration{time.Second, 2 * time.Minute} {
+			start := time.Now()
+			b, err := ocsphttp.NewColdStartBudget(t.Context(), limits, reservation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if elapsed := time.Since(start); elapsed != max(limits.Window, reservation) || b.Stats() != (ocsphttp.RequestStats{}) {
+				t.Fatalf("elapsed %v stats %+v", elapsed, b.Stats())
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		start := time.Now()
+		if b, err := ocsphttp.NewColdStartBudget(ctx, limits, time.Second); !errors.Is(err, context.Canceled) || b != nil || time.Since(start) != time.Second {
+			t.Fatalf("interrupted startup: budget %v error %v elapsed %v", b, err, time.Since(start))
+		}
+		// A new attempt must wait the full interval even after an interrupted start.
+		start = time.Now()
+		if _, err := ocsphttp.NewColdStartBudget(t.Context(), limits, time.Second); err != nil || time.Since(start) != time.Minute {
+			t.Fatalf("retry: %v elapsed %v", err, time.Since(start))
+		}
+	})
+}
+
+func TestColdStartPolicy(t *testing.T) {
+	limits := ocsphttp.RequestLimits{Window: time.Minute, MaxRequests: 2, MaxConcurrent: 1, MaxPerIP: 1}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	check := func(ctx context.Context, limits ocsphttp.RequestLimits, reservation time.Duration, want error) {
+		t.Helper()
+		if b, err := ocsphttp.NewColdStartBudget(ctx, limits, reservation); !errors.Is(err, want) || b != nil {
+			t.Fatalf("budget %v error %v want %v", b, err, want)
+		}
+	}
+	check(nil, limits, time.Second, pki.ErrPolicy)
+	check(ctx, limits, time.Second, context.Canceled)
+	check(ctx, limits, 0, pki.ErrPolicy)
+	check(ctx, ocsphttp.RequestLimits{}, time.Second, pki.ErrPolicy)
+	limits.Now = func() time.Time { return time.Unix(0, 0) }
+	check(ctx, limits, time.Second, pki.ErrPolicy)
+}
+
+func TestColdStartBroker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const reservation = time.Minute
+		limits := ocsphttp.RequestLimits{Window: time.Second, MaxRequests: 2, MaxConcurrent: 1, MaxPerIP: 1}
+		b, err := ocsphttp.NewColdStartBudget(t.Context(), limits, reservation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resume := make(chan struct{})
+		r, der := brokerResponder(t, func(context.Context) { <-resume })
+		handler := func(timeout time.Duration) http.Handler {
+			t.Helper()
+			h, err := ocsphttp.LimitWithBroker(r, func(context.Context) (net.Conn, error) {
+				client, server := net.Pipe()
+				go b.ServeAdmission(server, timeout)
+				return client, nil
+			}, reservation/2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return h
+		}
+		const first = "192.0.2.1:9000"
+		if rec := brokerRequest(t.Context(), handler(reservation+1), first, der); rec.Code != http.StatusServiceUnavailable || b.Stats() != (ocsphttp.RequestStats{}) {
+			t.Fatalf("excessive timeout: %d stats %+v", rec.Code, b.Stats())
+		}
+		h := handler(reservation)
+		done := make(chan int, 1)
+		go func() { done <- brokerRequest(t.Context(), h, first, der).Code }()
+		synctest.Wait()
+		if b.Stats().InFlight != 1 {
+			t.Fatal(b.Stats())
+		}
+		if rec := brokerRequest(t.Context(), h, first, der); rec.Code != http.StatusTooManyRequests {
+			t.Fatal(rec.Code)
+		}
+		time.Sleep(limits.Window)
+		if rec := brokerRequest(t.Context(), h, first, der); rec.Code != http.StatusServiceUnavailable {
+			t.Fatal(rec.Code)
+		}
+		close(resume)
+		if status := <-done; status != http.StatusOK {
+			t.Fatal(status)
+		}
+		if rec := brokerRequest(t.Context(), h, first, der); rec.Code != http.StatusOK {
+			t.Fatal(rec.Code)
+		}
+		if got := b.Stats(); got != (ocsphttp.RequestStats{Accepted: 2, RateLimited: 1, Busy: 1}) {
+			t.Fatalf("stats %+v", got)
+		}
+	})
+}

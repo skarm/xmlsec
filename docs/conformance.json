@@ -802092,7 +802092,8 @@
           "pki/ocsphttp.RequestBudget.Limit",
           "pki/ocsphttp.RequestBudget.Stats",
           "pki/ocsphttp.RequestBudget.ServeAdmission",
-          "pki/ocsphttp.LimitWithBroker"
+          "pki/ocsphttp.LimitWithBroker",
+          "pki/ocsphttp.NewColdStartBudget"
         ],
         "code": [
           "pki/ocsphttp/limits.go",
@@ -802101,7 +802102,7 @@
       },
       "tests": {
         "status": "covered",
-        "reason": "Mitigate request floods with explicit responder admission limits.",
+        "reason": "Mitigate request floods with explicit responder admission limits. An optional cold start waits for both the previous request window and outstanding reservations to expire.",
         "positive": [
           {
             "file": "pki/ocsphttp/limits_test.go",
@@ -802110,6 +802111,14 @@
           {
             "file": "pki/ocsphttp/broker_test.go",
             "name": "TestBrokerProcesses"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestColdStartBudget"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestColdStartBroker"
           }
         ],
         "negative": [
@@ -802128,6 +802137,14 @@
           {
             "file": "pki/ocsphttp/broker_test.go",
             "name": "TestBrokerMissingConfirmation"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestColdStartPolicy"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestColdStartBroker"
           }
         ]
       },
