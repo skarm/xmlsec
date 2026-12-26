@@ -7,8 +7,9 @@ entries now have a separate local profile described below. All 195 distinct mapp
 interop tests. Test functions shared across requirements ran once per
 profile. The FIPS-only DH test ran separately with GODEBUG=fips140=on.
 
-Each entry gives its local test count and the names of the interoperability
-checks or fixed vector tests. See the register for file paths, local test
+Each entry gives the original review’s local test count and the names of
+its interoperability checks or fixed vector tests. Later additions appear
+in the [integration review](integration-review.md). See the register for file paths, local test
 names, policy and the scope of each comparison. A peer can supply an input
 or a positive control while rejection of unsupported inputs is checked
 locally. Fixed DH vectors were replayed. A fresh independent finite-field
@@ -46,7 +47,9 @@ DH exchange and a deployment side-channel audit were outside this run.
 - `TestXMLSecLegacyEncryption` checks AES-128/192/256-CBC and TripleDES-CBC
   with independently prepared final blocks. Go and 1.3.13 reject a zero
   padding length. Version 1.3.10 returns the full block including its final
-  zero byte. All three remove exactly one byte for a padding length of one.
+  zero byte. Both versions and Go strip one byte or a full block when
+  requested. All reject a length one greater than the block size, even
+  with two blocks of decrypted data.
 - OpenSSL OCSP, timestamp and CMS messages exercised policy, freshness,
   signed attributes, path validation and container boundaries. Mail and
   socket tests used encoded messages and framing controls. No production
@@ -58,22 +61,35 @@ DH exchange and a deployment side-channel audit were outside this run.
 Apache Santuario Java 3.0.6 from `OPENSAML_CLASSPATH`. It keeps the xmlsec1
 diagnostics above separate from the following exchanges.
 
-- Santuario decrypts the original Go RSA-OAEP envelope with both KeySize
-  elements. The Java sender generates a fresh AES key and declares the AES
-  and RSA sizes from the actual keys in its new DOM before serialization.
+- Santuario decrypts Go envelopes declaring AES-256-GCM with either RSA-OAEP
+  2048 or AES-128 key wrap. The Java sender generates a fresh AES key and
+  declares both sizes from the actual keys in its new DOM before serialization.
   The 3.0.6 `setKeySize` serializer writes bare text, so this test constructs
-  those elements explicitly. Go checks the two declarations (256 and 2048)
-  and decrypts the unchanged Java document. Santuario’s handling of incorrect
-  sizes remains untested.
+  those elements explicitly. Go checks both declarations
+  and decrypts each unchanged Java document.
+- Both suites vary one declaration at a time in Go-generated envelopes.
+  For RSA-OAEP, GCM and AES key wrap the incorrect sizes are 3072, 128 and
+  256 respectively. Each method also gets an identical duplicate, zero,
+  minus one and the text `bad`. Go reports `ErrFormat` without plaintext
+  in all 15 cases. Santuario recovers the original bytes in 12 cases.
+  The three nonnumeric values trigger `NumberFormatException`.
+  Both xmlsec1 versions recover the original bytes for all ten GCM and
+  key wrap variants. They reject all five RSA variants at the same
+  unexpected KeySize node as the valid RSA declaration. The GCM variants
+  use AES key wrap to isolate them from this parser limitation.
 - All twelve empty Content combinations (three AES-GCM sizes with RSA-OAEP
   or three AES key wrap sizes) use DOM replacement in both directions. The
   restored documents are compared with the source by canonicalization with
   comments, including the surrounding elements and processing instruction.
+  After a one-bit tag change in separate copies, Java reports
+  `AEADBadTagException` on Go input and Go rejects Java input. Neither
+  returns a restored document.
 - The four direct CBC algorithms use the same OpenSSL final-block generator
   as the xmlsec1 controls. Santuario uses Bouncy Castle for CBC. Both readers
-  reject zero padding length and strip one byte for length one. Java must
-  report a padding exception for the invalid block. Go also decrypts fresh
-  Java CBC ciphertext for the valid plaintext.
+  reject lengths zero and block size plus one. Both strip one byte or a
+  full block for the valid lengths. Java must report a padding exception
+  for each invalid block. Go also decrypts fresh Java CBC ciphertext for
+  both valid plaintexts.
 
 ## XML Encryption failure handling follow-up
 

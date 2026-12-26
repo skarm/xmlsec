@@ -22,9 +22,9 @@ path and status material from local validation for each record in the
 last parallel group. It replays the edited records without detached TSA
 evidence. The new timestamp still takes explicit material. Collection
 cannot recover absent historical evidence. Full XAdES-E-ERS lifecycle
-coverage and cross-vendor end-to-end preservation remain open. Authority, signer role,
-countersignature, policy, algorithm and historical indication checks retain
-their documented scope.
+coverage and cross-vendor end-to-end preservation remain open. Authority,
+signer role, countersignature, policy, algorithm and historical indication
+checks retain their documented scope.
 
 [The DSS comparison](ades-review.md#historical-pki-controls) records two
 differences with EU DSS 6.5.1. Without an archive, both decisions are
@@ -132,22 +132,30 @@ TSAs, further CMS layouts and other metadata profiles remain open.
 [Native controls](profile-review-211.md) retain the original RSA-OAEP
 KeySize and empty-content cases. Apache Santuario Java 3.0.6 and Go
 exchanged explicit AES-GCM 256 and RSA-OAEP 2048 sizes, twelve empty
-Content combinations and four CBC variants in both directions. The Java
-sender declares the sizes from the keys before serialization. Both Go and
-Santuario with Bouncy Castle rejected zero-length CBC padding.
+Content combinations and four CBC variants in both directions. Both
+rejected all twelve modified authentication tags.
 
-xmlsec1 1.3.10 and 1.3.13 reject explicit RSA KeySize 2048 during
-parameter parsing and fail to replace empty XML content after successful
-buffer decryption. Version 1.3.10 also accepts a zero CBC padding length.
-These peer differences remain visible.
+Go rejected all 15 invalid KeySize declarations. Santuario decrypted 12
+and rejected the three nonnumeric values. Both xmlsec1 1.3.10 and 1.3.13
+decrypted all ten invalid GCM and AES wrap declarations. They reject
+RSA KeySize during parameter parsing even for 2048 and fail to replace
+empty XML content after successful buffer decryption.
+
+All tested implementations accepted a full block of CBC padding and
+rejected a length one byte beyond it. Only xmlsec1 1.3.10 accepted zero.
+The Go policy remains unchanged.
 
 ## Verification
 
 Go tests, targeted race tests, vet with the interop build tag, lint,
-module verification and the documentation checker passed. The isolated
-Linux interoperability run reported 2,387 passing tests across 13 reports
-and zero skips. It used the cached native image with pinned dnsjava and
-stock OpenAM inputs mounted read-only. Independent JDK and OpenSSL checks
-also ran on the host. The W3C results above use the combined language and
-schema code and retain the publisher differences. Remote workflow and
-release packaging results are separate from these local checks.
+module verification and the documentation checker passed. The native
+interoperability suite ran directly on macOS with local inputs, JDK 27,
+xmlsec1 1.3.10 and loopback services including DSS 6.5.1. The Linux
+container image was unavailable locally. Twelve package reports passed
+380 tests. The main interop package ran 2,044 tests. A build of xmlsec1
+without libxslt failed three cases and their two parent tests. Rebuilding
+the same release with libxslt and repeating both groups passed all 34
+tests. Across the two runs, all 2,424 distinct test results passed with
+zero skips. Separate XML Encryption controls also ran against xmlsec1
+1.3.13. W3C results above retain the publisher
+differences. Remote CI and release packaging are separate from these checks.

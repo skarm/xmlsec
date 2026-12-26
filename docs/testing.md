@@ -142,8 +142,9 @@ go test -tags=interop -count=1 ./tests/interop \
 
 The pinned OpenSAML classpath also supplies Santuario 3.0.6 and Bouncy
 Castle. Run the [two-way encryption checks](profile-review-211.md)
-for explicit KeySize, empty XML content and CBC padding with the same
-classpath as the OpenSAML tests below.
+with the same classpath as the OpenSAML tests below. Controls include
+15 invalid KeySize declarations, altered tags on empty XML content and
+the boundary lengths of CBC padding.
 
 ```sh
 go test -tags=interop -count=1 ./tests/interop -run '^TestSantuarioEncryption$' -args -suite=opensaml

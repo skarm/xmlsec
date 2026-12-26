@@ -10,6 +10,7 @@ import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.Base64;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.BadPaddingException;
 import javax.crypto.KeyGenerator;
 import javax.crypto.spec.SecretKeySpec;
@@ -55,7 +56,7 @@ class EncryptionOracle {
 
     public static void main(String[] args) throws Exception {
         Init.init();
-        boolean content = args[0].equals("content");
+        boolean content = args[0].equals("content") || args[0].equals("bad-tag");
         boolean cbc = args[1].equals("des") || args[1].equals("aes");
         Key key = readKey(args[1], Path.of(args[2]));
         var factory = DocumentBuilderFactory.newNSInstance();
@@ -72,18 +73,31 @@ class EncryptionOracle {
         if (content) {
             if (!data.getAttribute("Type").equals(ENC + "Content"))
                 throw new AssertionError("expected encrypted content");
-            reader.doFinal(doc, data);
+            try {
+                reader.doFinal(doc, data);
+            } catch (XMLEncryptionException failure) {
+                if (!args[0].equals("bad-tag") || !(failure.getCause() instanceof AEADBadTagException))
+                    throw failure;
+                return;
+            }
+            if (args[0].equals("bad-tag")) throw new AssertionError("accepted bad GCM tag");
             save(doc, args[4]);
         } else {
             try {
                 plain = reader.decryptToByteArray(data);
+            } catch (NumberFormatException failure) {
+                if (!args[0].equals("malformed") || !failure.getMessage().contains("bad"))
+                    throw failure;
+                return;
             } catch (XMLEncryptionException failure) {
                 if (!args[0].equals("invalid") || !(failure.getCause() instanceof BadPaddingException))
                     throw failure;
                 return;
             }
-            if (args[0].equals("invalid")) throw new AssertionError("accepted zero padding");
+            if (args[0].equals("invalid")) throw new AssertionError("accepted invalid padding");
+            if (args[0].equals("malformed")) throw new AssertionError("accepted malformed KeySize");
             Files.write(Path.of(args[4]), plain);
+            if (args[0].equals("read")) return;
             doc = factory.newDocumentBuilder().newDocument();
         }
 
@@ -119,7 +133,7 @@ class EncryptionOracle {
             doc.appendChild(writer.martial(doc, encrypted));
             if (!cbc) {
                 declareSize(doc, 0, session.getEncoded().length * 8);
-                declareSize(doc, 1, ((RSAKey) key).getModulus().bitLength());
+                declareSize(doc, 1, key instanceof RSAKey rsa ? rsa.getModulus().bitLength() : key.getEncoded().length * 8);
             }
         }
         save(doc, args[5]);

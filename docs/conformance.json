@@ -96376,12 +96376,17 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecEncryptionGrammar"
+          },
+          {
+            "file": "tests/interop/santuario_encryption_test.go",
+            "name": "TestSantuarioEncryption"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "tests/interop/testdata/EncryptionOracle.java"
         ],
-        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. xmlsec1 1.3.10 and 1.3.13 reject RSA KeySize 2048 during OAEP parameter parsing in both directions. The positive control has only an AES key size."
+        "reason": "Pinned W3C schemas check order and cardinality. Go and Santuario exchange correct explicit sizes. Go rejects all 15 invalid declarations. Santuario decrypts 12 and rejects three nonnumeric inputs. Both xmlsec1 1.3.10 and 1.3.13 decrypt all ten invalid GCM and AES wrap declarations but reject the RSA KeySize element even with the correct 2048 value."
       },
       "policy": {
         "default": {
@@ -97510,12 +97515,17 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecEncryptionGrammar"
+          },
+          {
+            "file": "tests/interop/santuario_encryption_test.go",
+            "name": "TestSantuarioEncryption"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "tests/interop/testdata/EncryptionOracle.java"
         ],
-        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. xmlsec1 1.3.10 and 1.3.13 reject RSA KeySize 2048 during OAEP parameter parsing in both directions. The positive control has only an AES key size."
+        "reason": "Pinned W3C schemas check order and cardinality. Go and Santuario exchange correct explicit sizes. Go rejects all 15 invalid declarations. Santuario decrypts 12 and rejects three nonnumeric inputs. Both xmlsec1 1.3.10 and 1.3.13 decrypt all ten invalid GCM and AES wrap declarations but reject the RSA KeySize element even with the correct 2048 value."
       },
       "policy": {
         "default": {
@@ -98368,12 +98378,17 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecEncryptionGrammar"
+          },
+          {
+            "file": "tests/interop/santuario_encryption_test.go",
+            "name": "TestSantuarioEncryption"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "tests/interop/testdata/EncryptionOracle.java"
         ],
-        "reason": "Pinned W3C schemas check order and cardinality. xmlsec1 agrees on data and wrapping key sizes. xmlsec1 1.3.10 and 1.3.13 reject RSA KeySize 2048 during OAEP parameter parsing in both directions. The positive control has only an AES key size."
+        "reason": "Pinned W3C schemas check order and cardinality. Go and Santuario exchange correct explicit sizes. Go rejects all 15 invalid declarations. Santuario decrypts 12 and rejects three nonnumeric inputs. Both xmlsec1 1.3.10 and 1.3.13 decrypt all ten invalid GCM and AES wrap declarations but reject the RSA KeySize element even with the correct 2048 value."
       },
       "policy": {
         "default": {
@@ -101194,12 +101209,17 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecLegacyEncryption"
+          },
+          {
+            "file": "tests/interop/santuario_encryption_test.go",
+            "name": "TestSantuarioEncryption"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "tests/interop/testdata/EncryptionOracle.java"
         ],
-        "reason": "OpenSSL constructs controlled zero and one endings. Go and xmlsec1 1.3.13 reject zero. Version 1.3.10 accepts zero contrary to the padding rule. All reject truncated blocks."
+        "reason": "OpenSSL constructs controlled zero and one endings. Go and xmlsec1 1.3.13 reject zero. Version 1.3.10 accepts zero contrary to the padding rule. All reject truncated blocks. Go, Santuario and both xmlsec1 versions accept a full block of padding and reject one byte beyond. Santuario with Bouncy Castle also rejects zero."
       },
       "policy": {
         "default": {
@@ -108440,12 +108460,17 @@
           {
             "file": "tests/interop/encryption_test.go",
             "name": "TestXMLSecEncryption"
+          },
+          {
+            "file": "tests/interop/santuario_encryption_test.go",
+            "name": "TestSantuarioEncryption"
           }
         ],
         "fixtures": [
-          "tests/interop/encryption_test.go"
+          "tests/interop/encryption_test.go",
+          "tests/interop/testdata/EncryptionOracle.java"
         ],
-        "reason": "Ready xmlsec1 bidirectional exchanges cover each GCM key size and direct/RSA/AES-KW routes, including wrong tags. The complete IV12||ciphertext||tag16 layout and empty plaintext are checked by direct standard AEAD controls; empty native XML replacement remains a separate diagnostic."
+        "reason": "Ready xmlsec1 bidirectional exchanges cover each GCM key size and direct/RSA/AES-KW routes, including wrong tags. The complete IV12||ciphertext||tag16 layout and empty plaintext are checked by direct standard AEAD controls; empty native XML replacement remains a separate diagnostic. Go and Santuario exchange twelve empty Content cases and reject each modified tag."
       },
       "policy": {
         "default": {

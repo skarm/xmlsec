@@ -23,25 +23,40 @@ func TestSantuarioEncryption(t *testing.T) {
 	}
 	key := generateKey(t, f.work, nameRSASHA256)
 	suite := encryptionSuite{fixture: f, dir: f.work, key: key}
-	t.Run("KeySize", func(t *testing.T) {
-		c := suite.prepare(t, encryptionRecipe{mode: nameRSA, bits: 256}, false)
-		raw := probeData(t, f, "nextprobe", c.task)
-		raw = insertKeySize(t, raw, enc11+"aes256-gcm", "256")
-		raw = insertKeySize(t, raw, enc11+"rsa-oaep", "2048")
-		write(t, c.ours, raw)
-		run(t, "binary", nameRSA, c.decryptKey, c.ours, c.output, c.theirs, 256)
-		comparePlain(t, f, read(t, c.output), c.plain, false)
-		methods := nodes(tree.Root(xmlDoc(t, read(t, c.theirs))), enc, "EncryptionMethod")
-		if len(methods) != 2 ||
-			attr(methods[0], "Algorithm") != enc11+"aes256-gcm" || text(one(t, methods[0], enc, "KeySize")) != "256" ||
-			attr(methods[1], "Algorithm") != enc11+"rsa-oaep" || text(one(t, methods[1], enc, "KeySize")) != "2048" {
-			t.Fatal("missing explicit GCM or OAEP key size")
-		}
-		c.task[nameMode] = "decrypt"
-		c.task[nameKey] = c.decryptKey
-		c.task[nameInput] = c.theirs
-		comparePlain(t, f, probeData(t, f, "nextprobe", c.task), c.plain, false)
-	})
+	for _, recipe := range []encryptionRecipe{{mode: nameRSA, bits: 256}, {mode: nameWrap, bits: 256, wrap: 128}} {
+		t.Run("KeySize/"+recipe.mode, func(t *testing.T) {
+			algorithm, size := enc11+"rsa-oaep", "2048"
+			if recipe.mode == nameWrap {
+				algorithm, size = enc+"kw-aes128", "128"
+			}
+			c := suite.prepare(t, recipe, false)
+			raw := probeData(t, f, "nextprobe", c.task)
+			raw = insertKeySize(t, raw, enc11+"aes256-gcm", "256")
+			raw = insertKeySize(t, raw, algorithm, size)
+			write(t, c.ours, raw)
+			run(t, "binary", recipe.mode, c.decryptKey, c.ours, c.output, c.theirs, 256)
+			comparePlain(t, f, read(t, c.output), c.plain, false)
+			methods := nodes(tree.Root(xmlDoc(t, read(t, c.theirs))), enc, "EncryptionMethod")
+			if len(methods) != 2 ||
+				attr(methods[0], "Algorithm") != enc11+"aes256-gcm" || text(one(t, methods[0], enc, "KeySize")) != "256" ||
+				attr(methods[1], "Algorithm") != algorithm || text(one(t, methods[1], enc, "KeySize")) != size {
+				t.Fatal("missing explicit GCM or wrapping key size")
+			}
+			c.task[nameMode] = "decrypt" + c.suffix
+			c.task[nameKey] = c.decryptKey
+			c.task[nameInput] = c.theirs
+			comparePlain(t, f, probeData(t, f, "nextprobe", c.task), c.plain, false)
+			suite.invalidKeySizes(t, c, raw, func(t *testing.T, input, output string, malformed bool) {
+				if malformed {
+					run(t, "malformed", recipe.mode, c.decryptKey, input, output, c.theirs, 256)
+					noOutput(t, output)
+					return
+				}
+				run(t, "read", recipe.mode, c.decryptKey, input, output, c.theirs, 256)
+				comparePlain(t, f, read(t, output), c.plain, false)
+			})
+		})
+	}
 
 	content := selectedEncryptionSuite{fixture: f, dir: f.work, key: key, kind: nameContent}
 	_, forms := selectedEncryptionForms()
@@ -62,6 +77,13 @@ func TestSantuarioEncryption(t *testing.T) {
 			c.task["Selection"] = nameEncryptedData
 			c.task[nameKey] = c.decryptKey
 			equalXML(t, f, c.original, probeData(t, f, "nextprobe", c.task))
+			dir := t.TempDir()
+			c.task[nameInput] = write(t, filepath.Join(dir, "bad-java.xml"), corruptCipher(t, read(t, c.theirs)))
+			probe(t, f, "nextprobe", c.task, false)
+			bad := write(t, filepath.Join(dir, "bad-go.xml"), corruptCipher(t, c.raw))
+			output := filepath.Join(dir, "restored.xml")
+			run(t, "bad-tag", kind, c.decryptKey, bad, output, c.theirs, r.bits)
+			noOutput(t, output)
 		})
 	}
 
@@ -74,16 +96,18 @@ func TestSantuarioEncryption(t *testing.T) {
 			raw := probeData(t, f, "nextprobe", c.task)
 			c.task[nameMode] = "decrypt-direct"
 			c.task[nameInput] = c.ours
-			suite.cbcPaddingCases(t, c, raw, func(length byte, plain, wire []byte) {
+			suite.cbcPaddingCases(t, c, raw, func(length, blockBytes int, plain, wire []byte) {
+				c.task[nameInput] = c.ours
+				c.output = filepath.Join(t.TempDir(), "output")
 				write(t, c.ours, wire)
-				if length == 0 {
+				if length == 0 || length > blockBytes {
 					probe(t, f, "nextprobe", c.task, false)
 					run(t, "invalid", data.kind, c.decryptKey, c.ours, c.output, c.theirs, data.bits)
 					noOutput(t, c.output)
 					return
 				}
 				run(t, "binary", data.kind, c.decryptKey, c.ours, c.output, c.theirs, data.bits)
-				expected := plain[:len(plain)-1]
+				expected := plain[:len(plain)-length]
 				comparePlain(t, f, read(t, c.output), expected, false)
 				comparePlain(t, f, probeData(t, f, "nextprobe", c.task), expected, false)
 				c.task[nameInput] = c.theirs

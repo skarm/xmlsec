@@ -175,13 +175,13 @@ func TestXMLSecLegacyEncryption(t *testing.T) {
 					suite.exchange(t, scenario)
 				}
 				if r.mode == nameDirect {
-					suite.checkZeroCBCPadding(t, scenario)
+					suite.checkCBCPadding(t, scenario)
 				}
 				denied := copyTask(scenario.task)
 				denied["AllowLegacy"] = false
 				probe(t, fixture, "nextprobe", denied, false)
 				// Incomplete CBC blocks are rejected in both implementations.
-				// The direct-key cases above isolate zero padding length.
+				// The direct-key cases above isolate the padding length boundaries.
 				raw := read(t, scenario.theirs)
 				doc := xmlDoc(t, raw)
 				cv := legacyDataCipherValue(t, doc)
@@ -221,7 +221,60 @@ func TestXMLSecEncryptionMethodKeySize(t *testing.T) {
 				raw = insertKeySize(t, raw, enc11+"rsa-oaep", "2048")
 			}
 			suite.checkKeySize(t, scenario, raw, recipe.mode == nameRSA)
+			if recipe.mode != nameDirect {
+				suite.invalidKeySizes(t, scenario, raw, func(t *testing.T, input, output string, _ bool) {
+					if recipe.mode == nameRSA {
+						rejectEncryption(t, fixture, "decrypt", output, input, []string{"xmlSecTransformRsaOaepParamsRead", "unexpected node:node=KeySize"}, scenario.decryptArg, scenario.decryptKey)
+						return
+					}
+					native(t, fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", output, input)
+					comparePlain(t, fixture, read(t, output), scenario.plain, false)
+				})
+			}
 		})
+	}
+}
+
+// Each variant changes just one declaration on a separately validated Go
+// envelope. Keep RSA KeySize out of the GCM controls for xmlsec1.
+func (suite *encryptionSuite) invalidKeySizes(t *testing.T, c *encryptionCase, raw []byte, peer func(*testing.T, string, string, bool)) {
+	t.Helper()
+	type declaration struct{ name, algorithm, actual, wrong string }
+	methods := []declaration{
+		{"OAEP", enc11 + "rsa-oaep", "2048", "3072"},
+	}
+	if c.recipe.mode == nameWrap {
+		methods = []declaration{
+			{"GCM", enc11 + "aes256-gcm", "256", "128"},
+			{"KW", enc + "kw-aes128", "128", "256"},
+		}
+	}
+	for _, m := range methods {
+		for _, test := range []struct{ name, value string }{
+			{"mismatch", m.wrong}, {"duplicate", m.actual}, {"zero", "0"}, {"negative", "-1"}, {"malformed", "bad"},
+		} {
+			t.Run(m.name+"/"+test.name, func(t *testing.T) {
+				old := []byte("<xenc:KeySize>" + m.actual + "</xenc:KeySize>")
+				if bytes.Count(raw, old) != 1 {
+					t.Fatal("expected a unique KeySize declaration")
+				}
+				base := raw
+				if test.name != "duplicate" {
+					base = bytes.Replace(raw, old, nil, 1)
+				}
+				dir := t.TempDir()
+				input := write(t, filepath.Join(dir, "variant.xml"), insertKeySize(t, base, m.algorithm, test.value))
+				task := copyTask(c.task)
+				task[nameMode], task[nameInput], task[nameKey] = "decrypt"+c.suffix, input, c.decryptKey
+				result := probe(t, suite.fixture, "nextprobe", task, false)
+				var reason string
+				decode(t, result["error"], &reason)
+				if reason != xmlenc.ErrFormat.Error() {
+					t.Fatalf("unexpected Go rejection: %s", reason)
+				}
+				peer(t, input, filepath.Join(dir, "output"), test.name == "malformed")
+			})
+		}
 	}
 }
 
@@ -1007,48 +1060,58 @@ func (suite *encryptionSuite) checkCipherReference(t *testing.T, scenario *encry
 	suite.resources++
 }
 
-func (suite *encryptionSuite) checkZeroCBCPadding(t *testing.T, scenario *encryptionCase) {
+func (suite *encryptionSuite) checkCBCPadding(t *testing.T, scenario *encryptionCase) {
 	t.Helper()
-	suite.cbcPaddingCases(t, scenario, read(t, scenario.theirs), func(length byte, plain, modified []byte) {
+	suite.cbcPaddingCases(t, scenario, read(t, scenario.theirs), func(length, blockBytes int, plain, modified []byte) {
 		path := write(t, filepath.Join(suite.dir, "padding-envelope.xml"), modified)
 		check := copyTask(scenario.task)
 		check[nameInput] = path
-		if length == 0 {
+		if length == 0 || length > blockBytes {
 			probe(t, suite.fixture, "nextprobe", check, false)
 			legacy := beforeXMLSec1313(t, suite.fixture)
 			os.Remove(scenario.output)
-			if legacy {
+			if legacy && length == 0 {
 				native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, path)
 				comparePlain(t, suite.fixture, read(t, scenario.output), plain, false)
 				t.Log("DIAGNOSTIC xmlsec1 before 1.3.13 accepts zero CBC padding length")
 			} else {
-				rejectEncryption(t, suite.fixture, "decrypt", scenario.output, path, []string{"invalid padding length"}, scenario.decryptArg, scenario.decryptKey)
+				reason := "invalid padding length"
+				if legacy {
+					reason = "padding length is greater than block size"
+				}
+				rejectEncryption(t, suite.fixture, "decrypt", scenario.output, path, []string{reason}, scenario.decryptArg, scenario.decryptKey)
 			}
 		} else {
-			comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", check), plain[:len(plain)-1], false)
+			comparePlain(t, suite.fixture, probeData(t, suite.fixture, "nextprobe", check), plain[:len(plain)-length], false)
 			native(t, suite.fixture, true, "decrypt", scenario.decryptArg, scenario.decryptKey, "--output", scenario.output, path)
-			comparePlain(t, suite.fixture, read(t, scenario.output), plain[:len(plain)-1], false)
+			comparePlain(t, suite.fixture, read(t, scenario.output), plain[:len(plain)-length], false)
 		}
 	})
 }
 
-func (suite *encryptionSuite) cbcPaddingCases(t *testing.T, scenario *encryptionCase, wire []byte, check func(byte, []byte, []byte)) {
+func (suite *encryptionSuite) cbcPaddingCases(t *testing.T, scenario *encryptionCase, wire []byte, check func(int, int, []byte, []byte)) {
 	t.Helper()
 	blockBytes, algorithm := 16, "aes-"+strconv.Itoa(scenario.recipe.bits)+"-cbc"
 	if scenario.recipe.data == enc+"tripledes-cbc" {
 		blockBytes, algorithm = 8, "des-ede3-cbc"
 	}
-	plain := bytes.Repeat([]byte{'A'}, blockBytes)
+
 	input := filepath.Join(suite.dir, "padding-input")
 	output := filepath.Join(suite.dir, "padding-ciphertext")
 	cv := legacyDataCipherValue(t, xmlDoc(t, wire))
-	for _, length := range []byte{0, 1} {
-		plain[len(plain)-1] = length
+	// Two blocks distinguish a block-size check from a total-length check.
+	for _, length := range []int{0, 1, blockBytes, blockBytes + 1} {
+		n := blockBytes
+		if length >= blockBytes {
+			n *= 2
+		}
+		plain := bytes.Repeat([]byte{'A'}, n)
+		plain[len(plain)-1] = byte(length)
 		write(t, input, plain)
 		command(t, suite.fixture, true, nil, "openssl", "enc", "-"+algorithm, "-nopad", "-K", hex.EncodeToString(read(t, scenario.keyfile)), "-iv", strings.Repeat("0", 2*blockBytes), "-in", input, "-out", output)
 		ciphertext := append(make([]byte, blockBytes), read(t, output)...)
 		modified := bytes.Replace(wire, []byte(text(cv)), []byte(base64String(ciphertext)), 1)
-		check(length, plain, modified)
+		check(length, blockBytes, plain, modified)
 	}
 }
 
