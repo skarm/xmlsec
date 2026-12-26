@@ -91,7 +91,9 @@ interval is too long, handshakes can fail between updates.
 Monitor `LastError()` for refresh failures. It initially returns
 `pki.ErrUnavailable`. During a fetch the previous assertion remains subject
 to verification at every handshake. The refresher requires zero ClockSkew
-and stops serving at nextUpdate, including equality. A failed refresh,
+and stops serving at nextUpdate, including equality. An explicit MaxAge
+is measured from thisUpdate, with equality allowed. The refresher checks
+both limits at publication and again after handshake verification. A failed refresh,
 a detected wall clock rollback, revoked or unknown status, or shutdown
 clears the staple. A new successful refresh is required to resume service.
 The signed thisUpdate and producedAt times cannot move backwards. After a
@@ -132,9 +134,63 @@ resets counters. No address or certificate identifiers appear in the snapshot.
 
 The peer is the socket RemoteAddr. Behind a reverse proxy, enforce client
 limits at the trusted edge as requests can share a proxy address. Forwarding
-headers have no effect. Coordinate fleet-wide budgets separately and set
+headers have no effect. Set
 listener header, read, write and idle timeouts and connection limits.
 Metering grants no authorization. Protect private routes separately (§8.6).
+
+### Sharing a budget across processes
+
+Use a single process to own the budget and a separate, private listener.
+For example, bind a Unix socket in a directory accessible only to the
+trusted service account. All workers must reach the same owner.
+
+```go
+// In the coordinator, after constructing budget with NewRequestBudget.
+// ln accepts trusted workers only. Bound concurrent connections at ln.
+for {
+    conn, err := ln.Accept()
+    if err != nil {
+        return err
+    }
+    go budget.ServeAdmission(conn, 15*time.Second)
+}
+```
+
+```go
+// In each worker, register only handler on the public OCSP route.
+dial := func(ctx context.Context) (net.Conn, error) {
+    return new(net.Dialer).DialContext(ctx, "unix", "/run/ocsp/admission.sock")
+}
+handler, err := ocsphttp.LimitWithBroker(responder, dial, 10*time.Second)
+if err != nil {
+    return err
+}
+```
+
+The application authenticates both ends. Across hosts, use a dedicated
+mutually authenticated, encrypted stream with authorized worker identities.
+The protocol trusts workers to report their peers honestly. Keep the
+destination fixed in trusted configuration. Each call opens a fresh stream
+and sends the normalized socket IP. No forwarding header, URL, certificate,
+request body or HTTP context value is passed to the dialer or coordinator.
+Invalid addresses return 400 locally, outside the owner's Stats.
+
+The owner charges the shared window once upon admission. It holds a
+concurrency slot through the response write. Workers confirm the reservation
+before committing headers. Rate exhaustion returns 429. Saturation, dial
+failure, lost confirmation and timeout return 503 with no local fallback.
+An interruption after HTTP headers are sent cannot retract the response.
+The owner frees the slot on completion, disconnect or deadline, retaining
+the window charge even if a worker crashes. A disconnect cancels outstanding
+lookups. Set HTTP read and write deadlines and bound signing and status
+lookup time within the worker timeout. Allow extra time at the owner.
+Cancellation cannot forcibly interrupt blocking I/O or a signer.
+
+Monitor the owner's Stats and limit connections separately on both
+listeners, including pending admissions. The budget lives in memory.
+Restarting the owner resets counters and reservations. Drain workers and
+allow the previous window to expire before admitting traffic on a replacement.
+Independent owners each grant a full budget.
 
 ## Operational review
 

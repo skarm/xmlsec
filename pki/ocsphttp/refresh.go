@@ -131,8 +131,16 @@ func (s *StapleRefresher) checkTime(result *pki.OCSPResult) error {
 	}
 
 	s.latest = now
-	if result != nil && !now.Before(result.Report().NextUpdate) {
-		return pki.ErrOCSPExpired
+
+	if result != nil {
+		report := result.Report()
+		if !now.Before(report.NextUpdate) {
+			return pki.ErrOCSPExpired
+		}
+
+		if age := s.plan.options.MaxAge; age > 0 && now.After(report.ThisUpdate.Add(age)) {
+			return pki.ErrUnavailable
+		}
 	}
 
 	return nil

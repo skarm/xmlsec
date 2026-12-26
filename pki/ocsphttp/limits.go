@@ -112,22 +112,32 @@ func (l *LimitedResponder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, status)
 		return
 	}
-	defer func() {
-		budget.mu.Lock()
-		budget.stats.InFlight--
-		budget.mu.Unlock()
-	}()
+	defer budget.release()
 
 	l.responder.ServeHTTP(w, r)
 }
 
+func (b *RequestBudget) release() {
+	b.mu.Lock()
+	b.stats.InFlight--
+	b.mu.Unlock()
+}
+
 func (b *RequestBudget) admit(remote string) int {
 	peer, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return b.admitPeer(netip.Addr{})
+	}
+
+	return b.admitPeer(peer.Addr())
+}
+
+func (b *RequestBudget) admitPeer(ip netip.Addr) int {
 	now := b.limits.Now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if err != nil {
+	if !ip.IsValid() {
 		b.stats.InvalidPeer++
 		return http.StatusBadRequest
 	}
@@ -139,7 +149,7 @@ func (b *RequestBudget) admit(remote string) int {
 		clear(b.peers)
 	}
 
-	addr := peer.Addr().Unmap().WithZone("")
+	addr := ip.Unmap().WithZone("")
 	if b.used >= b.limits.MaxRequests || b.peers[addr] >= b.limits.MaxPerIP {
 		b.stats.RateLimited++
 		return http.StatusTooManyRequests

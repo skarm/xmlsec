@@ -307,3 +307,88 @@ func TestSerialProcessExit(t *testing.T) {
 		t.Fatal(id, err)
 	}
 }
+
+func TestReconcileSerialJournals(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX directory sync and modes")
+	}
+	ctx := t.Context()
+	a, b := journal(t), journal(t)
+	for _, pair := range [][2]*os.Root{{nil, b}, {a, a}, {a, b}} {
+		if err := timestamp.ReconcileSerialJournals(ctx, pair[0], pair[1]); !errors.Is(err, timestamp.ErrPolicy) {
+			t.Fatal("invalid recovery", err)
+		}
+	}
+	claim := func(primary, witness *os.Root, epoch uint64) {
+		t.Helper()
+		next, err := timestamp.ReserveSerialRange(ctx, primary, witness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := next(ctx)
+		if err != nil || id.Uint64() != epoch<<32 {
+			t.Fatalf("want epoch %d, got %v (%v)", epoch, id, err)
+		}
+	}
+	claim(a, b, 1)
+	// Primary is lost. The replacement contains a partial reservation.
+	a = journal(t)
+	if err := a.WriteFile("tsa-range-2", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := timestamp.ReconcileSerialJournals(stopped, a, b); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := timestamp.ReconcileSerialJournals(ctx, a, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, root := range []*os.Root{a, b} {
+		for _, name := range []string{"tsa-range-1", "tsa-range-2"} {
+			if _, err := root.Stat(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Lose the original witness, then the rebuilt primary.
+	b = journal(t)
+	if err := timestamp.ReconcileSerialJournals(ctx, a, b); err != nil {
+		t.Fatal(err)
+	}
+	claim(a, b, 3)
+	a = journal(t)
+	if err := timestamp.ReconcileSerialJournals(ctx, a, b); err != nil {
+		t.Fatal(err)
+	}
+	claim(a, b, 4)
+}
+
+func TestSerialJournalRejectsInvalidMarkers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX directory sync and modes")
+	}
+	for _, name := range []string{"tsa-range-1", "tsa-range-0", "tsa-range-01", "tsa-range-18446744073709551616", "unrelated", "tsa-range-3"} {
+		a, b := journal(t), journal(t)
+		var err error
+		switch name {
+		case "tsa-range-1":
+			err = a.WriteFile(name, []byte("unexpected"), 0o600)
+		case "tsa-range-3":
+			err = a.Symlink("missing", name)
+		default:
+			err = a.WriteFile(name, nil, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := timestamp.ReconcileSerialJournals(t.Context(), a, b); !errors.Is(err, timestamp.ErrPolicy) {
+			t.Errorf("accepted %q: %v", name, err)
+		}
+		if _, err := b.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("copied invalid marker", err)
+		}
+	}
+}

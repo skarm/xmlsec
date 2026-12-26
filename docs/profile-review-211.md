@@ -133,10 +133,17 @@ transport latency, contention or other direct entry points.
 - [ReserveSerialRange](../timestamp/serial.go) reserves a separate range
   before each process starts. Every replica must use the same two private
   journal directories in the same order. Their filesystems must support
-  exclusive creation and directory synchronization. Stop issuers before
-  restoring one journal and rebuild it from the surviving journal before
-  the next failover. Never roll back both journals, clone a live issuer or
-  remove reservation files. The process-exit test abandons an allocated
+  exclusive creation and directory synchronization. After losing a journal,
+  stop every issuer and keep the surviving directory intact in its original
+  role. Open the replacement as a private directory and run
+  `timestamp.ReconcileSerialJournals(ctx, primary, witness)`. It copies
+  missing reservations in both directions, including interrupted claims,
+  and synchronizes both directories. Only restart after a successful return.
+  Retry after interruption. An error may leave additional consumed ranges.
+  Use dedicated directories containing only the original empty marker
+  files. Two empty directories cannot recover an issuer. Losing the same
+  reservation on both sides is undetectable. Never roll back both journals,
+  clone a live issuer or remove reservation files. The process-exit test abandons an allocated
   range and verifies the next process uses a new one.
 - [NewEphemeralTSA](../timestamp/dedicated.go) generates a fresh P-256 key
   internally. Enrollment sees the public key only. Each restart requires a

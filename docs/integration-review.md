@@ -95,13 +95,18 @@ The original publisher outcomes remain visible.
 ## 5. OCSP and PKI
 
 [TLS stapling and responder admission](../pki/ocsphttp/README.md)
-support opt-in polling and a shared in-process request budget.
-The refresher stops serving on an error, a negative status, expiry,
-clock rollback or cancellation. Tests exercise full TLS handshakes
-under a virtual clock. The [TSA journal checks](profile-review-211.md)
-include concurrent issuer processes after an incomplete reservation.
-Cross-process limits, refresh intervals, production clocks, key custody
-and durable storage for both local journals remain deployment decisions.
+support opt-in polling and a shared request budget. A private broker
+can enforce the same limits across workers. Process tests cover worker
+exit, timeout, lost connections and missing confirmation. A broker restart
+resets in-memory counters. Deployments must authenticate the transport
+and bound connections and server I/O.
+
+The refresher checks both MaxAge and NextUpdate at publication and use.
+The [TSA journal checks](profile-review-211.md) include concurrent issuer
+processes and reconciliation of two offline journals before failover.
+Operators must stop issuers first. Reconciliation cannot recover markers
+lost in both copies. Production clocks, refresh intervals, key custody
+and durable storage remain deployment decisions.
 
 ## 6. ERS
 

@@ -7408,7 +7408,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions.",
+      "gap": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions.",
       "closure": "Validate the configured production service and complete the remaining deployment guidance review.",
       "matrix": [
         {
@@ -10618,7 +10618,7 @@
         "pki/ocsp_profile.go",
         "pki/ocsphttp"
       ],
-      "limitations": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions.",
+      "limitations": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions.",
       "standards": [
         "RFC9919",
         "RFC6960",
@@ -132542,7 +132542,8 @@
         "apis": [
           "timestamp.NewTSA",
           "timestamp.TSA.Respond",
-          "timestamp.ReserveSerialRange"
+          "timestamp.ReserveSerialRange",
+          "timestamp.ReconcileSerialJournals"
         ],
         "code": [
           "timestamp/tsa.go",
@@ -132570,6 +132571,10 @@
           {
             "file": "timestamp/operations_test.go",
             "name": "TestSerialProcessExit"
+          },
+          {
+            "file": "timestamp/operations_test.go",
+            "name": "TestReconcileSerialJournals"
           }
         ],
         "negative": [
@@ -132596,6 +132601,10 @@
           {
             "file": "timestamp/operations_test.go",
             "name": "TestSerialProcessExit"
+          },
+          {
+            "file": "timestamp/operations_test.go",
+            "name": "TestSerialJournalRejectsInvalidMarkers"
           }
         ]
       },
@@ -802009,10 +802018,13 @@
           "pki/ocsphttp.LimitedResponder.Stats",
           "pki/ocsphttp.NewRequestBudget",
           "pki/ocsphttp.RequestBudget.Limit",
-          "pki/ocsphttp.RequestBudget.Stats"
+          "pki/ocsphttp.RequestBudget.Stats",
+          "pki/ocsphttp.RequestBudget.ServeAdmission",
+          "pki/ocsphttp.LimitWithBroker"
         ],
         "code": [
-          "pki/ocsphttp/limits.go"
+          "pki/ocsphttp/limits.go",
+          "pki/ocsphttp/broker.go"
         ]
       },
       "tests": {
@@ -802022,12 +802034,28 @@
           {
             "file": "pki/ocsphttp/limits_test.go",
             "name": "TestResponderLimits"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestBrokerProcesses"
           }
         ],
         "negative": [
           {
             "file": "pki/ocsphttp/limits_test.go",
             "name": "TestResponderLimits"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestBrokerDisconnect"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestBrokerTimeout"
+          },
+          {
+            "file": "pki/ocsphttp/broker_test.go",
+            "name": "TestBrokerMissingConfirmation"
           }
         ]
       },
@@ -802055,7 +802083,7 @@
         }
       },
       "gap": "",
-      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions."
+      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions."
     },
     {
       "id": "N-OCSP-9919-STAPLING",
@@ -802140,7 +802168,7 @@
         }
       },
       "gap": "",
-      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Cross-process accounting, clock, refresh interval and network policy remain deployment decisions."
+      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions."
     },
     {
       "id": "N-PKI-10007-CRL-SIGNING-USAGE",

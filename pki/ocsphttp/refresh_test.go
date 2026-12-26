@@ -64,7 +64,9 @@ func TestStapleRefresher(t *testing.T) {
 			resp.Header.Set("Cache-Control", "max-age=3600")
 			return resp, nil
 		}), pki.OCSPRFC9919, clock)
-		r, err := ocsphttp.NewStapleRefresher(client, cert, target.IssuerDER, ocsphttp.StaplePolicy{Now: clock}, time.Second)
+		policy := ocsphttp.StaplePolicy{Now: clock}
+		policy.Options.MaxAge = 30 * time.Minute
+		r, err := ocsphttp.NewStapleRefresher(client, cert, target.IssuerDER, policy, time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,6 +140,15 @@ func TestStapleRefresher(t *testing.T) {
 		now = at.Add(2 * time.Minute)
 		check(pki.ErrUnavailable)
 		advance(fresh, nil)
+		// Entries are signed with thisUpdate one minute before issuance.
+		now = now.Add(29 * time.Minute)
+		check(nil)
+		now = now.Add(time.Second)
+		check(pki.ErrUnavailable)
+		if !errors.Is(r.LastError(), pki.ErrUnavailable) {
+			t.Fatalf("expired MaxAge remained published: %v", r.LastError())
+		}
+		advance(sign(pki.OCSPGood, now), nil)
 		now = now.Add(time.Hour)
 		check(pki.ErrOCSPExpired)
 		advance(fresh, pki.ErrOCSPExpired)

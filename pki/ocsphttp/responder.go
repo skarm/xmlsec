@@ -127,6 +127,10 @@ func NewResponder(c ResponderConfig) (*Responder, error) {
 // routing and framing failures use HTTP errors. OCSP protocol failures use a
 // bounded unsigned OCSPResponse with HTTP 200.
 func (s *Responder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.serveHTTP(w, r, nil)
+}
+
+func (s *Responder) serveHTTP(w http.ResponseWriter, r *http.Request, confirmAdmission func() bool) {
 	if s == nil || s.config.StatusSource == nil {
 		writeHTTPError(w, http.StatusInternalServerError)
 		return
@@ -189,7 +193,9 @@ func (s *Responder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Context().Err() != nil {
+	// A broker round trip can outlast the signed response. Complete it
+	// before sampling the final freshness and HTTP cache times.
+	if r.Context().Err() != nil || confirmAdmission != nil && !confirmAdmission() {
 		return
 	}
 
