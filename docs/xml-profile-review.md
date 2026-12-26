@@ -69,6 +69,27 @@ The XMLDSig parser and Minimal Canonicalization keep their existing scope.
   comments. This measures whole-document interoperability for these
   inputs. The admission policy and subtree checks are local.
 
+### Local XML 1.1 fragments
+
+The separate [XML11Fragment writer](../c14n/xml11.go) accepts XML 1.1
+trees with values outside XML 1.0. It has no standard algorithm URI and
+does not participate in signature processing. Its four methods accept
+octets, documents, elements and node sets. They use inclusive 1.1 sorting,
+inheritance and base URI handling. The output is UTF-8 without a declaration.
+For a whole document, prepend `<?xml version="1.1"?>` before reparsing.
+
+- Text and attributes use uppercase hexadecimal references for restricted
+  characters, referenced NEL and line separator. Physical line endings have
+  already been normalized. The writer rejects unrepresentable PI data and,
+  when enabled, comment data before writing. References there are literal.
+- A prefix reset appears when a rendered binding leaves scope, including
+  across an omitted ancestor. An isolated subtree needs no reset for a
+  binding absent from the output. Rebinding and sibling scopes are independent.
+- [Fragment tests](../c14n/xml11_test.go) cover these cases, DTD defaults,
+  entities, repeated serialization, exact byte limits and rejection of XML 1.0
+  input. [The JAXP check](../c14n/xml11_interop_test.go) compares parsed DOMs
+  for three XML 1.1 round trips separately from the 18 standard byte checks.
+
 ## XML Schema
 
 The offline run produced 81,226 edition-specific observations. The
@@ -264,6 +285,14 @@ expectation and are outside this review.
 #### Input failures (20)
 
 Each of these ten fixtures runs in both editions.
+[TestXSDInputStagesXerces](../tests/cmd/xmlprofile/residual_xerces_test.go)
+supplies the original bytes to [Xerces](../tests/cmd/xmlprofile/testdata/InputStages.java)
+without external resolution. It independently checks the failure stage
+for each row. Six fail while parsing the instance, eight while parsing
+the hinted schema, and six while compiling a hinted or embedded schema.
+No instance validation verdict follows from those failures. In addB191
+the probe compiles the schema for namespace `a` with its original missing
+import. It does not merge the no-namespace schema into it.
 
 - The three Sun psContents instances have a missing end tag, a mismatched
   end-tag prefix or a misplaced quote in a date attribute. Correcting only

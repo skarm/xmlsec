@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/nilcheck"
@@ -36,6 +37,8 @@ const (
 type CanonicalOptions struct {
 	// AllowXML11 admits XML 1.1 snapshots representable in XML 1.0.
 	AllowXML11 bool
+	// XML11Fragment preserves XML 1.1 values in a local fragment format.
+	XML11Fragment bool
 	// Include further restricts an explicit node set during canonical output.
 	Include func(NodeRef) bool
 	// Algorithm selects the canonicalization algorithm URI.
@@ -104,7 +107,11 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 		return err
 	}
 
-	if d.xml11 && !opt.AllowXML11 {
+	if opt.XML11Fragment && (!d.xml11 || opt.Algorithm != AlgorithmCanonical11) {
+		return fmt.Errorf("%w: XML 1.1 fragment requires an XML 1.1 document and inclusive 1.1 rules", ErrUnsupported)
+	}
+
+	if d.xml11 && !opt.AllowXML11 && !opt.XML11Fragment {
 		return fmt.Errorf("%w: XML 1.1 canonicalization input", ErrUnsupported)
 	}
 
@@ -125,12 +132,12 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 	// Canonical XML requires failure for a document containing relative
 	// namespace names, including declarations outside the selected node set.
 	// Language snapshots can contain them; validate before emitting any bytes.
-	if err := canonicalInput(ctx, d.children, d.xml11); err != nil {
+	if err := canonicalInput(ctx, d.children, d.xml11, opt); err != nil {
 		return err
 	}
 
 	if d.contextual {
-		if err := canonicalInput(ctx, d.contextSource.children, d.contextSource.xml11); err != nil {
+		if err := canonicalInput(ctx, d.contextSource.children, d.contextSource.xml11, opt); err != nil {
 			return err
 		}
 	}
@@ -165,14 +172,20 @@ func canonical(ctx context.Context, w io.Writer, d *Document, start *Node, set *
 // XML 1.0 Fifth Edition and XML 1.1 share Name productions. The parser
 // already normalized physical line ends. Only values outside Char and
 // prefixed namespace undeclarations cannot be carried across unchanged.
-func canonicalInput(ctx context.Context, nodes []*Node, xml11 bool) error {
+func canonicalInput(ctx context.Context, nodes []*Node, xml11 bool, opt CanonicalOptions) error {
 	for _, node := range nodes {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		if xml11 {
+		if xml11 && !opt.XML11Fragment {
 			if err := checkXML10Node(node); err != nil {
+				return err
+			}
+		}
+
+		if opt.XML11Fragment && (node.Kind == PINode || node.Kind == CommentNode && opt.Comments) {
+			if err := checkXML11Markup(node.Data); err != nil {
 				return err
 			}
 		}
@@ -183,8 +196,20 @@ func canonicalInput(ctx context.Context, nodes []*Node, xml11 bool) error {
 			}
 		}
 
-		if err := canonicalInput(ctx, node.Children, xml11); err != nil {
+		if err := canonicalInput(ctx, node.Children, xml11, opt); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+// In comments and PIs a reference would become literal text. Entity
+// expansion can introduce line ends after source normalization.
+func checkXML11Markup(value string) error {
+	for _, r := range value {
+		if r == '\r' || xmlchar.IsXML11SerializeAsCharRef(r) {
+			return fmt.Errorf("%w: XML 1.1 markup cannot preserve U+%04X", ErrUnsupported, r)
 		}
 	}
 
@@ -368,9 +393,34 @@ func (w *canonicalWriter) put(s string) {
 }
 
 func (w *canonicalWriter) escape(value string, attribute bool) {
-	if w.err == nil {
-		w.err = w.escaper.write(&w.out, value, func(c byte) string { return xmlEscape(c, attribute) })
+	if w.err != nil {
+		return
 	}
+
+	replace := func(c byte) string { return xmlEscape(c, attribute) }
+
+	if w.opt.XML11Fragment {
+		start := 0
+
+		for i, r := range value {
+			if !xmlchar.IsXML11SerializeAsCharRef(r) {
+				continue
+			}
+
+			w.err = w.escaper.write(&w.out, value[start:i], replace)
+			w.put(fmt.Sprintf("&#x%X;", r))
+
+			if w.err != nil {
+				return
+			}
+
+			start = i + utf8.RuneLen(r)
+		}
+
+		value = value[start:]
+	}
+
+	w.err = w.escaper.write(&w.out, value, replace)
 }
 
 func (w *canonicalWriter) carriage(value string) {
@@ -513,6 +563,18 @@ func (w *canonicalWriter) visitElement(n *Node, frame canonicalFrame, visible bo
 	utilized := w.utilizedPrefixes(n, visible)
 
 	toRender := w.namespaceDeclarations(selected, utilized, frame, visible)
+
+	// A prefix can disappear on an omitted ancestor. Reset only a binding
+	// actually rendered above us and absent from the source scope. A sparse
+	// selection omitting an in-scope namespace node is not an undeclaration.
+	if visible && w.opt.XML11Fragment {
+		for prefix, uri := range frame.rendered {
+			if prefix != "" && uri != "" && w.scope.bindings[prefix] == "" {
+				toRender[prefix] = ""
+			}
+		}
+	}
+
 	if w.sel.content && depth == 0 && selected[""] == "" {
 		toRender[""] = ""
 	}

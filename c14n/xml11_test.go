@@ -127,3 +127,90 @@ func TestXML11CanonicalizationOctetProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestXML11Fragment(t *testing.T) {
+	const source = xml11 + `<!DOCTYPE r [
+<!ATTLIST r t CDATA "&#1;&#x85;&#x2028;">
+<!ENTITY e "&#x1F;&#127;&#x84;&#x86;&#x9F;">
+]><r xmlns:p="urn:p" a="&#xB;&#xD;">` + "A\r\u0085B\u2028C\u0085" +
+		`&e;&#x85;&#x2028;<!--&#1;--><?p &#1;?><s xmlns:p=""><t/><p:u xmlns:p="urn:u"/></s><p:v/></r>`
+	const want = `<r xmlns:p="urn:p" a="&#xB;&#xD;" t="&#x1;&#x85;&#x2028;">` + "A\nB\nC\n" +
+		`&#x1F;&#x7F;&#x84;&#x86;&#x9F;&#x85;&#x2028;<!--&#1;--><?p &#1;?><s xmlns:p=""><t></t><p:u xmlns:p="urn:u"></p:u></s><p:v></p:v></r>`
+	opt := c14n.XML11Fragment{WithComments: true, MaxOutputBytes: len(want)}
+	d, err := (document.ParseOptions{Profile: document.XML11DTDProfile}).ParseText(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := d.AllNodes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	octets := func(s string) error {
+		return opt.WriteOctets(t.Context(), &out, strings.NewReader(s))
+	}
+	for name, write := range map[string]func() error{
+		"document":   func() error { return opt.WriteDocument(t.Context(), &out, d) },
+		"element":    func() error { return opt.WriteElement(t.Context(), &out, d.Root()) },
+		"all nodes":  func() error { return opt.WriteNodeSet(t.Context(), &out, all) },
+		"octets":     func() error { return octets(source) },
+		"round trip": func() error { return octets(xml11 + want) },
+	} {
+		out.Reset()
+		if err := write(); err != nil || out.String() != want {
+			t.Fatalf("%s: %q, %v", name, out.String(), err)
+		}
+	}
+	out.Reset()
+	opt.MaxOutputBytes--
+	if err := octets(source); !errors.Is(err, document.ErrLimit) {
+		t.Fatal(err)
+	}
+}
+
+func TestXML11FragmentScope(t *testing.T) {
+	const source = xml11 + `<r xmlns:p="urn:p"><s xmlns:p=""><t><u/></t></s><p:v/></r>`
+	d, err := (document.ParseOptions{Profile: document.XML11Profile}).ParseText(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := d.AllNodes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := d.Root().Children()[0]
+	set, err := all.Without(s.Node())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt := c14n.XML11Fragment{}
+	var out bytes.Buffer
+	if err := opt.WriteNodeSet(t.Context(), &out, set); err != nil || out.String() != `<r xmlns:p="urn:p"><t xmlns:p=""><u></u></t><p:v></p:v></r>` {
+		t.Fatal(out.String(), err)
+	}
+	out.Reset()
+	if err := opt.WriteElement(t.Context(), &out, s); err != nil || out.String() != `<s><t><u></u></t></s>` {
+		t.Fatal(out.String(), err)
+	}
+}
+
+func TestXML11FragmentBoundary(t *testing.T) {
+	opt := c14n.XML11Fragment{WithComments: true}
+	for source, want := range map[string]error{
+		`<r/>`:                            document.ErrUnsupported,
+		`<r>&#1;</r>`:                     document.ErrMalformed,
+		`<r xmlns:p=""/>`:                 document.ErrMalformed,
+		xml11 + "<r>\x01</r>":             document.ErrMalformed,
+		xml11 + `<r>&#0;</r>`:             document.ErrMalformed,
+		xml11 + `<r xmlns:p="relative"/>`: document.ErrUnsupported,
+		xml11 + `<r xmlns:p="urn:p"><p:s xmlns:p=""/></r>`:                 document.ErrMalformed,
+		xml11 + `<!DOCTYPE r [<!ENTITY e "<?p a&#x85;b?>">]><r>&e;</r>`:    document.ErrUnsupported,
+		xml11 + `<!DOCTYPE r [<!ENTITY e "<!--a&#x2028;b-->">]><r>&e;</r>`: document.ErrUnsupported,
+		xml11 + `<!DOCTYPE r [<!ENTITY e "<!--a&#xD;b-->">]><r>&e;</r>`:    document.ErrUnsupported,
+	} {
+		var out bytes.Buffer
+		if err := opt.WriteOctets(t.Context(), &out, strings.NewReader(source)); !errors.Is(err, want) || out.Len() != 0 {
+			t.Errorf("%q: got %q, %v, want %v", source, out.String(), err, want)
+		}
+	}
+}

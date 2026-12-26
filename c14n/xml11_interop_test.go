@@ -45,3 +45,31 @@ func TestXML11CanonicalizationJDK(t *testing.T) {
 		t.Fatalf("JDK %v %s\n%s\nwant %s", err, stderr.String(), got, want.String())
 	}
 }
+
+// Compare the XML 1.1 trees directly. The local format is intentionally
+// outside the JDK's canonicalization algorithm registry.
+func TestXML11FragmentJDK(t *testing.T) {
+	java, err := exec.LookPath("java")
+	if err != nil {
+		t.Skip(err)
+	}
+	var input strings.Builder
+	for _, source := range []string{
+		xml11 + `<r a="&#x1;&#x85;&#x2028;">&#x1F;&#x7F;&#x84;&#x86;&#x9F;</r>`,
+		xml11 + "<r>a\r\u0085b\u0085c\u2028d&#x85;&#x2028;<!--x\u0085y--><?p a\u2028b?></r>",
+		xml11 + `<r xmlns:p="urn:p"><s xmlns:p=""><p:t xmlns:p="urn:t"/></s><p:u/></r>`,
+	} {
+		var out bytes.Buffer
+		if err := (c14n.XML11Fragment{WithComments: true}).WriteOctets(t.Context(), &out, strings.NewReader(source)); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{source, xml11 + out.String()} {
+			input.WriteString(base64.StdEncoding.EncodeToString([]byte(s)) + "\n")
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), java, "testdata/XML11Fragment.java")
+	cmd.Stdin = strings.NewReader(input.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("JAXP %v: %s", err, out)
+	}
+}

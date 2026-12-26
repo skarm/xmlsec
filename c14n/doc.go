@@ -35,6 +35,14 @@
 // The output has no XML declaration. Do not reinterpret it as XML 1.1.
 // This option does not change signature processing or [WriteMinimal].
 //
+// For values requiring XML 1.1, [XML11Fragment] provides a separate local
+// format. Its methods take explicit XML 1.1 input and emit a fragment
+// without a declaration. It has no standard algorithm URI. Character
+// references cannot preserve line ends in comments and PIs. The writer
+// checks all PIs and, with comments enabled, all comments before output,
+// even outside a selection. Use [document.Document.WriteXML] for ordinary
+// XML 1.1 serialization with a declaration.
+//
 // # Algorithms and output
 //
 // An empty [Options.Algorithm] selects [Exclusive]. [Options.InclusivePrefixes]

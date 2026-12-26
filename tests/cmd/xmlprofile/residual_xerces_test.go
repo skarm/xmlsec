@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -78,6 +79,70 @@ func TestXSDResidualXerces(t *testing.T) {
 		return
 	}
 	cmd := exec.CommandContext(t.Context(), "java", "-cp", cp, "testdata/ResidualCases.java", dir)
+	cmd.Stdin = strings.NewReader(input.String())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil || strings.ReplaceAll(string(out), "\r\n", "\n") != want.String() {
+		t.Fatalf("Xerces %v: %s\n%s\nwant %s", err, stderr.String(), out, want.String())
+	}
+}
+
+// Keep an XML failure distinct from an invalid schema and from a validation
+// result. The second input is the actual root hint, never a repaired schema.
+func TestXSDInputStagesXerces(t *testing.T) {
+	s := reviewSuite(t)
+	cp := os.Getenv("XMLSEC_XERCES_CLASSPATH")
+	if cp == "" {
+		t.Skip("set XMLSEC_XERCES_CLASSPATH to the Xerces XSD 1.1 classpath")
+	}
+	rows, err := os.ReadFile("../../../docs/xsd-open-cases.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input, want strings.Builder
+	var count int
+	for line := range strings.Lines(string(rows)) {
+		f := strings.Split(line, "\t")
+		if f[0] != "input" {
+			continue
+		}
+		count++
+		v, ref, name, href := f[1], f[2], f[3], f[5]
+		file := path.Join("xsdtests", path.Dir(ref), href)
+		raw := reviewBytes(t, s, file)
+		fmt.Fprint(&input, v, " ", base64.StdEncoding.EncodeToString(raw))
+		stage := "compile"
+		switch name {
+		case "Negative":
+			stage = "instance-xml"
+		case "addB181.i": // embedded schema
+		default:
+			root := residualDocument(t, file, raw).Root()
+			loc, ok := root.Attribute(document.Name{Space: xsd.InstanceNamespace, Local: "noNamespaceSchemaLocation"})
+			if pairs, exists := root.Attribute(document.Name{Space: xsd.InstanceNamespace, Local: schemaHint}); exists {
+				fields := strings.Fields(pairs)
+				if len(fields) != 2 {
+					t.Fatal(name, pairs)
+				}
+				loc, ok = fields[1], true
+			}
+			if !ok || path.Base(loc) != loc {
+				t.Fatal(name, loc)
+			}
+			hint := reviewBytes(t, s, path.Join(path.Dir(file), loc))
+			fmt.Fprint(&input, " ", base64.StdEncoding.EncodeToString(hint))
+			if name != "addB120.i" && name != "addB191.v" {
+				stage = "hint-xml"
+			}
+		}
+		input.WriteByte('\n')
+		fmt.Fprintln(&want, v, stage)
+	}
+	if count != 20 {
+		t.Fatal(count)
+	}
+	cmd := exec.CommandContext(t.Context(), "java", "-cp", cp, "testdata/InputStages.java")
 	cmd.Stdin = strings.NewReader(input.String())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -89,13 +89,22 @@ type OctetOptions struct {
 // applies DTD defaults and type normalization, then writes canonical bytes.
 // The caller owns src. No external file or network resolution is implicit.
 func WriteOctets(ctx context.Context, w io.Writer, src io.Reader, opt OctetOptions) error {
+	doc, err := parseOctets(ctx, src, opt)
+	if err != nil {
+		return err
+	}
+
+	return WriteDocument(ctx, w, doc, opt.Options)
+}
+
+func parseOctets(ctx context.Context, src io.Reader, opt OctetOptions) (*document.Document, error) {
 	limits := opt.Limits
 	if limits == (document.Limits{}) {
 		limits = document.DefaultLimits()
 	}
 
 	if err := limits.Validate(); err != nil {
-		return err
+		return nil, err
 	}
 
 	parser := tree.ParseOptions{
@@ -103,10 +112,5 @@ func WriteOctets(ctx context.Context, w io.Writer, src io.Reader, opt OctetOptio
 		AllowXML11: opt.AllowXML11, BaseURI: opt.BaseURI, DTDResolver: opt.EntityResolver,
 	}
 
-	doc, err := parser.ParseReader(ctx, src)
-	if err != nil {
-		return err
-	}
-
-	return WriteDocument(ctx, w, doc, opt.Options)
+	return parser.ParseReader(ctx, src)
 }

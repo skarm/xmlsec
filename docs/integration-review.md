@@ -1,7 +1,7 @@
 # Integration review for seven XML security profiles
 
-The original seven-profile review starts at `1052c72`. The follow-up
-uses `4263b19` as its baseline. This review records the operations
+The original seven-profile review starts at `1052c72`. Follow-ups
+started at `4263b19` and `f782be3`. This review records the operations
 exercised together and the limits of the evidence. The
 [conformance register](conformance.md) tracks individual contracts.
 
@@ -75,18 +75,19 @@ original publisher assertions completed without a timeout.
 
 ## 4. XML and XSD
 
-Explicit XML 1.1 preprocessing accepts trees representable in XML 1.0.
-The JDK comparison covered 18 combinations. Bare NOTATION values now
-fail even through dynamic types, list items and union members. XSD 1.1
-uses case-sensitive Unicode 17 block names. Additional URI controls
-distinguish whitespace collapse from percent decoding.
+Standard canonicalization still requires XML 1.0 representability.
+The separate `c14n.XML11Fragment` writer handles XML 1.1 character
+references and namespace resets. It has no XMLDSig algorithm URI.
+The JDK comparison covers 18 canonicalization combinations and three
+XML 1.1 DOM round trips.
 
 The [XSD review](xml-profile-review.md) records 80,983 matches out of
 81,226 observations, 46 disagreements, 20 input problems and 177 other
-observations outside binary comparison. The new value checks leave
-these counts unchanged. Xerces agreed with Go on 26 of the 46, with
-the publisher on 18 and rejected two earlier. The review documents
-the edition choices and unresolved publisher differences.
+observations outside binary comparison. Xerces agreed with Go on 26 of
+the 46, with the publisher on 18 and rejected two earlier. An independent
+Xerces replay classified all 20 input failures. Six failed while parsing
+instances, eight while parsing schema XML and six while compiling schemas.
+The original publisher outcomes remain visible.
 
 ## 5. OCSP and PKI
 
