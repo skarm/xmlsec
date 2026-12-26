@@ -55,6 +55,10 @@ type HistoricalEvidenceRecordPolicy struct {
 	// intermediates or status objects may be supplied. Trust anchors and
 	// verification policy always come from the caller.
 	RequireEmbeddedValidation bool
+	// UseSignedDataRevocation admits untrusted CRLs and RFC 5940 OCSP
+	// responses in archive timestamp tokens. It also enables adding
+	// validation material to SignedData during issuance and renewal.
+	UseSignedDataRevocation bool
 	// DERHashRenewalOrder selects the RFC 4998 digest pair order.
 	DERHashRenewalOrder ers.DERHashRenewalOrder
 }
@@ -122,7 +126,7 @@ func sealingOptions(config historical.Config, policy HistoricalEvidenceRecordPol
 
 	return ers.VerifyOptions{
 		Verifier: config.TSA, Now: at, Evidence: tsa, History: config.TSAHistory, MissingAccuracy: config.MissingAccuracy,
-		DERHashRenewalOrder: policy.DERHashRenewalOrder, MaxTimestamps: remaining,
+		UseSignedDataRevocation: policy.UseSignedDataRevocation, DERHashRenewalOrder: policy.DERHashRenewalOrder, MaxTimestamps: remaining,
 	}
 }
 

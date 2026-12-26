@@ -24,6 +24,11 @@ type SealingRenewalOptions struct {
 	// before renewal, and to the new stamp. DER requires both fields empty.
 	PreviousEvidence  ValidationMaterial
 	TimestampEvidence ValidationMaterial
+	// PreviousSignedData adds missing material to the last verified token.
+	// SignedData adds material to the newly issued token. Both require
+	// UseSignedDataRevocation and support either record format.
+	PreviousSignedData ValidationMaterial
+	SignedData         ValidationMaterial
 }
 
 // RenewSealingEvidenceRecord renews a record without creating a new XAdES
@@ -81,7 +86,23 @@ func (v *HistoricalValidator) RenewSealingEvidenceRecord(ctx context.Context, do
 	current := results[len(results)-len(children)+options.RecordIndex]
 	verification := sealingOptions(v.workflow, *v.evidenceRecords, at, prepared.evidence.TSA, remaining+len(current.TokensSHA256()))
 
-	raw, err := options.renew(ctx, target, group, issuer, verification, min(v.workflow.MaxBytes, maximumSealingBytes))
+	var update *ers.SignedDataUpdate
+
+	if hasSealingData(options.PreviousSignedData) {
+		if err := checkSignedData(ctx, verification, options.PreviousSignedData); err != nil {
+			return nil, nil, errors.Join(ErrEvidenceRecord, err)
+		}
+
+		ids := current.TokensSHA256()
+		update = &ers.SignedDataUpdate{TokenSHA256: ids[len(ids)-1], Evidence: sealingMaterial(options.PreviousSignedData)}
+	}
+
+	issuer, err = sealingIssuer(ctx, issuer, verification, options.SignedData)
+	if err != nil {
+		return nil, nil, errors.Join(ErrEvidenceRecord, err)
+	}
+
+	raw, err := options.renew(ctx, target, group, issuer, verification, update, min(v.workflow.MaxBytes, maximumSealingBytes))
 	if err != nil {
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
@@ -89,7 +110,7 @@ func (v *HistoricalValidator) RenewSealingEvidenceRecord(ctx context.Context, do
 	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, sealingFormat(target), raw, true, target)
 }
 
-func (o SealingRenewalOptions) renew(ctx context.Context, target document.Element, group [][]byte, issuer ers.TokenIssuer, verification ers.VerifyOptions, maximum int) ([]byte, error) {
+func (o SealingRenewalOptions) renew(ctx context.Context, target document.Element, group [][]byte, issuer ers.TokenIssuer, verification ers.VerifyOptions, update *ers.SignedDataUpdate, maximum int) ([]byte, error) {
 	for _, material := range []ValidationMaterial{o.PreviousEvidence, o.TimestampEvidence} {
 		if len(material.Certificates)+len(material.CRLs)+len(material.OCSPResponses) == 0 {
 			continue
@@ -117,14 +138,18 @@ func (o SealingRenewalOptions) renew(ctx context.Context, target document.Elemen
 		}
 
 		return ers.RenewXML(ctx, original.Bytes(), sealingXMLObjects(group), ers.XMLIssueOptions{
-			Hash: o.Hash, Issuer: issuer, Verification: verification,
-			PreviousEvidence: o.PreviousEvidence.evidence(), TimestampEvidence: o.TimestampEvidence.evidence(),
+			Hash: o.Hash, Issuer: issuer, Verification: verification, PreviousSignedData: update,
+			PreviousEvidence: sealingMaterial(o.PreviousEvidence), TimestampEvidence: sealingMaterial(o.TimestampEvidence),
 		})
 	}
 
 	raw, err := decodeElementBase64(ctx, target, base64.StdEncoding.EncodedLen(maximum), maximum)
 	if err != nil {
 		return nil, err
+	}
+
+	if update != nil {
+		return update.RenewDER(ctx, raw, group, o.Hash, issuer, verification)
 	}
 
 	if o.Hash == 0 {

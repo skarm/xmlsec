@@ -422,3 +422,18 @@ func (s *SignedData) mergeRevocations(ctx context.Context, o *TrustOptions) erro
 
 	return nil
 }
+
+// EmbeddedRevocation returns owned, untrusted CRLs and RFC 5940 OCSP
+// responses. Unknown formats fail closed. No PKI checks are performed.
+func (s *SignedData) EmbeddedRevocation(ctx context.Context) (pki.Evidence, error) {
+	if ctx == nil || s == nil {
+		return pki.Evidence{}, ErrPolicy
+	}
+
+	var options TrustOptions
+	if err := s.mergeRevocations(ctx, &options); err != nil {
+		return pki.Evidence{}, err
+	}
+
+	return options.Evidence, ctx.Err()
+}

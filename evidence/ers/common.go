@@ -65,10 +65,13 @@ type VerifyOptions struct {
 	MaxTimestamps int
 	// Encryption selects plaintext input and pins the required encryption
 	// metadata. Nil requires that the record omit encryption information.
-	Encryption   *Encryption
-	cmsSelection bool
-	ciphertext   bool
-	protection   *historical.ArchiveProtection
+	Encryption *Encryption
+	// UseSignedDataRevocation admits CRLs and RFC 5940 OCSP responses from
+	// each RFC 3161 token as untrusted candidates for historical validation.
+	UseSignedDataRevocation bool
+	cmsSelection            bool
+	ciphertext              bool
+	protection              *historical.ArchiveProtection
 }
 
 // WithArchiveProtection selects the independently verified covering record and
@@ -159,6 +162,12 @@ func verifyArchiveTimestamps(ctx context.Context, stamps []archiveBinding, optio
 
 	candidates := make([]historical.ArchiveToken, len(stamps))
 	for i, stamp := range stamps {
+		if options.UseSignedDataRevocation {
+			if err := stamp.readSignedData(ctx); err != nil {
+				return nil, err
+			}
+		}
+
 		candidates[i] = historical.ArchiveToken{
 			Token: stamp.token, Imprint: stamp.imprint, ChainStart: stamp.chainStart,
 			Evidence: stamp.evidence, ProtectEvidence: stamp.protectEvidence,

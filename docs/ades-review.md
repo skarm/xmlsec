@@ -143,7 +143,7 @@ timestamp’s `Id`, selectable with `DataTimestampProperty.ID`. The issuance
 check requires ordinary timestamps to validate without detached TSA status
 data. Trust anchors are still explicitly configured. The caller chooses
 the material to publish. The library never copies the external evidence
-bundle into the document automatically. Adding data to a parallel group
+bundle into the document automatically. Adding ordinary timestamp properties to a parallel group
 is rejected because it would change the already sealed bytes.
 
 For [indirect XAdES](xades-review.md#indirect-xades-properties), supply the
@@ -183,6 +183,27 @@ options. Trust and freshness still apply at each successor time.
 The caller supplies the original document and pinned snapshots, then
 retains the reverified result with its updated bindings.
 
+For either record format, set
+`HistoricalEvidenceRecordPolicy.UseSignedDataRevocation` to admit CRLs and
+[RFC 5940](https://www.rfc-editor.org/rfc/rfc5940) OCSP responses from the
+archive tokens. Supply `SealingEvidenceRecordOptions.SignedData` or
+`SealingRenewalOptions.SignedData` for the newly issued token. Set
+`SealingRenewalOptions.PreviousSignedData` to add missing certificates,
+CRLs or complete OCSP responses to the last token of the selected record
+before requesting a renewal. The incoming record must already verify.
+The adapter pins the full token digest, preserves the encapsulated content
+and signer information, verifies the edited record and hashes the updated
+bytes. Use the returned token digests for subsequent observations.
+
+These bags supply untrusted candidates for that record. Only a verified
+successor can establish an earlier existence time for the added material.
+The [SignedData tests](../xades/historical_signed_data_test.go) cover
+parallel records, both renewal modes, a serial seal and replay without
+detached TSA status. OpenSSL checks the original and updated CMS signatures
+after the addition of a CRL and OCSP response. The caller must arrange
+validation data for every peer before adding a serial seal. Serial issuance
+does not backfill preceding peers or discover missing objects automatically.
+
 The [renewal tests](../xades/historical_renew_test.go) cover two peers, a
 timestamp renewal, a SHA-384 hash renewal, a second timestamp renewal and
 a subsequent serial seal, in both encodings and all three layouts.
@@ -207,8 +228,8 @@ responses are rejected even if duplicated in the document.
 The [tests](../xades/historical_embedded_test.go) cover both encodings and
 the expiry and revocation boundaries. The default profile can seal a signature without
 a SignatureTimeStamp. Neither mode certifies complete XAdES-E-ERS coverage.
-Other placements and lifecycle services in TS 119 132-3 sections 4.3,
-5.1.2 and 6 remain outside the tested subset.
+Exhaustive placement and lifecycle checks under TS 119 132-3 sections
+4.3, 5.1.2 and 6 remain outside the tested subset.
 
 ```sh
 go test ./xades -run '^Test(AdES|HistoricalParallel)'

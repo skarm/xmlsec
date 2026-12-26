@@ -4,6 +4,7 @@ package xades //nolint:testpackage // Reuses the historical sealing issuer and i
 
 import (
 	"bytes"
+	"crypto"
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
@@ -18,7 +19,9 @@ import (
 
 	"github.com/skarm/xmlsec/c14n"
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/pki"
 	"github.com/skarm/xmlsec/reference"
+	"github.com/skarm/xmlsec/timestamp"
 	"github.com/skarm/xmlsec/xmldsig"
 )
 
@@ -188,6 +191,58 @@ func checkSealingImprint(t *testing.T, dir string, at time.Time, prefix string, 
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != valid || !valid && !bytes.Contains(out, []byte("message imprint mismatch")) {
 			t.Fatalf("%s valid=%v: %v %s", prefix, valid, err, out)
+		}
+	}
+}
+
+func TestAdESSignedDataOpenSSL(t *testing.T) {
+	f := newSealingFixture(t)
+	ctx := t.Context()
+	issuer, _ := f.issuer(t, f.at.Add(-time.Minute), 9)
+	input := bytes.Repeat([]byte("sealed input"), 4)
+	imprint, err := timestamp.ImprintFor(ctx, input, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := issuer.Issue(ctx, imprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := timestamp.ParseToken(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := token.WithValidationData(ctx, pki.Evidence{CRLs: f.input.TSA.CRLs, OCSPResponses: [][]byte{sealingOCSP(t, f)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.chain.Root.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var signerInfos []byte
+	for i, data := range [][]byte{raw, next.DER()} {
+		var outer struct {
+			Type    asn1.ObjectIdentifier
+			Content asn1.RawValue
+		}
+		if rest, err := asn1.Unmarshal(data, &outer); err != nil || len(rest) != 0 {
+			t.Fatal("CMS ContentInfo", err)
+		}
+		var fields []asn1.RawValue
+		if rest, err := asn1.Unmarshal(outer.Content.Bytes, &fields); err != nil || len(rest) != 0 || len(fields) < 4 {
+			t.Fatal("CMS SignedData", err)
+		}
+		if i == 0 {
+			signerInfos = fields[len(fields)-1].FullBytes
+		} else if !bytes.Equal(fields[0].FullBytes, []byte{2, 1, 5}) || !bytes.Equal(signerInfos, fields[len(fields)-1].FullBytes) {
+			t.Fatal("expected v5 and byte-identical signerInfos")
+		}
+		cmd := exec.CommandContext(ctx, "openssl", "cms", "-verify", "-inform", "DER", "-CAfile", "root.pem", "-attime", strconv.FormatInt(f.at.Unix(), 10), "-purpose", "any")
+		cmd.Dir = dir
+		cmd.Stdin = bytes.NewReader(data)
+		if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, imprint.Digest) {
+			t.Fatalf("CMS signature: %v %s", err, out)
 		}
 	}
 }

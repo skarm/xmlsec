@@ -1,6 +1,7 @@
 # Integration review for seven XML security profiles
 
-The comparison starts at `1052c72`. This review records the operations
+The original seven-profile review starts at `1052c72`. The follow-up
+uses `4263b19` as its baseline. This review records the operations
 exercised together and the limits of the evidence. The
 [conformance register](conformance.md) tracks individual contracts.
 
@@ -10,10 +11,15 @@ Direct, mixed and ordered external qualifying properties support serial
 and parallel sealing, selected-record renewal and historical replay.
 [The historical review](ades-review.md#sealing-records) describes the
 opt-in embedded material and time checks. JDK and OpenSSL independently
-check selected group and timestamp renewal inputs. Full XAdES-E-ERS
-coverage remains open, including other validation material placements
-inside SignedData, additional lifecycle services and a cross-vendor
-end-to-end preservation workflow. Authority, signer role, countersignature,
+check selected group and timestamp renewal inputs. The opt-in SignedData
+path adds certificates, CRLs and OCSP responses to a new or preceding
+RFC 3161 token. DER and XMLERS renewal check the original token binding
+and revalidate before requesting the next timestamp. OpenSSL verifies
+the CMS signature before and after the edit.
+
+The caller supplies material for every parallel record before serial
+sealing. Automatic collection, full XAdES-E-ERS lifecycle coverage and
+cross-vendor end-to-end preservation remain open. Authority, signer role, countersignature,
 policy, algorithm and historical indication checks retain their documented
 scope.
 

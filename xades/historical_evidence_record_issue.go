@@ -23,6 +23,9 @@ type SealingEvidenceRecordOptions struct {
 	// ValidationData places the caller-selected missing material before
 	// computing a new serial record. It cannot change a parallel group.
 	ValidationData []SealingTimestampData
+	// SignedData adds validation objects to the new archive token.
+	// Requires UseSignedDataRevocation.
+	SignedData ValidationMaterial
 	// Parallel adds a record to the last existing sealing property, over
 	// the same group as its peers. It never rewrites an earlier property.
 	Parallel bool
@@ -152,6 +155,11 @@ func (v *HistoricalValidator) prepareSealingIssuance(ctx context.Context, baseli
 }
 
 func issueSealingRecord(ctx context.Context, options SealingEvidenceRecordOptions, verification ers.VerifyOptions, group [][]byte, issuer ers.TokenIssuer) ([]byte, error) {
+	issuer, err := sealingIssuer(ctx, issuer, verification, options.SignedData)
+	if err != nil {
+		return nil, err
+	}
+
 	if options.Format == SealingEvidenceDER {
 		return ers.IssueDER(ctx, group, options.Hash, issuer, verification)
 	}

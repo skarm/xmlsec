@@ -83,7 +83,7 @@ func (o VerifyOptions) checkTimestampPolicy(xml bool) error {
 func (o VerifyOptions) hasRFC3161Policy() bool {
 	h := o.History
 
-	return o.Verifier != nil || o.MissingAccuracy != nil || xmlEvidenceCount(o.Evidence) > 0 || len(o.Evidence.Sources) > 0 ||
+	return o.UseSignedDataRevocation || o.Verifier != nil || o.MissingAccuracy != nil || xmlEvidenceCount(o.Evidence) > 0 || len(o.Evidence.Sources) > 0 ||
 		h.AllowLegacyOCSPSHA1Signatures || h.Model != "" || h.MaxPaths != 0 || len(h.TrustAnchorSunsets) > 0 || h.RevocationFreshness != nil || len(h.CryptoConstraints) > 0
 }
 

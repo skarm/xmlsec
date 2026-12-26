@@ -37,13 +37,16 @@ type XMLIssueOptions struct {
 	// PreviousEvidence optionally appends newly collected DER to the newest
 	// timestamp before renewing it. It is unavailable for initial issuance.
 	PreviousEvidence pki.Evidence
+	// PreviousSignedData adds objects inside the preceding RFC 3161
+	// token during renewal. Requires UseSignedDataRevocation.
+	PreviousSignedData *SignedDataUpdate
 }
 
 // IssueXML issues a new RFC 6283 EvidenceRecord for one data object or exact
 // data object group. A single object needs no hash tree. A multi-object group
 // retains the sorted leaf hashes and is attested with one timestamp.
 func IssueXML(ctx context.Context, objects []XMLObject, options XMLIssueOptions) ([]byte, error) {
-	if xmlEvidenceCount(options.PreviousEvidence) != 0 || len(options.PreviousEvidence.Sources) != 0 {
+	if options.PreviousSignedData != nil || xmlEvidenceCount(options.PreviousEvidence) != 0 || len(options.PreviousEvidence.Sources) != 0 {
 		return nil, ErrPolicy
 	}
 
@@ -129,7 +132,21 @@ func renewXMLArchive(ctx context.Context, doc *document.Document, objects []XMLO
 		return nil, err
 	}
 
-	if xmlEvidenceCount(options.PreviousEvidence) != 0 {
+	if update := options.PreviousSignedData; update != nil {
+		if !options.Verification.UseSignedDataRevocation {
+			return nil, ErrPolicy
+		}
+
+		if _, err := verifyXMLArchive(ctx, record, objects, options.Verification); err != nil {
+			return nil, err
+		}
+
+		if err := update.editXML(ctx, record); err != nil {
+			return nil, err
+		}
+	}
+
+	if options.PreviousSignedData != nil || xmlEvidenceCount(options.PreviousEvidence) != 0 {
 		if err := appendPreviousXMLTimestampEvidence(record, options.PreviousEvidence); err != nil {
 			return nil, err
 		}

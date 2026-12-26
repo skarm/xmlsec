@@ -47,7 +47,7 @@ func IssueDER(ctx context.Context, objects [][]byte, algorithm crypto.Hash, issu
 // does not need the archived object bytes. For encrypted records or records with
 // hash-tree renewals, use RenewTimestampDERWithObjects to verify every chain link.
 func RenewTimestampDER(ctx context.Context, data []byte, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
-	return renewTimestampDER(ctx, data, nil, issuer, options)
+	return renewTimestampDER(ctx, data, nil, issuer, options, nil)
 }
 
 // RenewTimestampDERWithObjects authenticates the entire record with the exact
@@ -58,10 +58,10 @@ func RenewTimestampDERWithObjects(ctx context.Context, data []byte, objects [][]
 		return nil, ErrPolicy
 	}
 
-	return renewTimestampDER(ctx, data, objects, issuer, options)
+	return renewTimestampDER(ctx, data, objects, issuer, options, nil)
 }
 
-func renewTimestampDER(ctx context.Context, data []byte, objects [][]byte, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
+func renewTimestampDER(ctx context.Context, data []byte, objects [][]byte, issuer TokenIssuer, options VerifyOptions, update *SignedDataUpdate) ([]byte, error) {
 	record, err := openDERRenewal(ctx, data, issuer, options)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,8 @@ func renewTimestampDER(ctx context.Context, data []byte, objects [][]byte, issue
 		return nil, fmt.Errorf("%w: archived objects are required for encrypted records and hash-tree renewals", ErrPolicy)
 	}
 
-	if _, err := verifyDERRecord(ctx, record, targets, options); err != nil {
+	record, err = prepareDERRenewal(ctx, record, targets, options, update)
+	if err != nil {
 		return nil, err
 	}
 
@@ -114,6 +115,10 @@ func renewTimestampDER(ctx context.Context, data []byte, objects [][]byte, issue
 // ArchiveTimeStampSequence. The caller selects the digest and renewal order.
 // The result is published only after verification, including all older links.
 func RenewHashTreeDER(ctx context.Context, data []byte, objects [][]byte, algorithm crypto.Hash, issuer TokenIssuer, options VerifyOptions) ([]byte, error) {
+	return renewHashTreeDER(ctx, data, objects, algorithm, issuer, options, nil)
+}
+
+func renewHashTreeDER(ctx context.Context, data []byte, objects [][]byte, algorithm crypto.Hash, issuer TokenIssuer, options VerifyOptions, update *SignedDataUpdate) ([]byte, error) {
 	algorithm, err := validateDERIssuer(ctx, algorithm, issuer, options)
 	if err != nil {
 		return nil, err
@@ -133,7 +138,8 @@ func RenewHashTreeDER(ctx context.Context, data []byte, objects [][]byte, algori
 		return nil, err
 	}
 
-	if _, err := verifyDERRecord(ctx, record, targets, options); err != nil {
+	record, err = prepareDERRenewal(ctx, record, targets, options, update)
+	if err != nil {
 		return nil, err
 	}
 

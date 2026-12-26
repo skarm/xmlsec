@@ -8491,7 +8491,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Broader placement, lifecycle services and full XAdES-E-ERS remain open.",
+      "gap": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Caller-selected SignedData material is supported for issuance and renewal. Broader placement, lifecycle services and full XAdES-E-ERS remain open.",
       "closure": "Assess remaining incorporation and evidence life-cycle branches and add independent peers before expanding the selected XAdES sealing claim.",
       "matrix": [
         {
@@ -8506,7 +8506,7 @@
             "N-XADES-SEALING-ERS-COVERAGE"
           ],
           "unmapped_clauses": [
-            "4.3 and 5.1.2 material placement in SignedData and lifecycle operations beyond the selected last-property renewals",
+            "4.3 and 5.1.2 gathering and completing all parallel tokens before serial sealing, and lifecycle operations beyond the selected renewals",
             "5.2.2.3 indirect incorporation outside the selected ordered property layout",
             "6 complete XAdES-E-ERS signature level"
           ],
@@ -11421,7 +11421,7 @@
         "xades/historical_embedded_test.go",
         "xades/historical_renew_test.go"
       ],
-      "notes": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Broader placement, lifecycle services and full XAdES-E-ERS remain open."
+      "notes": "The selected profile supports serial and parallel DER or XML sealing records with direct, mixed or external property documents. It requires pinned locations and explicit offline validation material. Caller-selected SignedData material is supported for issuance and renewal. Broader placement, lifecycle services and full XAdES-E-ERS remain open."
     },
     {
       "id": "XADES-HISTORICAL-COUNTERSIGNATURES",
@@ -17668,7 +17668,9 @@
           "xades.HistoricalEvidenceRecordPolicy",
           "xades.HistoricalValidator.Validate",
           "xades.HistoricalResult.EvidenceRecords",
-          "xades.HistoricalValidator.RenewSealingEvidenceRecord"
+          "xades.HistoricalValidator.RenewSealingEvidenceRecord",
+          "timestamp.Token.WithValidationData",
+          "evidence/ers.SignedDataUpdate.RenewDER"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -17683,7 +17685,10 @@
           "xades/baseline_data_time.go",
           "xades/distributed.go",
           "xades/historical_embedded.go",
-          "xades/historical_renew.go"
+          "xades/historical_renew.go",
+          "xades/historical_signed_data.go",
+          "evidence/ers/signed_data.go",
+          "timestamp/validation_data.go"
         ]
       },
       "tests": {
@@ -17740,6 +17745,10 @@
           {
             "file": "xades/historical_embedded_test.go",
             "name": "TestEmbeddedSealRevocationBoundary"
+          },
+          {
+            "file": "xades/historical_signed_data_test.go",
+            "name": "TestSealingSignedData"
           }
         ],
         "negative": [
@@ -17798,6 +17807,14 @@
           {
             "file": "xades/historical_embedded_test.go",
             "name": "TestEmbeddedSealRevocationBoundary"
+          },
+          {
+            "file": "xades/historical_signed_data_test.go",
+            "name": "TestSealingSignedDataStatus"
+          },
+          {
+            "file": "evidence/ers/signed_data_test.go",
+            "name": "TestSignedDataUpdateBinding"
           }
         ],
         "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."
@@ -17808,13 +17825,17 @@
           {
             "file": "xades/historical_sealing_interop_test.go",
             "name": "TestAdESSealingJDKOpenSSL"
+          },
+          {
+            "file": "xades/historical_sealing_interop_test.go",
+            "name": "TestAdESSignedDataOpenSSL"
           }
         ],
         "fixtures": [
           "xades/testdata/AdESSealing.java",
           "xades/testdata/BaselineProperties.java"
         ],
-        "reason": "JSR 105 verifies signatures and a two-level signed Manifest, rejecting a changed payload. JDK canonicalization and SHA-256 independently assemble serial groups including the earlier seal, timestamp and validation data with exact certificate and CRL. OpenSSL checks nine token imprints across XML and DER and rejects missing leaves. Coverage is direct under 5.2.2.1 and 5.2.2.2. Distributed incorporation under 5.2.2.3 is outside these requirements. The JDK and OpenSSL controls also reconstruct the XML and DER timestamp renewal input and reject a truncated predecessor."
+        "reason": "JSR 105 verifies signatures and a two-level signed Manifest, rejecting a changed payload. JDK canonicalization and SHA-256 independently assemble serial groups including the earlier seal, timestamp and validation data with exact certificate and CRL. OpenSSL checks nine token imprints across XML and DER and rejects missing leaves. Coverage is direct under 5.2.2.1 and 5.2.2.2. Distributed incorporation under 5.2.2.3 is outside these requirements. The JDK and OpenSSL controls also reconstruct the XML and DER timestamp renewal input and reject a truncated predecessor. OpenSSL verifies the CMS signature before and after the inclusion of revocation data."
       },
       "policy": {
         "default": {
