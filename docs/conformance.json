@@ -132745,7 +132745,7 @@
           "tests/interop/timestamp_http_test.go",
           "tests/interop/tsa_managed_test.go"
         ],
-        "reason": "OpenSSL creates the request, checks upstream sample bindings and verifies the two responses across key and serial range rotation. A replay yields timeNotAvailable without a token."
+        "reason": "OpenSSL creates the request, checks upstream sample bindings and verifies responses across key and serial range rotation. On Linux and macOS the test also checks migration and automatic recovery after both working journals are lost. A replay yields timeNotAvailable without a token."
       },
       "policy": {
         "default": {
@@ -132783,18 +132783,24 @@
           "timestamp.NewTSA",
           "timestamp.TSA.Respond",
           "timestamp.ReserveSerialRange",
-          "timestamp.ReconcileSerialJournals"
+          "timestamp.ReconcileSerialJournals",
+          "timestamp.LocalSerialStore.Initialize",
+          "timestamp.LocalSerialStore.Reserve",
+          "timestamp.LocalSerialStore.Reconcile",
+          "timestamp.LocalSerialStore.Maintain"
         ],
         "code": [
           "timestamp/tsa.go",
           "timestamp/format.go",
           "timestamp/issue.go",
-          "timestamp/serial.go"
+          "timestamp/serial.go",
+          "timestamp/local_serial.go",
+          "internal/dirlock/lock.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Exclusive, synced reservations in two journals precede use. Concurrent replicas, exit without cleanup, single-journal rollback and abandoned ranges cannot reuse a reserved number. Each new process or rotated issuer obtains a fresh range.",
+        "reason": "Exclusive, synced reservations in two journals precede use. Concurrent replicas, exit without cleanup, single-journal rollback and abandoned ranges cannot reuse a reserved number. Each new process or rotated issuer obtains a fresh range. A managed store serializes repairs and reserves across processes. Active ranges remain usable while the store restores both working journals from a stable ledger.",
         "positive": [
           {
             "file": "timestamp/tsa_test.go",
@@ -132815,6 +132821,14 @@
           {
             "file": "timestamp/operations_test.go",
             "name": "TestReconcileSerialJournals"
+          },
+          {
+            "file": "timestamp/local_serial_test.go",
+            "name": "TestLocalSerialRecovery"
+          },
+          {
+            "file": "timestamp/local_serial_test.go",
+            "name": "TestLocalSerialProcesses"
           }
         ],
         "negative": [
@@ -132845,6 +132859,14 @@
           {
             "file": "timestamp/operations_test.go",
             "name": "TestSerialJournalRejectsInvalidMarkers"
+          },
+          {
+            "file": "timestamp/local_serial_test.go",
+            "name": "TestLocalSerialProcesses"
+          },
+          {
+            "file": "timestamp/local_serial_test.go",
+            "name": "TestLocalSerialRejections"
           }
         ]
       },
@@ -132868,7 +132890,7 @@
           "tests/interop/timestamp_http_test.go",
           "tests/interop/tsa_managed_test.go"
         ],
-        "reason": "OpenSSL creates the request, checks upstream sample bindings and verifies the two responses across key and serial range rotation. A replay yields timeNotAvailable without a token."
+        "reason": "OpenSSL creates the request, checks upstream sample bindings and verifies responses across key and serial range rotation. On Linux and macOS the test also checks migration and automatic recovery after both working journals are lost. A replay yields timeNotAvailable without a token."
       },
       "policy": {
         "default": {
@@ -132881,7 +132903,7 @@
         }
       },
       "gap": "",
-      "closure": "Local managed issuance with an independent trusted test authority and POSIX journals. Excludes real-world clock calibration, simultaneous rollback of both journals, process cloning and hardware key custody."
+      "closure": "Linux and macOS support managed local recovery. Keep the directory, ledger and issued flag intact. Common storage loss, rollback of every copy, cloning a live process, real clock calibration and hardware custody remain outside the guarantee."
     },
     {
       "id": "N-TSA-3161-EXCLUSIVE-KEY",
@@ -132966,7 +132988,7 @@
           "tests/interop/timestamp_http_test.go",
           "tests/interop/tsa_managed_test.go"
         ],
-        "reason": "OpenSSL creates the request, checks upstream sample bindings and verifies the two responses across key and serial range rotation. A replay yields timeNotAvailable without a token."
+        "reason": "OpenSSL creates the request, checks upstream sample bindings and verifies responses across key and serial range rotation. On Linux and macOS the test also checks migration and automatic recovery after both working journals are lost. A replay yields timeNotAvailable without a token."
       },
       "policy": {
         "default": {
@@ -802261,16 +802283,25 @@
           "pki/ocsphttp.RequestBudget.Stats",
           "pki/ocsphttp.RequestBudget.ServeAdmission",
           "pki/ocsphttp.LimitWithBroker",
-          "pki/ocsphttp.NewColdStartBudget"
+          "pki/ocsphttp.NewColdStartBudget",
+          "pki/ocsphttp.CreatePersistentBudget",
+          "pki/ocsphttp.OpenPersistentBudget",
+          "pki/ocsphttp.PersistentBudget.ServeAdmission",
+          "pki/ocsphttp.PersistentBudget.Stats",
+          "pki/ocsphttp.PersistentBudget.Err",
+          "pki/ocsphttp.PersistentBudget.Close"
         ],
         "code": [
           "pki/ocsphttp/limits.go",
-          "pki/ocsphttp/broker.go"
+          "pki/ocsphttp/broker.go",
+          "pki/ocsphttp/persistent.go",
+          "pki/ocsphttp/budget_state.go",
+          "internal/dirlock/lock.go"
         ]
       },
       "tests": {
         "status": "covered",
-        "reason": "Mitigate request floods with explicit responder admission limits. An optional cold start waits for both the previous request window and outstanding reservations to expire.",
+        "reason": "Mitigate request floods with explicit responder admission limits. An optional cold start waits for both the previous request window and outstanding reservations to expire. The optional persistent broker serializes ownership, commits admissions before granting access and restores the remaining window and outstanding reservations on restart.",
         "positive": [
           {
             "file": "pki/ocsphttp/limits_test.go",
@@ -802287,6 +802318,18 @@
           {
             "file": "pki/ocsphttp/broker_test.go",
             "name": "TestColdStartBroker"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentWindow"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentBrokerProcess"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentWorkerLoss"
           }
         ],
         "negative": [
@@ -802313,6 +802356,22 @@
           {
             "file": "pki/ocsphttp/broker_test.go",
             "name": "TestColdStartBroker"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentBudgetFailures"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentDirectoryPolicy"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentBrokerProcess"
+          },
+          {
+            "file": "pki/ocsphttp/persistent_test.go",
+            "name": "TestPersistentWorkerLoss"
           }
         ]
       },
@@ -802327,7 +802386,7 @@
         "fixtures": [
           "tests/interop/ocsp_http_test.go"
         ],
-        "reason": "An OpenSSL OCSP request consumes the configured per-IP budget. The next request receives HTTP 429 before status lookup."
+        "reason": "An OpenSSL OCSP request consumes the configured per-IP budget. The next request receives HTTP 429 before status lookup. Linux and macOS also check the rejection after closing and reopening the persistent broker."
       },
       "policy": {
         "default": {
@@ -802340,7 +802399,7 @@
         }
       },
       "gap": "",
-      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions."
+      "closure": "One local Linux or macOS directory serializes persistent owners for authenticated workers. Operators must bound worker lifetime, protect state against rollback and provide a stable filesystem and trusted transport."
     },
     {
       "id": "N-OCSP-9919-STAPLING",

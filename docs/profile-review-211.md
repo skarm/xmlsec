@@ -170,21 +170,44 @@ transport latency, contention or other direct entry points.
   and elapsed time must fit the advertised accuracy. The audit callback
   must succeed before issuance. The test clock is a trusted fixture, with
   no claim about physical UTC calibration.
-- [ReserveSerialRange](../timestamp/serial.go) reserves a separate range
-  before each process starts. Every replica must use the same two private
-  journal directories in the same order. Their filesystems must support
-  exclusive creation and directory synchronization. After losing a journal,
-  stop every issuer and keep the surviving directory intact in its original
-  role. Open the replacement as a private directory and run
-  `timestamp.ReconcileSerialJournals(ctx, primary, witness)`. It copies
-  missing reservations in both directions, including interrupted claims,
-  and synchronizes both directories. Only restart after a successful return.
-  Retry after interruption. An error may leave additional consumed ranges.
-  Use dedicated directories containing only the original empty marker
-  files. Two empty directories cannot recover an issuer. Losing the same
-  reservation on both sides is undetectable. Never roll back both journals,
-  clone a live issuer or remove reservation files. The process-exit test abandons an allocated
-  range and verifies the next process uses a new one.
+- [LocalSerialStore](../timestamp/local_serial.go) coordinates processes on
+  one Linux or Darwin host. Give every process the same stable, private
+  directory as `Root` (mode `0700`, owned by the service user). It must
+  support advisory directory locks, exclusive
+  creation, atomic rename and durable file and directory synchronization.
+  For a new issuer run `store.Initialize(ctx, nil, nil)` once. For migration,
+  first stop all writes to the original pair and retain one complete journal.
+  Run `store.Initialize(ctx, primary, witness)` to import the union, including
+  interrupted reservations. Existing issuers can keep serving their ranges.
+  Two empty sources are rejected. Retry interrupted staging with the same
+  sources. After publication, use `store.Reconcile(ctx)` to retry a final
+  sync, since initialization refuses to replace an existing ledger.
+- Each process calls `store.Reserve(ctx)` for its own `TSAConfig.NextSerial`.
+  It repairs both journals automatically before reserving 2^32 numbers.
+  `store.Maintain(ctx, interval)` also repairs idle journals immediately and
+  periodically until cancellation or a storage error. Monitor the return
+  value and restart maintenance once the fault clears. A single repair can
+  be requested with `store.Reconcile(ctx)`. Reservations and repairs take
+  the same exclusive directory lock. Issuing from a reserved range needs
+  neither that lock nor access to the journals.
+- Each claim reaches the append-only `ledger` before `primary` and `witness`.
+  No range is returned until all three copies are synchronized. A failed
+  operation may consume numbers. Missing copies are rebuilt, including
+  simultaneous loss of both working journals while the ledger survives.
+  Missing ledger, malformed markers and an empty history with an `issued`
+  flag fail closed. Never replace the root, remove the flag, roll back the
+  ledger, clone a live issuer or use other writers. Common disk loss and
+  rollback of the same claim in every copy cannot be repaired locally.
+  These directories do not provide independent hardware fault domains.
+  `TestLocalSerialProcesses` exercises process exit with a locked ledger-only
+  claim, concurrent repairs and reservations. `TestLocalSerialRecovery`
+  covers migration, repeated journal loss and background repair.
+- The standalone [ReserveSerialRange](../timestamp/serial.go) API retains
+  its original two-directory protocol. Keep both directories private and
+  in the same order. For standalone recovery, stop all issuers, retain one
+  trusted journal in its original role and run
+  `timestamp.ReconcileSerialJournals(ctx, primary, witness)` successfully
+  before restarting. Never mix standalone and managed reservations.
 - [NewEphemeralTSA](../timestamp/dedicated.go) generates a fresh P-256 key
   internally. Enrollment sees the public key only. Each restart requires a
   new certificate and range. The test assumes a trusted process boundary

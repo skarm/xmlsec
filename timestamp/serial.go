@@ -27,6 +27,11 @@ func ReserveSerialRange(ctx context.Context, primary, witness *os.Root) (func(co
 		return nil, err
 	}
 
+	return reserveRange(ctx, primary, witness)
+}
+
+func reserveRange(ctx context.Context, journals ...*os.Root) (func(context.Context) (*big.Int, error), error) {
+nextEpoch:
 	for epoch := uint64(1); epoch != 0; epoch++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -34,23 +39,18 @@ func ReserveSerialRange(ctx context.Context, primary, witness *os.Root) (func(co
 
 		name := "tsa-range-" + strconv.FormatUint(epoch, 10)
 
-		first, err := claimRange(primary, name)
-		if err != nil {
-			return nil, err
+		for _, journal := range journals {
+			claimed, err := claimRange(journal, name)
+			if err != nil {
+				return nil, err
+			}
+
+			if !claimed {
+				continue nextEpoch
+			}
 		}
 
-		if !first {
-			continue
-		}
-
-		second, err := claimRange(witness, name)
-		if err != nil {
-			return nil, err
-		}
-
-		if second {
-			return newSerialRange(epoch), nil
-		}
+		return newSerialRange(epoch), nil
 	}
 
 	return nil, ErrPolicy

@@ -79,7 +79,15 @@ func (b *RequestBudget) ServeAdmission(conn net.Conn, timeout time.Duration) {
 		return
 	}
 
-	if conn.SetDeadline(time.Now().Add(timeout)) != nil {
+	serveAdmission(conn, timeout, b.admitPeer, func(bool, time.Time) bool {
+		b.release()
+		return true
+	})
+}
+
+func serveAdmission(conn net.Conn, timeout time.Duration, admit func(netip.Addr) int, finish func(bool, time.Time) bool) {
+	deadline := time.Now().Add(timeout)
+	if conn.SetDeadline(deadline) != nil {
 		return
 	}
 
@@ -88,7 +96,7 @@ func (b *RequestBudget) ServeAdmission(conn net.Conn, timeout time.Duration) {
 		return
 	}
 
-	switch b.admitPeer(netip.AddrFrom16([16]byte(request[1:]))) {
+	switch admit(netip.AddrFrom16([16]byte(request[1:]))) {
 	case http.StatusTooManyRequests:
 		_, _ = conn.Write([]byte{throttle})
 	case http.StatusServiceUnavailable:
@@ -98,9 +106,7 @@ func (b *RequestBudget) ServeAdmission(conn net.Conn, timeout time.Duration) {
 		// request never races the previous worker's normal cleanup.
 		ok := holdAdmission(conn)
 
-		b.release()
-
-		if ok {
+		if finish(ok, deadline) && ok {
 			_, _ = conn.Write([]byte{release})
 		}
 	}

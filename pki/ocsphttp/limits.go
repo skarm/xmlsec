@@ -19,7 +19,7 @@ type RequestLimits struct {
 	Now           func() time.Time
 }
 
-// RequestStats counts admissions and rejections since construction.
+// RequestStats counts admissions and rejections over the budget lifetime.
 // Accepted includes malformed requests and requests still in flight.
 type RequestStats struct {
 	Accepted    uint64
@@ -45,6 +45,7 @@ type RequestBudget struct {
 	mu             sync.Mutex
 	stats          RequestStats
 	start          time.Time
+	elapsed        time.Duration // Window time already charged before a restart.
 	used           int
 	peers          map[netip.Addr]int
 }
@@ -138,13 +139,18 @@ func (b *RequestBudget) admitPeer(ip netip.Addr) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	return b.admitLocked(ip, now)
+}
+
+func (b *RequestBudget) admitLocked(ip netip.Addr, now time.Time) int {
 	if !ip.IsValid() {
 		b.stats.InvalidPeer++
 		return http.StatusBadRequest
 	}
 	// Never grant another window on a clock rollback. At most MaxRequests
 	// distinct addresses can enter the map, even with a rotating source.
-	if b.used == 0 || now.Sub(b.start) >= b.limits.Window {
+	if b.used == 0 || now.Sub(b.start) >= b.limits.Window-b.elapsed {
+		b.elapsed = 0
 		b.start = now
 		b.used = 0
 		clear(b.peers)

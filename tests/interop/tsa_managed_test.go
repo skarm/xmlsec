@@ -101,9 +101,32 @@ func TestManagedTSAOpenSSL(t *testing.T) {
 	upstream, verifier := managedTimeSource(t, clock, policy)
 	budget := 5 * time.Second
 	var previousKey, sample []byte
-	for index, name := range []string{"initial", "replayed sample", "fresh key after restart"} {
+	steps := []string{"initial", "replayed sample", "fresh key after restart"}
+	var store timestamp.LocalSerialStore
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		store.Root = managedJournal(t)
+		steps = append(steps, "migration", "mirror recovery")
+	}
+	for index, name := range steps {
 		t.Log(name)
-		next, err := timestamp.ReserveSerialRange(t.Context(), primary, witness)
+		var next func(context.Context) (*big.Int, error)
+		var err error
+		switch name {
+		case "migration":
+			if err := store.Initialize(t.Context(), primary, witness); err != nil {
+				t.Fatal(err)
+			}
+			next, err = store.Reserve(t.Context())
+		case "mirror recovery":
+			for _, dir := range []string{"primary", "witness"} {
+				if err := store.Root.Rename(dir, dir+"-offline"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			next, err = store.Reserve(t.Context())
+		default:
+			next, err = timestamp.ReserveSerialRange(t.Context(), primary, witness)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

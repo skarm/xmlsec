@@ -99,7 +99,13 @@ rejected. The supported profiles below define the scope of interoperability.
   [TLS stapling and responder admission](../pki/ocsphttp/README.md)
   support optional refresh, process-local limits and a shared private
   broker. Applications may use a cold-start delay after stopping the
-  previous owner. They choose request, address and concurrency budgets.
+  previous owner. The optional persistent broker on Linux and macOS
+  restores counters and outstanding reservations under a directory lock.
+  Workers can connect remotely to that single owner. Applications choose
+  request, address and concurrency budgets.
+- [Managed TSA serials](profile-review-211.md#timestamp-issuance) support
+  importing two journals and repairing them during issuance on Linux and
+  macOS. Keep the local ledger and its private parent directory intact.
 - Standalone historical certificate validation through `pki/history`, using exact
   DER certificates and CRLs or OCSP responses covered by validated RFC 3161 tokens.
   The caller supplies the past validation time, observation time and offline TSA

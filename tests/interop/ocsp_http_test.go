@@ -12,10 +12,13 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -271,6 +274,12 @@ func TestOCSPStapleOpenSSL(t *testing.T) {
 		t.Fatalf("limit: %+v %s %s", limited.Stats(), out, diag)
 	}
 
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		t.Run("persistent broker restart", func(t *testing.T) {
+			checkPersistentOCSP(t, fixture, ocspHTTPResponder(t, chain, now, "/ocsp"), root, leaf)
+		})
+	}
+
 	cert := tls.Certificate{Certificate: [][]byte{chain.Leaf.Raw}, PrivateKey: chain.LeafKey}
 	name := chain.Leaf.DNSNames[0]
 	policy := ocsphttp.StaplePolicy{}
@@ -332,4 +341,49 @@ func ocspIssuerFiles(t *testing.T, fixture *interopFixture, chain testcert.Chain
 	index := write(t, filepath.Join(fixture.work, "index.txt"), []byte(fmt.Sprintf("V\t%s\t\t%02X\tunknown\t/CN=test signer\n",
 		chain.Leaf.NotAfter.UTC().Format("060102150405Z"), chain.Leaf.SerialNumber)))
 	return key, index
+}
+
+func checkPersistentOCSP(t *testing.T, f *interopFixture, r *ocsphttp.Responder, root, leaf string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	limits := ocsphttp.RequestLimits{Window: time.Minute, MaxRequests: 10, MaxPerIP: 1, MaxConcurrent: 2}
+	const timeout = 6 * time.Second
+	for i, open := range []func(string, ocsphttp.RequestLimits, time.Duration) (*ocsphttp.PersistentBudget, error){ocsphttp.CreatePersistentBudget, ocsphttp.OpenPersistentBudget} {
+		b, err := open(dir, limits, timeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := b.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		handler, err := ocsphttp.LimitWithBroker(r, func(context.Context) (net.Conn, error) {
+			c, s := net.Pipe()
+			go b.ServeAdmission(s, timeout)
+			return c, nil
+		}, timeout/2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		out, diag := command(t, f, i == 0, nil, "openssl", "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-url", server.URL+"/ocsp", "-CAfile", root, "-verify_other", root)
+		server.Close()
+		if err := b.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && (!bytes.Contains(out, []byte(leaf+": good")) || !bytes.Contains(diag, []byte("Response verify OK"))) {
+			t.Fatalf("first response: %s %s", out, diag)
+		}
+		if i == 1 && !bytes.Contains(append(out, diag...), []byte("429")) {
+			t.Fatalf("expected 429 after restart: %s %s", out, diag)
+		}
+		if got := b.Stats(); got != (ocsphttp.RequestStats{Accepted: 1, RateLimited: uint64(i)}) {
+			t.Fatalf("budget after request %d: %+v", i, got)
+		}
+	}
 }

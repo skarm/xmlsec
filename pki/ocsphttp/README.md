@@ -130,7 +130,7 @@ even on parsing or signing failure. At most MaxRequests peer addresses are
 tracked per window. In-flight work carries across window boundaries. Export
 handler.Stats() as cumulative admission, rate rejection (429), saturation
 (503) and invalid peer (400) counters plus the InFlight gauge. A restart
-resets counters. No address or certificate identifiers appear in the snapshot.
+resets in-memory counters. No address or certificate identifiers appear in the snapshot.
 
 The peer is the socket RemoteAddr. Behind a reverse proxy, enforce client
 limits at the trusted edge as requests can share a proxy address. Forwarding
@@ -187,7 +187,7 @@ lookup time within the worker timeout. Allow extra time at the owner.
 Cancellation cannot forcibly interrupt blocking I/O or a signer.
 
 Monitor the owner's Stats and limit connections separately on both
-listeners, including pending admissions. The budget lives in memory.
+listeners, including pending admissions.
 With `NewRequestBudget`, restarting the owner immediately resets counters
 and reservations. Drain workers and allow the previous window to expire
 before admitting traffic on a replacement. Independent owners each grant
@@ -228,6 +228,76 @@ the broker timeout and bound all work, including response writes, within
 the reservation. If a worker can outlive that bound, drain or stop it before
 replacement to preserve MaxConcurrent. The wait cannot prevent overlapping
 owners or terminate blocked workers.
+
+### Persistent broker on one host
+
+On Linux or macOS, designate one stable, private local directory for the
+budget. Every candidate owner must use that directory. The broker can
+coordinate remote workers through the same authenticated streams and
+`LimitWithBroker` calls shown above. Workers need no filesystem access.
+
+Provision the empty directory with mode 0700 under a trusted parent and
+run initialization **once**, before accepting traffic.
+
+```go
+const reservation = 15 * time.Second
+budget, err := ocsphttp.CreatePersistentBudget(dir, limits, reservation)
+if err != nil {
+    return err
+}
+return budget.Close()
+```
+
+On every service start use the following pattern. Leave `limits.Now` nil.
+Pass exactly the original limits and maximum reservation.
+
+```go
+budget, err := ocsphttp.OpenPersistentBudget(dir, limits, reservation)
+if err != nil {
+    return err
+}
+for {
+    conn, err := ln.Accept()
+    if err != nil {
+        return errors.Join(err, budget.Close())
+    }
+    go budget.ServeAdmission(conn, reservation)
+}
+```
+
+The owner holds an exclusive, nonblocking directory lock until Close or
+process exit. Close waits for active streams and persists a final snapshot.
+ServeAdmission rejects timeouts above the configured maximum. Keep each
+worker timeout shorter than its stream timeout. Require deadline-aware
+connections and bound all work and HTTP writes as described above.
+When a worker disconnects without completing the protocol, the broker
+retains its slot through the stream deadline. After an owner crash, all
+unresolved slots remain occupied for one maximum reservation from reopen.
+Unaffected capacity remains available immediately.
+
+The snapshot records cumulative counters, normalized peer IPs and counts,
+remaining window time and outstanding slots. The owner measures elapsed
+time with the monotonic clock. Downtime and time since the last durable
+checkpoint are conservatively excluded after a crash. Repeated restarts
+can extend a window or quarantine. Stop the listener before Close and
+monitor both `Stats()` and `Err()`. A storage failure stops new grants until
+reopen. An interrupted decision can consume budget without reaching a worker.
+
+Each decision (including rate rejection) and release serializes the whole
+snapshot, syncs a private file, atomically replaces the previous snapshot
+and syncs the directory before responding. Benchmark with real storage and
+peak peer counts. Bound connections and traffic at the edge to limit disk
+load. Use a filesystem that supports these operations and advisory flock.
+Keep directory and snapshot (0600) owned by the service user. Protect them
+from other writers, replacement, backup rollback and unauthorized access.
+The checksum detects accidental corruption. It cannot authenticate a writer
+or detect restoration of an older valid snapshot. Separate directories,
+network filesystems and independent replicas cannot ensure exclusive ownership.
+
+Missing, damaged or incompatible state prevents startup. Never initialize on
+open failure or fall back to a private budget. For a planned policy change
+or irrecoverable state loss, stop all owners, drain all workers and wait out
+the entire previous window before provisioning a fresh directory.
 
 ## Operational review
 

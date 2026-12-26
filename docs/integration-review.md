@@ -128,19 +128,23 @@ The default policy remains unchanged.
 [TLS stapling and responder admission](../pki/ocsphttp/README.md)
 support opt-in polling and a shared request budget. A private broker
 can enforce the same limits across workers. Process tests cover worker
-exit, timeout, lost connections and missing confirmation. A broker restart
-resets in-memory counters. The optional `NewColdStartBudget` waits for
-the longer of the previous window and maximum reservation lifetime
-before granting a fresh budget. Cancellation returns no budget. Deployments
-must prevent simultaneous owners, bound worker lifetimes, authenticate
-the transport and limit connections and server I/O.
+exit, timeout, lost connections and missing confirmation. An in-memory
+broker can use a cold-start delay. On Linux and macOS a persistent broker
+instead locks one local directory and commits each grant before replying.
+It restores the remaining window, counters and peer limits after restart.
+Unfinished reservations keep their slots for the configured maximum lifetime.
+An OpenSSL client received HTTP 429 after the owner reopened the budget.
+Process tests cover competing owners and a crash during an active request.
+Workers still need authenticated streams and bounded work and I/O.
 
 The refresher checks both MaxAge and NextUpdate at publication and use.
-The [TSA journal checks](profile-review-211.md) include concurrent issuer
-processes and reconciliation of two offline journals before failover.
-Operators must stop issuers first. Reconciliation cannot recover markers
-lost in both copies. Production clocks, refresh intervals, key custody
-and durable storage remain deployment decisions.
+The [TSA journal checks](profile-review-211.md) cover standalone offline
+reconciliation and a managed local store on Linux and macOS. The store
+imports existing reservations, repairs both working journals on restart
+and supports periodic repair during issuance. OpenSSL verified the tokens,
+serials and clock evidence after migration and loss of both working journals.
+The ledger and its directory must survive. Common storage loss, clock
+calibration, rollback protection and key custody remain deployment concerns.
 
 ## 6. ERS
 
@@ -194,6 +198,13 @@ rejected a length one byte beyond it. Only xmlsec1 1.3.10 accepted zero.
 The Go policy remains unchanged.
 
 ## Verification
+
+The XSD and persistence follow-up from `b676ae4` ran the complete Go test
+suite, targeted race tests, lint, vet, the documentation checker, both XSD
+catalog profiles, Xerces comparisons and the targeted OpenSSL OCSP and
+TSA tests on macOS. No Saxon-EE checks ran.
+
+### Earlier seven-profile baseline
 
 Go tests, targeted race tests, vet with the interop build tag, lint,
 module verification, a build with CGO disabled, 15 examples and the
