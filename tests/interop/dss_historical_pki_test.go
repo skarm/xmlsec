@@ -167,7 +167,7 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 		if want.SubIndication != "OUT_OF_BOUNDS_NOT_REVOKED" {
 			t.Fatal("unexpected DSS negative cause")
 		}
-		dssCompareExpiredTSA(t, native, peer, oldID, oldCert, manifest.ValidationTime)
+		dssCompareExpiredTSA(t, native, peer, oldID, oldCert, manifest.ValidationTime, "", input)
 		return
 	}
 	recovered := make(map[string]bool)
@@ -291,7 +291,11 @@ func (b dssPKIBlock) matches(cert, anchor, source string, at time.Time) bool {
 	return selector.Conclusion.Indication == "PASSED" && selector.ID == cert && selector.LatestAcceptableRevocationID == source
 }
 
-func dssFreshnessPolicy(t *testing.T, runtimeJar, days string) []byte {
+// This fixture has a fixed validation instant and signed CRL. Vary only the
+// policy, including one second on either side of the observed CRL age.
+const dssCRLAge = 48*time.Hour + 2*time.Minute
+
+func dssFreshnessPolicy(t *testing.T, runtimeJar string, limit time.Duration) []byte {
 	t.Helper()
 	jar, err := zip.OpenReader(filepath.Join(filepath.Dir(runtimeJar), "dss-policy-jaxb-6.5.1.jar"))
 	if err != nil {
@@ -315,13 +319,19 @@ func dssFreshnessPolicy(t *testing.T, runtimeJar, days string) []byte {
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != "34b09d3837426997f07dc6c9c7c637d0dea482839c0f652f2c016abd6e685a75" {
 		t.Fatal("unexpected DSS policy bytes", err)
 	}
-	raw = bytes.Replace(raw, []byte("QES AES/QC AES TL based"), []byte("xmlsec freshness "+days+" days"), 1)
-	return bytes.Replace(raw, []byte(`<RevocationFreshness Level="IGNORE" Unit="DAYS" Value="0"`), []byte(`<RevocationFreshness Level="FAIL" Unit="DAYS" Value="`+days+`"`), 1)
+	unit, scale := "SECONDS", time.Second
+	if limit%(24*time.Hour) == 0 {
+		unit, scale = "DAYS", 24*time.Hour
+	}
+	raw = bytes.Replace(raw, []byte("QES AES/QC AES TL based"), []byte("xmlsec freshness "+limit.String()), 1)
+	const original = `<RevocationFreshness Level="IGNORE" Unit="DAYS" Value="0"`
+	const replacement = `<RevocationFreshness Level="FAIL" Unit="%s" Value="%d"`
+	return bytes.Replace(raw, []byte(original), fmt.Appendf(nil, replacement, unit, limit/scale), 1)
 }
 
 // Compare the freshness decision separately. The final DSS verdict can
 // still be TOTAL_PASSED when the initial freshness check says TRY_LATER.
-func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest dssHistoricalManifest, days string, want dssExpectation) {
+func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest dssHistoricalManifest, limit time.Duration, want dssExpectation) {
 	t.Helper()
 	var report dssReports
 	if err := json.Unmarshal(raw, &report); err != nil {
@@ -331,7 +341,7 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 	if err := report.check(at, want, "C-"+strings.ToUpper(manifest.TrustAnchorSHA256)); err != nil {
 		t.Fatal(err)
 	}
-	if report.SimpleReport.ValidationPolicy.PolicyName != "xmlsec freshness "+days+" days" {
+	if report.SimpleReport.ValidationPolicy.PolicyName != "xmlsec freshness "+limit.String() {
 		t.Fatal("DSS ignored custom policy")
 	}
 	native, _ := dssNativeHistory(t, dir, input, at, manifest.TrustAnchorSHA256, true)
@@ -340,10 +350,12 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 	source := past.Evidence()[0]
 	certID := "C-" + strings.ToUpper(source.TargetCertificateSHA256())
 	sourceID := "R-" + strings.ToUpper(source.FingerprintSHA256())
-	limit := 72 * time.Hour
+	if age := at.Sub(source.ThisUpdate()); age != dssCRLAge {
+		t.Fatalf("unexpected signer CRL age %v", age)
+	}
+	stale := limit <= dssCRLAge
 	status, ind, sub := "OK", "PASSED", ""
-	if days == "1" {
-		limit = 24 * time.Hour
+	if stale {
 		status, ind, sub = "NOT OK", "INDETERMINATE", "TRY_LATER"
 	}
 	found := 0
@@ -352,7 +364,7 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 			continue
 		}
 		if !block.PCV.ControlTime.Equal(at) || !block.VTS.ControlTime.Equal(at) {
-			t.Fatalf("DSS freshness %s days: PCV %v, VTS %v, expected %v", days, block.PCV.ControlTime, block.VTS.ControlTime, at)
+			t.Fatalf("DSS freshness %s: PCV %v, VTS %v, expected %v", limit, block.PCV.ControlTime, block.VTS.ControlTime, at)
 		}
 		for _, check := range block.XCV.SubXCV {
 			if check.ID != certID || check.RFC.ID != sourceID {
@@ -360,7 +372,7 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 			}
 			r := check.RFC
 			if r.Conclusion.Indication != ind || r.Conclusion.SubIndication != sub || len(r.Constraint) != 1 || r.Constraint[0].Name.Key != "BBB_RFC_IRIF" || r.Constraint[0].Status != status {
-				t.Fatal("unexpected DSS freshness outcome")
+				t.Fatal("unexpected DSS freshness outcome", limit, r.Conclusion, r.Constraint)
 			}
 			found++
 		}
@@ -384,12 +396,12 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 			t.Fatalf("unexpected full-process transition: %+v", step)
 		}
 	}
-	if days == "1" {
-		if fullErr == nil || full != nil || detailFull.Indication() != xades.Indeterminate || detailFull.SubIndication() != "OUT_OF_BOUNDS_NO_POE" || transitions != 1 || !detailFull.BestSignatureTime().After(source.ThisUpdate()) {
+	if stale {
+		if fullErr == nil || full != nil || detailFull.Indication() != xades.Indeterminate || detailFull.SubIndication() != "OUT_OF_BOUNDS_NO_POE" || transitions != 1 || detailFull.BestSignatureTime().Sub(source.ThisUpdate()) != 119*time.Second {
 			t.Fatal("expected insufficient proof at shifted time", fullErr)
 		}
 	} else if fullErr != nil || full == nil || transitions != 0 || !full.PastSignerTrust().ValidationTime().Equal(at) {
-		t.Fatal("unexpected native three-day outcome", fullErr)
+		t.Fatal("unexpected native fresh outcome", fullErr)
 	}
 	// The certificate and signed CRL were observed at the validation time.
 	// No earlier existence is asserted in this isolated time-sliding check.
@@ -407,7 +419,7 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 		t.Fatal(err)
 	}
 	changes := detail.Transitions()
-	if days == "1" {
+	if stale {
 		if len(changes) != 1 || changes[0].Reason != "freshness" || !changes[0].Before.Equal(at) || !changes[0].After.Equal(source.ThisUpdate()) || changes[0].EvidenceSHA256 != source.FingerprintSHA256() || changes[0].CertificateSHA256 != source.TargetCertificateSHA256() || !result.ValidationTime().Equal(source.ThisUpdate()) {
 			t.Fatalf("missing native freshness transition: %+v", changes)
 		}
@@ -417,28 +429,67 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 	t.Logf("DSS signer freshness %s/%s, limit %v, CRL %s, native control time %v", ind, sub, limit, sourceID, result.ValidationTime())
 }
 
-// Without an archive, the required TSA fails before signer recovery.
-// Compare the same certificate and authenticated pre-expiry CRL at XCV.
-func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *dssReports, id, certID string, at time.Time) {
+func dssStatusComparison(t *testing.T, dir string, input []byte, manifest dssHistoricalManifest, status string, original, peer *dssReports) {
 	t.Helper()
+	at := manifest.ValidationTime
+	result, native, err := dssNativeValidation(t, dir, input, at, manifest.TrustAnchorSHA256)
+	if err == nil || result != nil || native.Indication() != xades.Indeterminate || !native.BestSignatureTime().Equal(at) {
+		t.Fatal("expected indeterminate history without a recovered signature proof")
+	}
+	if len(peer.DiagnosticData.Timestamps) != 1 || len(original.DiagnosticData.Timestamps) != 1 || len(native.Timestamps()) != 1 {
+		t.Fatal("expected one unrecovered timestamp")
+	}
+	token := peer.DiagnosticData.Timestamps[0]
+	stamp := native.Timestamps()[0]
+	if token.ID == "" || original.DiagnosticData.Timestamps[0].ID != token.ID || token.DigestAlgoAndValue.DigestMethod != "SHA256" || hex.EncodeToString(token.DigestAlgoAndValue.DigestValue) != stamp.TokenSHA256 || !token.ProductionTime.Equal(stamp.Generation) {
+		t.Fatal("changed timestamp")
+	}
+	dssCompareExpiredTSA(t, native, peer, token.ID, token.SigningCertificate.Certificate, at, status, input)
+}
+
+// Without an archive, the required TSA fails before signer recovery.
+// Compare the same certificate and authenticated CRL at XCV.
+func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *dssReports, id, certID string, at time.Time, status string, input []byte) {
+	t.Helper()
+	nativeCode, peerCode := "OUT_OF_BOUNDS_NO_POE", "OUT_OF_BOUNDS_NOT_REVOKED"
+	unusable := status == "absent" || status == "excluded"
+	if unusable {
+		peerCode = "CERTIFICATE_CHAIN_GENERAL_FAILURE"
+	}
+	if status == "retained" {
+		nativeCode = "OUT_OF_BOUNDS_NOT_REVOKED"
+	}
+	sources := 1
+	if unusable {
+		sources = 0
+	}
 	a := native.TimestampCertificateAssessment(0)
-	if len(native.Timestamps()) != 1 || !native.SignerCertificateAssessment().At.IsZero() || a.Path == nil || len(a.Path.ChainDER()) != 2 || !a.At.Equal(at) || a.SubIndication != "OUT_OF_BOUNDS_NO_POE" || len(a.Evidence) != 1 {
-		t.Fatal("unexpected native failure phase")
+	if len(native.Timestamps()) != 1 || !native.SignerCertificateAssessment().At.IsZero() || a.Path == nil || len(a.Path.ChainDER()) != 2 || !a.At.Equal(at) || a.SubIndication != nativeCode || native.SubIndication() != nativeCode || len(a.Evidence) != sources {
+		t.Fatal("unexpected native failure phase", native.SubIndication(), a.SubIndication, len(a.Evidence))
 	}
 	leaf, err := x509.ParseCertificate(a.Path.ChainDER()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	crl := a.Evidence[0]
-	if fmt.Sprintf("C-%X", sha256.Sum256(leaf.Raw)) != certID || "C-"+strings.ToUpper(crl.TargetCertificateSHA256()) != certID || !crl.ThisUpdate().Before(leaf.NotAfter) || !leaf.NotAfter.Before(at) || !at.Before(crl.NextUpdate()) {
+	// An unusable list is absent from the accepted evidence. Authenticate
+	// the input independently and match its digest in DSS diagnostics.
+	issuer, err := x509.ParseCertificate(a.Path.ChainDER()[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	crl := dssStatusCRL(t, input, issuer, leaf.NotAfter, status)
+	if fmt.Sprintf("C-%X", sha256.Sum256(leaf.Raw)) != certID || !leaf.NotAfter.Before(at) || !at.Before(crl.NextUpdate) {
 		t.Fatal("wrong expiry or status interval")
 	}
-	sourceID := "R-" + strings.ToUpper(crl.FingerprintSHA256())
+	if !unusable && (!bytes.Equal(a.Evidence[0].DER(), crl.Raw) || "C-"+strings.ToUpper(a.Evidence[0].TargetCertificateSHA256()) != certID) {
+		t.Fatal("native source mismatch")
+	}
+	sourceID := fmt.Sprintf("R-%X", sha256.Sum256(crl.Raw))
 	if len(peer.DiagnosticData.Revocation) != 1 {
 		t.Fatal("ambiguous DSS status")
 	}
 	rev := peer.DiagnosticData.Revocation[0]
-	if rev.ID != sourceID || !rev.ThisUpdate.Equal(crl.ThisUpdate()) || !rev.NextUpdate.Equal(crl.NextUpdate()) || !dssTrue(rev.BasicSignature.Valid) || !dssTrue(rev.BasicSignature.Intact) {
+	if rev.ID != sourceID || !rev.ThisUpdate.Equal(crl.ThisUpdate) || !rev.NextUpdate.Equal(crl.NextUpdate) || !dssTrue(rev.BasicSignature.Valid) || !dssTrue(rev.BasicSignature.Intact) {
 		t.Fatal("different CRL")
 	}
 	matches := 0
@@ -451,7 +502,14 @@ func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *ds
 				continue
 			}
 			matches++
-			if block.XCV.Conclusion.Indication != "INDETERMINATE" || block.XCV.Conclusion.SubIndication != "OUT_OF_BOUNDS_NOT_REVOKED" || check.Conclusion.SubIndication != block.XCV.Conclusion.SubIndication || check.RFC.ID != sourceID || check.RFC.Conclusion.Indication != "PASSED" {
+			if block.XCV.Conclusion.Indication != "INDETERMINATE" || block.XCV.Conclusion.SubIndication != peerCode || check.Conclusion.SubIndication != peerCode {
+				t.Fatal("different DSS certificate decision", block.XCV.Conclusion, check.Conclusion)
+			}
+			if unusable {
+				if check.RFC.ID != "" || check.RFC.Conclusion.Indication != "" {
+					t.Fatal("DSS applied freshness despite missing retention")
+				}
+			} else if check.RFC.ID != sourceID || check.RFC.Conclusion.Indication != "PASSED" {
 				t.Fatal("different DSS certificate decision")
 			}
 		}
@@ -459,4 +517,38 @@ func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *ds
 	if matches != 1 {
 		t.Fatal("missing or duplicated DSS TSA assessment")
 	}
+}
+
+func dssStatusCRL(t *testing.T, input []byte, issuer *x509.Certificate, expiry time.Time, status string) *x509.RevocationList {
+	t.Helper()
+	lists := nodes(tree.Root(xmlDoc(t, input)), xades.Namespace, "EncapsulatedCRLValue")
+	if len(lists) != 2 || text(lists[0]) != text(lists[1]) {
+		t.Fatal("expected identical signer and timestamp lists")
+	}
+	list, err := x509.ParseRevocationList(decode64(t, text(lists[0])))
+	if err != nil || list.CheckSignatureFrom(issuer) != nil {
+		t.Fatal("bad CRL signature", err)
+	}
+	if list.ThisUpdate.Before(expiry) != (status == "" || status == "pre-expiry") {
+		t.Fatal("wrong side of certificate expiry")
+	}
+	var cutoff, expected time.Time
+	switch status {
+	case "retained":
+		expected = expiry
+	case "excluded":
+		expected = expiry.Add(time.Second)
+	}
+	for _, ext := range list.Extensions {
+		if ext.Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 60}) {
+			rest, err := asn1.UnmarshalWithParams(ext.Value, &cutoff, "generalized")
+			if err != nil || len(rest) != 0 {
+				t.Fatal("invalid retention date", err)
+			}
+		}
+	}
+	if !cutoff.Equal(expected) {
+		t.Fatal("wrong signed retention date", cutoff)
+	}
+	return list
 }

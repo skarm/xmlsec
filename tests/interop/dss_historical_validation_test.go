@@ -110,17 +110,43 @@ func TestDSSHistoricalValidation(t *testing.T) {
 
 					if manifest.Policy == "" && pair.Name == "expired TSA archive recovery with distinct canonicalization" {
 						dssComparePKI(t, directory, item.raw, &report, manifest, item.want)
+						if item.name == "insufficient" && pair.StatusControls {
+							for _, status := range []string{"pre-expiry", "retained", "excluded", "absent"} {
+								t.Run(status, func(t *testing.T) {
+									name := "status-" + status + ".xml"
+									input := dssReadFile(t, directory, name, 16<<20)
+									dssCheckSameSignature(t, item.raw, input)
+									response := dssPostValidation(t, client, base, dssValidationRequest{SignedDocument: dssRemoteDocument{Bytes: input, Name: name}, ValidationTime: manifest.ValidationTime})
+									dssSaveReport(t, input, response)
+									var r dssReports
+									if err := json.Unmarshal(response, &r); err != nil {
+										t.Fatal(err)
+									}
+									want := item.want
+									if status == "excluded" || status == "absent" {
+										want.SubIndication = "CERTIFICATE_CHAIN_GENERAL_FAILURE"
+									}
+									if err := r.check(manifest.ValidationTime, want, anchorID); err != nil {
+										t.Fatal(err)
+									}
+									dssStatusComparison(t, directory, input, manifest, status, &report, &r)
+								})
+							}
+						}
 						if item.name == "sufficient" {
 							for reason, in := range dssFailureInputs(t, item.raw) {
 								changed := dssPostValidation(t, client, base, dssValidationRequest{SignedDocument: dssRemoteDocument{Bytes: in, Name: pair.Name + ".xml"}, ValidationTime: manifest.ValidationTime})
 								dssSaveReport(t, in, changed)
 								dssCompareFailure(t, directory, in, changed, manifest, reason)
 							}
-							for _, days := range []string{"1", "3"} {
-								policy := dssFreshnessPolicy(t, runtimeJar, days)
+							for _, limit := range []time.Duration{
+								24 * time.Hour, 72 * time.Hour,
+								dssCRLAge - time.Second, dssCRLAge + time.Second, dssCRLAge,
+							} {
+								policy := dssFreshnessPolicy(t, runtimeJar, limit)
 								response := dssPostValidation(t, client, base, dssValidationRequest{SignedDocument: dssRemoteDocument{Bytes: item.raw, Name: pair.Name + ".xml"}, Policy: &dssRemoteDocument{Bytes: policy, Name: "policy.xml"}, ValidationTime: manifest.ValidationTime})
-								dssSaveReport(t, append([]byte(days), item.raw...), response)
-								dssCompareFreshness(t, directory, item.raw, response, manifest, days, item.want)
+								dssSaveReport(t, append([]byte(limit.String()), item.raw...), response)
+								dssCompareFreshness(t, directory, item.raw, response, manifest, limit, item.want)
 							}
 						}
 					}
@@ -269,6 +295,7 @@ type dssHistoricalManifest struct {
 }
 
 type dssHistoricalPair struct {
+	StatusControls   bool           `json:"status_controls,omitempty"`
 	Name             string         `json:"name"`
 	Sufficient       string         `json:"sufficient"`
 	Insufficient     string         `json:"insufficient"`

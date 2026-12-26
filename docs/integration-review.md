@@ -1,7 +1,7 @@
 # Integration review for seven XML security profiles
 
 The original seven-profile review starts at `1052c72`. Follow-ups
-started at `4263b19` and `f782be3`. This review records the operations
+started at `4263b19`, `f782be3` and `c8c5e2c`. This review records the operations
 exercised together and the limits of the evidence. The
 [conformance register](conformance.md) tracks individual contracts.
 
@@ -20,17 +20,22 @@ the CMS signature before and after the edit.
 With `CollectPreviousSignedData`, serial sealing collects authenticated
 path and status material from local validation for each record in the
 last parallel group. It replays the edited records without detached TSA
-evidence. The new timestamp still takes explicit material. Collection
-cannot recover absent historical evidence. Full XAdES-E-ERS lifecycle
+evidence. Renewal can collect for one selected predecessor. On issuance
+or renewal, `CollectSignedData` embeds authenticated material for the
+new token without a second TSA call. Collection cannot recover absent
+historical evidence. Full XAdES-E-ERS lifecycle
 coverage and cross-vendor end-to-end preservation remain open. Authority,
 signer role, countersignature, policy, algorithm and historical indication
 checks retain their documented scope.
 
-[The DSS comparison](ades-review.md#historical-pki-controls) records two
-differences with EU DSS 6.5.1. Without an archive, both decisions are
-indeterminate with different detailed codes. With one-day CRL freshness,
-the native signer control time precedes the earliest signature proof by
-119 seconds. DSS retains its original control time and overall success.
+[The DSS comparison](ades-review.md#historical-pki-controls) tests
+CRL retention at certificate expiry and freshness at the exact age
+of the list. With explicit retention covering expiry, the two engines
+agree on the no-archive subindication. Other lists still expose
+differences. The freshness decisions agree, including one second to
+either side of the threshold. In all three stale cases Go moves the
+signer control time to 119 seconds before the earliest signature proof.
+DSS retains its original control time and overall success.
 
 ## 2. SAML
 

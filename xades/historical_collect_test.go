@@ -92,7 +92,7 @@ func checkCollectedPeers(t *testing.T, f sealingFixture, format SealingEvidenceR
 	sig := xmldsig.Signatures(next)[0]
 	v := f.validator(t)
 	issuer, called := f.issuer(t, f.at.Add(-time.Second), 4)
-	options := SealingEvidenceRecordOptions{Format: format, CollectPreviousSignedData: true, SignedData: status}
+	options := SealingEvidenceRecordOptions{Format: format, CollectPreviousSignedData: true, CollectSignedData: true}
 	local := ValidationEvidence{Signer: f.input.Signer}
 	if out, result, err := v.AddSealingEvidenceRecord(ctx, next, sig, leaf, f.at, local, issuer, options); err == nil || out != nil || result != nil || *called != [32]byte{} {
 		t.Fatal("missing peer evidence reached issuer", err)
@@ -194,5 +194,125 @@ func checkCollectedRollback(t *testing.T, f sealingFixture, out *document.Docume
 	}
 	if accepted, _, err := f.validator(t).Validate(ctx, doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, f.input); accepted != nil || !errors.Is(err, ers.ErrBinding) {
 		t.Fatal("serial seal failed to bind collected evidence", err)
+	}
+}
+
+func TestCollectRenewal(t *testing.T) {
+	t.Parallel()
+	for _, format := range []SealingEvidenceRecordFormat{SealingEvidenceDER, SealingEvidenceXML} {
+		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
+			f := newIndirectSealingFixture(t)
+			f.cfg.EvidenceRecords.UseSignedDataRevocation = true
+			ctx := t.Context()
+			leaf := f.chain.Leaf.Raw
+			sig := xmldsig.Signatures(f.doc)[0]
+			local := ValidationEvidence{Signer: f.input.Signer}
+			var peer [sha256.Size]byte
+			var initial []byte
+			for i := range 2 {
+				issue, _ := f.issuer(t, f.at.Add(time.Duration(i-5)*time.Second), int64(i+1))
+				capture := ers.TokenIssuerFunc(func(ctx context.Context, imprint timestamp.Imprint) ([]byte, error) {
+					raw, err := issue.Issue(ctx, imprint)
+					initial = raw
+					return raw, err
+				})
+				_, result, err := f.validator(t).AddSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, f.input, capture, SealingEvidenceRecordOptions{Format: format, Parallel: i > 0, CollectSignedData: i == 0})
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.cfg.Baseline.Indirect = result.Baseline().IndirectProperties()
+				if i == 0 {
+					peer = result.EvidenceRecords()[0].InitialTokenSHA256()
+					if _, _, err := f.validator(t).Validate(ctx, f.doc, sig, leaf, f.at, local); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			source, err := evidence.NewObservation(ctx, evidence.Timestamp, initial, evidence.Provenance{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale := f.input
+			stale.TSA.Sources = []*evidence.Observation{source}
+			renew := SealingRenewalOptions{RecordIndex: 1, CollectPreviousSignedData: true, CollectSignedData: true}
+			issuer, called := f.issuer(t, f.at.Add(-3*time.Second), 3)
+			if out, result, err := f.validator(t).RenewSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, stale, issuer, renew); err == nil || out != nil || result != nil || *called != [32]byte{} {
+				t.Fatal("edited observation reached issuer", err)
+			}
+			foreign := newSealingFixture(t)
+			other, _ := foreign.issuer(t, f.at.Add(-3*time.Second), 3)
+			attempts := 0
+			untrusted := ers.TokenIssuerFunc(func(ctx context.Context, imprint timestamp.Imprint) ([]byte, error) {
+				attempts++
+				return other.Issue(ctx, imprint)
+			})
+			if out, result, err := f.validator(t).RenewSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, f.input, untrusted, renew); !errors.Is(err, ers.ErrTrust) || out != nil || result != nil || attempts != 1 {
+				t.Fatal("untrusted successor", attempts, err)
+			}
+
+			var ids [][sha256.Size]byte
+			for i, hash := range []crypto.Hash{0, crypto.SHA384} {
+				renew.Hash = hash
+				issue, digest := f.issuer(t, f.at.Add(time.Duration(i-3)*time.Second), int64(i+3))
+				calls := 0
+				count := ers.TokenIssuerFunc(func(ctx context.Context, imprint timestamp.Imprint) ([]byte, error) {
+					calls++
+					return issue.Issue(ctx, imprint)
+				})
+				out, result, err := f.validator(t).RenewSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, f.input, count, renew)
+				if err != nil || calls != 1 || out != f.doc {
+					t.Fatal("renewal", calls, err)
+				}
+				records := result.EvidenceRecords()
+				next := records[1].TokensSHA256()
+				if records[0].InitialTokenSHA256() != peer || len(next) != i+2 || next[0] == sha256.Sum256(initial) || next[len(next)-1] == *digest || !slices.Equal(ids, next[:len(ids)]) {
+					t.Fatal("unexpected token edits")
+				}
+				ids = next
+				f.cfg.Baseline.Indirect = result.Baseline().IndirectProperties()
+				if _, _, err := f.validator(t).Validate(ctx, out, sig, leaf, f.at, local); err != nil {
+					t.Fatal("detached status required", err)
+				}
+			}
+		})
+	}
+}
+
+func TestCollectIssuedFailure(t *testing.T) {
+	t.Parallel()
+	f := newSealingFixture(t)
+	ctx := t.Context()
+	leaf := f.chain.Leaf.Raw
+	sig := xmldsig.Signatures(f.doc)[0]
+	for _, format := range []SealingEvidenceRecordFormat{SealingEvidenceDER, SealingEvidenceXML} {
+		issue, _ := f.issuer(t, f.at.Add(-time.Minute), 1)
+		calls := 0
+		issuer := ers.TokenIssuerFunc(func(ctx context.Context, imprint timestamp.Imprint) ([]byte, error) {
+			calls++
+			return issue.Issue(ctx, imprint)
+		})
+		for _, enabled := range []bool{false, true} {
+			f.cfg.EvidenceRecords.UseSignedDataRevocation = enabled
+			var explicit ValidationMaterial
+			if enabled {
+				explicit.CRLs = f.input.TSA.CRLs
+			}
+			options := SealingEvidenceRecordOptions{Format: format, CollectSignedData: true, SignedData: explicit}
+			v := f.validator(t)
+			if out, result, err := v.AddSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, f.input, issuer, options); !errors.Is(err, ers.ErrPolicy) || out != nil || result != nil || calls != 0 {
+				t.Fatal("issue policy", err)
+			}
+			for _, renew := range []SealingRenewalOptions{{CollectPreviousSignedData: true, PreviousSignedData: explicit}, {CollectSignedData: true, SignedData: explicit}} {
+				if out, result, err := v.RenewSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, f.input, issuer, renew); !errors.Is(err, ers.ErrPolicy) || out != nil || result != nil || calls != 0 {
+					t.Fatal("renewal policy", err)
+				}
+			}
+		}
+		local := ValidationEvidence{Signer: f.input.Signer}
+		if out, result, err := f.validator(t).AddSealingEvidenceRecord(ctx, f.doc, sig, leaf, f.at, local, issuer, SealingEvidenceRecordOptions{Format: format, CollectSignedData: true}); !errors.Is(err, ers.ErrTrust) || out != nil || result != nil || calls != 1 {
+			t.Fatal("missing TSA evidence", calls, err)
+		}
 	}
 }

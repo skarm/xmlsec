@@ -61,24 +61,28 @@ includes the certificate. Missing retention or a cutoff even one second
 after expiry leaves `OUT_OF_BOUNDS_NO_POE`. Neither code proves when
 the signature existed. See [EN 319 102-1 V1.4.1, page 40](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=40).
 
-The default DSS policy ignores freshness. Two more requests modify only
-the signer freshness constraint and the policy name in the pinned policy
-resource. At the fixture's validation time the CRL is 48 hours and two
-minutes old. A three-day limit passes. A one-day limit produces
-`INDETERMINATE/TRY_LATER` in the DSS freshness checker. The isolated native
-past-certificate check moves the control time to the CRL's `thisUpdate`
-only in the one-day case. DSS still returns overall success under both
-policies. Its later time-sliding process retains the original control time.
-The comparison checks the DSS past-certificate and validation-time-sliding
-control times under both freshness policies, as well as the default-policy
-historical pair. Running the full native workflow with the same signer
-freshness limit leaves the three-day result unchanged. At one day the
-native signer control time moves to 11:58:00 UTC on 8 October 2026.
-The earliest signature proof is at 11:59:59 UTC that day, 119 seconds
-too late for that control time. The native process therefore returns
-`INDETERMINATE/OUT_OF_BOUNDS_NO_POE`. The two engines differ in the
-application of freshness to time sliding. The comparison does not infer
-DSS internal policy choices from its final verdict.
+Four more no-archive controls keep the signature and timestamp fixed.
+Go and DSS agree on `OUT_OF_BOUNDS_NOT_REVOKED` for a signed post-expiry
+list retaining entries from the exact expiry instant. A cutoff one second
+later or an absent cutoff leaves Go with `OUT_OF_BOUNDS_NO_POE` and DSS
+with `CERTIFICATE_CHAIN_GENERAL_FAILURE`. Neither selects this CRL for
+the TSA. A list issued one second before expiry reproduces the original
+difference. All four decisions remain indeterminate.
+
+The default DSS policy ignores freshness. Five other policies vary only
+the signer freshness constraint and policy name. Both engines treat the
+list as stale at its exact age (48 hours and two minutes), one second
+below that limit and at a one-day limit. Both accept the list when the
+limit increases by one second above its age or reaches three days.
+
+For all three stale cases DSS reports `INDETERMINATE/TRY_LATER` in its
+freshness checker, retains the original control time in past-certificate
+validation and time sliding, and returns overall success. Go moves the
+signer control time to the CRL's `thisUpdate`, 11:58:00 UTC on 8 October
+2026. The earliest signature proof is 119 seconds later. Go returns
+`INDETERMINATE/OUT_OF_BOUNDS_NO_POE`. The two fresh cases pass in both
+engines. This isolates the difference to the use of freshness in time
+sliding without inferring DSS policy choices from the final verdict.
 
 ## Closed enveloped creation and claim checks
 
@@ -219,14 +223,32 @@ An observation bound to a replaced token cannot be reassigned to the edited
 token. Any failure discards the draft. Earlier properties and already
 renewed tokens remain unchanged. Collection cannot repair an invalid
 renewal or establish an earlier proof of existence. In particular, XMLERS
-still needs protected historical status at renewal. Supply `SignedData`
-separately for the new seal if it too must replay without detached status.
-For distributed layouts persist all returned bindings, including the
-edited previous property and the new seal.
+still needs protected historical status at renewal. For distributed layouts
+persist all returned bindings, including the edited previous property and
+the new seal.
+
+For renewal, `SealingRenewalOptions.CollectPreviousSignedData` applies
+the same checks to the record at `RecordIndex` only. Both timestamp and
+hash-tree renewal cover the edited bytes. The other peers retain their
+token identities.
+
+Set `CollectSignedData` on either options type to collect into the newly
+issued token, including on initial and parallel issuance. Both collection
+flags can be enabled together. Each requires `UseSignedDataRevocation`.
+Leave `SignedData` empty when collecting the new token and
+`PreviousSignedData` empty when collecting the previous one. The issuer
+is called at most once. The collector pins the authenticated sequence
+of the issued record and embeds the paths and status selected for that
+record in its newest token. It checks the complete edited record without
+detached TSA evidence before historical validation of the final document
+with the original inputs. Other records may still require detached data.
+The next renewal or serial seal can protect these additions.
 
 [Collection tests](../xades/historical_collect_test.go) cover both formats,
-a peer with hash renewal, direct, indirect, mixed and distributed snapshots,
-CRLs, OCSP and replay. The JDK and OpenSSL control above reconstructs the
+CRL and OCSP replay, stale observations, missing status and untrusted
+successors. They include a peer with hash renewal and direct, indirect,
+mixed and distributed snapshots. No failed issuance returns a partially
+updated document. The JDK and OpenSSL control above reconstructs the
 serial input after both prior peers receive the selected CRL and verifies
 their timestamp signatures.
 

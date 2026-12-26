@@ -27,6 +27,9 @@ type SealingEvidenceRecordOptions struct {
 	// in every peer of the last property before serial sealing. Requires an
 	// existing group and UseSignedDataRevocation.
 	CollectPreviousSignedData bool
+	// CollectSignedData embeds authenticated TSA paths and status in the
+	// new token. Requires UseSignedDataRevocation and empty SignedData.
+	CollectSignedData bool
 	// SignedData adds validation objects to the new archive token.
 	// Requires UseSignedDataRevocation.
 	SignedData ValidationMaterial
@@ -58,7 +61,7 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
 
-	if options.CollectPreviousSignedData && (options.Parallel || !v.evidenceRecords.UseSignedDataRevocation) {
+	if !options.validCollection(v.evidenceRecords.UseSignedDataRevocation) {
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
 
@@ -127,6 +130,13 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 	raw, err := issueSealingRecord(ctx, options, verification, group, issuer)
 	if err != nil {
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
+	}
+
+	if options.CollectSignedData {
+		raw, err = collectIssued(ctx, options.Format, raw, group, verification)
+		if err != nil {
+			return nil, nil, errors.Join(ErrEvidenceRecord, err)
+		}
 	}
 
 	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, options.Format, raw, options.Parallel, document.Element{})
@@ -444,4 +454,9 @@ func editLastSealingProperty(draft *document.Document, unsigned, child *tree.Nod
 	owned.Children[i] = child
 
 	return nil
+}
+
+func (o SealingEvidenceRecordOptions) validCollection(enabled bool) bool {
+	return (!o.CollectSignedData || enabled && !hasSealingData(o.SignedData)) &&
+		(!o.CollectPreviousSignedData || enabled && !o.Parallel)
 }

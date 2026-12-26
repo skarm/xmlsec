@@ -794,8 +794,13 @@ func exportHistoricalPair(t testing.TB, chain testcert.Chain, sufficient, insuff
 	if err := os.WriteFile(filepath.Join(root, "root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain.Root.Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	expiredStatusVariants(t, chain, insufficient, at, func(name, _ string, raw, _ []byte) {
+		if err := os.WriteFile(filepath.Join(root, "status-"+name+".xml"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
 	anchor := sha256.Sum256(chain.Root.Raw)
-	manifest := map[string]any{"version": "6.5.1", "validation_time": at.Format(time.RFC3339), "trust_anchor_sha256": hex.EncodeToString(anchor[:]), "pairs": []any{map[string]any{"name": "expired TSA archive recovery with distinct canonicalization", "sufficient": "sufficient.xml", "insufficient": "insufficient.xml", "want_sufficient": map[string]string{"indication": "TOTAL_PASSED", "best_signature_time": testcert.Now().Add(-time.Second).Format(time.RFC3339)}, "want_insufficient": map[string]string{"indication": "INDETERMINATE", "sub_indication": "OUT_OF_BOUNDS_NOT_REVOKED", "best_signature_time": negativeBest.Format(time.RFC3339)}}}}
+	manifest := map[string]any{"version": "6.5.1", "validation_time": at.Format(time.RFC3339), "trust_anchor_sha256": hex.EncodeToString(anchor[:]), "pairs": []any{map[string]any{"name": "expired TSA archive recovery with distinct canonicalization", "sufficient": "sufficient.xml", "insufficient": "insufficient.xml", "status_controls": true, "want_sufficient": map[string]string{"indication": "TOTAL_PASSED", "best_signature_time": testcert.Now().Add(-time.Second).Format(time.RFC3339)}, "want_insufficient": map[string]string{"indication": "INDETERMINATE", "sub_indication": "OUT_OF_BOUNDS_NOT_REVOKED", "best_signature_time": negativeBest.Format(time.RFC3339)}}}}
 	raw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -1595,13 +1600,8 @@ func appendContainerText(container *tree.Node, mixed bool) {
 		&tree.Node{Kind: tree.PINode, Name: document.Name{Local: "allowed"}, Data: "instruction", Parent: container})
 }
 
-// A list issued before expiry cannot exclude revocation during the
-// remaining validity interval. A post-expiry list needs signed retention.
-func TestHistoricalExpiredStatusEvidence(t *testing.T) {
-	chain, archived, doc, tsa := historicalArchivePair(t)
-	zero := time.Duration(0)
-	cfg := xades.HistoricalConfig{SignerPKI: pki.HistoricalConfig{PKI: pki.Config{Roots: [][]byte{chain.Root.Raw}, Revocation: pki.RequireCRL}}, TSA: tsa, MissingTSAAccuracy: &zero, RequireAllTimestamps: true, Baseline: xades.BaselineVerifyOptions{Signature: xmldsig.SignatureOptions{IDAttribute: document.Name{Local: "ID"}}}}
-	at := testcert.Now().Add(48 * time.Hour)
+func expiredStatusVariants(t testing.TB, chain testcert.Chain, doc *document.Document, at time.Time, visit func(name, want string, raw, crl []byte)) {
+	t.Helper()
 	old := base64.StdEncoding.EncodeToString(historicalEmbeddedCRL(t, doc))
 	raw := string(mustXML(t, doc))
 	for _, tc := range []struct {
@@ -1612,35 +1612,47 @@ func TestHistoricalExpiredStatusEvidence(t *testing.T) {
 		{"pre-expiry", chain.Leaf.NotAfter.Add(-time.Second), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
 		{"retained", at.Add(-time.Minute), chain.Leaf.NotAfter, "OUT_OF_BOUNDS_NOT_REVOKED"},
 		{"excluded", at.Add(-time.Minute), chain.Leaf.NotAfter.Add(time.Second), "OUT_OF_BOUNDS_NO_POE"},
-		{"no retention", at.Add(-time.Minute), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
+		{"absent", at.Add(-time.Minute), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			list := &x509.RevocationList{Number: big.NewInt(2), ThisUpdate: tc.issued, NextUpdate: at.Add(time.Hour)}
-			if !tc.cutoff.IsZero() {
-				list.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 60}, Value: der.Wrap(0, asn1.TagGeneralizedTime, false, []byte(tc.cutoff.UTC().Format("20060102150405Z")))}}
-			}
-			crl, err := x509.CreateRevocationList(rand.Reader, list, chain.Root, chain.RootKey)
-			if err != nil {
-				t.Fatal(err)
-			}
-			updated := strings.ReplaceAll(raw, old, base64.StdEncoding.EncodeToString(crl))
-			if updated == raw {
-				t.Fatal("missing CRL")
-			}
-			input := baselineDocument(t, updated)
+		list := &x509.RevocationList{Number: big.NewInt(2), ThisUpdate: tc.issued, NextUpdate: at.Add(time.Hour)}
+		if !tc.cutoff.IsZero() {
+			list.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 60}, Value: der.Wrap(0, asn1.TagGeneralizedTime, false, []byte(tc.cutoff.UTC().Format("20060102150405Z")))}}
+		}
+		crl, err := x509.CreateRevocationList(rand.Reader, list, chain.Root, chain.RootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated := strings.ReplaceAll(raw, old, base64.StdEncoding.EncodeToString(crl))
+		if updated == raw {
+			t.Fatal("missing CRL")
+		}
+		visit(tc.name, tc.want, []byte(updated), crl)
+	}
+}
+
+// A list issued before expiry cannot exclude revocation during the
+// remaining validity interval. A post-expiry list needs signed retention.
+func TestHistoricalExpiredStatusEvidence(t *testing.T) {
+	chain, archived, doc, tsa := historicalArchivePair(t)
+	zero := time.Duration(0)
+	cfg := xades.HistoricalConfig{SignerPKI: pki.HistoricalConfig{PKI: pki.Config{Roots: [][]byte{chain.Root.Raw}, Revocation: pki.RequireCRL}}, TSA: tsa, MissingTSAAccuracy: &zero, RequireAllTimestamps: true, Baseline: xades.BaselineVerifyOptions{Signature: xmldsig.SignatureOptions{IDAttribute: document.Name{Local: "ID"}}}}
+	at := testcert.Now().Add(48 * time.Hour)
+	expiredStatusVariants(t, chain, doc, at, func(name, want string, raw, crl []byte) {
+		t.Run(name, func(t *testing.T) {
+			input := baselineDocument(t, string(raw))
 			result, report, err := newHistoricalValidator(t, cfg).Validate(t.Context(), input, xmldsig.Signatures(input)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
 			a := report.TimestampCertificateAssessment(0)
-			if a.SubIndication != tc.want || !a.At.Equal(at) || !report.SignerCertificateAssessment().At.IsZero() {
+			if a.SubIndication != want || !a.At.Equal(at) || !report.SignerCertificateAssessment().At.IsZero() {
 				t.Fatal("wrong assessment phase", a.SubIndication)
 			}
-			if tc.name == "retained" && (len(a.Evidence) != 1 || !bytes.Equal(a.Evidence[0].DER(), crl)) {
+			if name == "retained" && (len(a.Evidence) != 1 || !bytes.Equal(a.Evidence[0].DER(), crl)) {
 				t.Fatal("missing retained status")
 			}
-			if err == nil || result != nil || report.Indication() != xades.Indeterminate || report.SubIndication() != tc.want {
+			if err == nil || result != nil || report.Indication() != xades.Indeterminate || report.SubIndication() != want {
 				t.Fatal("unexpected expired verdict")
 			}
 		})
-	}
+	})
 	for _, days := range []int{1, 3} {
 		limit := time.Duration(days) * 24 * time.Hour
 		cfg.SignerPKI.RevocationFreshness = &limit

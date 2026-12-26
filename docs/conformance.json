@@ -16052,7 +16052,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -17757,6 +17757,10 @@
           {
             "file": "xades/historical_collect_test.go",
             "name": "TestCollectSealingPeers"
+          },
+          {
+            "file": "xades/historical_collect_test.go",
+            "name": "TestCollectRenewal"
           }
         ],
         "negative": [
@@ -17827,9 +17831,13 @@
           {
             "file": "xades/historical_collect_test.go",
             "name": "TestCollectSealingPolicy"
+          },
+          {
+            "file": "xades/historical_collect_test.go",
+            "name": "TestCollectIssuedFailure"
           }
         ],
-        "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms. Before serial sealing each parallel predecessor can collect verified TSA material and replay without detached evidence."
+        "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms. Before serial sealing each parallel predecessor can collect verified TSA material and replay without detached evidence. Issuance and renewal can collect verified TSA material in the new token and in the selected predecessor. Failed collection never returns a draft."
       },
       "interop": {
         "status": "covered",
@@ -826493,7 +826501,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -826628,7 +826636,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -826755,7 +826763,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -826882,7 +826890,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -830371,7 +830379,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -830498,7 +830506,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. Negative subindications and the separate one-day freshness control time differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {

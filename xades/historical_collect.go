@@ -9,8 +9,6 @@ import (
 	"github.com/skarm/xmlsec/evidence/ers"
 )
 
-// Edit only the last, as yet uncovered property. Its document may differ
-// from both the signature document and the destination of the serial seal.
 func (v *HistoricalValidator) collectAndSeal(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, issuer ers.TokenIssuer, options SealingEvidenceRecordOptions, before *HistoricalResult, prepared *historicalInputBuilder) (*document.Document, *HistoricalResult, error) {
 	properties := before.Baseline().UnsignedSignatureProperties()
 	if len(properties) == 0 || properties[len(properties)-1].Name() != sealingName(sealingProperty) {
@@ -24,47 +22,7 @@ func (v *HistoricalValidator) collectAndSeal(ctx context.Context, doc *document.
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
-	index := -1
-	if p := v.baseline.Indirect; p != nil {
-		index = p.evidenceIndex(true)
-	}
-
-	draft, unsigned, err := v.sealingDraftAt(ctx, doc, selected, index)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	children := last.Children()
-	results := before.EvidenceRecords()
-	remaining := v.workflow.MaxBytes
-
-	for i, child := range children {
-		peer := results[len(results)-len(children)+i]
-		verification := sealingOptions(v.workflow, *v.evidenceRecords, at, prepared.evidence.TSA, len(peer.TokensSHA256()))
-
-		raw, err := collectSealingPeer(ctx, child, group, peer, verification, min(remaining, maximumSealingBytes))
-		if err != nil {
-			return nil, nil, errors.Join(ErrEvidenceRecord, err)
-		}
-
-		remaining -= len(raw)
-
-		property, err := newSealingProperty(ctx, options.Format, raw)
-		if err != nil {
-			return nil, nil, errors.Join(ErrEvidenceRecord, err)
-		}
-
-		if err := editLastSealingProperty(draft, unsigned, property.Children[0], options.Format, child); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	edited, err := publishDraft(ctx, draft)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	validator, next, nextSig, err := v.bindSealingEdit(doc, selected, edited, &input, index)
+	validator, next, nextSig, err := v.collectPrevious(ctx, doc, selected, at, &input, before, prepared, group, last.Children(), -1)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,6 +32,58 @@ func (v *HistoricalValidator) collectAndSeal(ctx context.Context, doc *document.
 	options.CollectPreviousSignedData = false
 
 	return validator.AddSealingEvidenceRecord(ctx, next, nextSig, certificateDER, at, input, issuer, options)
+}
+
+// Edit only the last, as yet uncovered property. Its document may differ
+// from both the signature document and the destination of the serial seal.
+// A negative record index selects every peer for a serial seal.
+func (v *HistoricalValidator) collectPrevious(ctx context.Context, doc *document.Document, selected document.Element, at time.Time, input *ValidationEvidence, before *HistoricalResult, prepared *historicalInputBuilder, group [][]byte, children []document.Element, record int) (*HistoricalValidator, *document.Document, document.Element, error) {
+	index := -1
+	if p := v.baseline.Indirect; p != nil {
+		index = p.evidenceIndex(true)
+	}
+
+	draft, unsigned, err := v.sealingDraftAt(ctx, doc, selected, index)
+	if err != nil {
+		return nil, nil, document.Element{}, err
+	}
+
+	results := before.EvidenceRecords()
+	remaining := v.workflow.MaxBytes
+
+	for i, child := range children {
+		if record >= 0 && record != i {
+			continue
+		}
+
+		peer := results[len(results)-len(children)+i]
+		verification := sealingOptions(v.workflow, *v.evidenceRecords, at, prepared.evidence.TSA, len(peer.TokensSHA256()))
+
+		raw, err := collectSealingPeer(ctx, child, group, peer, verification, min(remaining, maximumSealingBytes))
+		if err != nil {
+			return nil, nil, document.Element{}, errors.Join(ErrEvidenceRecord, err)
+		}
+
+		remaining -= len(raw)
+
+		format := sealingFormat(child)
+
+		property, err := newSealingProperty(ctx, format, raw)
+		if err != nil {
+			return nil, nil, document.Element{}, errors.Join(ErrEvidenceRecord, err)
+		}
+
+		if err := editLastSealingProperty(draft, unsigned, property.Children[0], format, child); err != nil {
+			return nil, nil, document.Element{}, err
+		}
+	}
+
+	edited, err := publishDraft(ctx, draft)
+	if err != nil {
+		return nil, nil, document.Element{}, err
+	}
+
+	return v.bindSealingEdit(doc, selected, edited, input, index)
 }
 
 func collectSealingPeer(ctx context.Context, child document.Element, group [][]byte, peer *ers.Result, verification ers.VerifyOptions, maximum int) ([]byte, error) {
@@ -101,4 +111,27 @@ func collectSealingPeer(ctx context.Context, child document.Element, group [][]b
 	}
 
 	return raw, nil
+}
+
+// Pin the authenticated sequence returned by the one issuance attempt.
+// Collection verifies the edited record without detached TSA evidence.
+// The enclosing workflow then checks the published document and observations.
+func collectIssued(ctx context.Context, format SealingEvidenceRecordFormat, raw []byte, group [][]byte, verification ers.VerifyOptions) ([]byte, error) {
+	if format == SealingEvidenceXML {
+		objects := sealingXMLObjects(group)
+
+		result, err := ers.VerifyXML(ctx, raw, objects, verification)
+		if err != nil {
+			return nil, err
+		}
+
+		return ers.CollectXML(ctx, raw, objects, result.TokensSHA256(), verification)
+	}
+
+	result, err := ers.VerifyDER(ctx, raw, group, verification)
+	if err != nil {
+		return nil, err
+	}
+
+	return ers.CollectDER(ctx, raw, group, result.TokensSHA256(), verification)
 }

@@ -24,6 +24,12 @@ type SealingRenewalOptions struct {
 	// before renewal, and to the new stamp. DER requires both fields empty.
 	PreviousEvidence  ValidationMaterial
 	TimestampEvidence ValidationMaterial
+	// CollectPreviousSignedData embeds the verified record's TSA paths and
+	// status in its final token before renewal. CollectSignedData collects
+	// for the renewed record into the new token. Each requires
+	// UseSignedDataRevocation and excludes its matching explicit field.
+	CollectPreviousSignedData bool
+	CollectSignedData         bool
 	// PreviousSignedData adds missing material to the last verified token.
 	// SignedData adds material to the newly issued token. Both require
 	// UseSignedDataRevocation and support either record format.
@@ -36,6 +42,10 @@ type SealingRenewalOptions struct {
 // already protected. Persist the returned binding for indirect layouts.
 func (v *HistoricalValidator) RenewSealingEvidenceRecord(ctx context.Context, doc *document.Document, selected document.Element, certificateDER []byte, at time.Time, input ValidationEvidence, issuer ers.TokenIssuer, options SealingRenewalOptions) (*document.Document, *HistoricalResult, error) {
 	if v == nil || v.evidenceRecords == nil || options.RecordIndex < 0 {
+		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
+	}
+
+	if !options.validCollection(v.evidenceRecords.UseSignedDataRevocation) {
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
 
@@ -82,6 +92,19 @@ func (v *HistoricalValidator) RenewSealingEvidenceRecord(ctx context.Context, do
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
+	if options.CollectPreviousSignedData {
+		validator, next, nextSig, err := v.collectPrevious(ctx, doc, selected, at, &input, before, prepared, group, children, options.RecordIndex)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		// Check the edited document, including all observation bindings,
+		// before requesting the successor.
+		options.CollectPreviousSignedData = false
+
+		return validator.RenewSealingEvidenceRecord(ctx, next, nextSig, certificateDER, at, input, issuer, options)
+	}
+
 	target := children[options.RecordIndex]
 	current := results[len(results)-len(children)+options.RecordIndex]
 	verification := sealingOptions(v.workflow, *v.evidenceRecords, at, prepared.evidence.TSA, remaining+len(current.TokensSHA256()))
@@ -105,6 +128,13 @@ func (v *HistoricalValidator) RenewSealingEvidenceRecord(ctx context.Context, do
 	raw, err := options.renew(ctx, target, group, issuer, verification, update, min(v.workflow.MaxBytes, maximumSealingBytes))
 	if err != nil {
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
+	}
+
+	if options.CollectSignedData {
+		raw, err = collectIssued(ctx, sealingFormat(target), raw, group, verification)
+		if err != nil {
+			return nil, nil, errors.Join(ErrEvidenceRecord, err)
+		}
 	}
 
 	return v.attachSealingEvidenceRecord(ctx, doc, selected, certificateDER, at, input, sealingFormat(target), raw, true, target)
@@ -165,4 +195,9 @@ func sealingRecordBytes(ctx context.Context, target document.Element, maximum in
 	}
 
 	return decodeElementBase64(ctx, target, base64.StdEncoding.EncodedLen(maximum), maximum)
+}
+
+func (o SealingRenewalOptions) validCollection(enabled bool) bool {
+	return (!o.CollectSignedData || enabled && !hasSealingData(o.SignedData)) &&
+		(!o.CollectPreviousSignedData || enabled && !hasSealingData(o.PreviousSignedData))
 }
