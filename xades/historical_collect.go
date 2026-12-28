@@ -22,7 +22,7 @@ func (v *HistoricalValidator) collectAndSeal(ctx context.Context, doc *document.
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
-	validator, next, nextSig, err := v.collectPrevious(ctx, doc, selected, at, &input, before, prepared, group, last.Children(), -1)
+	validator, next, nextSig, err := v.collectPrevious(ctx, doc, selected, at, &input, before, prepared, group, last.Children(), -1, options.CollectPreviousEvidence)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -30,6 +30,7 @@ func (v *HistoricalValidator) collectAndSeal(ctx context.Context, doc *document.
 	// Re-run the entire workflow with the original policy and observations
 	// before requesting a timestamp over the changed property.
 	options.CollectPreviousSignedData = false
+	options.CollectPreviousEvidence = false
 
 	return validator.AddSealingEvidenceRecord(ctx, next, nextSig, certificateDER, at, input, issuer, options)
 }
@@ -37,7 +38,7 @@ func (v *HistoricalValidator) collectAndSeal(ctx context.Context, doc *document.
 // Edit only the last, as yet uncovered property. Its document may differ
 // from both the signature document and the destination of the serial seal.
 // A negative record index selects every peer for a serial seal.
-func (v *HistoricalValidator) collectPrevious(ctx context.Context, doc *document.Document, selected document.Element, at time.Time, input *ValidationEvidence, before *HistoricalResult, prepared *historicalInputBuilder, group [][]byte, children []document.Element, record int) (*HistoricalValidator, *document.Document, document.Element, error) {
+func (v *HistoricalValidator) collectPrevious(ctx context.Context, doc *document.Document, selected document.Element, at time.Time, input *ValidationEvidence, before *HistoricalResult, prepared *historicalInputBuilder, group [][]byte, children []document.Element, record int, xmlEvidence bool) (*HistoricalValidator, *document.Document, document.Element, error) {
 	index := -1
 	if p := v.baseline.Indirect; p != nil {
 		index = p.evidenceIndex(true)
@@ -59,7 +60,7 @@ func (v *HistoricalValidator) collectPrevious(ctx context.Context, doc *document
 		peer := results[len(results)-len(children)+i]
 		verification := sealingOptions(v.workflow, *v.evidenceRecords, at, prepared.evidence.TSA, len(peer.TokensSHA256()))
 
-		raw, err := collectSealingPeer(ctx, child, group, peer, verification, min(remaining, maximumSealingBytes))
+		raw, err := collectSealingPeer(ctx, child, group, peer, verification, min(remaining, maximumSealingBytes), xmlEvidence)
 		if err != nil {
 			return nil, nil, document.Element{}, errors.Join(ErrEvidenceRecord, err)
 		}
@@ -86,7 +87,7 @@ func (v *HistoricalValidator) collectPrevious(ctx context.Context, doc *document
 	return v.bindSealingEdit(doc, selected, edited, input, index)
 }
 
-func collectSealingPeer(ctx context.Context, child document.Element, group [][]byte, peer *ers.Result, verification ers.VerifyOptions, maximum int) ([]byte, error) {
+func collectSealingPeer(ctx context.Context, child document.Element, group [][]byte, peer *ers.Result, verification ers.VerifyOptions, maximum int, xmlEvidence bool) ([]byte, error) {
 	if maximum <= 0 {
 		return nil, ers.ErrLimit
 	}
@@ -97,7 +98,7 @@ func collectSealingPeer(ctx context.Context, child document.Element, group [][]b
 	}
 
 	if sealingFormat(child) == SealingEvidenceXML {
-		raw, err = ers.CollectXML(ctx, raw, sealingXMLObjects(group), peer.TokensSHA256(), verification)
+		raw, err = collectXMLPeer(ctx, raw, sealingXMLObjects(group), peer, verification, xmlEvidence)
 	} else {
 		raw, err = ers.CollectDER(ctx, raw, group, peer.TokensSHA256(), verification)
 	}
@@ -116,7 +117,7 @@ func collectSealingPeer(ctx context.Context, child document.Element, group [][]b
 // Pin the authenticated sequence returned by the one issuance attempt.
 // Collection verifies the edited record without detached TSA evidence.
 // The enclosing workflow then checks the published document and observations.
-func collectIssued(ctx context.Context, format SealingEvidenceRecordFormat, raw []byte, group [][]byte, verification ers.VerifyOptions) ([]byte, error) {
+func collectIssued(ctx context.Context, format SealingEvidenceRecordFormat, raw []byte, group [][]byte, verification ers.VerifyOptions, xmlEvidence bool) ([]byte, error) {
 	if format == SealingEvidenceXML {
 		objects := sealingXMLObjects(group)
 
@@ -125,7 +126,7 @@ func collectIssued(ctx context.Context, format SealingEvidenceRecordFormat, raw 
 			return nil, err
 		}
 
-		return ers.CollectXML(ctx, raw, objects, result.TokensSHA256(), verification)
+		return collectXMLPeer(ctx, raw, objects, result, verification, xmlEvidence)
 	}
 
 	result, err := ers.VerifyDER(ctx, raw, group, verification)
@@ -134,4 +135,20 @@ func collectIssued(ctx context.Context, format SealingEvidenceRecordFormat, raw 
 	}
 
 	return ers.CollectDER(ctx, raw, group, result.TokensSHA256(), verification)
+}
+
+func collectXMLPeer(ctx context.Context, raw []byte, objects []ers.XMLObject, peer *ers.Result, verification ers.VerifyOptions, xmlEvidence bool) ([]byte, error) {
+	if xmlEvidence {
+		return ers.CollectXMLTimestampEvidence(ctx, raw, objects, peer.TokensSHA256(), verification)
+	}
+
+	return ers.CollectXML(ctx, raw, objects, peer.TokensSHA256(), verification)
+}
+
+func validSealingCollection(enabled, collectSigned, collectXML bool, signed, xml ValidationMaterial) bool {
+	if collectSigned && (!enabled || hasSealingData(signed) || collectXML) {
+		return false
+	}
+
+	return !collectXML || !hasSealingData(signed) && !hasSealingData(xml)
 }

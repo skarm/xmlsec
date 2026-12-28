@@ -137,3 +137,80 @@ func TestHistoricalSealingContentData(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstSealSignerValidation(t *testing.T) {
+	t.Parallel()
+	for _, format := range []SealingEvidenceRecordFormat{SealingEvidenceDER, SealingEvidenceXML} {
+		for _, layout := range []string{"direct", "indirect", "mixed", "distributed"} {
+			t.Run(string(format)+"/"+layout, func(t *testing.T) {
+				t.Parallel()
+				var f sealingFixture
+				switch layout {
+				case "direct":
+					f = newSealingFixture(t)
+				case "indirect":
+					f = newIndirectSealingFixture(t)
+				default:
+					f = distributedFixture(t, layout == "mixed")
+				}
+				ctx := t.Context()
+				sig := xmldsig.Signatures(f.doc)[0]
+				issuer, called := f.issuer(t, f.at.Add(-time.Minute), 1)
+				options := SealingEvidenceRecordOptions{Format: format, SignerValidation: ValidationMaterial{CRLs: f.input.Signer.CRLs}}
+				v := f.validator(t)
+				if out, result, err := v.AddSealingEvidenceRecord(ctx, f.doc, sig, f.chain.Leaf.Raw, f.at, f.input, issuer, options); err == nil || out != nil || result != nil || *called != [32]byte{} {
+					t.Fatal("detached signer evidence accepted", err)
+				}
+				next, result, err := v.AddSealingEvidenceRecord(ctx, f.doc, sig, f.chain.Leaf.Raw, f.at, ValidationEvidence{}, issuer, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				crls := result.Baseline().SignerValidation().CRLs
+				if len(crls) != 1 || !bytes.Equal(crls[0], f.input.Signer.CRLs[0]) {
+					t.Fatal("missing signer revocation data")
+				}
+				f.cfg.Baseline.Indirect = result.Baseline().IndirectProperties()
+				selected := xmldsig.Signatures(next)[0]
+				if _, _, err := f.validator(t).Validate(ctx, next, selected, f.chain.Leaf.Raw, f.at, ValidationEvidence{}); err != nil {
+					t.Fatal(err)
+				}
+				issuer, called = f.issuer(t, f.at.Add(-time.Second), 2)
+				if out, result, err := f.validator(t).AddSealingEvidenceRecord(ctx, next, selected, f.chain.Leaf.Raw, f.at, ValidationEvidence{}, issuer, options); err == nil || out != nil || result != nil || *called != [32]byte{} {
+					t.Fatal("late signer evidence reached issuer", err)
+				}
+			})
+		}
+	}
+}
+
+func TestFirstSealEmbeddedSignerAndTimestamp(t *testing.T) {
+	t.Parallel()
+	f := newSealingFixture(t)
+	ctx := t.Context()
+	f.cfg.EvidenceRecords.RequireEmbeddedValidation = true
+	doc, item := f.timedSource(t)
+	// Signer and TSA use the same issuer. Store its CRL only once.
+	item.Material.CRLs = nil
+	opts := SealingEvidenceRecordOptions{
+		Format: SealingEvidenceXML, SignerValidation: ValidationMaterial{CRLs: f.input.Signer.CRLs},
+		ValidationData: []SealingTimestampData{item}, CollectTimestampEvidence: true,
+	}
+	sig := xmldsig.Signatures(doc)[0]
+	issuer, called := f.issuer(t, f.at.Add(-time.Minute), 1)
+	bad := opts
+	bad.SignerValidation = ValidationMaterial{CRLs: [][]byte{{0x30, 0}}}
+	if out, result, err := f.validator(t).AddSealingEvidenceRecord(ctx, doc, sig, f.chain.Leaf.Raw, f.at, ValidationEvidence{}, issuer, bad); err == nil || out != nil || result != nil || *called != [32]byte{} {
+		t.Fatal("invalid CRL reached issuer", err)
+	}
+	next, result, err := f.validator(t).AddSealingEvidenceRecord(ctx, doc, sig, f.chain.Leaf.Raw, f.at, ValidationEvidence{}, issuer, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := result.Baseline().UnsignedSignatureProperties()
+	if len(entries) != 4 || entries[1].Name() != name141(nameTimeStampValidationData) || entries[2].Name() != name(nameRevocationValues) || entries[3].Name() != sealingName(sealingProperty) {
+		t.Fatal("wrong placement")
+	}
+	if _, _, err := f.validator(t).Validate(ctx, next, xmldsig.Signatures(next)[0], f.chain.Leaf.Raw, f.at, ValidationEvidence{}); err != nil {
+		t.Fatal(err)
+	}
+}

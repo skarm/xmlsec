@@ -47,6 +47,12 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 	save("root.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.chain.Root.Raw}))
 	for index, format := range []SealingEvidenceRecordFormat{SealingEvidenceDER, SealingEvidenceXML} {
 		doc, item := f.timedSource(t)
+		input := f.input
+		if format == SealingEvidenceXML {
+			// The signer and TSA share an issuer. Supply its CRL once.
+			item.Material.CRLs = nil
+			input = ValidationEvidence{}
+		}
 		save("tsa.der", f.chain.TSA.Raw)
 		save("status.crl", f.input.TSA.CRLs[0])
 		for i := range 4 {
@@ -54,8 +60,11 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 			options := SealingEvidenceRecordOptions{Format: format, Parallel: i%2 == 1, CollectPreviousSignedData: i == 2}
 			if i == 0 {
 				options.ValidationData = []SealingTimestampData{item}
+				if format == SealingEvidenceXML {
+					options.SignerValidation = ValidationMaterial{CRLs: f.input.Signer.CRLs}
+				}
 			}
-			next, _, err := f.validator(t).AddSealingEvidenceRecord(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, f.input, issuer, options)
+			next, _, err := f.validator(t).AddSealingEvidenceRecord(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, input, issuer, options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,9 +78,10 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 		issuer, _ := f.issuer(t, f.at.Add(-time.Second), int64(50+index))
 		renewal := SealingRenewalOptions{RecordIndex: 1}
 		if format == SealingEvidenceXML {
-			renewal.PreviousEvidence = ValidationMaterial{CRLs: f.input.TSA.CRLs}
+			renewal.CollectPreviousEvidence = true
+			renewal.CollectTimestampEvidence = true
 		}
-		renewed, _, err := f.validator(t).RenewSealingEvidenceRecord(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, f.input, issuer, renewal)
+		renewed, _, err := f.validator(t).RenewSealingEvidenceRecord(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, input, issuer, renewal)
 		if err != nil {
 			t.Fatal(err)
 		}

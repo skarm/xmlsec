@@ -23,7 +23,16 @@ last parallel group. It replays the edited records without detached TSA
 evidence. Renewal can collect for one selected predecessor. On issuance
 or renewal, `CollectSignedData` embeds authenticated material for the
 new token without a second TSA call. Collection cannot recover absent
-historical evidence. Full XAdES-E-ERS lifecycle
+historical evidence.
+
+The [first seal tests](../xades/historical_sealing_data_test.go) insert
+signer validation data before requesting the seal. XMLERS can collect
+authenticated TSA material in each timestamp's CryptographicInformationList
+without changing the RFC 3161 token. The [JDK comparison](../xades/testdata/AdESSealing.java)
+includes the signer's RevocationValues in the first XML seal, checks the
+shared CRL in both timestamps after renewal and compares the original
+token bytes. OpenSSL checks the renewal against the canonicalized predecessor.
+Full XAdES-E-ERS lifecycle
 coverage and cross-vendor end-to-end preservation remain open. Authority,
 signer role, countersignature, policy, algorithm and historical indication
 checks retain their documented scope.

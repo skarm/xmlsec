@@ -46,38 +46,39 @@ func (f TokenIssuerFunc) Issue(ctx context.Context, imprint timestamp.Imprint) (
 
 // VerifyOptions selects TSA trust and an explicit present validation time.
 type VerifyOptions struct {
+	History pki.HistoricalOptions
+	Now     time.Time
 	// Alternative explicitly replaces RFC 3161 for the entire record. Leave
 	// Verifier, Evidence, History and MissingAccuracy unset in that mode.
 	Alternative *AlternativeTimestamp
 	Verifier    *timestamp.Verifier
-	Now         time.Time
-	Evidence    pki.Evidence
-	History     pki.HistoricalOptions
-	// DERHashRenewalOrder selects the digest pair order for RFC 4998 hash-tree
-	// renewal. Zero uses data before the previous sequence, per §5.2 step 4.
-	// This setting has no effect on XMLERS.
-	DERHashRenewalOrder DERHashRenewalOrder
 	// MissingAccuracy supplies the TSA's known uncertainty when its token omits
 	// Accuracy. Nil requires signed accuracy to derive a proof upper bound.
 	MissingAccuracy *time.Duration
-	// MaxTimestamps limits timestamp authentication work. Zero uses the record
-	// format's maximum. A positive value must be at most 64.
-	MaxTimestamps int
 	// Encryption pins the required metadata and selects plaintext input
 	// unless CiphertextOnly is set. Nil requires absent encryption metadata.
 	Encryption *Encryption
+	protection *historical.ArchiveProtection
+	selection  *pki.Evidence
+	Evidence   pki.Evidence
 	// CMSFirstSignerID pins the exact DER SignerIdentifier of the first
 	// signature for IssueCMS, VerifyCMS and RenewCMS. Obtain it from trusted
 	// signing history. A non-nil value must match exactly one SignerInfo.
 	// Nil permits only single-signer SignedData or EnvelopedData.
 	CMSFirstSignerID []byte
+	// MaxTimestamps limits timestamp authentication work. Zero uses the record
+	// format's maximum. A positive value must be at most 64.
+	MaxTimestamps int
+	// DERHashRenewalOrder selects the digest pair order for RFC 4998 hash-tree
+	// renewal. Zero uses data before the previous sequence, per §5.2 step 4.
+	// This setting has no effect on XMLERS.
+	DERHashRenewalOrder DERHashRenewalOrder
 	// UseSignedDataRevocation admits CRLs and RFC 5940 OCSP responses from
 	// each RFC 3161 token as untrusted candidates for historical validation.
 	UseSignedDataRevocation bool
 	cmsSelection            bool
 	ciphertext              bool
-	protection              *historical.ArchiveProtection
-	selection               *pki.Evidence
+	selectLastOnly          bool
 }
 
 // WithArchiveProtection selects the independently verified covering record and
@@ -175,8 +176,11 @@ func verifyArchiveTimestamps(ctx context.Context, stamps []archiveBinding, optio
 		}
 
 		candidates[i] = historical.ArchiveToken{
-			Selection: options.selection, Token: stamp.token, Imprint: stamp.imprint, ChainStart: stamp.chainStart,
+			Token: stamp.token, Imprint: stamp.imprint, ChainStart: stamp.chainStart,
 			Evidence: stamp.evidence, ProtectEvidence: stamp.protectEvidence,
+		}
+		if !options.selectLastOnly || i == len(stamps)-1 {
+			candidates[i].Selection = options.selection
 		}
 	}
 

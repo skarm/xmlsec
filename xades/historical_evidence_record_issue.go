@@ -20,9 +20,28 @@ import (
 
 // SealingEvidenceRecordOptions selects the initial record syntax and digest.
 type SealingEvidenceRecordOptions struct {
+	// Format defaults to DER. Every existing sealing record must use this format.
+	Format SealingEvidenceRecordFormat
+	// SignerValidation appends missing CertificateValues or RevocationValues
+	// before the first seal. Supply no detached signer intermediates or
+	// revocation data. The edited document must verify before issuance.
+	SignerValidation ValidationMaterial
+	// TimestampEvidence adds explicit XMLERS validation objects to the new
+	// TimeStamp. CollectTimestampEvidence selects the authenticated TSA path
+	// and status instead. CollectPreviousEvidence does so for every peer
+	// before serial sealing. These options require XMLERS. Automatic XML
+	// collection excludes other additions to the same timestamp.
+	TimestampEvidence ValidationMaterial
+	// SignedData adds validation objects to the new archive token.
+	// Requires UseSignedDataRevocation.
+	SignedData ValidationMaterial
 	// ValidationData places the caller-selected missing material before
 	// computing a new serial record. It cannot change a parallel group.
 	ValidationData []SealingTimestampData
+	// Hash defaults to SHA-256. SHA-384 and SHA-512 are also supported.
+	Hash                     crypto.Hash
+	CollectTimestampEvidence bool
+	CollectPreviousEvidence  bool
 	// CollectPreviousSignedData embeds verified TSA paths and status objects
 	// in every peer of the last property before serial sealing. Requires an
 	// existing group and UseSignedDataRevocation.
@@ -30,16 +49,9 @@ type SealingEvidenceRecordOptions struct {
 	// CollectSignedData embeds authenticated TSA paths and status in the
 	// new token. Requires UseSignedDataRevocation and empty SignedData.
 	CollectSignedData bool
-	// SignedData adds validation objects to the new archive token.
-	// Requires UseSignedDataRevocation.
-	SignedData ValidationMaterial
 	// Parallel adds a record to the last existing sealing property, over
 	// the same group as its peers. It never rewrites an earlier property.
 	Parallel bool
-	// Format defaults to DER. Every existing sealing record must use this format.
-	Format SealingEvidenceRecordFormat
-	// Hash defaults to SHA-256. SHA-384 and SHA-512 are also supported.
-	Hash crypto.Hash
 }
 
 // AddSealingEvidenceRecord issues a sealing record over the selected signature
@@ -65,7 +77,7 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, ers.ErrPolicy)
 	}
 
-	if len(options.ValidationData) > 0 {
+	if len(options.ValidationData) > 0 || hasSealingData(options.SignerValidation) {
 		return v.sealWithData(ctx, doc, selected, certificateDER, at, input, issuer, options)
 	}
 
@@ -116,7 +128,7 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, historical.ErrLimit)
 	}
 
-	if options.CollectPreviousSignedData {
+	if options.CollectPreviousSignedData || options.CollectPreviousEvidence {
 		return v.collectAndSeal(ctx, doc, selected, certificateDER, at, input, issuer, options, before, prepared)
 	}
 
@@ -132,8 +144,8 @@ func (v *HistoricalValidator) AddSealingEvidenceRecord(ctx context.Context, doc 
 		return nil, nil, errors.Join(ErrEvidenceRecord, err)
 	}
 
-	if options.CollectSignedData {
-		raw, err = collectIssued(ctx, options.Format, raw, group, verification)
+	if options.CollectSignedData || options.CollectTimestampEvidence {
+		raw, err = collectIssued(ctx, options.Format, raw, group, verification, options.CollectTimestampEvidence)
 		if err != nil {
 			return nil, nil, errors.Join(ErrEvidenceRecord, err)
 		}
@@ -186,8 +198,13 @@ func issueSealingRecord(ctx context.Context, options SealingEvidenceRecordOption
 		return ers.IssueDER(ctx, group, options.Hash, issuer, verification)
 	}
 
+	if err := checkSealingXMLData(ctx, options.TimestampEvidence); err != nil {
+		return nil, err
+	}
+
 	return ers.IssueXML(ctx, sealingXMLObjects(group), ers.XMLIssueOptions{
-		Hash: options.Hash, Canonicalization: c14n.Exclusive, Issuer: issuer, Verification: verification,
+		TimestampEvidence: sealingMaterial(cloneMaterial(options.TimestampEvidence)),
+		Hash:              options.Hash, Canonicalization: c14n.Exclusive, Issuer: issuer, Verification: verification,
 	})
 }
 
@@ -457,6 +474,11 @@ func editLastSealingProperty(draft *document.Document, unsigned, child *tree.Nod
 }
 
 func (o SealingEvidenceRecordOptions) validCollection(enabled bool) bool {
-	return (!o.CollectSignedData || enabled && !hasSealingData(o.SignedData)) &&
-		(!o.CollectPreviousSignedData || enabled && !o.Parallel)
+	if o.Format != SealingEvidenceXML && (o.CollectPreviousEvidence || o.CollectTimestampEvidence || hasSealingData(o.TimestampEvidence)) {
+		return false
+	}
+
+	return !(o.Parallel && (o.CollectPreviousSignedData || o.CollectPreviousEvidence)) &&
+		validSealingCollection(enabled, o.CollectSignedData, o.CollectTimestampEvidence, o.SignedData, o.TimestampEvidence) &&
+		(!o.CollectPreviousSignedData || enabled && !o.CollectPreviousEvidence)
 }

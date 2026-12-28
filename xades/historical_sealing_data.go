@@ -28,41 +28,23 @@ func (v *HistoricalValidator) sealWithData(ctx context.Context, doc *document.Do
 		return nil, nil, ErrEvidenceRecord
 	}
 
-	// Edit each affected snapshot once. Never infer ownership from an Id:
-	// two external documents can legally reuse it.
-	owners := []*document.Document{doc}
-
-	if p := v.baseline.Indirect; p != nil {
-		if p.Document != nil {
-			owners[0] = p.Document
-		}
-
-		for _, d := range p.Evidence {
-			if d.Reserved {
-				break
-			}
-
-			owners = append(owners, d.Document)
-		}
+	addSigner := hasSealingData(options.SignerValidation)
+	if addSigner && len(input.Signer.Intermediates)+len(input.Signer.CRLs)+len(input.Signer.OCSPResponses) != 0 {
+		return nil, nil, ErrEvidenceRecord
 	}
 
-	groups := make([][]SealingTimestampData, len(owners))
-
-	for _, item := range options.ValidationData {
-		owner, _ := tree.Unwrap(item.Timestamp)
-
-		i := slices.Index(owners, owner)
-		if i < 0 {
-			return nil, nil, ErrProfile
-		}
-
-		groups[i] = append(groups[i], item)
+	groups, err := v.sealingDataGroups(doc, options.ValidationData)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	nextValidator, next, nextSig := v, doc, selected
 
-	for i, items := range groups {
-		if len(items) == 0 {
+	for i, group := range groups {
+		// Append signer values after the last populated property, preserving
+		// earlier archive inputs and leaving reserved documents for seals.
+		appendSigner := addSigner && i == len(groups)-1
+		if len(group.items) == 0 && !appendSigner {
 			continue
 		}
 
@@ -71,8 +53,14 @@ func (v *HistoricalValidator) sealWithData(ctx context.Context, doc *document.Do
 			return nil, nil, err
 		}
 
-		if err := insertSealingData(ctx, owners[i], unsigned, items); err != nil {
+		if err := insertSealingData(ctx, group.owner, unsigned, group.items); err != nil {
 			return nil, nil, err
+		}
+
+		if appendSigner {
+			if err := appendRoleValidation(ctx, unsigned, options.SignerValidation, nameCertificateValues, nameRevocationValues); err != nil {
+				return nil, nil, err
+			}
 		}
 
 		edited, err := publishDraft(ctx, draft)
@@ -91,8 +79,47 @@ func (v *HistoricalValidator) sealWithData(ctx context.Context, doc *document.Do
 	}
 
 	options.ValidationData = nil
+	options.SignerValidation = ValidationMaterial{}
 
 	return nextValidator.AddSealingEvidenceRecord(ctx, next, nextSig, certificateDER, at, input, issuer, options)
+}
+
+type sealingDataGroup struct {
+	owner *document.Document
+	items []SealingTimestampData
+}
+
+func (v *HistoricalValidator) sealingDataGroups(doc *document.Document, data []SealingTimestampData) ([]sealingDataGroup, error) {
+	// Edit each affected snapshot once. Never infer ownership from an Id:
+	// two external documents can legally reuse it.
+	groups := []sealingDataGroup{{owner: doc}}
+
+	if p := v.baseline.Indirect; p != nil {
+		if p.Document != nil {
+			groups[0].owner = p.Document
+		}
+
+		for _, d := range p.Evidence {
+			if d.Reserved {
+				break
+			}
+
+			groups = append(groups, sealingDataGroup{owner: d.Document})
+		}
+	}
+
+	for _, item := range data {
+		owner, _ := tree.Unwrap(item.Timestamp)
+
+		i := slices.IndexFunc(groups, func(g sealingDataGroup) bool { return g.owner == owner })
+		if i < 0 {
+			return nil, ErrProfile
+		}
+
+		groups[i].items = append(groups[i].items, item)
+	}
+
+	return groups, nil
 }
 
 func insertSealingData(ctx context.Context, doc *document.Document, unsigned *tree.Node, items []SealingTimestampData) error {
@@ -161,6 +188,10 @@ func (v *HistoricalValidator) checkInsertedMaterial(ctx context.Context, nextSig
 	}
 
 	for _, entry := range layout.unsignedEntries() {
+		if entry.Name() == sealingName(sealingProperty) {
+			return ErrEvidenceRecord
+		}
+
 		if entry.Name() == name141(nameTimeStampValidationData) {
 			if _, err := ReadValidationData(ctx, entry, ValidationDataOptions{Generating: true}); err != nil {
 				return err

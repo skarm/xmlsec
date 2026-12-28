@@ -55,13 +55,19 @@ class AdESSealing extends BaselineProperties {
         check(boxes.getLength()==2 && objects.size()==5,"direct fixture");
         var stamp=first(sig,X,"SignatureTimeStamp");
         var status=first(sig,"http://uri.etsi.org/01903/v1.4.1#","TimeStampValidationData");
-        check(stamp.getNextSibling()==status && status.getNextSibling()==boxes.item(0),"direct timestamp data");
+        var revocations = kind.equals("xml") ? (Element)status.getNextSibling() : status;
+        check(stamp.getNextSibling()==status && revocations.getNextSibling()==boxes.item(0),"direct timestamp data");
+        if (kind.equals("xml")) {
+            check(X.equals(revocations.getNamespaceURI()) && "RevocationValues".equals(revocations.getLocalName()),"signer status");
+            check(status.getElementsByTagNameNS(X,"EncapsulatedCRLValue").getLength()==0,"no duplicate TSA CRL");
+        }
         var cert=Base64.getDecoder().decode(first(status,X,"EncapsulatedX509Certificate").getTextContent());
-        var crl=Base64.getDecoder().decode(first(status,X,"EncapsulatedCRLValue").getTextContent());
+        var crl=Base64.getDecoder().decode(first(revocations,X,"EncapsulatedCRLValue").getTextContent());
         check(Arrays.equals(cert,Files.readAllBytes(dir.resolve("tsa.der"))),"TSA identity");
         check(Arrays.equals(crl,Files.readAllBytes(dir.resolve("status.crl"))),"CRL identity");
         objects.add(canonical(stamp));
         objects.add(canonical(status));
+        if (revocations!=status) objects.add(canonical(revocations));
         for (int i=0; i<2; ++i) {
             var box=(Element)boxes.item(i);
             var leaves=new ArrayList<byte[]>();
@@ -109,6 +115,22 @@ class AdESSealing extends BaselineProperties {
         } else {
             var stamps = renewed.getElementsByTagNameNS(ERS,"TimeStamp");
             check(stamps.getLength()==2,"single XML timestamp renewal");
+            var crl = Files.readAllBytes(dir.resolve("status.crl"));
+            for (int i = 0; i < stamps.getLength(); i++) {
+                var stamp = (Element) stamps.item(i);
+                var list = first(stamp,ERS,"CryptographicInformationList");
+                check(list.getParentNode()==stamp,"timestamp-local status");
+                var entries = list.getElementsByTagNameNS(ERS,"CryptographicInformation");
+                int matches = 0;
+                for (int j = 0; j < entries.getLength(); j++) {
+                    var entry = (Element) entries.item(j);
+                    if ("CRL".equals(entry.getAttribute("Type"))) {
+                        check(Arrays.equals(crl,Base64.getDecoder().decode(entry.getTextContent())),"selected TSA CRL");
+                        matches++;
+                    }
+                }
+                check(matches==1,"one CRL per timestamp");
+            }
             var prior = (Element) stamps.item(0);
             byte[] original = Base64.getDecoder().decode(first(prior,ERS,"TimeStampToken").getTextContent());
             check(Arrays.equals(original, Files.readAllBytes(dir.resolve("xml3.record"))),"prior XML token");

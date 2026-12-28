@@ -257,3 +257,35 @@ Supply PreviousRenewals in document order and Renewal for a new Manifest rehash.
 ### Explicit past validation
 
 `HistoricalValidator.ValidateProcess` applies [EN 319 102-1 §5.6.2](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=65) only with ProcessHistorical. ProcessCurrent keeps the supplied control time. ProcessWithTime permits a verified signature timestamp to establish the signer check time. Both limited selections reject archive recovery. Tests bind the recovered signer path to the exact CRL, certificate and signature proof hashes and compare the TSA revocation instant with the archive time at one-second boundaries. JDK confirms the original signature and status interval on matched snapshots. OpenSSL verifies the earlier token at its valid time, rejects it at the later time and rejects an archive input missing the earlier token.
+
+### Validation data during XAdES-E-ERS sealing
+
+Before the first seal, `SealingEvidenceRecordOptions.SignerValidation`
+can supply missing CertificateValues and RevocationValues. The caller
+selects the material and leaves detached signer intermediates, CRLs and
+OCSP responses empty. The library appends the values in the last populated
+property document, leaving reserved locations for serial seals. It rejects
+duplicate containers and incomplete delta CRL sets. Combine this with
+`ValidationData` for ordinary timestamps. The edited snapshot must pass
+historical validation before the TSA is called. Persist the returned
+signature and all updated indirect documents. The
+[placement tests](../xades/historical_sealing_data_test.go) cover both
+record formats and the embedded validation policy.
+
+For XMLERS, [TS 119 132-3 §§4.3 and 5.1.2](https://www.etsi.org/deliver/etsi_ts/119100_119199/11913203/01.01.01_60/ts_11913203v010101p.pdf#page=8)
+also allow validation data in the TimeStamp's CryptographicInformationList.
+At issuance or renewal, use `TimestampEvidence` for explicit material or
+`CollectTimestampEvidence` for the newly issued timestamp's authenticated
+TSA path and status. Set `CollectPreviousEvidence` to populate the latest
+timestamp of every peer before serial sealing, or just the selected record
+before renewal. Automatic XML collection excludes explicit additions and
+automatic SignedData collection for the same timestamp. The XML option
+works without enabling SignedData revocation processing.
+
+[Collection](../evidence/ers/collect.go) pins the full sequence of token
+digests and rechecks the record without detached TSA evidence. It leaves
+every RFC 3161 token intact. Only a subsequent renewal or serial seal can
+protect the additions. The [lifecycle tests](../xades/historical_collect_xml_test.go)
+cover CRLs and OCSP, timestamp and hash-tree renewal, and a serial seal
+over parallel records. These checks complement the [SignedData and
+embedded validation profiles](ades-review.md#sealing-records).
