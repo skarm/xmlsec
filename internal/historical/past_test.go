@@ -79,7 +79,7 @@ func TestPastSignatureRejectsMissingProofsBeforePathProcessing(t *testing.T) {
 	}{
 		{noChain, nil}, {noChain, &historicalproof.Set{}}, {noChain, newProofSet(t)}, {"permanent failure", newProofSet(t)},
 	} {
-		out := pastSignature(t.Context(), nil, material, test.current, test.proofs, pki.HistoricalOptions{})
+		out := pastSignature(t.Context(), nil, material, pki.CertificateAssessment{SubIndication: test.current}, test.proofs, pki.HistoricalOptions{})
 		if out.indication != Indeterminate || out.sub != test.current || !out.best.IsZero() || out.result != nil || !errors.Is(out.err, ErrValidation) {
 			t.Fatal("missing PoE produced past acceptance", out)
 		}
@@ -108,7 +108,7 @@ func TestPastSignatureRejectsMalformedCertificateAndCancellation(t *testing.T) {
 	material := signedMaterial{digest: signature, certificate: []byte{1, 2, 3}}
 	source := sha256.Sum256([]byte("authenticated archive source"))
 	proofs := newProofSet(t, historicalproof.Fact{Digest: signature, Source: source, At: testcert.Now().Add(-time.Hour), Kind: historicalproof.Signature})
-	out := pastSignature(t.Context(), nil, material, noChain, proofs, pki.HistoricalOptions{})
+	out := pastSignature(t.Context(), nil, material, pki.CertificateAssessment{SubIndication: noChain}, proofs, pki.HistoricalOptions{})
 	if out.err == nil || out.result != nil || out.best.IsZero() || out.indication == Passed {
 		t.Fatal("malformed certificate recovered", out)
 	}
@@ -124,7 +124,7 @@ func TestPastSignatureRejectsMalformedCertificateAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out = pastSignature(ctx, session, material, noChain, proofs, pki.HistoricalOptions{})
+	out = pastSignature(ctx, session, material, pki.CertificateAssessment{SubIndication: noChain}, proofs, pki.HistoricalOptions{})
 	if !errors.Is(out.err, context.Canceled) || out.result != nil || out.indication == Passed {
 		t.Fatal("canceled past validation returned trust", out)
 	}
@@ -183,7 +183,7 @@ func TestPastEvaluationRequiresIssuerAndIndependentMaterialProofs(t *testing.T) 
 			}
 			proofs := newProofSet(t, facts...)
 			material := signedMaterial{digest: signature, certificate: chain.Leaf.Raw, algorithm: x509.ECDSAWithSHA256, uses: []MaterialUse{{Object: reference, Hash: crypto.SHA256}}}
-			out := pastSignature(t.Context(), session, material, test.current, proofs, options)
+			out := pastSignature(t.Context(), session, material, pki.CertificateAssessment{SubIndication: test.current}, proofs, options)
 			if test.sub != "" {
 				if out.indication == Passed || out.result != nil || out.sub != test.sub || !errors.Is(out.err, ErrValidation) {
 					t.Fatal("missing independent proof accepted", out)
@@ -265,7 +265,7 @@ func TestPastSignatureStopsAtProofBeforeCertificateIssuance(t *testing.T) {
 		historicalproof.Fact{Digest: sha256.Sum256(crl), Kind: historicalproof.CRL, At: now},
 		historicalproof.Fact{Digest: material.digest, Kind: historicalproof.Signature, At: before, Source: sha256.Sum256([]byte("archive token"))},
 	)
-	out := pastSignature(t.Context(), session, material, noChain, proofs, pki.HistoricalOptions{})
+	out := pastSignature(t.Context(), session, material, pki.CertificateAssessment{SubIndication: noChain}, proofs, pki.HistoricalOptions{})
 	if out.indication != Failed || out.sub != codeNotYetValid || !out.best.Equal(before) || out.result != nil || !errors.Is(out.err, ErrValidation) {
 		t.Fatalf("past signature outcome = %+v, error = %v, want terminal not-yet-valid failure at %v", out, out.err, before)
 	}
@@ -493,5 +493,58 @@ func TestHistoricalMaterialRequiresIndependentReferenceExistence(t *testing.T) {
 	rules = []pki.CryptoConstraint{{SignatureAlgorithm: x509.ECDSAWithSHA256, ReliableUntil: cutoff}}
 	if materialReliable(material, nil, cutoff, rules) || historicalMaterialReliable(material, nil, proof, rules) {
 		t.Fatal("expired signature algorithm accepted")
+	}
+}
+
+func TestFreshnessRetryRequiresMatchingTargetAndEvidence(t *testing.T) {
+	t.Parallel()
+	c := testcert.New(t)
+	now := testcert.Now()
+	proof := now.Add(-time.Second)
+	maximum := time.Minute
+	crl := testcert.CRL(t, c)
+	cfg := pki.HistoricalConfig{PKI: pki.Config{Roots: [][]byte{c.Root.Raw}, Revocation: pki.RequireCRL}, RevocationFreshness: &maximum}
+	session, err := pki.NewHistoricalSession(t.Context(), cfg, now, pki.Evidence{CRLs: [][]byte{crl}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := func(der []byte) pki.CertificateAssessment {
+		t.Helper()
+		_, detail, err := session.ValidateCurrentCertificate(t.Context(), der)
+		if err == nil || detail.StaleEvidence == nil || detail.SubIndication != tryLater {
+			t.Fatal("expected current freshness failure", detail, err)
+		}
+		return detail
+	}
+	initial := stale(c.Leaf.Raw)
+	other := stale(c.TSA.Raw)
+	signature := sha256.Sum256([]byte("verified signature"))
+	material := signedMaterial{digest: signature, certificate: c.Leaf.Raw, algorithm: x509.ECDSAWithSHA256}
+	source := sha256.Sum256([]byte("independent archive"))
+	facts := []historicalproof.Fact{
+		{Digest: signature, Source: source, At: proof, Kind: historicalproof.Signature},
+		{Digest: sha256.Sum256(c.Leaf.Raw), Source: source, At: proof, Kind: historicalproof.Certificate},
+		{Digest: sha256.Sum256(crl), Source: source, At: proof, Kind: historicalproof.CRL},
+		{Digest: sha256.Sum256(c.Root.Raw), Source: source, At: proof, Kind: historicalproof.Certificate},
+	}
+	proofs := newProofSet(t, facts...)
+	evaluate := func(detail pki.CertificateAssessment, proofs *historicalproof.Set) pastOutcome {
+		return pastSignature(t.Context(), session, material, detail, proofs, cfg.HistoricalOptions)
+	}
+	if out := evaluate(initial, proofs); out.err != nil || out.indication != Passed || !out.result.ValidationTime().Before(proof) {
+		t.Fatal("expected proof-time freshness recovery", out)
+	}
+	unrelated := initial
+	unrelated.StaleEvidence = other.StaleEvidence
+	if out := evaluate(unrelated, proofs); out.err == nil || out.result != nil {
+		t.Fatal("same signed CRL for another certificate accepted", out)
+	}
+	alternate := initial
+	alternate.Path = other.Path
+	if out := evaluate(alternate, proofs); out.err == nil || out.result != nil {
+		t.Fatal("unrelated path accepted", out)
+	}
+	if out := evaluate(initial, newProofSet(t, facts[:3]...)); out.err == nil || out.result != nil || out.sub != revocationBounds {
+		t.Fatal("missing issuer proof accepted", out)
 	}
 }

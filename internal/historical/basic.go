@@ -40,6 +40,10 @@ func (w *validationWorkflow) rejectLateContent(sub string) error {
 
 func (w *validationWorkflow) signerCutoff(sub string) time.Time {
 	switch sub {
+	case tryLater, "CERTIFICATE_CHAIN_GENERAL_FAILURE":
+		if w.now.After(w.certificate.NotAfter) {
+			return w.certificate.NotAfter
+		}
 	case outOfBounds, outNotRevoked:
 		return w.certificate.NotAfter
 	case revoked:

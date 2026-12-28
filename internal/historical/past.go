@@ -58,6 +58,7 @@ type pastOutcome struct {
 type pastSignatureEvaluation struct {
 	material    signedMaterial
 	current     string
+	assessment  pki.CertificateAssessment
 	proofs      *historicalproof.Set
 	options     pki.HistoricalOptions
 	certificate *x509.Certificate
@@ -74,7 +75,7 @@ func (e *pastSignatureEvaluation) evaluatePath(ctx context.Context, session *pki
 
 	claims := past.Evidence()
 
-	accept, terminal := e.acceptsPast(out, past, claims)
+	accept, terminal := e.acceptsPast(out, past, claims, report)
 	if terminal {
 		return true
 	}
@@ -100,7 +101,7 @@ func (e *pastSignatureEvaluation) evaluatePath(ctx context.Context, session *pki
 	return true
 }
 
-func (e *pastSignatureEvaluation) acceptsPast(out *pastOutcome, past *pki.PastCertificateResult, claims []*pki.VerifiedEvidence) (bool, bool) {
+func (e *pastSignatureEvaluation) acceptsPast(out *pastOutcome, past *pki.PastCertificateResult, claims []*pki.VerifiedEvidence, report *pki.PastCertificateReport) (bool, bool) {
 	signaturePOE := e.proofs.HasAtOrBefore(e.material.digest, past.ValidationTime())
 	accept := false
 
@@ -117,15 +118,71 @@ func (e *pastSignatureEvaluation) acceptsPast(out *pastOutcome, past *pki.PastCe
 		accept = historicalMaterialReliable(e.material, e.certificate, e.proofs, e.options.CryptoConstraints)
 	}
 
+	if stale := e.assessment.StaleEvidence; e.current == tryLater && stale != nil && decodeDigest(stale.TargetCertificateSHA256()) == sha256.Sum256(e.material.certificate) {
+		return e.retryFreshness(out, past, claims, report, signaturePOE), false
+	}
+
 	if e.current == tryLater && signaturePOE {
 		if suspended(e.material.certificate, claims) {
 			return knownRevocationRecovery(out, e.certificate)
 		}
 
-		accept = freshForSignature(e.material.certificate, claims, out.best, e.options.RevocationFreshness)
+		accept = withinCertificate(out.best, e.certificate) && freshForSignature(e.material.certificate, claims, out.best, e.options.RevocationFreshness)
 	}
 
 	return accept, false
+}
+
+// §5.6.2.4(5) rechecks the stale target status at the earliest proof time.
+// Unlike step 3 this is independent of the time returned by the certificate
+// process. A later proof can cross only the target's own freshness slide.
+func (e *pastSignatureEvaluation) retryFreshness(out *pastOutcome, past *pki.PastCertificateResult, claims []*pki.VerifiedEvidence, report *pki.PastCertificateReport, signaturePOE bool) bool {
+	stale := e.assessment.StaleEvidence
+	target := sha256.Sum256(e.material.certificate)
+
+	if !signaturePOE {
+		changes := report.Transitions()
+		if e.assessment.Path.FingerprintSHA256() != past.Path().FingerprintSHA256() ||
+			len(changes) != 1 || changes[0].Reason != "freshness" ||
+			changes[0].EvidenceSHA256 != stale.FingerprintSHA256() ||
+			decodeDigest(changes[0].CertificateSHA256) != target {
+			return false
+		}
+	}
+
+	// Step 4a may have stopped the initial assessment before it reached
+	// certificate validity. Retain the strict bounds for expired certificates.
+	if !out.best.Before(e.proofs.Now()) || !withinCertificate(out.best, e.certificate) ||
+		e.assessment.At.After(e.certificate.NotAfter) && (!out.best.After(e.certificate.NotBefore) || !out.best.Before(e.certificate.NotAfter)) {
+		return false
+	}
+
+	found := false
+
+	for _, claim := range claims {
+		if claim.AssertedStatus() == assertedRevoked {
+			return false
+		}
+
+		if decodeDigest(claim.TargetCertificateSHA256()) == target && claim.FingerprintSHA256() == stale.FingerprintSHA256() {
+			found = true
+		}
+	}
+
+	if !found {
+		return false
+	}
+
+	step := Step{Clause: "5.6.2.4(5)", Action: "recheck-freshness", Object: target, Source: decodeDigest(stale.FingerprintSHA256()), Before: e.assessment.At, After: out.best}
+
+	fresh := freshForSignature(e.material.certificate, claims, out.best, e.options.RevocationFreshness)
+	if !fresh {
+		step.SubIndication = tryLater
+	}
+
+	out.steps = append(out.steps, step)
+
+	return fresh
 }
 
 func (e *pastSignatureEvaluation) signatureProofRecovery(out *pastOutcome, claims []*pki.VerifiedEvidence) (bool, bool) {
@@ -167,7 +224,9 @@ func (e *pastSignatureEvaluation) signatureProofRecovery(out *pastOutcome, claim
 
 // pastSignature applies §5.6.2.4 after current-time validation failed with a
 // recoverable indication. Exact path alternatives are tried independently.
-func pastSignature(ctx context.Context, session *pki.HistoricalSession, material signedMaterial, current string, proofs *historicalproof.Set, options pki.HistoricalOptions) pastOutcome {
+func pastSignature(ctx context.Context, session *pki.HistoricalSession, material signedMaterial, assessment pki.CertificateAssessment, proofs *historicalproof.Set, options pki.HistoricalOptions) pastOutcome {
+	current := assessment.SubIndication
+
 	out := pastOutcome{sub: current, err: ErrValidation}
 	if proofs == nil || !proofs.Valid() || !recoverable(current) {
 		return out
@@ -192,7 +251,7 @@ func pastSignature(ctx context.Context, session *pki.HistoricalSession, material
 		return out
 	}
 
-	evaluation := pastSignatureEvaluation{material: material, current: current, proofs: proofs, options: options, certificate: certificate}
+	evaluation := pastSignatureEvaluation{material: material, current: current, assessment: assessment, proofs: proofs, options: options, certificate: certificate}
 
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {

@@ -61,7 +61,7 @@ func TestDSSHistoricalValidation(t *testing.T) {
 	if err != nil || len(anchor) != sha256.Size {
 		t.Fatal("missing exact DSS trust-anchor certificate SHA-256")
 	}
-	anchorID := "C-" + strings.ToUpper(manifest.TrustAnchorSHA256)
+	anchorID := dssTokenID("C-", manifest.TrustAnchorSHA256)
 
 	client := &http.Client{Timeout: time.Minute, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	t.Cleanup(client.CloseIdleConnections)
@@ -141,6 +141,7 @@ func TestDSSHistoricalValidation(t *testing.T) {
 							}
 							for _, limit := range []time.Duration{
 								24 * time.Hour, 72 * time.Hour,
+								118 * time.Second, 119 * time.Second, 120 * time.Second,
 								dssCRLAge - time.Second, dssCRLAge + time.Second, dssCRLAge,
 							} {
 								policy := dssFreshnessPolicy(t, runtimeJar, limit)

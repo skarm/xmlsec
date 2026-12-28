@@ -638,7 +638,8 @@ func (w *validationWorkflow) verifySigner() error {
 		return err
 	}
 
-	past := pastSignature(w.ctx, w.signerSession, w.material, sub, w.report.Proofs, w.config.SignerHistory)
+	assessment.SubIndication = sub
+	past := pastSignature(w.ctx, w.signerSession, w.material, assessment, w.report.Proofs, w.config.SignerHistory)
 	w.report.recordPast(w.material, sub, past)
 
 	if past.indication != Passed {
@@ -784,7 +785,9 @@ func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.
 			return out, errors.Join(ErrValidation, err)
 		}
 
-		past := pastSignature(ctx, session, material, sub, proofs, c.TSAHistory)
+		pastInput := assessment
+		pastInput.SubIndication = sub
+		past := pastSignature(ctx, session, material, pastInput, proofs, c.TSAHistory)
 		report.recordPast(material, sub, past)
 
 		if past.indication != Passed {

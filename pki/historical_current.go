@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
@@ -144,8 +145,16 @@ func (e *currentPolicyEvaluation) checkCertificate(ctx context.Context, path *Hi
 		return "", nil
 	}
 
-	selected, err := s.selectHistoricalStatusFor(ctx, certificate, claims, nil, s.now, historicalStatusMode(s.verifier.revocation, source && index == 0))
+	mode := historicalStatusMode(s.verifier.revocation, source && index == 0)
+
+	selected, err := s.selectHistoricalStatusFor(ctx, certificate, claims, nil, s.now, mode)
 	if err != nil {
+		// §5.2.6.4(4e). Authenticated status outside the CA's retention
+		// period cannot complete path validation or enter freshness checking.
+		if errors.Is(err, ErrUnavailable) && onlyUnretainedStatus(certificate, claims, mode) {
+			return historicalChainFailure, err
+		}
+
 		return historicalTryLater, err
 	}
 
@@ -178,6 +187,7 @@ func (e *currentPolicyEvaluation) checkSources(ctx context.Context, path *Histor
 
 		if !claim.dependency && !historicalFresh(claim.fact.this, claim.fact.next, e.session.now, e.session.options.RevocationFreshness) {
 			if e.report != nil {
+				e.report.StaleEvidence = claim.fact
 				e.report.RetryAt = claim.fact.next
 			}
 
@@ -192,4 +202,22 @@ func (e *currentPolicyEvaluation) checkSources(ctx context.Context, path *Histor
 	}
 
 	return "", ctx.Err()
+}
+
+func onlyUnretainedStatus(certificate *x509.Certificate, claims []historicalClaim, mode RevocationMode) bool {
+	found := false
+
+	for _, claim := range claims {
+		if !bytes.Equal(claim.target.Raw, certificate.Raw) || !(mode == RequireCRL && claim.crl != nil || mode == RequireOCSP && claim.ocsp != nil) {
+			continue
+		}
+
+		if !claim.fact.this.After(certificate.NotAfter) || claim.retainsStatus(certificate.NotAfter) {
+			return false
+		}
+
+		found = true
+	}
+
+	return found
 }

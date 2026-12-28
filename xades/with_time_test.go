@@ -1611,8 +1611,8 @@ func expiredStatusVariants(t testing.TB, chain testcert.Chain, doc *document.Doc
 	}{
 		{"pre-expiry", chain.Leaf.NotAfter.Add(-time.Second), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
 		{"retained", at.Add(-time.Minute), chain.Leaf.NotAfter, "OUT_OF_BOUNDS_NOT_REVOKED"},
-		{"excluded", at.Add(-time.Minute), chain.Leaf.NotAfter.Add(time.Second), "OUT_OF_BOUNDS_NO_POE"},
-		{"absent", at.Add(-time.Minute), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
+		{"excluded", at.Add(-time.Minute), chain.Leaf.NotAfter.Add(time.Second), "CERTIFICATE_CHAIN_GENERAL_FAILURE"},
+		{"absent", at.Add(-time.Minute), time.Time{}, "CERTIFICATE_CHAIN_GENERAL_FAILURE"},
 	} {
 		list := &x509.RevocationList{Number: big.NewInt(2), ThisUpdate: tc.issued, NextUpdate: at.Add(time.Hour)}
 		if !tc.cutoff.IsZero() {
@@ -1653,30 +1653,61 @@ func TestHistoricalExpiredStatusEvidence(t *testing.T) {
 			}
 		})
 	})
-	for _, days := range []int{1, 3} {
-		limit := time.Duration(days) * 24 * time.Hour
-		cfg.SignerPKI.RevocationFreshness = &limit
-		result, report, err := newHistoricalValidator(t, cfg).Validate(t.Context(), archived, xmldsig.Signatures(archived)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
-		if days == 3 {
-			if err != nil || result == nil || !report.ValidationTime().Equal(at) {
-				t.Fatal("three-day policy", err)
+	// The signer CRL predates the earliest authenticated signature proof by
+	// exactly 119 seconds. Current status and proof-time status are distinct.
+	issued := testcert.Now().Add(-2 * time.Minute)
+	proof := issued.Add(119 * time.Second)
+	for _, limit := range []time.Duration{0, 119*time.Second - time.Nanosecond, 119 * time.Second, 119*time.Second + time.Nanosecond, 24 * time.Hour, at.Sub(issued), at.Sub(issued) + time.Nanosecond, 72 * time.Hour} {
+		t.Run(limit.String(), func(t *testing.T) {
+			local := cfg
+			local.SignerPKI.RevocationFreshness = &limit
+			result, report, err := newHistoricalValidator(t, local).Validate(t.Context(), archived, xmldsig.Signatures(archived)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
+			initial := report.SignerCertificateAssessment()
+			if !report.BestSignatureTime().Equal(proof) {
+				t.Fatal("wrong proof", report.BestSignatureTime())
 			}
-			continue
-		}
-		if err == nil || result != nil || report.SubIndication() != "OUT_OF_BOUNDS_NO_POE" {
-			t.Fatal("one-day policy", err)
-		}
-		found := 0
-		for _, step := range report.Steps() {
-			if step.Action == "freshness" {
-				found++
-				if !step.Before.Equal(at) || !step.After.Equal(testcert.Now().Add(-2*time.Minute)) || !report.BestSignatureTime().After(step.After) {
-					t.Fatal("wrong control time", step)
+			if limit > at.Sub(issued) {
+				if err != nil || result == nil || !report.ValidationTime().Equal(at) || initial.StaleEvidence != nil {
+					t.Fatal("fresh at verification", err)
+				}
+				return
+			}
+			stale := initial.StaleEvidence
+			if initial.SubIndication != "TRY_LATER" || stale == nil || !initial.RetryAt.Equal(stale.NextUpdate()) || !stale.ThisUpdate().Equal(issued) {
+				t.Fatal("missing stale status", initial)
+			}
+			want := ""
+			if limit <= proof.Sub(issued) {
+				want = "TRY_LATER"
+				if err == nil || result != nil || report.Indication() != xades.Indeterminate || report.SubIndication() != want {
+					t.Fatal("stale at proof", err, report.SubIndication())
+				}
+			} else if err != nil || result == nil || !report.ValidationTime().Equal(issued) {
+				t.Fatal("fresh at proof", err, report.SubIndication())
+			}
+			shift, retry := 0, 0
+			for _, step := range report.Steps() {
+				switch step.Action {
+				case "freshness":
+					shift++
+					if !step.After.Equal(issued) {
+						t.Fatal(step)
+					}
+				case "recheck-freshness":
+					retry++
+					if !step.After.Equal(proof) || step.SubIndication != want || shift != 1 {
+						t.Fatal(step)
+					}
+				default:
+					continue
+				}
+				if !step.Before.Equal(at) || step.SourceSHA256 != stale.FingerprintSHA256() || step.ObjectSHA256 != stale.TargetCertificateSHA256() {
+					t.Fatal(step)
 				}
 			}
-		}
-		if found != 1 {
-			t.Fatal("missing or duplicate freshness transition")
-		}
+			if shift != 1 || retry != 1 {
+				t.Fatal("wrong transition counts", shift, retry)
+			}
+		})
 	}
 }

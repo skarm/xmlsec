@@ -39,12 +39,16 @@ checks retain their documented scope.
 
 [The DSS comparison](ades-review.md#historical-pki-controls) tests
 CRL retention at certificate expiry and freshness at the exact age
-of the list. With explicit retention covering expiry, the two engines
-agree on the no-archive subindication. Other lists still expose
-differences. The freshness decisions agree, including one second to
-either side of the threshold. In all three stale cases Go moves the
-signer control time to 119 seconds before the earliest signature proof.
-DSS retains its original control time and overall success.
+of the list. Three of the four retention controls agree. For a CRL
+issued one second before expiry both results are indeterminate, with
+different subindications.
+
+All eight signer freshness limits give the same final decisions. In the
+six initially stale cases Go moves the certificate control time to the
+CRL's thisUpdate. DSS retains its original control time. Go rechecks
+the target status at the earliest authenticated signature proof, 119
+seconds after thisUpdate. Both engines return TRY_LATER at 118 and 119
+seconds and accept a 120-second limit.
 
 ## 2. SAML
 

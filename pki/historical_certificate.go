@@ -22,6 +22,9 @@ type CertificateAssessment struct {
 	// Evidence contains selected authenticated status assertions, including
 	// stale assertions and certificate holds. Callers own the returned slice.
 	Evidence []*VerifiedEvidence
+	// StaleEvidence identifies the authenticated assertion that failed the
+	// freshness check. Holds and missing status information leave it nil.
+	StaleEvidence *VerifiedEvidence
 	// RetryAt is nextUpdate when the failing status suggested a retry time.
 	RetryAt time.Time
 }
@@ -38,8 +41,7 @@ func (s *HistoricalSession) ValidateCurrentCertificate(ctx context.Context, targ
 
 	paths, err := s.Paths(ctx, targetDER)
 	if err != nil || len(paths) == 0 {
-		var constraint historicalConstraintFailure
-		if errors.As(err, &constraint) {
+		if _, ok := errors.AsType[historicalConstraintFailure](err); ok {
 			report.SubIndication = lexicon.HistoricalCodeChainConstraintsFailure
 		}
 
@@ -125,6 +127,12 @@ func (s *HistoricalSession) assessPath(ctx context.Context, path *HistoricalPath
 func (a *CertificateAssessment) classifyBounds(path *HistoricalPath, err error) bool {
 	leaf := path.chain[0]
 	if !a.At.Before(leaf.NotBefore) && !a.At.After(leaf.NotAfter) {
+		return false
+	}
+
+	// §5.2.6.4(4a) precedes the calendar check in step 7. Preserve the
+	// freshness failure and the assertion needed by §5.6.2.4(5).
+	if a.StaleEvidence != nil {
 		return false
 	}
 

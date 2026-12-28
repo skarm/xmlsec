@@ -96,7 +96,7 @@ func TestHistoricalCertificateRetention(t *testing.T) {
 		for _, mode := range baselineScopes() {
 			result, report, err := validator.ValidateProcess(t.Context(), mode, doc, xmldsig.Signatures(doc)[0], c.Leaf.Raw, now, xades.ValidationEvidence{Signer: pki.Evidence{CRLs: [][]byte{raw}}})
 			detail := report.SignerCertificateAssessment()
-			want := "OUT_OF_BOUNDS_NO_POE"
+			want := "CERTIFICATE_CHAIN_GENERAL_FAILURE"
 			if cutoff.Equal(c.Leaf.NotAfter) {
 				want = "OUT_OF_BOUNDS_NOT_REVOKED"
 			}

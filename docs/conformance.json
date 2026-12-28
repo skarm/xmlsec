@@ -15986,6 +15986,10 @@
           {
             "file": "xades/process_history_scope_test.go",
             "name": "TestHistoricalProcessSliding"
+          },
+          {
+            "file": "xades/with_time_test.go",
+            "name": "TestHistoricalExpiredStatusEvidence"
           }
         ],
         "negative": [
@@ -16028,6 +16032,10 @@
           {
             "file": "xades/process_history_scope_test.go",
             "name": "TestHistoricalProcessSliding"
+          },
+          {
+            "file": "xades/with_time_test.go",
+            "name": "TestHistoricalExpiredStatusEvidence"
           }
         ],
         "reason": "The selected historical process uses authenticated status evidence and object-specific proofs. Process the protecting archive before its covered token and signature. Check separate proof sources and status material, preserving rejection without the covering archive. Compare the protected and unprotected inputs in all three modes."
@@ -16054,7 +16062,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -827029,7 +827037,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -827164,7 +827172,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -827291,7 +827299,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -827418,7 +827426,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -828705,7 +828713,7 @@
           "build/dss.sh",
           "xades/with_time_test.go"
         ],
-        "reason": "OpenSSL checks current and expired paths, authenticated good/revoked CRLs and source tampering. DSS 6.5.1 default freshness is ignored. With explicit signer limits on the same certificate and CRL the DSS freshness checker returns PASSED at 72 hours and INDETERMINATE/TRY_LATER at 24 hours. Native past validation moves to thisUpdate only for stale evidence. DSS later retains its control time. Only the freshness decision is compared for these custom policies. See docs/ades-review.md for policy boundaries."
+        "reason": "OpenSSL checks current and expired paths, authenticated good/revoked CRLs and source tampering. DSS 6.5.1 default freshness is ignored. With explicit signer limits on the same certificate and CRL the DSS freshness checker returns PASSED at 72 hours and INDETERMINATE/TRY_LATER at 24 hours. Native past validation moves to thisUpdate only for stale evidence. DSS later retains its control time. Both final decisions match at the 119-second proof-time boundary and on either side. See docs/ades-review.md for policy boundaries."
       },
       "policy": {
         "default": {
@@ -830907,7 +830915,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {
@@ -831034,7 +831042,7 @@
           "xades/testdata/HistoryScope.java",
           "xades/testdata/AdESSealing.java"
         ],
-        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Time sliding and selected no-archive subindications differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
+        "reason": "DSS 6.5.1 default-policy archive pair checks timestamp identities, path, status source, proof time and overall outcomes. The same CRL age threshold applies to both freshness decisions. Both engines agree on final decisions for eight freshness limits. Control times and the pre-expiry CRL diagnostic still differ as recorded in docs/ades-review.md. Java and OpenSSL check exact coverage, omitted bytes and certificate expiry."
       },
       "policy": {
         "default": {

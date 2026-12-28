@@ -133,7 +133,7 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 			if token.DigestAlgoAndValue.DigestMethod != "SHA256" || hex.EncodeToString(token.DigestAlgoAndValue.DigestValue) != stamp.TokenSHA256 {
 				continue
 			}
-			if !stamp.Generation.Equal(token.ProductionTime) || "C-"+strings.ToUpper(stamp.CertificateSHA256) != token.SigningCertificate.Certificate || stamp.Archive != (token.Type == "ARCHIVE_TIMESTAMP") {
+			if !stamp.Generation.Equal(token.ProductionTime) || dssTokenID("C-", stamp.CertificateSHA256) != token.SigningCertificate.Certificate || stamp.Archive != (token.Type == "ARCHIVE_TIMESTAMP") {
 				t.Fatal("timestamp binding differs")
 			}
 			if success {
@@ -191,12 +191,12 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 		t.Fatal("historical chain length mismatch")
 	}
 	for i, der := range nativeChain {
-		if peerChain[i].ID != fmt.Sprintf("C-%X", sha256.Sum256(der)) {
+		if peerChain[i].ID != dssTokenID("C-", fmt.Sprintf("%x", sha256.Sum256(der))) {
 			t.Fatalf("different path certificate %d", i)
 		}
 	}
 	sources := past.Evidence()
-	if len(sources) != 1 || "C-"+strings.ToUpper(sources[0].TargetCertificateSHA256()) != peerChain[0].ID {
+	if len(sources) != 1 || dssTokenID("C-", sources[0].TargetCertificateSHA256()) != peerChain[0].ID {
 		t.Fatal("historical evidence target mismatch")
 	}
 	crl := sources[0]
@@ -206,7 +206,7 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 	if !crl.ThisUpdate().Before(past.ValidationTime()) || !crl.NextUpdate().After(past.ValidationTime()) || !past.ValidationTime().Equal(manifest.ValidationTime) {
 		t.Fatal("wrong control time or CRL validity")
 	}
-	sourceID := "R-" + strings.ToUpper(crl.FingerprintSHA256())
+	sourceID := dssTokenID("R-", crl.FingerprintSHA256())
 	if len(peer.DiagnosticData.Revocation) != 1 {
 		t.Fatal("ambiguous DSS CRL")
 	}
@@ -221,8 +221,8 @@ func dssComparePKI(t *testing.T, dir string, input []byte, peer *dssReports, man
 		}
 		path := trust.Path().ChainDER()
 		evidence := trust.Evidence()
-		if len(path) != 2 || fmt.Sprintf("C-%X", sha256.Sum256(path[0])) != cert || fmt.Sprintf("C-%X", sha256.Sum256(path[1])) != peerChain[1].ID ||
-			len(evidence) != 1 || "C-"+strings.ToUpper(evidence[0].TargetCertificateSHA256()) != cert || "R-"+strings.ToUpper(evidence[0].FingerprintSHA256()) != rev.ID {
+		if len(path) != 2 || dssTokenID("C-", fmt.Sprintf("%x", sha256.Sum256(path[0]))) != cert || dssTokenID("C-", fmt.Sprintf("%x", sha256.Sum256(path[1]))) != peerChain[1].ID ||
+			len(evidence) != 1 || dssTokenID("C-", evidence[0].TargetCertificateSHA256()) != cert || dssTokenID("R-", evidence[0].FingerprintSHA256()) != rev.ID {
 			t.Fatalf("historical path or CRL binding differs for %s", id)
 		}
 		matches := 0
@@ -338,7 +338,11 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 		t.Fatal(err)
 	}
 	at := manifest.ValidationTime
-	if err := report.check(at, want, "C-"+strings.ToUpper(manifest.TrustAnchorSHA256)); err != nil {
+	proofStale := limit <= 119*time.Second
+	if proofStale {
+		want.Indication, want.SubIndication = "INDETERMINATE", "TRY_LATER"
+	}
+	if err := report.check(at, want, dssTokenID("C-", manifest.TrustAnchorSHA256)); err != nil {
 		t.Fatal(err)
 	}
 	if report.SimpleReport.ValidationPolicy.PolicyName != "xmlsec freshness "+limit.String() {
@@ -348,8 +352,8 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 	past := native.PastSignerTrust()
 	chain := past.Path().ChainDER()
 	source := past.Evidence()[0]
-	certID := "C-" + strings.ToUpper(source.TargetCertificateSHA256())
-	sourceID := "R-" + strings.ToUpper(source.FingerprintSHA256())
+	certID := dssTokenID("C-", source.TargetCertificateSHA256())
+	sourceID := dssTokenID("R-", source.FingerprintSHA256())
 	if age := at.Sub(source.ThisUpdate()); age != dssCRLAge {
 		t.Fatalf("unexpected signer CRL age %v", age)
 	}
@@ -397,8 +401,16 @@ func dssCompareFreshness(t *testing.T, dir string, input, raw []byte, manifest d
 		}
 	}
 	if stale {
-		if fullErr == nil || full != nil || detailFull.Indication() != xades.Indeterminate || detailFull.SubIndication() != "OUT_OF_BOUNDS_NO_POE" || transitions != 1 || detailFull.BestSignatureTime().Sub(source.ThisUpdate()) != 119*time.Second {
-			t.Fatal("expected insufficient proof at shifted time", fullErr)
+		initial := detailFull.SignerCertificateAssessment()
+		if initial.SubIndication != sub || initial.StaleEvidence == nil || initial.StaleEvidence.FingerprintSHA256() != source.FingerprintSHA256() || transitions != 1 || detailFull.BestSignatureTime().Sub(source.ThisUpdate()) != 119*time.Second {
+			t.Fatal("different initial freshness decision", fullErr)
+		}
+		if proofStale {
+			if fullErr == nil || full != nil || detailFull.Indication() != xades.Indeterminate || detailFull.SubIndication() != want.SubIndication {
+				t.Fatal("expected stale status at the signature proof", fullErr)
+			}
+		} else if fullErr != nil || full == nil || detailFull.Indication() != xades.Passed || !full.PastSignerTrust().ValidationTime().Equal(source.ThisUpdate()) {
+			t.Fatal("expected successful freshness retry at the signature proof", fullErr)
 		}
 	} else if fullErr != nil || full == nil || transitions != 0 || !full.PastSignerTrust().ValidationTime().Equal(at) {
 		t.Fatal("unexpected native fresh outcome", fullErr)
@@ -455,6 +467,7 @@ func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *ds
 	unusable := status == "absent" || status == "excluded"
 	if unusable {
 		peerCode = "CERTIFICATE_CHAIN_GENERAL_FAILURE"
+		nativeCode = peerCode
 	}
 	if status == "retained" {
 		nativeCode = "OUT_OF_BOUNDS_NOT_REVOKED"
@@ -478,13 +491,13 @@ func dssCompareExpiredTSA(t *testing.T, native *xades.HistoricalReport, peer *ds
 		t.Fatal(err)
 	}
 	crl := dssStatusCRL(t, input, issuer, leaf.NotAfter, status)
-	if fmt.Sprintf("C-%X", sha256.Sum256(leaf.Raw)) != certID || !leaf.NotAfter.Before(at) || !at.Before(crl.NextUpdate) {
+	if dssTokenID("C-", fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))) != certID || !leaf.NotAfter.Before(at) || !at.Before(crl.NextUpdate) {
 		t.Fatal("wrong expiry or status interval")
 	}
-	if !unusable && (!bytes.Equal(a.Evidence[0].DER(), crl.Raw) || "C-"+strings.ToUpper(a.Evidence[0].TargetCertificateSHA256()) != certID) {
+	if !unusable && (!bytes.Equal(a.Evidence[0].DER(), crl.Raw) || dssTokenID("C-", a.Evidence[0].TargetCertificateSHA256()) != certID) {
 		t.Fatal("native source mismatch")
 	}
-	sourceID := fmt.Sprintf("R-%X", sha256.Sum256(crl.Raw))
+	sourceID := dssTokenID("R-", fmt.Sprintf("%x", sha256.Sum256(crl.Raw)))
 	if len(peer.DiagnosticData.Revocation) != 1 {
 		t.Fatal("ambiguous DSS status")
 	}
@@ -551,4 +564,22 @@ func dssStatusCRL(t *testing.T, input []byte, issuer *x509.Certificate, expiry t
 		t.Fatal("wrong signed retention date", cutoff)
 	}
 	return list
+}
+
+// DSS 6.5.1 Digest.getHexValue renders an unsigned integer in whole
+// octets. Remove leading zero bytes only when constructing a report ID.
+func dssTokenID(prefix, digest string) string {
+	for len(digest) > 2 && strings.HasPrefix(digest, "00") {
+		digest = digest[2:]
+	}
+
+	return prefix + strings.ToUpper(digest)
+}
+
+func TestDSSHistoricalTokenID(t *testing.T) {
+	for input, want := range map[string]string{"00": "00", "0000": "00", "00000bcd": "0BCD", "abc000": "ABC000"} {
+		if got := dssTokenID("R-", input); got != "R-"+want {
+			t.Fatal(input, got)
+		}
+	}
 }

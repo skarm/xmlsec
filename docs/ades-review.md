@@ -57,32 +57,50 @@ expiry and remains current at verification. It cannot exclude a revocation
 between issuance of that list and certificate expiry. The [native
 control](../xades/with_time_test.go) obtains `OUT_OF_BOUNDS_NOT_REVOKED`
 with a fresh post-expiry list whose signed `expiredCertsOnCRL` cutoff
-includes the certificate. Missing retention or a cutoff even one second
-after expiry leaves `OUT_OF_BOUNDS_NO_POE`. Neither code proves when
-the signature existed. See [EN 319 102-1 V1.4.1, page 40](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=40).
+includes the certificate. Neither diagnosis establishes the signature time.
+[EN 319 102-1 V1.4.1, clause 5.2.6.4(7), note 8](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=52)
+also allows an issuer assurance about status at signing. This profile
+does not infer such an assurance from a pre-expiry list.
 
 Four more no-archive controls keep the signature and timestamp fixed.
 Go and DSS agree on `OUT_OF_BOUNDS_NOT_REVOKED` for a signed post-expiry
 list retaining entries from the exact expiry instant. A cutoff one second
-later or an absent cutoff leaves Go with `OUT_OF_BOUNDS_NO_POE` and DSS
-with `CERTIFICATE_CHAIN_GENERAL_FAILURE`. Neither selects this CRL for
-the TSA. A list issued one second before expiry reproduces the original
-difference. All four decisions remain indeterminate.
+later or an absent cutoff leaves only unusable post-expiry status. Both
+engines return `CERTIFICATE_CHAIN_GENERAL_FAILURE` at path validation
+(step 4e) and neither selects the CRL for freshness checking. A list
+issued one second before expiry reproduces the original difference.
+All four decisions remain indeterminate.
 
-The default DSS policy ignores freshness. Five other policies vary only
-the signer freshness constraint and policy name. Both engines treat the
-list as stale at its exact age (48 hours and two minutes), one second
-below that limit and at a one-day limit. Both accept the list when the
-limit increases by one second above its age or reaches three days.
+The default DSS policy ignores freshness. Eight additional policies vary
+only the signer freshness constraint and policy name. Both engines agree
+on the initial freshness check and the final outcome in all eight cases.
+The list is 48 hours and two minutes old at verification. A limit of
+three days or one second more than that age passes immediately. The other
+six limits give `TRY_LATER` during the initial freshness check, before
+the signer calendar check under clause 5.2.6.4(4a). The initial
+`CertificateAssessment.StaleEvidence` identifies that authenticated
+assertion and `RetryAt` retains its nextUpdate.
 
-For all three stale cases DSS reports `INDETERMINATE/TRY_LATER` in its
-freshness checker, retains the original control time in past-certificate
-validation and time sliding, and returns overall success. Go moves the
-signer control time to the CRL's `thisUpdate`, 11:58:00 UTC on 8 October
-2026. The earliest signature proof is 119 seconds later. Go returns
-`INDETERMINATE/OUT_OF_BOUNDS_NO_POE`. The two fresh cases pass in both
-engines. This isolates the difference to the use of freshness in time
-sliding without inferring DSS policy choices from the final verdict.
+Two distinct times matter for those six policies.
+
+- Under [clause 5.6.2.2.4(2c)](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=67)
+  Go slides certificate control time to the CRL's `thisUpdate`, 11:58:00 UTC
+  on 8 October 2026. DSS keeps its original control time. This difference
+  remains visible in the past certificate reports.
+- Under [clause 5.6.2.4(5)](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=71)
+  Go checks the target status again at the earliest authenticated signature
+  proof, 11:59:59 UTC. The `recheck-freshness` step records that time and
+  the exact source and target. Both validators return indeterminate
+  `TRY_LATER` for limits of 118 and 119 seconds. Both succeed for 120
+  seconds, one day, the exact verification age and one second below it.
+  The native test checks the proof-age boundary to nanosecond precision.
+
+A proof later than the calculated certificate time can qualify here only
+when the same path has a single time transition for the same stale target
+assertion. Signer validity, issuer proof and material constraints still
+apply. A hold, CA revocation, trust sunset or additional independent
+time shift cannot use this exception. The named with-time process still
+requires checked retention for expiry recovery.
 
 ## Closed enveloped creation and claim checks
 

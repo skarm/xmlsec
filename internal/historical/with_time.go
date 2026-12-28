@@ -29,6 +29,13 @@ func (w *validationWorkflow) assessInitialStatus() error {
 		return errors.Join(cause, err)
 	}
 
+	// A stale pre-expiry list does not establish retention for the
+	// with-time process, even if it would be fresh at the signature time.
+	if initial.StaleEvidence != nil && initial.At.After(w.certificate.NotAfter) {
+		w.report.SubIndication = outOfBounds
+		return errors.Join(ErrValidation, err)
+	}
+
 	if w.initialStatusRecoverable(initial) {
 		return nil
 	}
