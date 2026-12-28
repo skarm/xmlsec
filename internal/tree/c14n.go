@@ -35,24 +35,24 @@ const (
 // CanonicalOptions sets the private canonicalization algorithm, selection and output
 // budget.
 type CanonicalOptions struct {
-	// AllowXML11 admits XML 1.1 snapshots representable in XML 1.0.
-	AllowXML11 bool
-	// XML11Fragment preserves XML 1.1 values in a local fragment format.
-	XML11Fragment bool
 	// Include further restricts an explicit node set during canonical output.
 	Include func(NodeRef) bool
+	// Exclude removes a whole subtree for the restricted enveloped profile.
+	// It is not an XPath filter and is not exposed as a general transform API.
+	Exclude *Node
 	// Algorithm selects the canonicalization algorithm URI.
 	Algorithm string
-	// Comments includes selected comment nodes in canonical output.
-	Comments bool
 	// InclusivePrefixes retains these prefixes for Exclusive C14N; #default selects
 	// the default namespace.
 	InclusivePrefixes []string
 	// MaxBytes bounds canonical output bytes. Zero selects 32 MiB.
 	MaxBytes int
-	// Exclude removes a whole subtree for the restricted enveloped profile.
-	// It is not an XPath filter and is not exposed as a general transform API.
-	Exclude *Node
+	// AllowXML11 admits XML 1.1 snapshots representable in XML 1.0.
+	AllowXML11 bool
+	// XML11Fragment preserves XML 1.1 values in a local fragment format.
+	XML11Fragment bool
+	// Comments includes selected comment nodes in canonical output.
+	Comments bool
 }
 
 // ExclusiveOptions is retained for the existing signing implementation.

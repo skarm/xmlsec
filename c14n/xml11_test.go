@@ -53,7 +53,7 @@ func TestXML11Canonicalization(t *testing.T) {
 					return c14n.WriteOctets(t.Context(), &out, strings.NewReader(tc.source), c14n.OctetOptions{Options: opt})
 				},
 				"reparse as XML 1.0": func() error {
-					return c14n.WriteOctets(t.Context(), &out, strings.NewReader(want), c14n.OctetOptions{Options: c14n.Options{Algorithm: alg}})
+					return c14n.WriteOctets(t.Context(), &out, strings.NewReader(want), c14n.OctetOptions{Algorithm: alg})
 				},
 			} {
 				out.Reset()
@@ -109,7 +109,7 @@ func TestXML11CanonicalizationBoundary(t *testing.T) {
 }
 
 func TestXML11CanonicalizationOctetProfile(t *testing.T) {
-	opt := c14n.OctetOptions{Options: c14n.Options{AllowXML11: true}}
+	opt := c14n.OctetOptions{AllowXML11: true}
 	for _, tc := range []struct {
 		source, want string
 		err          error

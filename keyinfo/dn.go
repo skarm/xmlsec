@@ -3,6 +3,7 @@ package keyinfo
 import (
 	"encoding/asn1"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/internal/der"
@@ -30,12 +31,11 @@ func FormatDistinguishedName(raw []byte) (string, error) {
 
 	var out strings.Builder
 
-	for i := len(rdns) - 1; i >= 0; i-- {
+	for i, rdn := range slices.Backward(rdns) {
 		if i < len(rdns)-1 {
 			out.WriteByte(',')
 		}
 
-		rdn := rdns[i]
 		if !der.Is(rdn, asn1.ClassUniversal, asn1.TagSet, true) || len(rdn.Bytes) == 0 {
 			return "", ErrInput
 		}

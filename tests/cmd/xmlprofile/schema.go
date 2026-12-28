@@ -229,8 +229,8 @@ func (s suite) options(file, v string, composed bool) xsd.CompileOptions {
 func (s suite) schemaSource(ctx context.Context, id string) (io.ReadCloser, error) {
 	// Match catalog paths case-sensitively even on case-folding hosts.
 	// A different spelling must not reopen an ancestor as a second schema.
-	if strings.HasPrefix(id, origin) {
-		name, e := url.PathUnescape(strings.TrimPrefix(id, origin))
+	if after, ok := strings.CutPrefix(id, origin); ok {
+		name, e := url.PathUnescape(after)
 		if e != nil {
 			return nil, e
 		}

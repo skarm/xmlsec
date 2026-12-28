@@ -36,19 +36,19 @@ type ValidationProcesses struct {
 
 // ProcessReport records the chosen process, outcome and its original report.
 type ProcessReport struct {
-	policyID                  string
+	VerificationTime          time.Time
+	Cause                     error
 	signer                    *pki.Result
 	past                      *pki.PastCertificateResult
 	accepted                  *BasicResult
-	IssuerSerialWarning       bool
-	Cause                     error
-	Selected                  ValidationProcess
-	Indication                Indication
-	SubIndication             string
-	VerificationTime          time.Time
-	SignerRevocationUnchecked bool
 	WithTime                  *WithTimeReport
 	Historical                *HistoricalReport
+	policyID                  string
+	Selected                  ValidationProcess
+	SubIndication             string
+	IssuerSerialWarning       bool
+	Indication                Indication
+	SignerRevocationUnchecked bool
 }
 
 // TotalIndication maps a component outcome to the signature-level indication.

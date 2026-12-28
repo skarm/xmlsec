@@ -133,25 +133,20 @@ const (
 
 // Config is immutable after construction of a public format validator.
 type Config struct {
-	// CheckBasicFirst requires a current status assessment before recovery at signature time.
-	CheckBasicFirst bool
-	Scope           Scope
-	// Signer supplies the signer's current certificate and revocation policy.
-	Signer *pki.Verifier
 	// SignerHistory supplies the signer's historical certificate policy.
 	SignerHistory pki.HistoricalOptions
-	// TSA supplies timestamp authentication and trust policy.
-	TSA *timestamp.Verifier
 	// TSAHistory supplies historical certificate policy for timestamp authorities.
 	TSAHistory pki.HistoricalOptions
+	// Signer supplies the signer's current certificate and revocation policy.
+	Signer *pki.Verifier
+	// TSA supplies timestamp authentication and trust policy.
+	TSA *timestamp.Verifier
 	// MissingAccuracy is an explicit TSA policy assumption when RFC3161 accuracy
 	// is absent. Nil refuses to invent a precision for historical proof extraction.
 	MissingAccuracy *time.Duration
 	// TimestampDelay optionally bounds the delay between claimed signing time and
 	// timestamp evidence.
 	TimestampDelay *time.Duration
-	// RequireAllTimestamps requires every supplied timestamp candidate to pass.
-	RequireAllTimestamps bool
 	// MaxObjects bounds distinct objects in the proof graph.
 	MaxObjects int
 	// MaxEdges bounds containment and digest-reference edges.
@@ -160,6 +155,11 @@ type Config struct {
 	MaxBytes int
 	// MaxTimestamps bounds supplied timestamp candidates.
 	MaxTimestamps int
+	// CheckBasicFirst requires a current status assessment before recovery at signature time.
+	CheckBasicFirst bool
+	Scope           Scope
+	// RequireAllTimestamps requires every supplied timestamp candidate to pass.
+	RequireAllTimestamps bool
 }
 
 // Step records a normative decision without exposing mutable internal state.

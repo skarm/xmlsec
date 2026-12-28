@@ -13,7 +13,7 @@ import (
 
 func TestCanonicalOctets(t *testing.T) {
 	for _, alg := range []string{c14n.Canonical10, c14n.Canonical11, c14n.Exclusive} {
-		opt := c14n.OctetOptions{Options: c14n.Options{Algorithm: alg}}
+		opt := c14n.OctetOptions{Algorithm: alg}
 		cases := []struct{ in, want string }{
 			{"\xef\xbb\xbf<r>\ufeff</r>", "<r>\ufeff</r>"},
 			{"<?xml version='1.0' encoding='ISO-8859-1'?><r>caf\xe9</r>", "<r>café</r>"},

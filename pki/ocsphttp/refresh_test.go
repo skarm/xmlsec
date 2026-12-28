@@ -182,7 +182,7 @@ func TestStapleRefresherConfig(t *testing.T) {
 		{legacy, time.Second, pki.OCSPBatchVerifyOptions{}},
 		{client, time.Second - time.Nanosecond, pki.OCSPBatchVerifyOptions{}},
 		{client, time.Second, pki.OCSPBatchVerifyOptions{RequireNonce: true}},
-		{client, time.Second, pki.OCSPBatchVerifyOptions{OCSPOptions: pki.OCSPOptions{ClockSkew: time.Second}}},
+		{client, time.Second, pki.OCSPBatchVerifyOptions{ClockSkew: time.Second}},
 	} {
 		if _, err := ocsphttp.NewStapleRefresher(tc.client, cert, target.IssuerDER, ocsphttp.StaplePolicy{Options: tc.opts}, tc.interval); !errors.Is(err, pki.ErrPolicy) {
 			t.Fatalf("invalid configuration: %v", err)

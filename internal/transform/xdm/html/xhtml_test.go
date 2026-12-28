@@ -207,8 +207,7 @@ func TestXHTMLBlockIndentation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			writer := xdm.XMLSerialization{OmitDeclaration: true, Reconcile: true}
-			writer.Indent = true
+			writer := xdm.XMLSerialization{OmitDeclaration: true, Reconcile: true, Indent: true}
 			html.ConfigureXHTML(&writer.XMLWriteOptions, false, true, 31)
 			var out bytes.Buffer
 			if err := writer.WriteTo(&out, doc); err != nil {

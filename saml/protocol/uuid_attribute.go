@@ -3,6 +3,7 @@ package protocol
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/skarm/xmlsec/c14n"
@@ -97,13 +98,7 @@ func typedAttribute(a Attribute) bool {
 		return true
 	}
 
-	for _, v := range a.Values {
-		if uuidName(v) {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(a.Values, uuidName)
 }
 
 func setAttributeType(value *tree.Node, prefix, uri, local string) {

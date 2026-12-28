@@ -204,7 +204,7 @@ func reserveEvidence(ctx context.Context, draft *document.Document, selected doc
 
 	p := opt.Indirect
 	if p == nil {
-		p = &IndirectProperties{PropertyLocation: PropertyLocation{SignatureURI: locations[0].SignatureURI}}
+		p = &IndirectProperties{SignatureURI: locations[0].SignatureURI}
 	}
 
 	sigID := localAttribute(selected, lexicon.SecurityAttrID)

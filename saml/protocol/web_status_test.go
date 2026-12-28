@@ -45,7 +45,7 @@ func TestWebStatus(t *testing.T) {
 	if _, ok := unsigned.ResponseStatus(); ok {
 		t.Fatal("unsigned diagnostics")
 	}
-	failure := protocol.StatusResponse{MessageHeader: protocol.MessageHeader{ID: "_err", Issuer: idp, IssueInstant: testcert.Now(), Destination: acs, Consent: string(protocol.ConsentUnavailable)}, Kind: "Response", InResponseTo: nameRequest}
+	failure := protocol.StatusResponse{ID: "_err", Issuer: idp, IssueInstant: testcert.Now(), Destination: acs, Consent: string(protocol.ConsentUnavailable), Kind: "Response", InResponseTo: nameRequest}
 	for _, code := range []string{protocol.Requester, protocol.Responder, protocol.VersionMismatch} {
 		failure.Status = protocol.Status{Code: code, Subcodes: []string{"urn:test:first", "urn:test:second"}, Message: " Ω & <text> ", Detail: detail}
 		signed, err := protocol.SignStatusResponse(t.Context(), failure, key)

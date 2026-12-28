@@ -161,11 +161,11 @@ func TestIndirectBaselineLayout(t *testing.T) {
 	doc, chain, props := indirectBaseline(t, nil)
 	raw := string(mustXML(t, doc))
 	const link = "QualifyingPropertiesReference"
-	start := strings.Index(raw, link)
-	if start < 0 {
+	before, _, ok := strings.Cut(raw, link)
+	if !ok {
 		t.Fatal("missing property link")
 	}
-	at := strings.LastIndex(raw[:start], "<")
+	at := strings.LastIndex(before, "<")
 	opts := indirectOptions(props)
 	for _, extra := range []string{
 		`<x:QualifyingProperties xmlns:x="` + xades.Namespace + `"/>`,

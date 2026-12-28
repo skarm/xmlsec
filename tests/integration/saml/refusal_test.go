@@ -61,7 +61,7 @@ func TestVerifiedRefusalReplay(t *testing.T) {
 	}
 	// An independently signed second refusal has another response ID. It must
 	// collide on the original request, even with a valid signature.
-	second, err := protocol.SignStatusResponse(t.Context(), protocol.StatusResponse{MessageHeader: protocol.MessageHeader{Issuer: idpID, Destination: acs, IssueInstant: at}, Kind: "Response", InResponseTo: out.RequestID(), Status: protocol.Status{Code: protocol.Requester}}, protocol.SigningKey{Key: system.cert.TSAKey})
+	second, err := protocol.SignStatusResponse(t.Context(), protocol.StatusResponse{Issuer: idpID, Destination: acs, IssueInstant: at, Kind: "Response", InResponseTo: out.RequestID(), Status: protocol.Status{Code: protocol.Requester}}, protocol.SigningKey{Key: system.cert.TSAKey})
 	if err != nil {
 		t.Fatal(err)
 	}

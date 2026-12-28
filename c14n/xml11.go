@@ -37,7 +37,7 @@ func (f XML11Fragment) options() tree.CanonicalOptions {
 // WriteOctets parses bounded XML 1.1 with the DTD processing of [WriteOctets].
 func (f XML11Fragment) WriteOctets(ctx context.Context, w io.Writer, src io.Reader) error {
 	d, err := parseOctets(ctx, src, OctetOptions{
-		Options: Options{AllowXML11: true}, Limits: f.Limits,
+		AllowXML11: true, Limits: f.Limits,
 		BaseURI: f.BaseURI, EntityResolver: f.EntityResolver,
 	})
 	if err != nil {

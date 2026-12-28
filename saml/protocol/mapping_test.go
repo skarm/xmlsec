@@ -245,7 +245,7 @@ func TestOpenAMMappingOrder(t *testing.T) {
 		{"failure", encrypted, protocol.Status{Code: protocol.Requester, Subcodes: []string{protocol.InvalidNameIDPolicy}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			normal, err := protocol.SignNameIDMappingResponse(ctx, protocol.NameIDMappingResponse{MessageHeader: protocol.MessageHeader{Issuer: idp, IssueInstant: at}, InResponseTo: opts.ExpectedRequestID, Identifier: tc.identifier, Status: tc.status}, protocol.SigningKey{Key: c.LeafKey})
+			normal, err := protocol.SignNameIDMappingResponse(ctx, protocol.NameIDMappingResponse{Issuer: idp, IssueInstant: at, InResponseTo: opts.ExpectedRequestID, Identifier: tc.identifier, Status: tc.status}, protocol.SigningKey{Key: c.LeafKey})
 			if err != nil {
 				t.Fatal(err)
 			}

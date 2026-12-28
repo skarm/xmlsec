@@ -61,7 +61,7 @@ func NewEmailNameID(local, domain string) (NameIdentifier, error) {
 		}
 	}
 
-	for _, part := range strings.Split(domain, ".") {
+	for part := range strings.SplitSeq(domain, ".") {
 		if part == "" || len(part) > maxLabel || part[0] == '-' || part[len(part)-1] == '-' {
 			return NameIdentifier{}, ErrProfile
 		}
