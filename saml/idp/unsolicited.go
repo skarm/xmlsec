@@ -56,7 +56,8 @@ func (i *IdentityProvider) IssueUnsolicited(ctx context.Context, options Unsolic
 		return nil, err
 	}
 
-	if !keyAllowed(signature.SignerPublic(i.c.Signing.Key), own) || len(own.Endpoints(metadata.SingleLogoutService)) > 0 && authentication.SessionIndex == "" {
+	signing := i.signingKey()
+	if !keyAllowed(signature.SignerPublic(signing.Key), own) || len(own.Endpoints(metadata.SingleLogoutService)) > 0 && authentication.SessionIndex == "" {
 		return nil, ErrPolicy
 	}
 
@@ -83,7 +84,7 @@ func (i *IdentityProvider) IssueUnsolicited(ctx context.Context, options Unsolic
 		return nil, err
 	}
 
-	doc, err := protocol.SignUnsolicitedResponse(ctx, spec, i.c.Signing)
+	doc, err := protocol.SignUnsolicitedResponse(ctx, spec, signing)
 	if err != nil {
 		return nil, err
 	}

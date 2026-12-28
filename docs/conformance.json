@@ -10690,7 +10690,7 @@
       "implementation": [
         "saml/metadata"
       ],
-      "limitations": "Explicit pin/out-of-band trust; strict supported structures; no dynamic metadata network service.",
+      "limitations": "Refresh accepts a signed EntityDescriptor for one configured partner over HTTPS with pinned publisher keys. The application controls the publisher trust anchors and polling lifecycle.",
       "standards": [
         "SAML2 Metadata",
         "SAML Metadata IOP"
@@ -10698,7 +10698,9 @@
       "status": "implemented-subset",
       "tests": [
         "saml/metadata/metadata_test.go",
-        "tests/integration/saml/verify_response_test.go"
+        "tests/integration/saml/verify_response_test.go",
+        "saml/metadata/refresh_test.go",
+        "saml/sp/metadata_rotation_test.go"
       ],
       "title": "Signed SAML metadata"
     },
@@ -886976,7 +886978,11 @@
           "saml/metadata.Role.MatchesTLSKey",
           "saml/metadata.Role.EncryptionKeys",
           "saml/metadata.Verifier.WriteWellKnown",
-          "saml/metadata.WellKnownResolver.Lookup"
+          "saml/metadata.WellKnownResolver.Lookup",
+          "saml/metadata.NewRefreshingResolver",
+          "saml/metadata.RefreshingResolver.Refresh",
+          "saml/metadata.RefreshingResolver.Run",
+          "saml/metadata.RefreshingResolver.Lookup"
         ],
         "code": [
           "saml/metadata/metadata.go",
@@ -886986,7 +886992,8 @@
           "saml/internal/xmlsig/sign.go",
           "saml/metadata/well_known.go",
           "saml/sp/sp.go",
-          "saml/idp/idp.go"
+          "saml/idp/idp.go",
+          "saml/metadata/refresh.go"
         ]
       },
       "tests": {
@@ -887039,6 +887046,14 @@
           {
             "file": "saml/sp/consume_post_encryption_test.go",
             "name": "TestEncryptedWebSSO"
+          },
+          {
+            "file": "saml/metadata/refresh_test.go",
+            "name": "TestAutomaticMetadataRefresh"
+          },
+          {
+            "file": "saml/sp/metadata_rotation_test.go",
+            "name": "TestLiveIDPSigningKeyRotation"
           }
         ],
         "negative": [
@@ -887089,9 +887104,17 @@
           {
             "file": "saml/sp/consume_post_encryption_test.go",
             "name": "TestEncryptedWebSSO"
+          },
+          {
+            "file": "saml/metadata/refresh_test.go",
+            "name": "TestRefreshBounds"
+          },
+          {
+            "file": "saml/sp/metadata_rotation_test.go",
+            "name": "TestLiveIDPSigningKeyRotation"
           }
         ],
-        "reason": "Trusted single and aggregate metadata, nested expiry, signing, encryption and TLS role pins, acceptance of expired certificate carriers, EC KeyValue and mixed descriptors, conflicting keys, disallowed retrieval targets, tampered signatures and encrypted Web SSO are exercised."
+        "reason": "Trusted single and aggregate metadata, nested expiry, signing, encryption and TLS role pins, acceptance of expired certificate carriers, EC KeyValue and mixed descriptors, conflicting keys, disallowed retrieval targets, tampered signatures and encrypted Web SSO are exercised. Periodic retrieval checks the signed publication before replacement and preserves the previous expiry on failure. A running SP accepts overlapping IdP signing keys, rejects the retired key and retains replay state."
       },
       "interop": {
         "status": "covered",
@@ -939879,7 +939902,12 @@
           "saml/metadata.Role.MatchesTLSKey",
           "saml/metadata.Role.EncryptionKeys",
           "saml/metadata.Verifier.WriteWellKnown",
-          "saml/metadata.WellKnownResolver.Lookup"
+          "saml/metadata.WellKnownResolver.Lookup",
+          "saml/metadata.NewRefreshingResolver",
+          "saml/metadata.RefreshingResolver.Refresh",
+          "saml/metadata.RefreshingResolver.Run",
+          "saml/metadata.RefreshingResolver.Lookup",
+          "saml/idp.IdentityProvider.RotateSigningKey"
         ],
         "code": [
           "saml/metadata/metadata.go",
@@ -939889,7 +939917,9 @@
           "saml/internal/xmlsig/sign.go",
           "saml/metadata/well_known.go",
           "saml/sp/sp.go",
-          "saml/idp/idp.go"
+          "saml/idp/idp.go",
+          "saml/metadata/refresh.go",
+          "saml/idp/rotation.go"
         ]
       },
       "tests": {
@@ -939942,6 +939972,14 @@
           {
             "file": "saml/sp/consume_post_encryption_test.go",
             "name": "TestEncryptedWebSSO"
+          },
+          {
+            "file": "saml/metadata/refresh_test.go",
+            "name": "TestAutomaticMetadataRefresh"
+          },
+          {
+            "file": "saml/idp/rotation_test.go",
+            "name": "TestRotateSigningKeyDuringIssue"
           }
         ],
         "negative": [
@@ -939992,9 +940030,17 @@
           {
             "file": "saml/sp/consume_post_encryption_test.go",
             "name": "TestEncryptedWebSSO"
+          },
+          {
+            "file": "saml/metadata/refresh_test.go",
+            "name": "TestRefreshBounds"
+          },
+          {
+            "file": "saml/idp/rotation_test.go",
+            "name": "TestRotateSigningKeyDuringIssue"
           }
         ],
-        "reason": "Trusted single and aggregate metadata, nested expiry, signing, encryption and TLS role pins, acceptance of expired certificate carriers, EC KeyValue and mixed descriptors, conflicting keys, disallowed retrieval targets, tampered signatures and encrypted Web SSO are exercised."
+        "reason": "Trusted single and aggregate metadata, nested expiry, signing, encryption and TLS role pins, acceptance of expired certificate carriers, EC KeyValue and mixed descriptors, conflicting keys, disallowed retrieval targets, tampered signatures and encrypted Web SSO are exercised. Periodic retrieval checks the signed publication before replacement and preserves the previous expiry on failure."
       },
       "interop": {
         "status": "covered",

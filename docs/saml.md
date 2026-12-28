@@ -442,6 +442,73 @@ the current document each time. Replacing a publication does not invalidate
 previously returned snapshots. Operators must discard stale copies and handle
 any emergency distributor or publisher trust changes.
 
+### Automatic refresh and peer certificate rollover
+
+Use `metadata.NewRefreshingResolver` for one periodically refreshed peer.
+For example, configure an SP with a trusted local snapshot and a remote
+IdP whose entity ID differs from its publication URL.
+
+```go
+peers, err := metadata.NewRefreshingResolver(metadata.RefreshConfig{
+    Source: metadata.WellKnownResolver{EntityID: idpID, Verifier: publisher},
+    URL: "https://federation.example.org/idp.xml",
+    Fallback: localSnapshot,
+    Interval: 5 * time.Minute,
+    Timeout: 15 * time.Second,
+})
+if err != nil {
+    return err
+}
+if err := peers.Refresh(ctx); err != nil {
+    return err
+}
+spConfig.Metadata = peers
+```
+
+Run `peers.Run(ctx)` in a supervised goroutine with the service lifetime.
+It fetches immediately and retries until cancellation. The interval is
+shortened to half the remaining lifetime of the earliest entity, role or
+affiliation, with a one-second minimum. Set the interval and timeout to
+leave room for retries. Use `LastError` to monitor retrieval failures.
+The optional initial `Refresh` above makes startup wait for a valid result.
+Later calls serialize with the loop and can trigger an immediate rollover.
+Stopping the loop leaves the last result available until its normal expiry.
+
+The resolver requires a signed EntityDescriptor with explicit `validUntil`.
+Omit `URL` to retrieve the configured HTTPS entity ID. Retrieval uses the
+same TLS, redirect, publisher key and size checks as `WellKnownResolver`.
+Only other entity IDs reach `Fallback`. Failed attempts retain the previous
+result without extending its expiry. Before first success and after expiry,
+lookups for the configured peer return `metadata.ErrExpired`. Check role
+validity with `Entity.Role` at the operation time.
+
+Every successful refresh replaces the entire descriptor for new lookups.
+Publish the old and new role certificates together, confirm distribution,
+switch the signing key, then remove the retired certificate after in-flight
+messages have drained. Applications manage local private keys and publisher
+pins separately. An already returned role remains an immutable snapshot.
+A signature cannot distinguish two still-valid versions by recency. The
+trusted publication endpoint must serve the current version. For emergency
+removal, confirm the replacement on each instance or stop using that peer.
+
+### Switching the local IdP signer
+
+Set `idp.Config.AllowSigningKeyRotation` when constructing the IdP.
+After the overlap publication has reached the local resolver and the SPs,
+call `provider.RotateSigningKey(ctx, newSigner, newCertificateDER, at)`.
+It checks the key against the certificate and the current IdP signing
+pins. The new key must use the same public key family. The configured
+signature policy, accepted requests and replay store stay in place.
+A failed switch leaves the current signer unchanged. Simultaneous changes
+based on the same initial signer cannot both commit.
+
+The application owns both signers. Keep the previous one available until
+pending operations finish. An assertion and its response use the same
+signer even if rotation occurs between signatures. Each issuance checks
+the active key against trusted role metadata. The IdP never reads private
+keys from metadata. Rotate separately on each instance and manage any
+keys used by separate session, artifact or authority services independently.
+
 ## Descriptive metadata and requested attributes
 
 [OASIS Metadata sections 2.3.2 and 2.4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf#page=12)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/skarm/xmlsec/saml/schema"
@@ -51,6 +52,8 @@ type Config struct {
 	Metadata metadata.Resolver
 	// Signing supplies the local signer and its matching certificate.
 	Signing protocol.SigningKey
+	// AllowSigningKeyRotation enables explicit RotateSigningKey calls.
+	AllowSigningKeyRotation bool
 	// VerificationPolicy sets algorithms accepted for peer XML signatures.
 	VerificationPolicy xmldsig.Policy
 	// Replay atomically consumes scoped identifiers; use shared storage across service
@@ -89,7 +92,8 @@ type Config struct {
 // application.
 type IdentityProvider struct {
 	proxyIssuance
-	c Config
+	active *atomic.Pointer[protocol.SigningKey]
+	c      Config
 }
 
 // NewIdentityProvider validates and snapshots IdentityProvider policy and required trusted adapters.
@@ -142,6 +146,13 @@ func NewIdentityProvider(c Config) (*IdentityProvider, error) {
 	}
 
 	identity := &IdentityProvider{c: c}
+	if c.AllowSigningKeyRotation {
+		initial := c.Signing
+		identity.active = new(atomic.Pointer[protocol.SigningKey])
+		identity.active.Store(&initial)
+		identity.c.Signing = protocol.SigningKey{}
+	}
+
 	identity.proxyIssuance = proxyAccess(identity)
 
 	return identity, nil
@@ -226,7 +237,8 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 		return nil, e
 	}
 
-	if !keyAllowed(signature.SignerPublic(i.c.Signing.Key), own) {
+	signing := i.signingKey()
+	if !keyAllowed(signature.SignerPublic(signing.Key), own) {
 		return nil, ErrPolicy
 	}
 
@@ -248,7 +260,7 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 	}
 
 	if len(r.RequestedContexts()) > 0 && !contains(r.RequestedContexts(), a.AuthnContext) {
-		return i.Reject(ctx, request, protocol.Status{Code: protocol.Responder, Subcodes: []string{protocol.NoAuthnContext}}, at)
+		return i.reject(ctx, request, protocol.Status{Code: protocol.Responder, Subcodes: []string{protocol.NoAuthnContext}}, at, signing)
 	}
 
 	if !i.issueIdentifierAllowed(&a, r.NameIDFormat(), own, other) {
@@ -266,7 +278,7 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 	}
 
 	if !r.MatchesSubject(protocol.NameIdentifier{Value: a.NameID, Format: a.NameIDFormat, NameQualifier: a.NameQualifier, SPNameQualifier: a.SPNameQualifier, SPProvidedID: a.SPProvidedID}) {
-		return i.Reject(ctx, request, protocol.Status{Code: protocol.Responder}, at)
+		return i.reject(ctx, request, protocol.Status{Code: protocol.Responder}, at, signing)
 	}
 
 	spec.InResponseTo = r.ID()
@@ -284,7 +296,7 @@ func (i *IdentityProvider) issue(ctx context.Context, request *Request, a Authen
 		return nil, e
 	}
 
-	d, e := protocol.SignResponse(ctx, spec, i.c.Signing)
+	d, e := protocol.SignResponse(ctx, spec, signing)
 	if e != nil {
 		return nil, e
 	}
@@ -344,6 +356,14 @@ func (i *IdentityProvider) finishIssue(ctx context.Context, request *Request, d 
 // POST, Artifact and ECP delivery as a successful Issue operation and requires
 // that the request's selected ACS is still authorized by the SP's metadata.
 func (i *IdentityProvider) Reject(ctx context.Context, request *Request, status protocol.Status, at time.Time) (*Issued, error) {
+	if i == nil {
+		return nil, ErrPolicy
+	}
+
+	return i.reject(ctx, request, status, at, i.signingKey())
+}
+
+func (i *IdentityProvider) reject(ctx context.Context, request *Request, status protocol.Status, at time.Time, signing protocol.SigningKey) (*Issued, error) {
 	if !i.acceptsIssueRequest(ctx, request, at) || status.Code != protocol.Requester && status.Code != protocol.Responder && status.Code != protocol.VersionMismatch {
 		return nil, ErrPolicy
 	}
@@ -359,11 +379,11 @@ func (i *IdentityProvider) Reject(ctx context.Context, request *Request, status 
 		return nil, err
 	}
 
-	if !keyAllowed(signature.SignerPublic(i.c.Signing.Key), own) || !requestACSAllowed(other, r, request.allowHolderOfKeyACS) {
+	if !keyAllowed(signature.SignerPublic(signing.Key), own) || !requestACSAllowed(other, r, request.allowHolderOfKeyACS) {
 		return nil, ErrPolicy
 	}
 
-	d, err := protocol.SignStatusResponse(ctx, protocol.StatusResponse{Issuer: i.c.EntityID, Destination: r.ACS(), IssueInstant: at, Kind: lexicon.SAMLElementResponse, InResponseTo: r.ID(), Status: status, SOAPContext: r.ResponseBinding() == metadata.PAOS || r.ResponseBinding() == metadata.HTTPArtifact}, i.c.Signing)
+	d, err := protocol.SignStatusResponse(ctx, protocol.StatusResponse{Issuer: i.c.EntityID, Destination: r.ACS(), IssueInstant: at, Kind: lexicon.SAMLElementResponse, InResponseTo: r.ID(), Status: status, SOAPContext: r.ResponseBinding() == metadata.PAOS || r.ResponseBinding() == metadata.HTTPArtifact}, signing)
 	if err != nil {
 		return nil, err
 	}
@@ -694,43 +714,43 @@ func (r *Request) ExpiresAt() time.Time {
 // Authentication supplies the identity and authentication conditions established by
 // the application for response issuance.
 type Authentication struct {
+	// AuthnInstant is the time at which the application authenticated the subject.
+	AuthnInstant time.Time
+	// SessionNotOnOrAfter is an optional session expiration time. Zero omits it.
+	SessionNotOnOrAfter time.Time
+	// BaseID supplies a locally authenticated typed identifier instead of NameID.
+	BaseID document.Element
 	// Locality is advisory and does not replace the recipient address.
 	Locality *protocol.SubjectLocality
-	// Declaration carries authentication context details.
-	Declaration protocol.ContextDeclaration
-	// OneTimeUse requires one-time use of the issued assertion.
-	OneTimeUse bool
 	// Advice carries informational XML, never channel binding instructions.
 	Advice *document.Document
+	// ProxyRestriction limits the relying party's use of this assertion to
+	// issue further assertions. A proxied issue derives it from upstream policy.
+	ProxyRestriction *protocol.ProxyRestriction
+	// Declaration carries authentication context details.
+	Declaration protocol.ContextDeclaration
 	// Consent is the issuer’s own statement. Empty omits the attribute.
 	Consent protocol.Consent
-	// HolderOfKeyCertificate is the certificate the application has independently
-	// associated with this principal. For HoK it must match the request's proof.
-	HolderOfKeyCertificate []byte
 	// NameID is the subject identifier established by the application.
 	NameID string
 	// NameIDFormat identifies the subject identifier format to issue.
 	NameIDFormat string
-	// BaseID supplies a locally authenticated typed identifier instead of NameID.
-	BaseID document.Element
 	// NameQualifier, SPNameQualifier and SPProvidedID retain the application's
 	// current managed identifier, including the SP's alias.
 	NameQualifier, SPNameQualifier, SPProvidedID string
-	// AuthnInstant is the time at which the application authenticated the subject.
-	AuthnInstant time.Time
 	// AuthnContext identifies the authentication context established by the application.
 	AuthnContext string
 	// SessionIndex identifies the authority session. It is required when local
 	// metadata advertises SingleLogoutService (Profiles 4.1.4.2 / Errata E38).
 	SessionIndex string
-	// SessionNotOnOrAfter is an optional session expiration time. Zero omits it.
-	SessionNotOnOrAfter time.Time
+	// HolderOfKeyCertificate is the certificate the application has independently
+	// associated with this principal. For HoK it must match the request's proof.
+	HolderOfKeyCertificate []byte
 	// Attributes contains the subject attributes authorized for release to the service
 	// provider.
 	Attributes []protocol.Attribute
-	// ProxyRestriction limits the relying party's use of this assertion to
-	// issue further assertions. A proxied issue derives it from upstream policy.
-	ProxyRestriction *protocol.ProxyRestriction
+	// OneTimeUse requires one-time use of the issued assertion.
+	OneTimeUse bool
 	// FreshAuthentication reports fresh application authentication and is required
 	// for a ForceAuthn request. The library does not infer this fact.
 	FreshAuthentication bool

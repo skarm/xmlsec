@@ -42,12 +42,14 @@ func (i *IdentityProvider) RejectUnsigned(ctx context.Context, raw []byte, trans
 		return nil, err
 	}
 
+	signing := i.signingKey()
+
 	signer, err := own.Role(metadata.IdentityProvider, at)
-	if err != nil || !keyAllowed(signature.SignerPublic(i.c.Signing.Key), signer) {
+	if err != nil || !keyAllowed(signature.SignerPublic(signing.Key), signer) {
 		return nil, ErrPolicy
 	}
 
-	response, err := protocol.SignStatusResponse(ctx, protocol.StatusResponse{Issuer: i.c.EntityID, Destination: ep.Location, IssueInstant: at, Kind: lexicon.SAMLElementResponse, InResponseTo: id, Status: protocol.Status{Code: protocol.Requester, Subcodes: []string{"urn:oasis:names:tc:SAML:2.0:status:RequestDenied"}}, SOAPContext: ep.Binding == metadata.HTTPArtifact}, i.c.Signing)
+	response, err := protocol.SignStatusResponse(ctx, protocol.StatusResponse{Issuer: i.c.EntityID, Destination: ep.Location, IssueInstant: at, Kind: lexicon.SAMLElementResponse, InResponseTo: id, Status: protocol.Status{Code: protocol.Requester, Subcodes: []string{"urn:oasis:names:tc:SAML:2.0:status:RequestDenied"}}, SOAPContext: ep.Binding == metadata.HTTPArtifact}, signing)
 	if err != nil {
 		return nil, err
 	}

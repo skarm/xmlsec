@@ -25,6 +25,10 @@
 // IdP-initiated bearer login over POST or Artifact. [IdentityProvider.PlanProxy]
 // retains a downstream authenticated request for composition with saml/proxy.
 //
+// With AllowSigningKeyRotation, [IdentityProvider.RotateSigningKey] checks a
+// new signer against local IdP metadata before switching future responses.
+// The accepted requests and replay store stay with the same provider.
+//
 // # Application integration
 //
 // The package provides no passwords, MFA, user database, HTTP handlers, cookies or

@@ -331,12 +331,13 @@ func (r *Role) BrowserACS(binding string, index *uint16) (Endpoint, error) {
 // Entity retains immutable metadata for one entity, its supported roles and effective
 // expiration.
 type Entity struct {
-	affiliation *Affiliation
-	details     Details
-	locations   []AdditionalMetadataLocation
-	id          string
-	expires     time.Time
-	roles       map[RoleType]*Role
+	hasValidUntil bool
+	affiliation   *Affiliation
+	details       Details
+	locations     []AdditionalMetadataLocation
+	id            string
+	expires       time.Time
+	roles         map[RoleType]*Role
 }
 
 // ID returns the metadata entity identifier.
@@ -769,6 +770,7 @@ func (p *metadataParser) visitEntity(element document.Element, expires time.Time
 	}
 
 	entity := &Entity{id: id, expires: expires, roles: map[RoleType]*Role{}}
+	_, entity.hasValidUntil = element.Attribute(document.Name{Local: nameValidUntil})
 
 	children, err := xmlutil.Children(element)
 	if err != nil {

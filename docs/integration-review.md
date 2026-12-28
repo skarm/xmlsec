@@ -66,7 +66,17 @@ Go and OpenSAML 5.2.3 exchange signed SOAP files with target-only
 encryption for both NameID and a restricted assertion. A separate
 loopback HTTPS service selects the encryption key from locally provisioned
 signed target metadata. It checks the publisher, entity, expiry and key
-use. Live metadata refresh and rotation remain outside this test.
+use. This Authority service still uses local provisioning.
+
+In the [Web SSO rotation test](../saml/sp/metadata_rotation_test.go),
+one IdP and one SP use the same signed publication over loopback HTTPS.
+An unpublished replacement fails. During overlap the SP accepts an
+in-flight response and a response from the new key. After removal it
+rejects an unused response from the old key and a replay from the new
+one. The [polling tests](../saml/metadata/refresh_test.go) use a virtual
+clock for deadlines and failed refreshes. Production rollover with an
+independently operated IdP remains untested.
+
 Stock OpenAM requires an explicit signed mapping order exception and encrypts for
 the requester. GSA returns HTTP 400 with Destination and an unsigned
 response without it. The SP still requires the configured signatures.
