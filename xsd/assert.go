@@ -324,7 +324,7 @@ func (vc *validationContext) materializeAssertDefault(ctx context.Context, orig,
 // materializeQNameAttrValue: prefixes bound in the DECLARATION context are declared
 // on the copy so atomic values and every list token resolve to their intended URI;
 // collisions mint a fresh prefix and rewrite only the affected token(s). A non-QName
-// value (or a value with no prefix / an unbound prefix) is returned verbatim.
+// value (or a value without a namespace binding) is returned verbatim.
 func (vc *validationContext) materializeAssertText(ctx context.Context, copied *xdm.Element, ev assertEffectiveValue) string {
 	if !ev.qname || ev.ns == nil {
 		return ev.value

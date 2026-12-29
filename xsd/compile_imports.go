@@ -1638,6 +1638,7 @@ func (c *compiler) compileImport(ctx context.Context, location, path, ns string,
 	// Create a temporary compiler for the imported schema. The imported schema is
 	// compiled under the importing schema's effective XSD version.
 	impC := &compiler{
+		legacyPatternClasses: c.legacyPatternClasses,
 		schema: &Schema{
 			version:     c.version,
 			elements:    make(map[schemaQName]*elementDeclaration),

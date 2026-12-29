@@ -1691,7 +1691,7 @@ func (c *compiler) readLexicalFacet(ctx context.Context, ce *xdm.Element, name, 
 		// Keep the compiled programs aligned with their source patterns.
 		fs.Patterns = append(fs.Patterns, val)
 
-		re, rerr := pattern.CompileSchemaPattern(val, c.version == Version11)
+		re, rerr := c.compilePattern(val)
 		if rerr != nil {
 			c.schemaError(ctx, schemaParserError(c.filename, ce.Line(),
 				ce.LocalName(), facetPattern,
@@ -1752,4 +1752,12 @@ func captureFacetNS(ce *xdm.Element) map[string]string {
 	maps.Copy(nsCopy, nsCtx)
 
 	return nsCopy
+}
+
+func (c *compiler) compilePattern(source string) (*pattern.Program, error) {
+	if c.legacyPatternClasses {
+		return pattern.CompileLegacyClassPattern(source)
+	}
+
+	return pattern.CompileSchemaPattern(source, c.version == Version11)
 }

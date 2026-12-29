@@ -166,15 +166,8 @@ func checkFacets(ctx context.Context, val string, valueNS map[string]string, fs 
 
 func matchesFacetEnumeration(val string, valueNS map[string]string, fs *facetSet, builtinLocal, whiteSpace string) bool {
 	if builtinLocal == lexicon.TypeQName || builtinLocal == lexicon.TypeNotation {
-		// For xs:NOTATION an UNPREFIXED value — the instance value here and each
-		// enumeration literal below — picks up its own in-scope DEFAULT namespace,
-		// the same rule the compile-time declared-notation lookup (check_facets.go)
-		// applies to the enumeration literal, so the enum's value space is
-		// consistent between compile and validation. resolveNotationOrQNameValue
-		// centralizes that (each side resolves against ITS OWN default — the
-		// instance's valueNS, the literal's captured enumNS); xs:QName keeps the
-		// no-namespace value-space rule.
-		valueQN, err := resolveNotationOrQNameValue(val, builtinLocal, valueNS)
+		// Each lexical value has its own in-scope bindings, including the default.
+		valueQN, err := resolveLexicalQName(val, valueNS)
 		if err == nil {
 			for i, ev := range fs.Enumeration {
 				var enumNS map[string]string
@@ -187,7 +180,7 @@ func matchesFacetEnumeration(val string, valueNS map[string]string, fs *facetSet
 				// applied before its QName is resolved.
 				enumLex := lexical.NormalizeWhiteSpace(ev, whiteSpace)
 
-				enumQN, enumErr := resolveNotationOrQNameValue(enumLex, builtinLocal, enumNS)
+				enumQN, enumErr := resolveLexicalQName(enumLex, enumNS)
 				if enumErr != nil {
 					continue
 				}
@@ -381,10 +374,9 @@ func resolveLexicalQName(value string, ns map[string]string) (schemaQName, error
 
 	parts := strings.SplitN(value, ":", 2)
 	if len(parts) == 1 {
-		// An unprefixed QName/NOTATION *value* does NOT pick up the in-scope
-		// default namespace (unlike element/attribute names): per XSD it
-		// resolves to no namespace. So never consult ns[""] here.
-		return schemaQName{Local: value}, nil
+		// The default namespace applies to QName and NOTATION values,
+		// including the values of unqualified attributes.
+		return schemaQName{NS: ns[""], Local: value}, nil
 	}
 	// The "xml" prefix is predeclared (bound to the XML namespace) and never
 	// needs an explicit declaration, so it is always in scope regardless of the
@@ -394,37 +386,11 @@ func resolveLexicalQName(value string, ns map[string]string) (schemaQName, error
 	}
 
 	uri, ok := ns[parts[0]]
-	if !ok {
+	if !ok || uri == "" {
 		return schemaQName{}, fmt.Errorf("undeclared prefix %q", parts[0])
 	}
 
 	return schemaQName{Local: parts[1], NS: uri}, nil
-}
-
-// resolveNotationOrQNameValue resolves a QName/NOTATION lexical value against its
-// in-scope namespaces for value-comparison (enumeration/fixed) purposes. It is the
-// single bottom every comparison path funnels through, so the atomic, list-item,
-// and union-member paths cannot diverge.
-//
-// For xs:NOTATION an UNPREFIXED value picks up the in-scope DEFAULT namespace
-// (ns[""]) — the same rule the compile-time declared-notation lookup
-// (check_facets.go) applies to an enumeration literal — so an unprefixed literal
-// and an unprefixed instance value each name {default}local, and compile-time and
-// validation agree the enum names {ns}local. builtinLocal gates this: xs:QName
-// keeps the value-space rule (an unprefixed QName value has NO namespace — there
-// is no compile-time QName default-namespace resolution to agree with), so it is
-// resolved by resolveLexicalQName unchanged.
-func resolveNotationOrQNameValue(lexical, builtinLocal string, ns map[string]string) (schemaQName, error) {
-	qn, err := resolveLexicalQName(lexical, ns)
-	if err != nil {
-		return schemaQName{}, err
-	}
-
-	if builtinLocal == lexicon.TypeNotation && strings.IndexByte(lexical, ':') < 0 {
-		qn.NS = ns[""]
-	}
-
-	return qn, nil
 }
 
 // facetLength returns the effective length of a value for facet checking.

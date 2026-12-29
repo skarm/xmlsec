@@ -90,10 +90,7 @@ func fixedValueMatchesInternal(ctx context.Context, instance, fixed string, td *
 	// each member normalize with its own facet. List and atomic types keep their
 	// type-level normalization.
 	variety := resolveVariety(td)
-	if variety == typeVarietyList || variety == typeVarietyUnion {
-		// Match the member selection made during instance validation.
-		allowXSD10LegacyGMonthInstance = allowXSD10LegacyGMonthInstance && version == Version10 && typeChainHasNoFacets(td)
-	}
+	allowXSD10LegacyGMonthInstance = legacyGMonthScope(td, variety, allowXSD10LegacyGMonthInstance)
 
 	if variety == typeVarietyUnion {
 		return fixedUnionMatches(ctx, instance, fixed, td, instanceNS, fixedNS, schema, version, allowXSD10LegacyGMonthInstance)
@@ -176,7 +173,7 @@ func fixedUnionMatches(ctx context.Context, instance, fixed string, td *typeDefi
 		return false
 	}
 
-	instanceMember := fixedUnionActiveMember(ctx, instance, instanceNS, members, schema, version, allowXSD10LegacyGMonthInstance)
+	instanceMember, allowXSD10LegacyGMonthInstance := scopedUnionMember(ctx, instance, instanceNS, members, schema, version, allowXSD10LegacyGMonthInstance)
 	if instanceMember == nil {
 		return false
 	}
@@ -249,18 +246,19 @@ func crossMemberValueEqualDepth(ctx context.Context, instance, fixed string, ins
 
 	instanceVariety := resolveVariety(instanceMember)
 	fixedVariety := resolveVariety(fixedMember)
+	allowXSD10LegacyGMonthInstance = legacyGMonthScope(instanceMember, instanceVariety, allowXSD10LegacyGMonthInstance)
 
 	// UNION on either side: resolve the active member for THAT value and recurse
 	// on the resolved member type. This handles a list whose item type is a union,
 	// a union nested directly inside another union, and any deeper combination, so
 	// the recursion always descends to a non-union variety before comparing.
 	if instanceVariety == typeVarietyUnion {
-		active := fixedUnionActiveMember(ctx, instance, instanceNS, resolveUnionMembers(instanceMember), schema, version, allowXSD10LegacyGMonthInstance)
+		active, allow := scopedUnionMember(ctx, instance, instanceNS, resolveUnionMembers(instanceMember), schema, version, allowXSD10LegacyGMonthInstance)
 		if active == nil {
 			return false
 		}
 
-		return crossMemberValueEqualDepth(ctx, instance, fixed, active, fixedMember, instanceNS, fixedNS, depth+1, schema, version, allowXSD10LegacyGMonthInstance)
+		return crossMemberValueEqualDepth(ctx, instance, fixed, active, fixedMember, instanceNS, fixedNS, depth+1, schema, version, allow)
 	}
 
 	if fixedVariety == typeVarietyUnion {
@@ -327,7 +325,7 @@ func crossMemberValueEqualDepth(ctx context.Context, instance, fixed string, ins
 
 	fixedIsNotation := fixedLocal == lexicon.TypeNotation
 	if (instanceIsQName && fixedIsQName) || (instanceIsNotation && fixedIsNotation) {
-		return equalNamedMemberValues(instance, fixed, instanceMember, fixedMember, instanceNS, fixedNS, instanceLocal)
+		return equalNamedMemberValues(instance, fixed, instanceMember, fixedMember, instanceNS, fixedNS)
 	}
 
 	return equalSharedPrimitiveValues(instance, fixed, instanceMember, fixedMember, instanceLocal, fixedLocal, version, allowXSD10LegacyGMonthInstance)
@@ -362,18 +360,16 @@ func equalSharedPrimitiveValues(instance, fixed string, instanceMember, fixedMem
 	return ok && cmp == 0
 }
 
-func equalNamedMemberValues(instance, fixed string, instanceMember, fixedMember *typeDefinition, instanceNS, fixedNS map[string]string, builtinLocal string) bool {
+func equalNamedMemberValues(instance, fixed string, instanceMember, fixedMember *typeDefinition, instanceNS, fixedNS map[string]string) bool {
 	ni := lexical.NormalizeWhiteSpace(instance, resolveWhiteSpace(instanceMember))
 	nf := lexical.NormalizeWhiteSpace(fixed, resolveWhiteSpace(fixedMember))
-	// resolveNotationOrQNameValue applies the unprefixed-NOTATION default-namespace
-	// resolution (both members are NOTATION-derived here), consistent with the
-	// same-member fixedAtomicMatches bottom; QName-derived members are unchanged.
-	iqn, ierr := resolveNotationOrQNameValue(ni, builtinLocal, instanceNS)
+
+	iqn, ierr := resolveLexicalQName(ni, instanceNS)
 	if ierr != nil {
 		return false
 	}
 
-	fqn, ferr := resolveNotationOrQNameValue(nf, builtinLocal, fixedNS)
+	fqn, ferr := resolveLexicalQName(nf, fixedNS)
 	if ferr != nil {
 		return false
 	}
@@ -462,23 +458,36 @@ func primitiveValueSpaceFamily(builtinLocal string) (string, bool, bool) {
 // assertion $value path passes the real schema so union member typing is
 // consistent with validation.
 func fixedUnionActiveMember(ctx context.Context, value string, valueNS map[string]string, members []*typeDefinition, schema *Schema, version Version, allowXSD10LegacyGMonthInstance bool) *typeDefinition {
-	for _, member := range members {
-		if !unionMemberAccepts(ctx, value, valueNS, member, schema, version, allowXSD10LegacyGMonthInstance) {
-			continue
-		}
-		// The member accepts the value. If it is itself a union, recurse to find
-		// the active basic member within it; the validateValue success above
-		// guarantees at least one nested member accepts the value.
-		if resolveVariety(member) == typeVarietyUnion {
-			if basic := fixedUnionActiveMember(ctx, value, valueNS, resolveUnionMembers(member), schema, version, allowXSD10LegacyGMonthInstance); basic != nil {
-				return basic
-			}
-		}
+	member, _ := scopedUnionMember(ctx, value, valueNS, members, schema, version, allowXSD10LegacyGMonthInstance)
+	return member
+}
 
-		return member
+// Match the member selection made during instance validation. The atomic
+// comparison checks its own facets once the primitive type is known.
+func legacyGMonthScope(td *typeDefinition, variety typeVariety, allow bool) bool {
+	if variety == typeVarietyList || variety == typeVarietyUnion {
+		return allow && typeChainHasNoFacets(td)
 	}
 
-	return nil
+	return allow
+}
+
+// Flattening a nested union must preserve restrictions on the path to its
+// active member. In particular a list leaf may still need to type its items.
+func scopedUnionMember(ctx context.Context, value string, valueNS map[string]string, members []*typeDefinition, schema *Schema, version Version, allowLegacy bool) (*typeDefinition, bool) {
+	for _, member := range members {
+		if !unionMemberAccepts(ctx, value, valueNS, member, schema, version, allowLegacy) {
+			continue
+		}
+
+		if resolveVariety(member) == typeVarietyUnion {
+			return scopedUnionMember(ctx, value, valueNS, resolveUnionMembers(member), schema, version, allowLegacy && typeChainHasNoFacets(member))
+		}
+
+		return member, allowLegacy
+	}
+
+	return nil, false
 }
 
 // Use the same lexical rules for union annotations and value comparisons.
@@ -504,13 +513,8 @@ func unionMemberAccepts(ctx context.Context, value string, valueNS map[string]st
 func fixedAtomicMatches(instance, fixed string, td *typeDefinition, instanceNS, fixedNS map[string]string, version Version, allowXSD10LegacyGMonthInstance bool) bool {
 	builtinLocal := builtinBaseLocal(td)
 	if builtinLocal == lexicon.TypeQName || builtinLocal == lexicon.TypeNotation {
-		// resolveNotationOrQNameValue applies the unprefixed-NOTATION default-namespace
-		// resolution (instance value → instanceNS[""], fixed/enum literal → fixedNS[""])
-		// so this shared bottom — reached by the direct atomic, list-item, and
-		// union-member comparison paths — agrees with the compile-time declared-notation
-		// value space. xs:QName keeps the no-default-namespace value-space rule.
-		iqn, ierr := resolveNotationOrQNameValue(instance, builtinLocal, instanceNS)
-		fqn, ferr := resolveNotationOrQNameValue(fixed, builtinLocal, fixedNS)
+		iqn, ierr := resolveLexicalQName(instance, instanceNS)
+		fqn, ferr := resolveLexicalQName(fixed, fixedNS)
 		// A prefix that cannot be resolved makes the QName/NOTATION itself invalid;
 		// the fixed comparison must NOT fall back to raw lexical equality (which
 		// would wrongly accept a fixed "s:name" against an instance "s:name" that
@@ -647,6 +651,9 @@ type validationContext struct {
 	// skip-admitted attribute is never mistaken for an xs:ID/xs:IDREF via a global
 	// fallback (which would false-reject duplicate skipped IDs).
 	actualAttrType map[*xdm.Attribute]*typeDefinition
+	// For identity constraints the original literal and its declaration's
+	// bindings govern inserted attributes even after prefix fixup.
+	insertedAttrUse map[*xdm.Attribute]*attributeUse
 	// assessedAttrs records every attribute node that was genuinely SCHEMA-ASSESSED
 	// during pass-1 — matched by an explicit attribute use (typed OR untyped),
 	// inserted as a default/fixed value, or admitted by a strict/lax xs:anyAttribute
@@ -748,7 +755,7 @@ func newValidationContext(schema *Schema, cfg *instanceValidationOptions, filena
 		filename:                       filename,
 		errorHandler:                   handler,
 		typeInfo:                       make(map[*typeDefinition]*simpleTypeInfo),
-		allowXSD10LegacyGMonthInstance: true,
+		allowXSD10LegacyGMonthInstance: schema != nil && schema.allowLegacyGMonth,
 		idcDocOrder:                    &ixpath.DocOrderCache{},
 		actualElemType:                 make(map[*xdm.Element]*typeDefinition, sizes.elems),
 		actualElemDecl:                 make(map[*xdm.Element]*elementDeclaration, sizes.elems),
@@ -1689,22 +1696,14 @@ func (vc *validationContext) validateSimpleContent(ctx context.Context, elem *xd
 		}
 	}
 
-	// XSD 1.1: validate the text against the EFFECTIVE content simple type, composed
-	// across the whole simpleContent derivation chain (effectiveContentSimpleType):
-	// a base type's facets/assertions are enforced (e.g. an extension of a named
-	// faceted type), and a narrowed content type is inherited through derived
-	// simpleContent types (e.g. a restriction's enumeration survives a further
-	// restriction or extension). A QName/NOTATION value substituted from the
-	// declaration's fixed/default (empty element) resolves its prefix against the
-	// DECLARATION's namespace context, not the instance's. XSD 1.0 keeps the original
-	// gating and instance-context resolution, byte-identical.
-	if vc.version == Version11 {
-		valueNS := declValueNS(edecl, isEmpty)
-		if valueNS == nil {
-			valueNS = nsc.forType(vc, td)
-		}
+	// Schema defaults and fixed literals carry the declaration's bindings.
+	ns := declValueNS(edecl, isEmpty)
+	if ns == nil {
+		ns = nsc.forType(vc, td)
+	}
 
-		return vc.validateSimpleContentValue(ctx, effectiveValue, valueNS, td, vc.displayName(elem), elem.Line())
+	if vc.version == Version11 {
+		return vc.validateSimpleContentValue(ctx, effectiveValue, ns, td, vc.displayName(elem), elem.Line())
 	}
 
 	// XSD 1.0: validate the text value against the type. simpleContentNeedsValidation
@@ -1712,7 +1711,6 @@ func (vc *validationContext) validateSimpleContent(ctx context.Context, elem *xd
 	// builtin, or a facet ANYWHERE along the base chain — so a simpleContent EXTENSION
 	// of a named faceted simple type (whose facets live on the base, not on td itself)
 	// still enforces the base type's minLength/maxLength/etc.
-	ns := nsc.forType(vc, td)
 	if td != nil && simpleContentNeedsValidation(td) {
 		if err := validateValue(ctx, effectiveValue, ns, td, vc.displayName(elem), vc.filename, elem.Line(), vc); err != nil {
 			return err
@@ -2689,6 +2687,12 @@ func (vc *validationContext) materializeAttributeDefault(ctx context.Context, el
 		if a.LocalName() == au.Name.Local && a.URI() == au.Name.NS {
 			vc.annotateAttrUse(ctx, a, au)
 
+			if vc.insertedAttrUse == nil {
+				vc.insertedAttrUse = make(map[*xdm.Attribute]*attributeUse)
+			}
+
+			vc.insertedAttrUse[a] = au
+
 			if vc.version == Version11 && au.Inheritable {
 				vc.attrInheritable[a] = struct{}{}
 			}
@@ -2853,8 +2857,8 @@ func (vc *validationContext) valueHasQNameNotationCarrierVisit(ctx context.Conte
 
 func materializeQNameToken(elem *xdm.Element, token string, declNS map[string]string, rewrites map[string]string) (string, bool) {
 	prefix, local, found := strings.Cut(token, ":")
-	if !found || prefix == "" {
-		return token, false // no prefix → no-namespace QName; nothing to bind
+	if !found {
+		prefix, local = "", token
 	}
 
 	uri, ok := declNS[prefix]
@@ -2873,7 +2877,9 @@ func materializeQNameToken(elem *xdm.Element, token string, declNS map[string]st
 		return token, false // already resolves to the intended URI
 	}
 
-	if !bound {
+	// Never change the instance's default namespace. A QName that used
+	// the declaration's default may need an explicit prefix here.
+	if !bound && prefix != "" {
 		// prefix is not in scope here, so it cannot be in use by the element's name
 		// or an attribute: AddNamespaceDecl's only error (a prefix conflict) is
 		// unreachable, and NewNamespace never returns nil.

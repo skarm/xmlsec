@@ -42,7 +42,7 @@ type StreamAttribute struct {
 // distinct particles and independently assessable record parts.
 func (s *Schema) PlanStreamEnvelope(root, namedType document.Name) (*StreamEnvelope, bool) {
 	// Location consistency requires shared state across records.
-	if s == nil || s.elements == nil || s.requireConsistentLocations {
+	if s == nil || s.elements == nil || s.requireConsistentLocations || s.allowRepeatedLocations {
 		return nil, false
 	}
 

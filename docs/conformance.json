@@ -16591,7 +16591,8 @@
         "apis": [
           "xsd.Compile",
           "xsd.Schema.Validate",
-          "xsd.Result.AugmentedDocument"
+          "xsd.Result.AugmentedDocument",
+          "xsd.CompileOptions"
         ],
         "code": [
           "xsd/schema.go",
@@ -16612,7 +16613,11 @@
           "xsd/check_element_consistent.go",
           "internal/transform/xdm/lexical/validate.go",
           "xsd/override.go",
-          "xsd/check_facets.go"
+          "xsd/check_facets.go",
+          "xsd/simplevalue_facets.go",
+          "xsd/validate_idc.go",
+          "xsd/stream_envelope.go",
+          "xsd/stream_model.go"
         ]
       },
       "tests": {
@@ -16786,6 +16791,22 @@
           {
             "file": "xsd/catalog_test.go",
             "name": "TestNotationUnionFallback"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameValueNamespaces"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameDefaultIdentity"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestAllowRepeatedLocations"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestRepeatLocationStreamPlans"
           }
         ],
         "negative": [
@@ -16960,6 +16981,26 @@
           {
             "file": "xsd/catalog_test.go",
             "name": "TestNotationUnionFallback"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameValueNamespaces"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameDefaultIdentity"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestAllowRepeatedLocations"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestRepeatLocationStreamPlans"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocationPairs"
           }
         ]
       },
@@ -16977,6 +17018,10 @@
           {
             "file": "tests/cmd/xmlprofile/residual_xerces_test.go",
             "name": "TestXSDResidualXerces"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_xerces_test.go",
+            "name": "TestXSDQNameValuesXerces"
           }
         ],
         "fixtures": [
@@ -17023,7 +17068,8 @@
         "apis": [
           "xsd.Compile",
           "xsd.Schema.Validate",
-          "xsd.Result.AugmentedDocument"
+          "xsd.Result.AugmentedDocument",
+          "xsd.CompileOptions"
         ],
         "code": [
           "xsd/schema.go",
@@ -17046,7 +17092,10 @@
           "internal/transform/xdm/lexical/validate.go",
           "xsd/read_types.go",
           "xsd/override.go",
-          "xsd/check_facets.go"
+          "xsd/check_facets.go",
+          "xsd/simplevalue_facets.go",
+          "xsd/stream_envelope.go",
+          "xsd/stream_model.go"
         ]
       },
       "tests": {
@@ -17236,6 +17285,30 @@
           {
             "file": "xsd/catalog_datatypes_test.go",
             "name": "TestSupplementaryPatternPartitions"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestLegacyGMonthInstanceOnly"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameValueNamespaces"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameDefaultIdentity"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameDefaultAssertions"
+          },
+          {
+            "file": "xsd/legacy_pattern_test.go",
+            "name": "TestLegacyPatternClasses"
+          },
+          {
+            "file": "xsd/legacy_pattern_test.go",
+            "name": "TestImportedLegacyPatternClasses"
           }
         ],
         "negative": [
@@ -17430,6 +17503,34 @@
           {
             "file": "xsd/catalog_datatypes_test.go",
             "name": "TestSupplementaryPatternPartitions"
+          },
+          {
+            "file": "xsd/catalog_test.go",
+            "name": "TestLegacyGMonthInstanceOnly"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameValueNamespaces"
+          },
+          {
+            "file": "xsd/qname_value_test.go",
+            "name": "TestQNameDefaultIdentity"
+          },
+          {
+            "file": "xsd/legacy_pattern_test.go",
+            "name": "TestLegacyPatternClasses"
+          },
+          {
+            "file": "xsd/legacy_pattern_test.go",
+            "name": "TestImportedLegacyPatternClasses"
+          },
+          {
+            "file": "xsd/legacy_pattern_test.go",
+            "name": "TestLegacyPatternGrammar"
+          },
+          {
+            "file": "xsd/location_repeat_test.go",
+            "name": "TestConsistentLocationPairs"
           }
         ]
       },
@@ -17447,6 +17548,10 @@
           {
             "file": "tests/cmd/xmlprofile/residual_xerces_test.go",
             "name": "TestXSDResidualXerces"
+          },
+          {
+            "file": "tests/cmd/xmlprofile/residual_xerces_test.go",
+            "name": "TestXSDQNameValuesXerces"
           }
         ],
         "fixtures": [

@@ -291,9 +291,10 @@ type compiler struct {
 	// includeDepth and maxIncludeDepth bound xs:include/xs:redefine nesting as a
 	// secondary safety net behind includeVisited. includeDepth is incremented
 	// while processing a nested included schema's own includes and restored after.
-	includeDepth    int
-	maxIncludeDepth int
-	version         Version // XSD specification version targeted by this compilation
+	includeDepth         int
+	maxIncludeDepth      int
+	legacyPatternClasses bool
+	version              Version // XSD specification version targeted by this compilation
 	// schemaTargetNSSet tracks whether the current schema document has a non-empty
 	// effective target namespace. This is distinct from @targetNamespace presence:
 	// targetNamespace="" is no target namespace, while chameleon includes inherit
@@ -610,9 +611,10 @@ func (c *compiler) schemaError(ctx context.Context, msg string) {
 }
 
 type schemaCompileOptions struct {
-	Version     Version
-	LoadSchema  func(context.Context, string) (*xdm.Document, error)
-	Diagnostics diagnosticHandler
+	legacyPatternClasses bool
+	Version              Version
+	LoadSchema           func(context.Context, string) (*xdm.Document, error)
+	Diagnostics          diagnosticHandler
 }
 
 // compileSchema compiles a parsed schema using the selected edition and resolver.
@@ -631,6 +633,7 @@ func compileSchema(ctx context.Context, doc *xdm.Document, options schemaCompile
 	}
 
 	c := &compiler{
+		legacyPatternClasses: options.legacyPatternClasses,
 		schema: &Schema{
 			elements:    make(map[schemaQName]*elementDeclaration),
 			types:       make(map[schemaQName]*typeDefinition, typesMapSizeHint()),

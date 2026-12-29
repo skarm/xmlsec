@@ -19,7 +19,12 @@ const (
 	xpathSyntax regexSyntax = iota
 	schema10Syntax
 	schema11Syntax
+	schema11LegacyClasses
 )
+
+func (s regexSyntax) legacyClasses() bool {
+	return s == schema10Syntax || s == schema11LegacyClasses
+}
 
 const (
 	schemaPrivateUseBlockRange = `\x{E000}-\x{F8FF}`
@@ -51,6 +56,17 @@ func CompileSchemaPattern(source string, xsd11 bool) (*Program, error) {
 		syntax = schema11Syntax
 	}
 
+	return compileSchemaPattern(source, syntax)
+}
+
+// CompileLegacyClassPattern uses the XSD 1.1 grammar with the XSD 1.0
+// category, digit and historical block ranges. Keep cache entries separate
+// because identical sources can compile to three different programs.
+func CompileLegacyClassPattern(source string) (*Program, error) {
+	return compileSchemaPattern(source, schema11LegacyClasses)
+}
+
+func compileSchemaPattern(source string, syntax regexSyntax) (*Program, error) {
 	key := CacheKey{Source: source, SchemaVersion: int(syntax)}
 	if cached, ok := schemaPatternCache.Load(key); ok {
 		return cached, nil
@@ -99,7 +115,7 @@ func translateSchemaProperty(name string, neg, inClass bool, syntax regexSyntax)
 
 		// XSD 1.1 G.4.2 [96] requires an ASCII block name. Only a
 		// syntactically valid but unknown name gets the wildcard fallback.
-		if syntax == schema11Syntax && !validSchemaBlockName(block) {
+		if syntax != schema10Syntax && !validSchemaBlockName(block) {
 			return "", &regexError{Code: lexicon.ErrFORX0002, Message: "invalid Unicode block: " + name}
 		}
 
@@ -120,7 +136,7 @@ func translateSchemaProperty(name string, neg, inClass bool, syntax regexSyntax)
 		return schemaPropertyClass(ranges, neg, inClass)
 	}
 
-	if syntax == schema10Syntax {
+	if syntax.legacyClasses() {
 		if ranges, ok := xsd10UnicodeCategoryRanges[name]; ok {
 			return schemaPropertyClass(ranges, neg, inClass)
 		}
@@ -164,7 +180,11 @@ var schemaUnicodeBlocks = newSchemaUnicodeBlocks()
 func schemaUnicodeBlock(name string, syntax regexSyntax) (string, bool) {
 	// XSD 1.1 §G.4.2.3 preserves case and hyphens in normalized
 	// names. Only the 1.0 compatibility profile folds case.
-	if syntax == schema11Syntax {
+	if syntax != schema10Syntax {
+		if syntax == schema11LegacyClasses && name == "PrivateUse" {
+			return schemaPrivateUseBlockRange, true
+		}
+
 		return lookupUnicodeBlockRange(name)
 	}
 

@@ -198,7 +198,28 @@ checks all matched rows and 243 exceptions. The optional
 location strings for one namespace. Both runs covered 81,226 observations.
 The policy changed seven XSD 1.1 verdicts. Five queried cases matched and
 two stable cases diverged, giving 80,986 matches and 43 differences.
-The default policy remains unchanged.
+The default policy remains unchanged. Nested union and list comparisons
+now preserve the restrictions on the selected member during fixed-value
+checks. For XSD 1.1 instances, enabling only `CompileOptions.AllowLegacyGMonth`
+matches two more queried cases, leaving 44 differences. Both options
+together give 80,988 matches and 41 differences, including the two stable
+regressions above. Schema literals and casts retain their original rules.
+
+Default namespace handling for QName values now follows the context
+of the original literal, including inserted defaults in identity constraints.
+Xerces agreed on 36 separate controls across XSD 1.0 and 1.1. All four
+catalog configurations retained their prior verdicts.
+
+For XSD 1.1, the optional legacy pattern classes reduce differences from
+46 to 24. With legacy gMonth as well, 22 remain. Adding consistent
+locations leaves 19, including two new stable disagreements. The
+[compatibility profile](xml-profile-review.md#optional-legacy-pattern-classes)
+changes Unicode membership only when requested.
+
+In XSD 1.0, allowing identical repeated location hints alongside legacy
+classes and gMonth leaves 21 disagreements without new regressions.
+Adding consistent locations leaves 18, including the same two stable
+regressions. Strict checks reject incomplete pairs in either edition.
 
 ## 5. OCSP and PKI
 

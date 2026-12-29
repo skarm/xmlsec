@@ -215,7 +215,13 @@ func (s suite) options(file, v string, composed bool) xsd.CompileOptions {
 		file = "__catalog__.xsd"
 	}
 
-	opt := xsd.CompileOptions{RequireConsistentLocations: s.requireConsistentLocations, XMLLimits: catalogLimits(), BaseURI: origin + file, Resolver: resource.ResolverFunc(s.schemaSource)}
+	opt := xsd.CompileOptions{
+		RequireConsistentLocations: s.requireConsistentLocations,
+		AllowRepeatedLocations:     s.allowRepeatedLocations,
+		AllowLegacyGMonth:          s.allowLegacyGMonth,
+		UseLegacyPatternClasses:    s.legacyPatternClasses,
+		XMLLimits:                  catalogLimits(), BaseURI: origin + file, Resolver: resource.ResolverFunc(s.schemaSource),
+	}
 	if v == edition11 {
 		opt.Version = xsd.Version11
 	}

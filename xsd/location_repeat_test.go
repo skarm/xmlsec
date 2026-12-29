@@ -73,3 +73,65 @@ func TestConsistentLocationsRequireWholeInput(t *testing.T) {
 		}
 	}
 }
+
+func TestConsistentLocationPairs(t *testing.T) {
+	t.Parallel()
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="root"/></xs:schema>`
+	const head = `<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><a xsi:schemaLocation="`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s := schema(t, src, xsd.CompileOptions{Version: v, RequireConsistentLocations: true})
+		for _, value := range []string{"", "  ", "urn:x", "urn:x a.xsd urn:y", "urn:x&#xA0;a.xsd"} {
+			if _, err := s.Validate(t.Context(), xml(t, head+value+`"/></root>`)); !errors.Is(err, xsd.ErrValidation) {
+				t.Errorf("edition %d, accepted incomplete pairs %q: %v", v, value, err)
+			}
+		}
+	}
+}
+
+func TestAllowRepeatedLocations(t *testing.T) {
+	t.Parallel()
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="root"/></xs:schema>`
+	const head = `<root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:p="urn:p" `
+	for _, strict := range []bool{false, true} {
+		s := schema(t, src, xsd.CompileOptions{Version: xsd.Version10, AllowRepeatedLocations: true, RequireConsistentLocations: strict})
+		for _, tc := range []struct {
+			body  string
+			valid bool
+		}{
+			{`xsi:schemaLocation="urn:p p"><p:x/><a xsi:schemaLocation=" urn:p&#xA; p  "/></root>`, true},
+			{`xsi:schemaLocation="urn:p p"><a p:attr="x"/><a xsi:schemaLocation="urn:p p urn:q q"/></root>`, true},
+			{`xsi:schemaLocation="urn:p p"><p:x/><a xsi:schemaLocation="urn:p ./p"/></root>`, false},
+			{`><p:x/><a xsi:schemaLocation="urn:p p"/></root>`, false},
+			{`xsi:schemaLocation="urn:p p urn:p q"><p:x/></root>`, !strict},
+			{`xsi:schemaLocation="urn:p p urn:p q"><p:x/><a xsi:schemaLocation="urn:p q"/></root>`, false},
+			{`xsi:schemaLocation="urn:p p urn:p q urn:p p"><p:x/><a xsi:schemaLocation="urn:p p"/></root>`, false},
+			{`xsi:schemaLocation="urn:p p urn:q"><p:x/></root>`, false},
+			{`xsi:noNamespaceSchemaLocation="a b"><a xsi:noNamespaceSchemaLocation="a&#x9; b"/></root>`, true},
+			{`xsi:noNamespaceSchemaLocation="a"><a xsi:noNamespaceSchemaLocation="b"/></root>`, false},
+			{`><a xsi:noNamespaceSchemaLocation="a"/></root>`, false},
+		} {
+			_, err := s.Validate(t.Context(), xml(t, head+tc.body))
+			if tc.valid && err != nil || !tc.valid && !errors.Is(err, xsd.ErrValidation) {
+				t.Errorf("strict=%t %s: %v", strict, tc.body, err)
+			}
+		}
+	}
+}
+
+func TestRepeatLocationStreamPlans(t *testing.T) {
+	t.Parallel()
+	const src = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="part" type="xs:string"/>
+  <xs:element name="root"><xs:complexType><xs:sequence>
+  <xs:element ref="part" maxOccurs="unbounded"/>
+  </xs:sequence></xs:complexType></xs:element></xs:schema>`
+	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+		s := schema(t, src, xsd.CompileOptions{Version: v, AllowRepeatedLocations: true})
+		root := document.Name{Local: "root"}
+		_, envelope := s.PlanStreamEnvelope(root, document.Name{})
+		_, records := s.PlanStreamDocument(root, document.Name{})
+		if want := v == xsd.Version11; envelope != want || records != want {
+			t.Errorf("%v envelope=%t records=%t", v, envelope, records)
+		}
+	}
+}

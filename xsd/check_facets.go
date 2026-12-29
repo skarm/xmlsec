@@ -812,7 +812,7 @@ func (c *compiler) enumLiteralHasUnboundQName(ctx context.Context, ev string, en
 //
 //   - atomic: when the base resolves to builtin xs:NOTATION, resolve ev (its own
 //     default namespace applied to an unprefixed value via
-//     resolveNotationOrQNameValue) and look it up in compiler.notations.
+//     resolveLexicalQName) and look it up in compiler.notations.
 //   - list: split ev into whitespace-separated tokens and check each against the
 //     item type.
 //   - union: the literal is typed by the FIRST member (declaration order) whose
@@ -863,7 +863,7 @@ func (c *compiler) enumLiteralNamesUndeclaredNotation(ctx context.Context, ev st
 		// matching the runtime enumeration comparison. A malformed QName is already
 		// reported by enumLiteralHasUnboundQName, so a resolve failure here is not
 		// re-flagged.
-		qn, err := resolveNotationOrQNameValue(lexical.NormalizeWhiteSpace(ev, resolveWhiteSpace(td)), lexicon.TypeNotation, enumNS)
+		qn, err := resolveLexicalQName(lexical.NormalizeWhiteSpace(ev, resolveWhiteSpace(td)), enumNS)
 		if err != nil {
 			return false
 		}

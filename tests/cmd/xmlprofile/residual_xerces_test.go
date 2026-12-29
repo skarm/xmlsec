@@ -88,6 +88,11 @@ func TestXSDResidualXerces(t *testing.T) {
 		return
 	}
 	residualPeerControls(t, s, dir, &input, &want)
+	checkXercesResults(t, cp, dir, &input, &want)
+}
+
+func checkXercesResults(t *testing.T, cp, dir string, input, want *strings.Builder) {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "java", "-cp", cp, "testdata/ResidualCases.java", dir)
 	cmd.Stdin = strings.NewReader(input.String())
 	var stderr bytes.Buffer
@@ -204,4 +209,66 @@ func TestXSDInputStagesXerces(t *testing.T) {
 	if err != nil || strings.ReplaceAll(string(out), "\r\n", "\n") != want.String() {
 		t.Fatalf("Xerces %v: %s\n%s\nwant %s", err, stderr.String(), out, want.String())
 	}
+}
+
+// These controls are independent of publisher scores. A QName-valued
+// attribute uses the default namespace even if its own name is unqualified.
+func TestXSDQNameValuesXerces(t *testing.T) {
+	cp := os.Getenv("XMLSEC_XERCES_CLASSPATH")
+	if cp == "" {
+		t.Skip("set XMLSEC_XERCES_CLASSPATH to the Xerces XSD 1.1 classpath")
+	}
+	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:q" xmlns:t="urn:q">
+ <xs:element name="fixed" type="xs:QName" fixed="t:blue"/>
+ <xs:element name="empty" type="xs:QName" fixed="blue"/>
+ <xs:element name="enum"><xs:simpleType><xs:restriction base="xs:QName">
+ <xs:enumeration xmlns="urn:q" value="blue"/></xs:restriction></xs:simpleType></xs:element>
+ <xs:element name="attr"><xs:complexType><xs:attribute name="a" type="xs:QName" fixed="t:blue"/></xs:complexType></xs:element>
+ <xs:element name="unique"><xs:complexType><xs:sequence>
+ <xs:element name="v" type="xs:QName" maxOccurs="unbounded" form="qualified" xmlns="urn:q" default="blue"/>
+ </xs:sequence></xs:complexType><xs:unique name="u"><xs:selector xpath="t:v"/><xs:field xpath="."/></xs:unique></xs:element>
+ </xs:schema>`
+	dir := t.TempDir()
+	var input, want strings.Builder
+	for _, edition := range []string{"1.0", edition11} {
+		version := xsd.Version10
+		if edition == edition11 {
+			version = xsd.Version11
+		}
+		schema, err := xsd.Compile(t.Context(), residualDocument(t, "names.xsd", []byte(source)), xsd.CompileOptions{Version: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, ns := range []string{"urn:q", "urn:other", ""} {
+			match := ns == "urn:q"
+			for _, tc := range []struct {
+				name, instance string
+				valid          bool
+			}{
+				{"fixed", `<t:fixed @>blue</t:fixed>`, match},
+				{"empty", `<t:empty @>blue</t:empty>`, ns == ""},
+				{"enum", `<t:enum @>blue</t:enum>`, match},
+				{"attr", `<t:attr @ a="blue"/>`, match},
+				{"unique", `<t:unique @><t:v>blue</t:v><t:v>t:blue</t:v></t:unique>`, !match},
+				{"default", `<t:unique @><t:v/><t:v>blue</t:v></t:unique>`, !match},
+			} {
+				key := fmt.Sprintf("%s%d", tc.name, i)
+				raw := strings.Replace(tc.instance, "@", `xmlns:t="urn:q" xmlns="`+ns+`"`, 1)
+				_, err := schema.Validate(t.Context(), residualDocument(t, key+".xml", []byte(raw)))
+				checkValidity(t, err, xsd.ErrValidation, tc.valid)
+				for ext, data := range map[string]string{".xsd": source, ".xml": raw} {
+					if err := os.WriteFile(filepath.Join(dir, key+ext), []byte(data), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				verdict := "invalid"
+				if tc.valid {
+					verdict = "valid"
+				}
+				fmt.Fprintln(&input, key, edition, true, "-")
+				fmt.Fprintln(&want, key, verdict, "validation")
+			}
+		}
+	}
+	checkXercesResults(t, cp, dir, &input, &want)
 }

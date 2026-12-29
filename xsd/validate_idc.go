@@ -670,15 +670,52 @@ func (vc *validationContext) canonicalFieldKey(ctx context.Context, raw string, 
 		return raw
 	}
 
-	return vc.canonicalValueKey(ctx, raw, fieldNode, typeDef)
+	if value, ns, ok := vc.fieldDefault(fieldNode, raw); ok {
+		// A schema literal uses strict member selection even in a legacy instance.
+		strict := validationContext{version: vc.version, schema: vc.schema}
+		return strict.canonicalValueKey(ctx, value, ns, typeDef)
+	}
+
+	var ns map[string]string
+	if vc.valueConsultsNS(typeDef) {
+		ns = fieldNodeNSContext(fieldNode)
+	}
+
+	return vc.canonicalValueKey(ctx, raw, ns, typeDef)
 }
 
-// canonicalValueKey canonicalizes raw in the value space of td, dispatching on
-// the type's variety (atomic / list / union). fieldNode supplies the namespace
-// context needed to resolve QName/NOTATION prefixes; it may be nil, in which case
-// only the field node's own bindings are unavailable and lexical-only fallback
-// applies for QName-family types.
-func (vc *validationContext) canonicalValueKey(ctx context.Context, raw string, fieldNode xdm.Node, td *typeDefinition) string {
+// fieldDefault returns the original schema literal before augmentation.
+// Instance namespace changes must not change its value or selected member.
+func (vc *validationContext) fieldDefault(node xdm.Node, raw string) (string, map[string]string, bool) {
+	switch n := node.(type) {
+	case *xdm.Element:
+		if decl := vc.actualElemDecl[n]; raw == "" && decl != nil {
+			if decl.Fixed != nil {
+				return *decl.Fixed, decl.FixedNS, true
+			}
+
+			if decl.Default != nil {
+				return *decl.Default, decl.DefaultNS, true
+			}
+		}
+	case *xdm.Attribute:
+		if decl := vc.insertedAttrUse[n]; decl != nil {
+			if decl.Default != nil {
+				return *decl.Default, decl.DefaultNS, true
+			}
+
+			if decl.Fixed != nil {
+				return *decl.Fixed, decl.FixedNS, true
+			}
+		}
+	}
+
+	return "", nil, false
+}
+
+// canonicalValueKey dispatches in the effective type's value space. All list
+// items and union members inherit the same lexical namespace context.
+func (vc *validationContext) canonicalValueKey(ctx context.Context, raw string, ns map[string]string, td *typeDefinition) string {
 	// Dispatch on the RESOLVED variety, walking restriction derivations: a
 	// restriction whose base is an inline list/union keeps Variety==Atomic on the
 	// derived TypeDef, so switching on td.Variety alone would mis-route it to the
@@ -695,7 +732,7 @@ func (vc *validationContext) canonicalValueKey(ctx context.Context, raw string, 
 			return raw
 		}
 
-		return vc.canonicalListKey(ctx, raw, fieldNode, item)
+		return vc.canonicalListKey(ctx, raw, ns, item)
 	case typeVarietyUnion:
 		defer vc.scopeLegacyGMonth(td)()
 
@@ -715,21 +752,21 @@ func (vc *validationContext) canonicalValueKey(ctx context.Context, raw string, 
 		// active member xs:string), "xs:integer xs:string" collapses them, and
 		// memberTypes="intList xs:string" (intList = xs:list itemType="xs:integer")
 		// collapses "5 6" and "+5 06".
-		if m := vc.unionActiveMember(ctx, raw, fieldNode, td); m != nil {
-			return vc.canonicalValueKey(ctx, raw, fieldNode, m)
+		if m := vc.unionMemberInScope(ctx, raw, ns, td); m != nil {
+			return vc.canonicalValueKey(ctx, raw, ns, m)
 		}
 
 		return raw
 	default:
 		if item := vc.builtinListItemType(td); item != nil {
-			return vc.canonicalListKey(ctx, raw, fieldNode, item)
+			return vc.canonicalListKey(ctx, raw, ns, item)
 		}
 
-		return vc.canonicalAtomicKey(raw, fieldNode, td)
+		return vc.canonicalAtomicKey(raw, ns, td)
 	}
 }
 
-func (vc *validationContext) canonicalListKey(ctx context.Context, raw string, fieldNode xdm.Node, item *typeDefinition) string {
+func (vc *validationContext) canonicalListKey(ctx context.Context, raw string, ns map[string]string, item *typeDefinition) string {
 	fields := lexical.XSDFields(raw)
 	// XSD 1.1 (cvc-identity-constraint / §3.11.4): an IDC field's actual value is a
 	// SEQUENCE, so a one-item list is the SAME sequence as the atomic value of that
@@ -739,7 +776,7 @@ func (vc *validationContext) canonicalListKey(ctx context.Context, raw string, f
 	// can never equal an atomic (or a differently-sized list). Version11-gated: XSD
 	// 1.0 keeps the list wrapper for every list (byte-identical to origin).
 	if vc.version == Version11 && len(fields) == 1 {
-		return vc.canonicalValueKey(ctx, fields[0], fieldNode, item)
+		return vc.canonicalValueKey(ctx, fields[0], ns, item)
 	}
 
 	var b strings.Builder
@@ -748,7 +785,7 @@ func (vc *validationContext) canonicalListKey(ctx context.Context, raw string, f
 	b.WriteString(strconv.Itoa(len(fields)))
 
 	for _, f := range fields {
-		key := vc.canonicalValueKey(ctx, f, fieldNode, item)
+		key := vc.canonicalValueKey(ctx, f, ns, item)
 
 		b.WriteString(primitiveKeySeparator)
 		b.WriteString(strconv.Itoa(len(key)))
@@ -793,13 +830,13 @@ const primitiveKeySeparator = "\x01"
 // The value is first whitespace-processed per td's effective whiteSpace facet
 // (resolveWhiteSpace — the same helper the validator uses), so a restriction of
 // xs:string with whiteSpace="collapse" makes "a b" and "a  b" collide. QName/
-// NOTATION then resolve the prefix against fieldNode's in-scope namespaces to a
+// NOTATION then resolve the prefix against the value's in-scope namespaces to a
 // Clark-name key; everything else delegates to lexical.CanonicalKey on the builtin
 // base local, which returns a value-space canonical form for value-comparable
 // types and the whitespace-processed lexical value for lexical-only ones (xs:string
 // family, anyURI, …). An unresolvable type or QName falls back to the raw value
 // (untagged — it can only collide with other equally-unresolvable raw values).
-func (vc *validationContext) canonicalAtomicKey(raw string, fieldNode xdm.Node, td *typeDefinition) string {
+func (vc *validationContext) canonicalAtomicKey(raw string, ns map[string]string, td *typeDefinition) string {
 	builtinLocal := builtinBaseLocal(td)
 	if builtinLocal == "" {
 		return raw
@@ -809,23 +846,13 @@ func (vc *validationContext) canonicalAtomicKey(raw string, fieldNode xdm.Node, 
 	normalized := lexical.NormalizeWhiteSpace(raw, resolveWhiteSpace(td))
 
 	if builtinLocal == lexicon.TypeQName || builtinLocal == lexicon.TypeNotation {
-		ns := fieldNodeNSContext(fieldNode)
 		// normalized is already whitespace-processed by normalizeWhiteSpace above
 		// (QName/NOTATION have whiteSpace="collapse", so leading/trailing XSD
 		// whitespace is gone). Resolve it directly, re-trimming with no
 		// strings.TrimSpace, which strips Unicode whitespace (e.g. NBSP) that is
 		// NOT XSD whitespace and would corrupt the canonical key — producing false
 		// duplicate/keyref diagnostics for QName values containing such characters.
-		//
-		// resolveNotationOrQNameValue applies the unprefixed-NOTATION
-		// default-namespace resolution (ns[""]) so two NOTATION values whose
-		// canonical names agree — a prefixed p:jpeg and an unprefixed jpeg under a
-		// default namespace urn:p — collide on the same key and an xs:unique/xs:key
-		// duplicate is caught, consistent with the facet comparison paths. xs:QName
-		// keeps the no-default value-space rule (the helper's TypeNotation gate
-		// leaves the QName branch on resolveLexicalQName). xs:QName and xs:NOTATION
-		// are DISTINCT primitives, so the tag keeps their same-Clark-name values apart.
-		qn, err := resolveNotationOrQNameValue(normalized, builtinLocal, ns)
+		qn, err := resolveLexicalQName(normalized, ns)
 		if err != nil {
 			return raw
 		}
@@ -846,7 +873,7 @@ func (vc *validationContext) canonicalAtomicKey(raw string, fieldNode xdm.Node, 
 // DIRECT member (declaration order) the value fully VALIDATES against — matching
 // validateUnionValue's active-member semantics. Members are NOT pre-flattened:
 // each direct member (resolved through the base chain via resolveUnionMembers) is
-// validated AS-IS via the validator's full path (typeAcceptsValue → validateValue:
+// validated AS-IS via the validator's full path (unionMemberAccepts → validateValue:
 // lexical space AND the member's own facets AND, for a nested-union member, that
 // union's wrapper facets and its own member resolution). So a nested-union member
 // whose wrapper restriction rejects the value by FACET is correctly skipped — a
@@ -861,44 +888,17 @@ func (vc *validationContext) canonicalAtomicKey(raw string, fieldNode xdm.Node, 
 // namespaces. Returns nil when no member accepts raw (the caller then falls back
 // to the raw value).
 func (vc *validationContext) unionActiveMember(ctx context.Context, raw string, fieldNode xdm.Node, td *typeDefinition) *typeDefinition {
-	for _, m := range resolveUnionMembers(td) {
-		if m == nil {
-			continue
-		}
+	return vc.unionMemberInScope(ctx, raw, fieldNodeNSContext(fieldNode), td)
+}
 
-		if vc.typeAcceptsValue(ctx, m, raw, fieldNode) {
-			return m
+func (vc *validationContext) unionMemberInScope(ctx context.Context, raw string, ns map[string]string, td *typeDefinition) *typeDefinition {
+	for _, member := range resolveUnionMembers(td) {
+		if member != nil && unionMemberAccepts(ctx, raw, ns, member, vc.schema, vc.version, vc.allowXSD10LegacyGMonthInstance) {
+			return member
 		}
 	}
 
 	return nil
-}
-
-// typeAcceptsValue reports whether a value is valid against a simple type using
-// the validator's full validation path (lexical space, facets, list/union
-// varieties), suppressing all diagnostics. It mirrors what validateValue does in
-// the content validator, so IDC active-member selection cannot diverge from
-// validation. fieldNode's in-scope namespaces are passed as the value's namespace
-// context so QName/NOTATION facets (e.g. enumerations of prefixed names) resolve
-// against the same bindings the instance value uses.
-func (vc *validationContext) typeAcceptsValue(ctx context.Context, td *typeDefinition, raw string, fieldNode xdm.Node) bool {
-	// Thread the live validation's VERSION and SCHEMA into the diagnostic-
-	// suppressing throwaway context so IDC union active-member selection resolves
-	// exactly as the main content validator did: a 1.1-only lexical form (e.g.
-	// "+INF" for xs:float/xs:double, year "0000", xs:dateTimeStamp) is accepted as
-	// its member under Version11 and rejected under Version10, and a schema-aware
-	// cast in a member's facet/assertion (castable as t:T) resolves against the
-	// real schema. Mirrors the compile-time throwaway contexts that reach
-	// validateValue (built with schema: c.schema).
-	tvc := &validationContext{
-		errorHandler:                   discardDiagnostics{},
-		suppressDepth:                  1,
-		version:                        vc.version,
-		schema:                         vc.schema,
-		allowXSD10LegacyGMonthInstance: vc.allowXSD10LegacyGMonthInstance,
-	}
-
-	return validateValue(ctx, raw, fieldNodeNSContext(fieldNode), td, "", "", 0, tvc) == nil
 }
 
 // fieldNodeNSContext returns the in-scope namespace bindings visible at an IDC

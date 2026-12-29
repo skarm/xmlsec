@@ -75,8 +75,24 @@ type CompileOptions struct {
 	// RequireConsistentLocations rejects different instance hints for the
 	// same namespace, including the absent namespace. It compares URI strings
 	// after XSD whitespace collapse, without resolving them against a base.
-	// XSD 1.0 also rejects late hints even when the locations agree.
+	// Requires nonempty lists of complete xsi:schemaLocation pairs.
 	RequireConsistentLocations bool
+	// AllowRepeatedLocations permits an XSD 1.0 hint after namespace use
+	// only if the same location was supplied before use and all hints for
+	// that namespace agree after whitespace collapse. Relative references
+	// are compared literally. XSD 1.1 ignores this option.
+	AllowRepeatedLocations bool
+	// AllowLegacyGMonth extends XSD 1.1 instance validation to accept the
+	// older --MM-- spelling with an optional time zone, as in XSD 1.0 mode.
+	// This compatibility extension applies only to unfaceted types, including
+	// enclosing lists and unions. Schema literals and casts remain strict.
+	AllowLegacyGMonth bool
+	// UseLegacyPatternClasses selects the XSD 1.0 engine's Unicode 3.0
+	// general categories, digit escapes and BMP-only IsPrivateUse block
+	// for XSD 1.1 pattern facets. In this compatibility mode neither \d nor
+	// \D matches supplementary characters. Other blocks, the 1.1 grammar
+	// and XPath expressions are unaffected. Ignored for XSD 1.0.
+	UseLegacyPatternClasses bool
 }
 
 // Schema is an immutable compiled schema, safe to validate concurrently.
@@ -86,6 +102,8 @@ type Schema struct {
 	version                    Version
 	attributeDefaults          bool
 	requireConsistentLocations bool
+	allowRepeatedLocations     bool
+	allowLegacyGMonth          bool
 
 	targetNamespace   string
 	elemFormQualified bool // elementFormDefault="qualified"
@@ -146,6 +164,7 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 
 	compiler := schemaCompileOptions{
 		Version: options.Version, Diagnostics: &diagnostic,
+		legacyPatternClasses: options.Version == Version11 && options.UseLegacyPatternClasses,
 	}
 
 	if err := checkInput(ctx, schema, options.XMLLimits); err != nil {
@@ -206,6 +225,8 @@ func Compile(ctx context.Context, schema *document.Document, options CompileOpti
 	compiled.limits = options.XMLLimits
 	compiled.attributeDefaults = attributeDefaults
 	compiled.requireConsistentLocations = options.RequireConsistentLocations
+	compiled.allowRepeatedLocations = options.Version == Version10 && options.AllowRepeatedLocations
+	compiled.allowLegacyGMonth = options.Version == Version10 || options.AllowLegacyGMonth
 
 	return compiled, nil
 }

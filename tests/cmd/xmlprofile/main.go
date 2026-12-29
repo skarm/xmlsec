@@ -41,11 +41,14 @@ func catalogLimits() document.Limits {
 type suite struct {
 	root                       *os.Root
 	requireConsistentLocations bool
+	allowRepeatedLocations     bool
+	allowLegacyGMonth          bool
+	legacyPatternClasses       bool
 }
 
 func main() {
 	if len(os.Args) != 3 {
-		panic("usage: xmlprofile xml|xsd|xsd-consistent|xsd-review DIRECTORY")
+		panic("usage: xmlprofile xml|xsd[-consistent][-legacy-month][-legacy-classes][-repeat]|xsd-review DIRECTORY")
 	}
 
 	root, e := os.OpenRoot(os.Args[2])
@@ -58,7 +61,14 @@ func main() {
 
 	var err error
 
-	switch os.Args[1] {
+	mode, repeat := strings.CutSuffix(os.Args[1], "-repeat")
+
+	mode, legacyClasses := strings.CutSuffix(mode, "-legacy-classes")
+	if (legacyClasses || repeat) && (mode == "xml" || mode == "xsd-review") {
+		panic("unknown catalog")
+	}
+
+	switch mode {
 	case "xml":
 		err = s.xmlCatalog(context.Background())
 	case "xsd-review":
@@ -68,8 +78,11 @@ func main() {
 		if err == nil {
 			fmt.Fprintln(os.Stderr, "Reviewed XSD observations", counts)
 		}
-	case "xsd", "xsd-consistent":
-		s.requireConsistentLocations = os.Args[1] == "xsd-consistent"
+	case "xsd", "xsd-consistent", "xsd-legacy-month", "xsd-consistent-legacy-month":
+		s.legacyPatternClasses = legacyClasses
+		s.allowRepeatedLocations = repeat
+		s.requireConsistentLocations = strings.HasPrefix(mode, "xsd-consistent")
+		s.allowLegacyGMonth = strings.HasSuffix(mode, "-legacy-month")
 		err = s.schemas(context.Background(), printObservation)
 	default:
 		panic("unknown catalog")

@@ -332,7 +332,7 @@ func acceptsXSD10LegacyGMonthInstance(value, builtinLocal string, td *typeDefini
 }
 
 func xsd10LegacyGMonthCurrentLexicalForType(value, builtinLocal string, td *typeDefinition, allow bool, version Version) (string, bool) {
-	if !allow || version != Version10 || builtinLocal != lexicon.TypeGMonth {
+	if !allow || builtinLocal != lexicon.TypeGMonth {
 		return "", false
 	}
 	// XSTS bug-6901-era XSD 1.0 cases accept legacy "--MM--" instance values, but
@@ -392,7 +392,7 @@ func resolveUnionMembers(td *typeDefinition) []*typeDefinition {
 // all nested members. Preserve the same choice when building identity keys.
 func (vc *validationContext) scopeLegacyGMonth(td *typeDefinition) func() {
 	previous := vc.allowXSD10LegacyGMonthInstance
-	vc.allowXSD10LegacyGMonthInstance = previous && vc.version == Version10 && typeChainHasNoFacets(td)
+	vc.allowXSD10LegacyGMonthInstance = previous && typeChainHasNoFacets(td)
 
 	return func() { vc.allowXSD10LegacyGMonthInstance = previous }
 }

@@ -122,7 +122,8 @@ publisher disagreements and 197 non-binary assessments in the raw results.
 application policy across one validation. Each namespace, including the
 absent namespace, can have only one location string after XSD whitespace
 collapse. A repeat is allowed subject to the existing XSD 1.0 ordering
-rule. Relative references are compared as strings, without resolving
+rule unless the repeat option below is selected. Relative references
+are compared as strings, without resolving
 against a base or accessing the network. The check cannot establish
 that two strings refer to the same resource. It disables plans that
 would validate independent records without sharing the hint history.
@@ -141,6 +142,33 @@ checks both policies against those seven original instances. The
 continues to ignore later hints, and the registers above report only
 that default run.
 
+### Repeated location hints in XSD 1.0
+
+The default 1.0 order check continues to reject hints supplied after
+namespace use. For compatibility with Xerces on addB163.v, enable
+`CompileOptions.AllowRepeatedLocations`. A later hint must match a
+location supplied before the first use of its namespace. All earlier
+hints for that namespace must agree. This includes the absent namespace.
+Whitespace collapses before comparison, so `p.xsd` and `./p.xsd` remain
+distinct. No reference is resolved or fetched. The option has no effect
+in 1.1.
+
+Either active location policy requires complete, nonempty lists of
+namespace/location pairs in `xsi:schemaLocation`. Earlier consistency
+checks silently discarded a trailing namespace and accepted empty lists.
+The [location tests](../xsd/location_repeat_test.go) cover these errors,
+conflicting early hints, late repeats and the need for whole-document
+state. The [publisher controls](../tests/cmd/xmlprofile/residual_test.go)
+check all six residual location cases in 1.0. Only addB163.v changes.
+
+Across 81,226 observations, allowing repeats alone produced **80,984
+matches and 45 differences**. With both legacy month and pattern classes,
+the result was **81,008 matches and 21 differences**. All 25 changed
+outcomes moved from disagreement to agreement. Enabling consistent
+locations as well yielded **81,011 matches and 18 differences**, including
+the two stable location regressions above. The default profile and its
+open-case register are unchanged.
+
 ### Fixed values and unique keys for legacy gMonth instances
 
 The [restricted list and union controls](../xsd/catalog_test.go) reproduced
@@ -151,8 +179,54 @@ both containers and accepting the list against `fixed="--03"`. The same
 selection error made a unique key collide with `--03`. Both comparisons
 now preserve the original choice of member. An unrestricted 1.0 list
 still compares the two month spellings as equal. XSD 1.1 keeps them
-distinct. These controls leave both original 1.1 gMonth differences
-visible.
+distinct by default. Three additional controls cover the same error
+inside nested unions and across two different list members. Comparison
+now carries the restrictions from each enclosing type down to the
+selected leaf. The normalized annotation retains the instance spelling
+while the atomic item provides a lexical form its primitive can decode.
+
+### Optional legacy month spelling
+
+[CompileOptions.AllowLegacyGMonth](../xsd/schema.go) opts XSD 1.1
+instances into the existing XSD 1.0 compatibility behavior. For example,
+`--05---05:00` and `--05-05:00` then denote the same month. This extends
+the [XSD 1.1 lexical space](https://www.w3.org/TR/xmlschema11-2/#gMonth).
+The month and timezone still have to be valid. A facet on the month or
+on an enclosing list or union disables this extension. Casts, schema
+defaults, fixed literals and facet literals keep the standard grammar.
+
+On the same 81,226 observations, this option alone produced **80,985
+matches and 44 differences**. Only the queried XSD 1.1 instances
+`gMonth002_2061.v` and `gMonth004_2063.v` changed. The
+[residual replay](../tests/cmd/xmlprofile/residual_test.go) checks the
+original documents in both modes. With both this option and
+`RequireConsistentLocations`, the result was **80,988 matches and 41
+differences**, including the two new stable differences described above.
+Neither option changes the 20 input failures or the 177 exclusions.
+The default register retains both month differences.
+
+### Optional legacy pattern classes
+
+[CompileOptions.UseLegacyPatternClasses](../xsd/schema.go) supports schemas
+written for the older XSD 1.0 character tables but using 1.1 syntax.
+It applies the engine's Unicode 3.0 general category ranges, limits
+`IsPrivateUse` to U+E000 through U+F8FF and preserves the historical
+digit rules. In this mode both `\d` and `\D` exclude supplementary
+characters. Negating a general category still complements that
+category's ranges. This can admit characters excluded by a modern
+negative class. Use the option only for explicit compatibility needs.
+The XSD 1.1 grammar, other block names and XPath expressions keep their
+usual semantics. The [local controls](../xsd/legacy_pattern_test.go)
+cover imports, cache separation, class subtraction and grammar errors.
+
+Across 81,226 observations, this option alone yielded **81,005 matches
+and 24 differences**. Exactly 22 queried 1.1 regex results changed,
+all from disagreement to agreement. Enabling `AllowLegacyGMonth` as
+well gave **81,007 matches and 22 differences**. With both options and
+`RequireConsistentLocations`, there were **81,010 matches and 19
+differences**, including the two stable location regressions above.
+The [default register](xsd-open-cases.tsv) and the independent Xerces
+results still describe the normal Unicode behavior.
 
 ### Changes since the 80,914-match run
 
@@ -545,6 +619,17 @@ the 46 original verdicts separate from the following controls.
   it and rejects the literal `jpeg` at validation. This isolates a difference
   in rejection stage without the other union members of the original case.
 
+The [QName controls](../xsd/qname_value_test.go) isolate a related issue
+outside the catalog. An unprefixed QName uses the default namespace in
+scope at its source. Enumeration and fixed values use schema bindings,
+while explicit content uses instance bindings. This also applies inside
+lists and unions. Identity constraints now compare inserted defaults
+using the original schema literal and bindings. XSD 1.1 assertions get a
+fresh prefix when a nonempty schema default namespace differs from the
+instance binding. The [Xerces controls](../tests/cmd/xmlprofile/residual_xerces_test.go)
+agree on all 36 fixed, enumeration and uniqueness cases across 1.0 and
+1.1. These controls are separate from the catalog counts.
+
 ## Reproduction
 
 Use an isolated directory D containing these inputs. The command reads
@@ -565,9 +650,17 @@ go run ./tests/cmd/xmlprofile xml "$D" > "$D/xml.tsv"
 go run ./tests/cmd/xmlprofile xsd "$D" > "$D/xsd.tsv"
 go run ./tests/cmd/xmlprofile xsd-review "$D" > "$D/review.tsv"
 go run ./tests/cmd/xmlprofile xsd-consistent "$D" > "$D/consistent.tsv"
+go run ./tests/cmd/xmlprofile xsd-legacy-month "$D" > "$D/legacy-month.tsv"
+go run ./tests/cmd/xmlprofile xsd-consistent-legacy-month "$D" > "$D/consistent-legacy-month.tsv"
+go run ./tests/cmd/xmlprofile xsd-legacy-classes "$D" > "$D/legacy-classes.tsv"
+go run ./tests/cmd/xmlprofile xsd-legacy-month-legacy-classes "$D" > "$D/month-classes.tsv"
+go run ./tests/cmd/xmlprofile xsd-consistent-legacy-month-legacy-classes "$D" > "$D/consistent-month-classes.tsv"
+go run ./tests/cmd/xmlprofile xsd-repeat "$D" > "$D/repeat.tsv"
+go run ./tests/cmd/xmlprofile xsd-legacy-month-legacy-classes-repeat "$D" > "$D/month-classes-repeat.tsv"
+go run ./tests/cmd/xmlprofile xsd-consistent-legacy-month-legacy-classes-repeat "$D" > "$D/consistent-month-classes-repeat.tsv"
 # Put the three Xerces replay jars listed above in D/peer and use a JDK with source-file launch.
 XMLSEC_XMLPROFILE_DIR="$D" XMLSEC_XERCES_CLASSPATH="$D/peer/*" \
-  go test -count=1 -v -run '^TestXSD(CatalogReview|ConsistentLocations|Residual(Causes|Xerces)|InputStagesXerces|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?)$' ./tests/cmd/xmlprofile
+  go test -count=1 -v -run '^TestXSD(CatalogReview|ConsistentLocations|Residual(Causes|Xerces)|InputStagesXerces|IncompleteAssessments|Unscored|DeclaredAttributes(Xerces)?|QNameValuesXerces)$' ./tests/cmd/xmlprofile
 go test -count=1 -tags interop ./c14n -run TestXML11Canonicalization
 go test -count=1 -tags interop ./document -run 'TestXMLContracts|TestXMLListTypesLibxml'
 go test -count=1 -tags interop ./tests/interop -run TestXML11JAXP -suite portable,xmlsec

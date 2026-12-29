@@ -236,6 +236,21 @@ func checkInstanceResidual(t *testing.T, s suite, g group, instance test, ref, v
 	if strings.HasPrefix(instance.Name, "addB") {
 		// Only the root hint is loaded. Later hints after namespace use are
 		// errors in 1.0, including an identical location in addB163.
+		compat := s
+		compat.allowRepeatedLocations = true
+		seen := false
+		compat.runGroup(t.Context(), ref, g, "1.0", func(o observation) {
+			if o.entry.Name == instance.Name {
+				seen = true
+				checkValidity(t, o.err, xsd.ErrValidation, instance.Name == "addB163.v")
+				if o.status != "ok" {
+					t.Fatalf("repeat profile %s: %v", instance.Name, o.err)
+				}
+			}
+		})
+		if !seen {
+			t.Fatalf("missing repeat control %s", instance.Name)
+		}
 		if version == edition11 {
 			validate(raw, "1.0", false)
 		} else {
@@ -250,6 +265,26 @@ func checkInstanceResidual(t *testing.T, s suite, g group, instance test, ref, v
 		edited := append(bytes.Clone(raw[:last[0]]), raw[last[1]:]...)
 		validate(edited, "1.0", true)
 		return
+	}
+	if ref == "msMeta/Regex_w3c.xml" || instance.Name == "gMonth002_2061.v" || instance.Name == "gMonth004_2063.v" {
+		// Recheck the original publisher input under just the applicable
+		// compatibility option. Keep the default mismatch above.
+		compat := s
+		compat.legacyPatternClasses = ref == "msMeta/Regex_w3c.xml"
+		compat.allowLegacyGMonth = !compat.legacyPatternClasses
+		seen := false
+		compat.runGroup(t.Context(), ref, g, version, func(o observation) {
+			if o.entry.Name == instance.Name {
+				seen = true
+				checkValidity(t, o.err, xsd.ErrValidation, wantValid)
+				if o.status != "ok" {
+					t.Fatal(instance.Name, o.status)
+				}
+			}
+		})
+		if !seen {
+			t.Fatal(instance.Name, "missing observation")
+		}
 	}
 	var edited []byte
 	switch instance.Name {

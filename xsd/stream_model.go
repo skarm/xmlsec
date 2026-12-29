@@ -19,7 +19,7 @@ type StreamDocumentModel struct {
 func (s *Schema) PlanStreamDocument(root, namedType document.Name) (StreamDocumentModel, bool) {
 	var model StreamDocumentModel
 	// Location consistency requires shared state across records.
-	if s == nil || s.elements == nil || s.requireConsistentLocations {
+	if s == nil || s.elements == nil || s.requireConsistentLocations || s.allowRepeatedLocations {
 		return model, false
 	}
 

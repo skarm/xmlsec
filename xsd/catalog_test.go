@@ -223,6 +223,14 @@ func TestNotationInstanceTypes(t *testing.T) {
 	check(s, "mixed", "42", true)
 }
 
+func gMonthOptions() []xsd.CompileOptions {
+	return []xsd.CompileOptions{
+		{Version: xsd.Version10},
+		{Version: xsd.Version11},
+		{Version: xsd.Version11, AllowLegacyGMonth: true},
+	}
+}
+
 func TestGMonthUnionAnnotation(t *testing.T) {
 	const source = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
 		<xs:simpleType name="monthOrText"><xs:union memberTypes="xs:gMonth xs:string"/></xs:simpleType>
@@ -233,8 +241,9 @@ func TestGMonthUnionAnnotation(t *testing.T) {
 		<xs:element name="limited" type="restricted"/>
 		<xs:element name="fallback" type="monthOrText" default="--03--"/>
 	</xs:schema>`
-	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
-		s := schema(t, source, xsd.CompileOptions{Version: v})
+	for _, opts := range gMonthOptions() {
+		v := opts.Version
+		s := schema(t, source, opts)
 		check := func(raw string, want ...string) {
 			t.Helper()
 			doc := xml(t, raw)
@@ -253,7 +262,7 @@ func TestGMonthUnionAnnotation(t *testing.T) {
 			}
 		}
 		legacy := "string"
-		if v == xsd.Version10 {
+		if v == xsd.Version10 || opts.AllowLegacyGMonth {
 			legacy = "gMonth"
 		}
 		check("<doc>--03-- --05---05:00 --03 --13--</doc>", legacy, legacy, "gMonth", "string")
@@ -276,16 +285,23 @@ func TestGMonthRestrictedFixedComparison(t *testing.T) {
 		<xs:simpleType name="months"><xs:list itemType="monthOrText"/></xs:simpleType>
 		<xs:simpleType name="limited"><xs:restriction base="months"><xs:length value="1"/></xs:restriction></xs:simpleType>
 		<xs:simpleType name="patterned"><xs:restriction base="monthOrText"><xs:pattern value=".*"/></xs:restriction></xs:simpleType>
+		<xs:simpleType name="nested"><xs:union memberTypes="patterned xs:integer"/></xs:simpleType>
+		<xs:simpleType name="legacyList"><xs:restriction base="months"><xs:pattern value="..03.."/></xs:restriction></xs:simpleType>
+		<xs:simpleType name="mixed"><xs:union memberTypes="legacyList months"/></xs:simpleType>
+		<xs:element name="same" type="nested" fixed="--03--"/>
+		<xs:element name="different" type="nested" fixed="--03"/>
+		<xs:element name="cross" type="mixed" fixed="--03"/>
 		<xs:element name="list" type="limited" fixed="--03--"/>
 		<xs:element name="union" type="patterned" fixed="--03--"/>
 		<xs:element name="modern" type="limited" fixed="--03"/>
 		<xs:element name="plain" type="months" fixed="--03"/>
 	</xs:schema>`
-	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
-		s := schema(t, source, xsd.CompileOptions{Version: v})
-		for _, name := range []string{"list", "union", "modern", "plain"} {
+	for _, opts := range gMonthOptions() {
+		v := opts.Version
+		s := schema(t, source, opts)
+		for _, name := range []string{"list", "union", "modern", "plain", "same", "different", "cross"} {
 			_, err := s.Validate(t.Context(), xml(t, "<"+name+">--03--</"+name+">"))
-			valid := name == "list" || name == "union" || name == "plain" && v == xsd.Version10
+			valid := name == "same" || name == "list" || name == "union" || name == "plain" && (v == xsd.Version10 || opts.AllowLegacyGMonth)
 			if valid && err != nil || !valid && !errors.Is(err, xsd.ErrValidation) {
 				t.Errorf("edition %v %s: valid=%t got %v", v, name, valid, err)
 			}
@@ -302,16 +318,17 @@ func TestGMonthRestrictedUnique(t *testing.T) {
 		<xs:element name="m" type="limited" maxOccurs="unbounded"/></xs:sequence></xs:complexType>
 		<xs:unique name="u"><xs:selector xpath="m"/><xs:field xpath="."/></xs:unique>
 		</xs:element></xs:schema>`
-	for _, v := range []xsd.Version{xsd.Version10, xsd.Version11} {
+	for _, opts := range gMonthOptions() {
+		v := opts.Version
 		for _, restricted := range []bool{false, true} {
 			src := source
 			if !restricted {
 				src = strings.Replace(src, `type="limited"`, `type="months"`, 1)
 			}
-			s := schema(t, src, xsd.CompileOptions{Version: v})
+			s := schema(t, src, opts)
 			for _, second := range []string{"--03", "--03--"} {
 				_, err := s.Validate(t.Context(), xml(t, "<root><m>--03--</m><m>"+second+"</m></root>"))
-				valid := second == "--03" && (restricted || v == xsd.Version11)
+				valid := second == "--03" && (restricted || v == xsd.Version11 && !opts.AllowLegacyGMonth)
 				if valid && err != nil || !valid && !errors.Is(err, xsd.ErrValidation) {
 					t.Errorf("edition %v restricted=%t second=%q valid=%t got %v", v, restricted, second, valid, err)
 				}
@@ -351,6 +368,51 @@ func TestNotationUnionFallback(t *testing.T) {
 	for _, annotation := range []xsd.Annotation{a, cast} {
 		if len(annotation.Values) != 3 || annotation.Values[0].Type.Local != "image" || annotation.Values[0].QName.Local != "jpeg" || annotation.Values[1].Primitive.Local != "string" || annotation.Values[2].Primitive.Local != "string" {
 			t.Errorf("unexpected active members: %+v", annotation.Values)
+		}
+	}
+}
+
+func TestLegacyGMonthInstanceOnly(t *testing.T) {
+	const head = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">`
+	const tail = `</xs:schema>`
+	const month = `<xs:element name="m" type="xs:gMonth"`
+	const source = head + month + `/>
+		<xs:attribute name="a" type="xs:gMonth" fixed="--03Z"/>
+		<xs:element name="restricted"><xs:simpleType><xs:restriction base="xs:gMonth">
+		<xs:pattern value=".*"/></xs:restriction></xs:simpleType></xs:element>` + tail
+	for _, opts := range gMonthOptions() {
+		s := schema(t, source, opts)
+		legacy := opts.Version == xsd.Version10 || opts.AllowLegacyGMonth
+		for raw, valid := range map[string]bool{
+			"<m>--03</m>":                     true,
+			"<m>--03--</m>":                   legacy,
+			"<m> --05---05:00 </m>":           legacy,
+			"<m>--12--+14:00</m>":             legacy,
+			"<m>--12--+14:01</m>":             false,
+			"<m>--00--</m>":                   false,
+			"<m>--13--</m>":                   false,
+			"<m>--03---</m>":                  false,
+			"<restricted>--03--</restricted>": false,
+		} {
+			_, err := s.Validate(t.Context(), xml(t, raw))
+			if valid && err != nil || !valid && !errors.Is(err, xsd.ErrValidation) {
+				t.Errorf("%+v %s valid=%t got %v", opts, raw, valid, err)
+			}
+		}
+		a, err := s.ValidateAttribute(t.Context(), document.Name{Local: "a"}, "--03--Z", nil)
+		if legacy && err != nil || !legacy && !errors.Is(err, xsd.ErrValidation) {
+			t.Errorf("%+v fixed attribute: %v", opts, err)
+		}
+		if legacy && (a.Normalized != "--03--Z" || len(a.Values) != 1 || a.Values[0].Lexical != "--03Z") {
+			t.Errorf("%+v attribute annotation: %+v", opts, a)
+		}
+		for _, decl := range []string{
+			month + ` default="--03--"/>`, month + ` fixed="--03--"/>`,
+			`<xs:simpleType name="m"><xs:restriction base="xs:gMonth"><xs:enumeration value="--03--"/></xs:restriction></xs:simpleType>`,
+		} {
+			if _, err := xsd.Compile(t.Context(), xml(t, head+decl+tail), opts); !errors.Is(err, xsd.ErrSchema) {
+				t.Errorf("%+v %s: %v", opts, decl, err)
+			}
 		}
 	}
 }

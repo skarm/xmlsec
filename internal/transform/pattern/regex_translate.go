@@ -716,13 +716,13 @@ func translateRegexEscape(runes []rune, start int, ignoreCase bool, syntax regex
 
 		return xpathRegexNameCharClassNeg, simpleEscapeRunes, nil
 	case 'd':
-		if syntax == schema10Syntax {
+		if syntax.legacyClasses() {
 			return "[" + xsd10UnicodeCategoryRanges["Nd"] + "]", simpleEscapeRunes, nil
 		}
 
 		return decimalDigitClass, simpleEscapeRunes, nil
 	case 'D':
-		if syntax == schema10Syntax {
+		if syntax.legacyClasses() {
 			return "[^" + xsd10UnicodeCategoryRanges["Nd"] + schemaSupplementaryRange + "]", simpleEscapeRunes, nil
 		}
 
@@ -796,7 +796,7 @@ func processCharClass(runes []rune, syntax regexSyntax) (string, error) {
 		return "", err
 	}
 
-	if syntax == schema11Syntax {
+	if syntax == schema11Syntax || syntax == schema11LegacyClasses {
 		switch result {
 		case "[]":
 			return "[^" + matchAnyCharRange + "]", nil
@@ -972,13 +972,13 @@ func translateClassEscape(runes []rune, start int, syntax regexSyntax) (string, 
 
 		return xpathRegexNameCharRangeNeg, simpleEscapeRunes, nil
 	case 'd':
-		if syntax == schema10Syntax {
+		if syntax.legacyClasses() {
 			return xsd10UnicodeCategoryRanges["Nd"], simpleEscapeRunes, nil
 		}
 
 		return decimalDigitClass, simpleEscapeRunes, nil
 	case 'D':
-		if syntax == schema10Syntax {
+		if syntax.legacyClasses() {
 			return schema10NonDigitRange, simpleEscapeRunes, nil
 		}
 

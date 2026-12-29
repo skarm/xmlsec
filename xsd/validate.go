@@ -219,13 +219,13 @@ func (s *Schema) validateInstance(ctx context.Context, instance *document.Docume
 	root := owned.DocumentElement()
 
 	if s.version == Version10 || s.requireConsistentLocations {
-		var hints instanceLocations
+		hints := instanceLocations{strict: s.requireConsistentLocations, allowRepeat: s.allowRepeatedLocations}
 		if s.version == Version10 {
 			hints.used = make(map[string]bool)
 		}
 
-		if s.requireConsistentLocations {
-			hints.locations = make(map[string]string)
+		if hints.strict || hints.allowRepeat {
+			hints.locations = make(map[string]locationHint)
 		}
 
 		if err := hints.check(ctx, root); err != nil {
@@ -592,6 +592,8 @@ func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]stri
 		return nil, value, err
 	}
 
+	allowLegacyGMonth = allowLegacyGMonth && t.schema.allowLegacyGMonth
+
 	for base := td; base != nil; base = base.BaseType {
 		switch {
 		case base.ItemType != nil:
@@ -608,7 +610,7 @@ func (t *valueTyper) values(td *typeDefinition, value string, ns map[string]stri
 				return t.listValues(item, value, ns, false)
 			}
 
-			return t.atomicValue(td, base.Name.Local, value, ns)
+			return t.atomicValue(td, base.Name.Local, value, ns, allowLegacyGMonth)
 		}
 	}
 
@@ -654,7 +656,7 @@ func (t *valueTyper) unionValues(td *typeDefinition, value string, ns map[string
 	return nil, value, nil
 }
 
-func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns map[string]string) ([]AtomicValue, string, error) {
+func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns map[string]string, allowLegacyGMonth bool) ([]AtomicValue, string, error) {
 	normalized := normalizedValue(td, builtin, value)
 	if err := t.charge(1, len(normalized)); err != nil {
 		return nil, normalized, err
@@ -665,6 +667,12 @@ func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns m
 	}
 
 	item := AtomicValue{Type: typeName(td), Primitive: xsdName(builtin), Lexical: normalized}
+	// Keep the instance spelling in Annotation.Normalized. Consumers must
+	// still be able to decode the atomic item with its declared primitive.
+	if current, ok := xsd10LegacyGMonthCurrentLexicalForType(normalized, builtin, td, allowLegacyGMonth, t.schema.version); ok {
+		item.Lexical = current
+	}
+
 	if builtin == lexicon.TypeQName || builtin == lexicon.TypeNotation {
 		prefix, local, qualified := strings.Cut(normalized, ":")
 		if !qualified {
@@ -681,12 +689,23 @@ func (t *valueTyper) atomicValue(td *typeDefinition, builtin, value string, ns m
 // Applications may independently require a single location per namespace.
 // Both maps are scoped to one assessment. Neither mode dereferences hints.
 type instanceLocations struct {
-	used      map[string]bool
-	locations map[string]string
+	used                map[string]bool
+	locations           map[string]locationHint
+	strict, allowRepeat bool
+}
+
+type locationHint struct {
+	value     string
+	ambiguous bool
 }
 
 func (h instanceLocations) record(namespace, location string) error {
+	prior, seen := h.locations[namespace]
 	if h.used[namespace] {
+		if h.allowRepeat && seen && prior.value == location && !prior.ambiguous {
+			return nil
+		}
+
 		if namespace == "" {
 			return errors.New("late xsi:noNamespaceSchemaLocation")
 		}
@@ -695,11 +714,17 @@ func (h instanceLocations) record(namespace, location string) error {
 	}
 
 	if h.locations != nil {
-		if prior, ok := h.locations[namespace]; ok && prior != location {
-			return errors.New("conflicting schema locations for one namespace")
+		if seen && prior.value != location {
+			if h.strict {
+				return errors.New("conflicting schema locations for one namespace")
+			}
+			// Conflicting early hints were already allowed. No later hint can
+			// count as a repeat unless the namespace has a unique location.
+			prior.ambiguous = true
 		}
 
-		h.locations[namespace] = location
+		prior.value = location
+		h.locations[namespace] = prior
 	}
 
 	return nil
@@ -718,6 +743,10 @@ func (h instanceLocations) check(ctx context.Context, e *xdm.Element) error {
 
 	if value, ok := e.GetAttributeNS(attrSchemaLocation, InstanceNamespace); ok {
 		tokens := xsiSchemaLocationTokens(value)
+		if h.locations != nil && (len(tokens) == 0 || len(tokens)%2 != 0) {
+			return errors.New("xsi:schemaLocation requires complete namespace and location pairs")
+		}
+
 		for i := 0; i+1 < len(tokens); i += 2 {
 			if err := h.record(tokens[i], tokens[i+1]); err != nil {
 				return err
