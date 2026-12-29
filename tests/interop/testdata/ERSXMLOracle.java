@@ -49,35 +49,49 @@ class ERSXMLOracle {
         byte[] signed(int index, byte[] claim) throws Exception;
     }
 
-    static byte[] record(long at, byte[] ciphertext, Token tsa, boolean wrongLink) throws Exception {
+    static byte[] record(long at, byte[] ciphertext, Token tsa, int wrongLink, boolean structured) throws Exception {
         var doc = parse(("<EvidenceRecord xmlns=\"" + NS + "\" Version=\"1.0\"/>").getBytes(UTF_8));
         var info = add(doc.getDocumentElement(), "EncryptionInformation");
-        add(info, "EncryptionInformationType").setTextContent("1.2.3.4.99");
-        add(info, "EncryptionInformationValue").setTextContent(base64("fixed-gcm-128-vector".getBytes(UTF_8)));
+        add(info, "EncryptionInformationType").setTextContent(structured ? "1.2.3.4.102" : "1.2.3.4.99");
+        var params = add(info, "EncryptionInformationValue");
+        if (structured) {
+            String ns = "urn:example:archive";
+            var profile = doc.createElementNS(ns, "Profile");
+            profile.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", ns);
+            profile.setAttribute("rev", "2");
+            profile.setAttribute("ref", "key-1");
+            var nonce = doc.createElementNS(ns, "Nonce");
+            nonce.setTextContent(base64(new byte[12]));
+            profile.appendChild(nonce);
+            params.appendChild(profile);
+        } else {
+            params.setTextContent(base64("fixed-gcm-128-vector".getBytes(UTF_8)));
+        }
         var sequence = add(doc.getDocumentElement(), "ArchiveTimeStampSequence");
         Element chain = null, previous = null;
-        for (int i = 0; i < 5; i++) {
-            int bits = i < 2 ? 256 : 512;
+        for (int i = 0; i < 6; i++) {
+            int bits = 256 + 128 * (i / 2);
             var hash = MessageDigest.getInstance("SHA-" + bits);
             byte[] imprint;
             byte[][] leaves = null;
-            if (i == 0 || i == 2) {
+            if (i % 2 == 0) {
                 imprint = hash.digest(ciphertext);
-                if (i == 2) {
-                    leaves = new byte[][]{imprint, hash.digest(canonical(sequence))};
+                if (i > 0) {
+                    leaves = new byte[][]{imprint, hash.digest(canonical(wrongLink == 4 && i == 4 ? chain : sequence))};
                     Arrays.sort(leaves, Arrays::compareUnsigned);
                     hash.update(leaves[0]);
                     imprint = hash.digest(leaves[1]);
                 }
                 chain = add(sequence, "ArchiveTimeStampChain");
-                chain.setAttribute("Order", i == 0 ? "1" : "2");
-                add(chain, "DigestMethod").setAttribute("Algorithm", "http://www.w3.org/2001/04/xmlenc#sha" + bits);
+                chain.setAttribute("Order", Integer.toString(i / 2 + 1));
+                add(chain, "DigestMethod").setAttribute("Algorithm", bits == 384 ?
+                    "http://www.w3.org/2001/04/xmldsig-more#sha384" : "http://www.w3.org/2001/04/xmlenc#sha" + bits);
                 add(chain, "CanonicalizationMethod").setAttribute("Algorithm", C14N);
             } else {
-                imprint = hash.digest(canonical(wrongLink && i == 4 ? previous.getParentNode() : previous));
+                imprint = hash.digest(canonical(wrongLink == 5 && i == 5 ? previous.getParentNode() : previous));
             }
             var stamp = add(chain, "ArchiveTimeStamp");
-            stamp.setAttribute("Order", Integer.toString(i < 2 ? i + 1 : i - 1));
+            stamp.setAttribute("Order", Integer.toString(i % 2 + 1));
             if (leaves != null) {
                 var list = add(add(stamp, "HashTree"), "Sequence");
                 list.setAttribute("Order", "1");
@@ -99,6 +113,7 @@ class ERSXMLOracle {
         Init.init();
         var dir = Path.of(args[0]);
         long at = Long.parseLong(args[1]);
+        boolean structured = args[2].equals("element");
         var aes = Cipher.getInstance("AES/GCM/NoPadding");
         aes.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(new byte[16], "AES"), new GCMParameterSpec(128, new byte[12]));
         byte[] ciphertext = aes.doFinal(new byte[16]);
@@ -115,7 +130,7 @@ class ERSXMLOracle {
             if (signed.length != claim.length + 64 || !Arrays.equals(claim, Arrays.copyOf(signed, claim.length))
                 || !verifier.verify(signed, claim.length, 64)) throw new AssertionError("Go proof " + i);
             return signed;
-        }, false);
+        }, 0, structured);
         if (!Arrays.equals(expected, canonical(go))) throw new AssertionError("Go XMLERS projection");
 
         var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -126,7 +141,8 @@ class ERSXMLOracle {
             signer.update(claim);
             return ByteBuffer.allocate(claim.length + 64).put(claim).put(signer.sign()).array();
         };
-        Files.write(dir.resolve("jdk.xml"), record(at, ciphertext, issuer, false));
-        Files.write(dir.resolve("wrong-link.xml"), record(at, ciphertext, issuer, true));
+        Files.write(dir.resolve("jdk.xml"), record(at, ciphertext, issuer, 0, structured));
+        Files.write(dir.resolve("short-history.xml"), record(at, ciphertext, issuer, 4, structured));
+        Files.write(dir.resolve("wrong-link.xml"), record(at, ciphertext, issuer, 5, structured));
     }
 }

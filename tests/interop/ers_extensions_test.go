@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/skarm/xmlsec/cms"
 	"github.com/skarm/xmlsec/evidence/ers"
@@ -54,6 +55,7 @@ func TestERSEncryptedOpenSSL(t *testing.T) {
 	}
 	_, token := lastERSStamp(t, record)
 	checkERSBinding(t, f.interopFixture, token, f.root, at, ciphertext)
+	record = checkEncryptedRenewals(t, f, pair, record, at)
 	recovered, err := ers.RecoverDER(ctx, record, [][]byte{ciphertext}, f.verify)
 	if err != nil || len(recovered) != 1 || !bytes.Equal(recovered[0], pair.plain) {
 		t.Fatal("DER recovery", err)
@@ -70,6 +72,41 @@ func TestERSEncryptedOpenSSL(t *testing.T) {
 	}
 }
 
+// Only the ciphertext is available to the renewing service. Rebuild the
+// two hash-tree inputs directly from the DER sequences on the wire.
+func checkEncryptedRenewals(t *testing.T, f ersFixture, pair archiveVector, record []byte, at string) []byte {
+	t.Helper()
+	ctx := t.Context()
+	public := f.verify
+	profile := *public.Encryption
+	profile.Provider, profile.CiphertextOnly = nil, true
+	public.Encryption = &profile
+	ciphertext := [][]byte{pair.sealed}
+	for i, hash := range []crypto.Hash{0, crypto.SHA384, 0, crypto.SHA512} {
+		sequence, input := lastERSStamp(t, record)
+		serial := int64(i + 3)
+		issuer := nativeXMLERSIssuer(t, f.credentials, f.policy, serial, f.verify.Now.Add(time.Duration(serial-7)*time.Second))
+		var err error
+		if hash == 0 {
+			record, err = ers.RenewTimestampDERWithObjects(ctx, record, ciphertext, issuer, public)
+		} else {
+			md := hash.New()
+			md.Write(pair.sealed)
+			data := md.Sum(nil)
+			md.Reset()
+			md.Write(sequence)
+			input = md.Sum(data)
+			record, err = ers.RenewHashTreeDER(ctx, record, ciphertext, hash, issuer, public)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, token := lastERSStamp(t, record)
+		checkERSBinding(t, f.interopFixture, token, f.root, at, input)
+	}
+	return record
+}
+
 func TestERSCMSOpenSSL(t *testing.T) {
 	f := nativeERSFixture(t)
 	raw := read(t, "../../cms/testdata/countersignature-dotnet.der")
@@ -84,21 +121,9 @@ func TestERSCMSOpenSSL(t *testing.T) {
 
 func TestERSCMSMultiSignerOpenSSL(t *testing.T) {
 	f := nativeERSFixture(t)
-	dir := t.TempDir()
-	first := generateKey(t, dir, nameECDSASHA256)
-	second := generateKey(t, dir, nameRSASHA256)
-	tpl := *second.cert
-	tpl.SerialNumber = big.NewInt(2)
-	_, _, secondPEM := certificateFiles(t, dir, "second", &tpl, &tpl, second.signer, second.signer)
-	content := []byte("OpenSSL multi-signer CMS")
-	raw, _ := command(t, f.interopFixture, true, content, "openssl", "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-outform", "DER",
-		"-signer", first.certificate, "-inkey", first.private, "-signer", secondPEM, "-inkey", second.private)
+	raw, content, sid, firstCert := ersMultiSigner(t, f)
 	checkSeparateCMS(t, f, raw, content)
-	serial, err := asn1.Marshal(first.cert.SerialNumber)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.verify.CMSFirstSignerID = der.Seq(first.cert.RawIssuer, serial)
+	f.verify.CMSFirstSignerID = sid
 	sealed := sealCMSAndCheckImprint(t, f, raw)
 	renewed, err := ers.RenewCMS(t.Context(), sealed, nil, 0, f.options(t, 2, crypto.SHA256).Issuer, f.verify)
 	if err != nil {
@@ -107,7 +132,7 @@ func TestERSCMSMultiSignerOpenSSL(t *testing.T) {
 	// The shorter ECDSA SignerInfo moves past RSA when the ER is added.
 	for i, container := range [][]byte{raw, sealed, renewed} {
 		parsed, err := cms.Parse(t.Context(), container, cms.Limits{})
-		if err != nil || parsed.SignerCount() != 2 || !parsed.MatchesSigner(min(i, 1), first.cert.Raw) {
+		if err != nil || parsed.SignerCount() != 2 || !parsed.MatchesSigner(min(i, 1), firstCert) {
 			t.Fatal("unexpected SignerInfos order", i, err)
 		}
 		data, _ := command(t, f.interopFixture, true, container, "openssl", "cms", flagVerify, flagBinary, "-inform", "DER", "-noverify")
@@ -144,4 +169,22 @@ func archiveGCMVector(t *testing.T) archiveVector {
 		t.Fatal(err)
 	}
 	return archiveVector{plain: make([]byte, 16), sealed: ciphertext}
+}
+
+func ersMultiSigner(t *testing.T, f ersFixture) ([]byte, []byte, []byte, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	first := generateKey(t, dir, nameECDSASHA256)
+	second := generateKey(t, dir, nameRSASHA256)
+	tpl := *second.cert
+	tpl.SerialNumber = big.NewInt(2)
+	_, _, secondPEM := certificateFiles(t, dir, "second", &tpl, &tpl, second.signer, second.signer)
+	content := []byte("OpenSSL multi-signer CMS")
+	raw, _ := command(t, f.interopFixture, true, content, "openssl", "cms", "-sign", "-binary", "-nodetach", "-nosmimecap", "-outform", "DER",
+		"-signer", first.certificate, "-inkey", first.private, "-signer", secondPEM, "-inkey", second.private)
+	serial, err := asn1.Marshal(first.cert.SerialNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, content, der.Seq(first.cert.RawIssuer, serial), first.cert.Raw
 }

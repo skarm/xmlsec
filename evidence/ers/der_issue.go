@@ -225,12 +225,21 @@ func issueDERArchiveStamp(ctx context.Context, issuer TokenIssuer, algorithm cry
 		return der.Seq(data), nil
 	}
 
-	values := make([][]byte, 0, len(leaves))
-	for _, leaf := range leaves {
-		values = append(values, der.Octets(leaf))
+	return encodeDERPath([][][]byte{leaves}, data), nil
+}
+
+func encodeDERPath(levels [][][]byte, token []byte) []byte {
+	lists := make([][]byte, len(levels))
+	for i, level := range levels {
+		values := make([][]byte, len(level))
+		for j, digest := range level {
+			values[j] = der.Octets(digest)
+		}
+
+		lists[i] = der.Seq(values...)
 	}
 
-	return der.Seq(der.Ctx(derReducedTreeTag, der.Seq(values...)), data), nil
+	return der.Seq(der.Ctx(derReducedTreeTag, lists...), token)
 }
 
 func (r *derArchiveRecord) chainBytes() [][]byte {

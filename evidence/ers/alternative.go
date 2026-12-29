@@ -152,14 +152,23 @@ func (o VerifyOptions) alternativeXML(ctx context.Context, element document.Elem
 		return nil, ErrFormat
 	}
 
+	raw, err := canonicalXMLValue(ctx, children[0], maximumXMLTokenBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return o.authenticateAlternative(ctx, raw)
+}
+
+func canonicalXMLValue(ctx context.Context, element document.Element, limit int64) ([]byte, error) {
 	var buf bytes.Buffer
 
-	writer := &streamio.Writer{Context: ctx, Target: &buf, Limit: maximumXMLTokenBytes, LimitError: ErrLimit}
-	if err := c14n.WriteElement(ctx, writer, children[0], c14n.Options{Algorithm: c14n.ExclusiveWithComments}); err != nil {
+	writer := &streamio.Writer{Context: ctx, Target: &buf, Limit: limit, LimitError: ErrLimit}
+	if err := c14n.WriteElement(ctx, writer, element, c14n.Options{Algorithm: c14n.ExclusiveWithComments}); err != nil {
 		return nil, xmlArchiveError(err)
 	}
 
-	return o.authenticateAlternative(ctx, buf.Bytes())
+	return buf.Bytes(), nil
 }
 
 func (o VerifyOptions) xmlToken(ctx context.Context, prefix string, raw []byte) (*tree.Node, error) {

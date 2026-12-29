@@ -26,7 +26,7 @@ func IssueCMS(ctx context.Context, data, content []byte, algorithm crypto.Hash, 
 		return nil, err
 	}
 
-	if _, err := box.verify(ctx, content, options); err != nil {
+	if err := box.beforeIssue(ctx, content, options); err != nil {
 		return nil, err
 	}
 
@@ -72,7 +72,7 @@ func RenewCMS(ctx context.Context, data, content []byte, hash crypto.Hash, issue
 		return nil, ErrBinding
 	}
 
-	if _, err := box.verify(ctx, content, options); err != nil {
+	if err := box.beforeIssue(ctx, content, options); err != nil {
 		return nil, err
 	}
 
@@ -121,6 +121,34 @@ func cmsRecordOID(external bool) asn1.ObjectIdentifier {
 	return asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, arc}
 }
 
+// A renewal also consumes one timestamp. Check the combined histories
+// before contacting an issuer, even when the last record alone would fit.
+func (b *cmsBox) beforeIssue(ctx context.Context, content []byte, o VerifyOptions) error {
+	results, err := b.verify(ctx, content, o)
+	if err != nil {
+		return err
+	}
+
+	remaining := cmsTimestampLimit(o)
+	for _, r := range results {
+		remaining -= len(r.tokens)
+	}
+
+	if remaining == 0 {
+		return ErrLimit
+	}
+
+	return nil
+}
+
+func cmsTimestampLimit(o VerifyOptions) int {
+	if o.MaxTimestamps != 0 {
+		return o.MaxTimestamps
+	}
+
+	return maximumDERStamps
+}
+
 func (b *cmsBox) verify(ctx context.Context, content []byte, o VerifyOptions) ([]*Result, error) {
 	results := make([]*Result, 0, len(b.records))
 
@@ -128,10 +156,7 @@ func (b *cmsBox) verify(ctx context.Context, content []byte, o VerifyOptions) ([
 
 	o.cmsSelection = true
 
-	remaining := maximumDERStamps
-	if o.MaxTimestamps != 0 {
-		remaining = o.MaxTimestamps
-	}
+	remaining := cmsTimestampLimit(o)
 
 	for i, item := range b.records {
 		if remaining == 0 {

@@ -55,6 +55,22 @@ func IssueXML(ctx context.Context, objects []XMLObject, options XMLIssueOptions)
 		return nil, err
 	}
 
+	parameter, err := options.Verification.Encryption.xmlParameter(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var metadata *tree.Node
+
+	if parameter.Valid() {
+		if _, err := canonicalXMLValue(ctx, parameter, maximumXMLProofBytes); err != nil {
+			return nil, err
+		}
+
+		_, node := tree.Unwrap(parameter)
+		metadata = tree.ImportSubtree(node)
+	}
+
 	objects, err = options.Verification.prepareXML(ctx, objects)
 	if err != nil {
 		return nil, err
@@ -73,13 +89,17 @@ func IssueXML(ctx context.Context, objects []XMLObject, options XMLIssueOptions)
 		return nil, err
 	}
 
+	return publishXMLRecord(ctx, stamp, metadata, objects, options)
+}
+
+func publishXMLRecord(ctx context.Context, stamp, metadata *tree.Node, objects []XMLObject, options XMLIssueOptions) ([]byte, error) {
 	root := newXMLArchiveNode("", xmlRecordName, xmlArchiveAttribute(xmlVersionAttr, xmlVersion))
 	root.NS = []tree.Namespace{{URI: XMLNamespace}}
 	sequence := newXMLArchiveNode("", xmlSequenceName)
 	chain := newXMLArchiveChain("", 1, options)
 	xmlArchiveAppend(chain, stamp)
 	xmlArchiveAppend(sequence, chain)
-	options.Verification.Encryption.appendXML(root)
+	options.Verification.Encryption.appendXML(root, metadata)
 	xmlArchiveAppend(root, sequence)
 
 	return serializeVerifiedXMLArchive(ctx, tree.FromNodes([]*tree.Node{root}, xmlArchiveLimits()), objects, options.Verification)
@@ -311,16 +331,28 @@ func issueXMLStamp(ctx context.Context, prefix string, position int, values [][]
 		return nil, ErrLimit
 	}
 
-	stamp := newXMLArchiveNode(prefix, xmlStampName, xmlArchiveOrder(position))
+	var levels [][][]byte
 	if len(values) > 1 {
+		levels = [][][]byte{values}
+	}
+
+	return encodeXMLPath(ctx, prefix, position, levels, token, options)
+}
+
+func encodeXMLPath(ctx context.Context, prefix string, position int, levels [][][]byte, token []byte, options XMLIssueOptions) (*tree.Node, error) {
+	stamp := newXMLArchiveNode(prefix, xmlStampName, xmlArchiveOrder(position))
+	if len(levels) > 0 {
 		tree := newXMLArchiveNode(prefix, xmlTreeName)
 
-		sequence := newXMLArchiveNode(prefix, xmlListName, xmlArchiveOrder(1))
-		for _, value := range values {
-			xmlArchiveAppend(sequence, newXMLArchiveBinary(prefix, xmlDigestName, value))
+		for i, values := range levels {
+			sequence := newXMLArchiveNode(prefix, xmlListName, xmlArchiveOrder(i+1))
+			for _, value := range values {
+				xmlArchiveAppend(sequence, newXMLArchiveBinary(prefix, xmlDigestName, value))
+			}
+
+			xmlArchiveAppend(tree, sequence)
 		}
 
-		xmlArchiveAppend(tree, sequence)
 		xmlArchiveAppend(stamp, tree)
 	}
 

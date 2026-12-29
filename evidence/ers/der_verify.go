@@ -59,6 +59,10 @@ func validateDEROptions(ctx context.Context, options VerifyOptions) error {
 		return ErrPolicy
 	}
 
+	if options.Encryption != nil && options.Encryption.ParameterXML != nil {
+		return ErrPolicy
+	}
+
 	if err := options.Encryption.validate(); err != nil {
 		return err
 	}

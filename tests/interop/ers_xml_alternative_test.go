@@ -32,7 +32,7 @@ const (
 )
 
 // Test protocol with one-second accuracy. The signed claim is epoch seconds
-// followed by the digest. Its length unambiguously selects SHA-256 or SHA-512.
+// followed by the digest. Its length unambiguously selects SHA-256, SHA-384 or SHA-512.
 func xmlTSAPin(key ed25519.PublicKey) *ers.AlternativeTimestamp {
 	return &ers.AlternativeTimestamp{XMLType: xmlTSAType, Verify: func(_ context.Context, token []byte, now time.Time) (ers.TimestampAssertion, error) {
 		var fail ers.TimestampAssertion
@@ -52,6 +52,8 @@ func xmlTSAPin(key ed25519.PublicKey) *ers.AlternativeTimestamp {
 		switch len(signed) - 8 - ed25519.SignatureSize {
 		case 32:
 			h = crypto.SHA256
+		case 48:
+			h = crypto.SHA384
 		case 64:
 			h = crypto.SHA512
 		default:
@@ -81,7 +83,7 @@ func issueXMLAlternative(t *testing.T, dir string, objects []ers.XMLObject, opts
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hash := range []crypto.Hash{crypto.SHA256, crypto.SHA512, crypto.SHA512, crypto.SHA512} {
+	for _, hash := range []crypto.Hash{crypto.SHA256, crypto.SHA384, crypto.SHA384, crypto.SHA512, crypto.SHA512} {
 		issue.Hash = hash
 		wire, err = ers.RenewXML(t.Context(), wire, objects, issue)
 		if err != nil {
@@ -93,6 +95,15 @@ func issueXMLAlternative(t *testing.T, dir string, objects []ers.XMLObject, opts
 
 func TestERSXMLAlternativeJDK(t *testing.T) {
 	selected(t, "opensaml")
+	for _, profile := range []string{"base64", "element"} {
+		t.Run(profile, func(t *testing.T) {
+			checkXMLAlternativeJDK(t, profile)
+		})
+	}
+}
+
+func checkXMLAlternativeJDK(t *testing.T, profile string) {
+	t.Helper()
 	f := newInteropFixture(t)
 	ctx := t.Context()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
@@ -109,12 +120,20 @@ func TestERSXMLAlternativeJDK(t *testing.T) {
 	opts := ers.VerifyOptions{Now: testcert.Now(), Alternative: xmlTSAPin(pub), Encryption: &ers.Encryption{
 		Type: asn1.ObjectIdentifier{1, 2, 3, 4, 99}, Parameters: []byte("fixed-gcm-128-vector"), Provider: pair,
 	}}
+	if profile == "element" {
+		opts.Encryption.Type = asn1.ObjectIdentifier{1, 2, 3, 4, 102}
+		opts.Encryption.Parameters = nil
+		opts.Encryption.ParameterXML = []byte(`<Profile xmlns="urn:example:archive" ref="key-1" rev="2"><Nonce>AAAAAAAAAAAAAAAA</Nonce></Profile>`)
+	}
 	public := opts
-	public.Encryption = &ers.Encryption{Type: opts.Encryption.Type, Parameters: opts.Encryption.Parameters, CiphertextOnly: true}
+	metadata := *opts.Encryption
+	metadata.Provider = nil
+	metadata.CiphertextOnly = true
+	public.Encryption = &metadata
 	issueXMLAlternative(t, f.work, []ers.XMLObject{{Data: pair.sealed}}, public, key)
 	cp := f.work + string(os.PathListSeparator) + os.Getenv("OPENSAML_CLASSPATH")
 	command(t, f, true, nil, "javac", "-cp", cp, "-d", f.work, filepath.Join(f.root, "tests/interop/testdata/ERSXMLOracle.java"))
-	command(t, f, true, nil, "java", "-cp", cp, "ERSXMLOracle", f.work, strconv.FormatInt(opts.Now.Unix()-60, 10))
+	command(t, f, true, nil, "java", "-cp", cp, "ERSXMLOracle", f.work, strconv.FormatInt(opts.Now.Unix()-60, 10), profile)
 	wire := read(t, filepath.Join(f.work, "jdk.xml"))
 	if _, err := ers.VerifyXML(ctx, wire, objects, opts); !errors.Is(err, ers.ErrTrust) {
 		t.Fatal("wrong TSA pin", err)
@@ -129,11 +148,11 @@ func TestERSXMLAlternativeJDK(t *testing.T) {
 	}
 	opts.Alternative = xmlTSAPin(peerKey)
 	result, err := ers.VerifyXML(ctx, wire, objects, opts)
-	if err != nil || len(result.TokensSHA256()) != 5 || !result.ProofTime().Equal(opts.Now.Add(-59*time.Second)) || !result.LastTime().Equal(opts.Now.Add(-20*time.Second)) {
+	if err != nil || len(result.TokensSHA256()) != 6 || result.LastHash() != crypto.SHA512 || !result.ProofTime().Equal(opts.Now.Add(-59*time.Second)) || !result.LastTime().Equal(opts.Now.Add(-10*time.Second)) {
 		t.Fatal("JDK proof", err)
 	}
 	proofs := bytes.Split(wire, []byte(xmlProofStart))
-	if len(proofs) != 6 {
+	if len(proofs) != 7 {
 		t.Fatal("JDK proof count")
 	}
 	for i, id := range result.TokensSHA256() {
@@ -162,10 +181,14 @@ func checkXMLAlternativeFailures(t *testing.T, dir string, wire, ciphertext []by
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
+	reject("incomplete signed history", read(t, filepath.Join(dir, "short-history.xml")), ciphertext, ers.ErrBinding)
 	reject("wrong signed renewal", read(t, filepath.Join(dir, "wrong-link.xml")), ciphertext, ers.ErrBinding)
 	metadata := base64.StdEncoding.EncodeToString(opts.Encryption.Parameters)
+	if opts.Encryption.ParameterXML != nil {
+		metadata = "key-1"
+	}
 	reject("parameters", bytes.Replace(wire, []byte(metadata), []byte("AQID"), 1), ciphertext, ers.ErrPolicy)
-	reject("method", bytes.Replace(wire, []byte("1.2.3.4.99"), []byte("1.2.3.4.98"), 1), ciphertext, ers.ErrPolicy)
+	reject("method", bytes.Replace(wire, []byte(opts.Encryption.Type.String()), []byte("1.2.3.4.98"), 1), ciphertext, ers.ErrPolicy)
 	modified := bytes.Clone(ciphertext)
 	modified[0] ^= 1
 	reject("ciphertext", wire, modified, ers.ErrBinding)

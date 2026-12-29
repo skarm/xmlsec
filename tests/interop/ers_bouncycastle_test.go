@@ -24,9 +24,10 @@ import (
 	"github.com/skarm/xmlsec/timestamp"
 )
 
-// Test-only protocol with fixed SHA-256, one-second accuracy, and an
-// out-of-band Ed25519 pin. The signed claim is exactly 40 bytes.
-func ersEd25519Pin(pub ed25519.PublicKey) *ers.AlternativeTimestamp {
+// Test-only protocol with one-second accuracy and out-of-band Ed25519
+// pins. The signed claim length distinguishes SHA-256, SHA-384 and SHA-512.
+// The mixed-provider exchange uses the Java key only for the middle chain.
+func ersEd25519Pin(pub, middle ed25519.PublicKey) *ers.AlternativeTimestamp {
 	oid := asn1.ObjectIdentifier{1, 2, 3, 4, 101}
 	return &ers.AlternativeTimestamp{ContentType: oid, Verify: func(_ context.Context, token []byte, now time.Time) (ers.TimestampAssertion, error) {
 		var wrapped struct {
@@ -34,17 +35,29 @@ func ersEd25519Pin(pub ed25519.PublicKey) *ers.AlternativeTimestamp {
 			Signed []byte `asn1:"explicit,tag:0"`
 		}
 		var fail ers.TimestampAssertion
-		if err := der.Unmarshal(token, &wrapped); err != nil || len(wrapped.Signed) != 40+ed25519.SignatureSize ||
+		if err := der.Unmarshal(token, &wrapped); err != nil ||
 			!bytes.Equal(token, der.Seq(der.OID(oid), der.Ctx(0, der.Octets(wrapped.Signed)))) {
 			return fail, ers.ErrFormat
 		}
-		claim := wrapped.Signed[:40]
+		key := pub
+		var algorithm crypto.Hash
+		switch len(wrapped.Signed) - 8 - ed25519.SignatureSize {
+		case 32:
+			algorithm = crypto.SHA256
+		case 48:
+			algorithm, key = crypto.SHA384, middle
+		case 64:
+			algorithm = crypto.SHA512
+		default:
+			return fail, ers.ErrFormat
+		}
+		claim := wrapped.Signed[:8+algorithm.Size()]
 		at := time.Unix(int64(bin.BigEndian.Uint64(claim)), 0)
 		accuracy := time.Second
-		if !ed25519.Verify(pub, claim, wrapped.Signed[40:]) || at.Add(accuracy).After(now) {
+		if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, claim, wrapped.Signed[len(claim):]) || at.Add(accuracy).After(now) {
 			return fail, ers.ErrTrust
 		}
-		return ers.TimestampAssertion{Generation: at, Accuracy: &accuracy, Imprint: timestamp.Imprint{Hash: crypto.SHA256, Digest: claim[8:]}}, nil
+		return ers.TimestampAssertion{Generation: at, Accuracy: &accuracy, Imprint: timestamp.Imprint{Hash: algorithm, Digest: claim[8:]}}, nil
 	}}
 }
 
@@ -63,7 +76,7 @@ func TestERSBouncyCastle(t *testing.T) {
 	write(t, filepath.Join(f.work, "go-ts.der"), rfc)
 	write(t, filepath.Join(f.work, "go-tsa.der"), f.credentials.TSA.Raw)
 
-	opts := issueGoAlternative(t, f, objects)
+	opts, key := issueGoAlternative(t, f, objects)
 
 	cp := f.work + string(os.PathListSeparator) + os.Getenv("OPENSAML_CLASSPATH")
 	command(t, f.interopFixture, true, nil, "javac", "-cp", cp, "-d", f.work, filepath.Join(f.interopFixture.root, "tests/interop/testdata/ERSOracle.java"))
@@ -83,7 +96,8 @@ func TestERSBouncyCastle(t *testing.T) {
 	if !ok {
 		t.Fatalf("JDK TSA key %T", peer)
 	}
-	opts.Alternative = ersEd25519Pin(peerKey)
+	checkDERHandover(t, f, key, peerKey, cp, pair)
+	opts.Alternative = ersEd25519Pin(peerKey, nil)
 	result, err := ers.VerifyDER(ctx, theirs, objects, opts)
 	if err != nil || len(result.TokensSHA256()) != 2 || !result.ProofTime().Equal(opts.Now.Add(-59*time.Second)) {
 		t.Fatal("JDK proof", err)
@@ -111,7 +125,7 @@ func TestERSBouncyCastle(t *testing.T) {
 	}
 }
 
-func issueGoAlternative(t *testing.T, f ersFixture, objects [][]byte) ers.VerifyOptions {
+func issueGoAlternative(t *testing.T, f ersFixture, objects [][]byte) (ers.VerifyOptions, ed25519.PrivateKey) {
 	t.Helper()
 	ctx := t.Context()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
@@ -123,17 +137,8 @@ func issueGoAlternative(t *testing.T, f ersFixture, objects [][]byte) ers.Verify
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(f.work, "go-key.der"), spki)
-	opts := ers.VerifyOptions{Now: f.verify.Now, Encryption: f.verify.Encryption, Alternative: ersEd25519Pin(pub)}
-	at := opts.Now.Unix() - 60
-	issuer := ers.TokenIssuerFunc(func(_ context.Context, imprint timestamp.Imprint) ([]byte, error) {
-		if imprint.Hash != crypto.SHA256 {
-			return nil, ers.ErrPolicy
-		}
-		claim := append(bin.BigEndian.AppendUint64(nil, uint64(at)), imprint.Digest...)
-		at += 10
-		claim = append(claim, ed25519.Sign(key, claim)...)
-		return der.Seq(der.OID(opts.Alternative.ContentType), der.Ctx(0, der.Octets(claim))), nil
-	})
+	opts := ers.VerifyOptions{Now: f.verify.Now, Encryption: f.verify.Encryption, Alternative: ersEd25519Pin(pub, nil)}
+	issuer := derAlternativeIssuer(opts, key, opts.Now.Unix()-60)
 	ours, err := ers.IssueDER(ctx, objects, crypto.SHA256, issuer, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -143,5 +148,62 @@ func issueGoAlternative(t *testing.T, f ersFixture, objects [][]byte) ers.Verify
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(f.work, "go-alt.der"), ours)
-	return opts
+	return opts, key
+}
+
+func derAlternativeIssuer(opts ers.VerifyOptions, key ed25519.PrivateKey, at int64) ers.TokenIssuer {
+	return ers.TokenIssuerFunc(func(_ context.Context, imprint timestamp.Imprint) ([]byte, error) {
+		claim := append(bin.BigEndian.AppendUint64(nil, uint64(at)), imprint.Digest...)
+		at += 10
+		claim = append(claim, ed25519.Sign(key, claim)...)
+		return der.Seq(der.OID(opts.Alternative.ContentType), der.Ctx(0, der.Octets(claim))), nil
+	})
+}
+
+func checkDERHandover(t *testing.T, f ersFixture, key ed25519.PrivateKey, peer ed25519.PublicKey, cp string, pair archiveVector) {
+	t.Helper()
+	ctx := t.Context()
+	opts := ers.VerifyOptions{Now: f.verify.Now, Encryption: f.verify.Encryption, Alternative: ersEd25519Pin(key.Public().(ed25519.PublicKey), peer)}
+	wire := read(t, filepath.Join(f.work, "jdk-extended.der"))
+	objects := [][]byte{pair.plain}
+	prior, err := ers.VerifyDER(ctx, wire, objects, opts)
+	if err != nil || len(prior.TokensSHA256()) != 4 {
+		t.Fatal("Java SHA-384 renewal", err)
+	}
+	broken := read(t, filepath.Join(f.work, "jdk-truncated.der"))
+	if result, err := ers.VerifyDER(ctx, broken, objects, opts); result != nil || !errors.Is(err, ers.ErrBinding) {
+		t.Fatal("signed hash renewal omitting the prior sequence", err)
+	}
+
+	// The third chain is renewed from ciphertext alone. The key holder
+	// independently authenticates the result and opens the archived input.
+	public := opts
+	profile := *opts.Encryption
+	profile.Provider, profile.CiphertextOnly = nil, true
+	public.Encryption = &profile
+	ciphertext := [][]byte{pair.sealed}
+	issuer := derAlternativeIssuer(opts, key, opts.Now.Unix()-20)
+	wire, err = ers.RenewHashTreeDER(ctx, wire, ciphertext, crypto.SHA512, issuer, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err = ers.RenewTimestampDERWithObjects(ctx, wire, ciphertext, issuer, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ers.VerifyDER(ctx, wire, objects, opts)
+	if err != nil || len(result.TokensSHA256()) != 6 || !result.ProofTime().Equal(prior.ProofTime()) || !result.LastTime().Equal(opts.Now.Add(-10*time.Second)) {
+		t.Fatal("Go SHA-512 renewal", err)
+	}
+	for i, id := range prior.TokensSHA256() {
+		if result.TokensSHA256()[i] != id {
+			t.Fatal("initial token changed", i)
+		}
+	}
+	recovered, err := ers.RecoverDER(ctx, wire, ciphertext, opts)
+	if err != nil || len(recovered) != 1 || !bytes.Equal(recovered[0], pair.plain) {
+		t.Fatal("mixed provider recovery", err)
+	}
+	write(t, filepath.Join(f.work, "go-final.der"), wire)
+	command(t, f.interopFixture, true, nil, "java", "-cp", cp, "ERSOracle", f.work, strconv.FormatInt(opts.Now.Unix(), 10), "final")
 }

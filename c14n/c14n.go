@@ -25,16 +25,9 @@ const (
 
 // Options selects a canonicalization algorithm, namespace prefix list and output budget.
 type Options struct {
-	// AllowXML11 enables a local preprocessing profile for XML 1.1 inputs.
-	// Canonicalization still operates on XML 1.0 data. Any character
-	// outside XML 1.0 Char or any prefixed namespace undeclaration in
-	// the snapshot returns [document.ErrUnsupported] before output.
-	AllowXML11 bool
 	// Algorithm is a canonicalization URI. Empty selects
 	// Exclusive C14N 1.0. A WithComments URI always includes selected comments.
 	Algorithm string
-	// WithComments enables comments also with a base (non-WithComments) URI.
-	WithComments bool
 	// InclusivePrefixes applies only to Exclusive C14N, with or without
 	// comments. A nonempty list with Canonical XML 1.0 or 1.1 returns an
 	// error matching [document.ErrUnsupported]. Missing prefixes are ignored.
@@ -44,6 +37,13 @@ type Options struct {
 	// MaxOutputBytes bounds canonical bytes; zero uses 32 MiB. A failing write may have
 	// emitted a prefix of the output. Callers must discard partial output after any error.
 	MaxOutputBytes int
+	// AllowXML11 enables a local preprocessing profile for XML 1.1 inputs.
+	// Canonicalization still operates on XML 1.0 data. Any character
+	// outside XML 1.0 Char or any prefixed namespace undeclaration in
+	// the snapshot returns [document.ErrUnsupported] before output.
+	AllowXML11 bool
+	// WithComments enables comments also with a base (non-WithComments) URI.
+	WithComments bool
 }
 
 // WriteDocument includes document-level PIs and, when requested, comments.

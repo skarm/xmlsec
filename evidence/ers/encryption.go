@@ -17,13 +17,18 @@ import (
 // OCTET STRING in DER and base64 in XML. Never include secret keys.
 // For a structured RFC 4998 profile, set ParameterSequenceDER instead to a
 // complete nonempty DER SEQUENCE. The caller validates its application schema.
-// Both forms must commit to the key, algorithm and all per-object randomness.
+// All forms must commit to the key, algorithm and all per-object randomness.
 // The same ordering of objects must be used throughout the archive lifetime.
 type Encryption struct {
 	Type                 asn1.ObjectIdentifier
 	Parameters           []byte
 	ParameterSequenceDER []byte
-	Provider             ArchiveCipher
+	// ParameterXML pins one self-contained namespaced parameter element
+	// instead of either octet or DER parameters. XMLERS only. Equality
+	// uses exclusive XML canonicalization with comments. The application
+	// schema must not rely on inherited context or QName-valued content.
+	ParameterXML []byte
+	Provider     ArchiveCipher
 	// CiphertextOnly selects already encrypted binary objects for issuance,
 	// verification and renewal. It requires a nil Provider. Only the exact
 	// ciphertext group is attested. No claim is made about decryption,
@@ -37,6 +42,10 @@ type Encryption struct {
 // including for initial issuance. It must reject any other plaintext for the
 // same encryption parameters if reuse would be unsafe. Open must authenticate
 // before returning plaintext. The zero-based index identifies a group member.
+// Batch issuance restarts the index at zero for each group. A shared
+// provider must safely reproduce each archived ciphertext even when
+// different groups use the same index. Never derive a nonce solely from
+// that index under a shared key. Reject unsupported inputs before sealing.
 // Implementations must respect cancellation and bound their output.
 type ArchiveCipher interface {
 	Reencrypt(context.Context, int, []byte) ([]byte, error)
@@ -54,7 +63,7 @@ func (e *Encryption) validate() error {
 		return nil
 	}
 
-	if len(e.Type) > 64 || len(e.Parameters) > maximumXMLProofBytes || len(e.ParameterSequenceDER) > maximumXMLProofBytes {
+	if len(e.Type) > 64 || len(e.Parameters) > maximumXMLProofBytes || len(e.ParameterSequenceDER) > maximumXMLProofBytes || len(e.ParameterXML) > maximumXMLProofBytes {
 		return ErrLimit
 	}
 
@@ -64,6 +73,14 @@ func (e *Encryption) validate() error {
 
 	if len(der.OID(e.Type)) == 0 {
 		return ErrPolicy
+	}
+
+	if e.ParameterXML != nil {
+		if len(e.ParameterXML) == 0 || e.Parameters != nil || e.ParameterSequenceDER != nil {
+			return ErrPolicy
+		}
+
+		return nil
 	}
 
 	if e.ParameterSequenceDER == nil {
@@ -95,7 +112,7 @@ func (e *Encryption) encodeDER() []byte {
 	return der.Ctx(derEncryptionInfoTag, der.OID(e.Type), value)
 }
 
-func (e *Encryption) appendXML(root *tree.Node) {
+func (e *Encryption) appendXML(root, parameter *tree.Node) {
 	if e == nil {
 		return
 	}
@@ -104,7 +121,15 @@ func (e *Encryption) appendXML(root *tree.Node) {
 	kind := newXMLArchiveNode(root.Prefix, xmlEncryptionType)
 	xmlArchiveAppend(kind, &tree.Node{Kind: tree.TextNode, Data: e.Type.String()})
 	xmlArchiveAppend(info, kind)
-	xmlArchiveAppend(info, newXMLArchiveBinary(root.Prefix, xmlEncryptionValue, e.Parameters))
+
+	if parameter == nil {
+		xmlArchiveAppend(info, newXMLArchiveBinary(root.Prefix, xmlEncryptionValue, e.Parameters))
+	} else {
+		value := newXMLArchiveNode(root.Prefix, xmlEncryptionValue)
+		xmlArchiveAppend(value, parameter)
+		xmlArchiveAppend(info, value)
+	}
+
 	xmlArchiveAppend(root, info)
 }
 
@@ -146,6 +171,10 @@ func (e *Encryption) checkXML(ctx context.Context, element document.Element) err
 
 	if len(fields[0].Children()) != 0 || fields[0].Text() != e.Type.String() {
 		return ErrPolicy
+	}
+
+	if e.ParameterXML != nil {
+		return e.checkXMLParameter(ctx, fields[1])
 	}
 
 	params, err := xmlERSBytes(ctx, fields[1], maximumXMLProofBytes)
@@ -343,4 +372,59 @@ func snapshotObjects(objects [][]byte) [][]byte {
 	}
 
 	return out
+}
+
+// Parse the out-of-band pin before invoking either the archive provider
+// or the issuer. Reserve three ancestor levels for the XMLERS wrappers.
+func (e *Encryption) xmlParameter(ctx context.Context) (document.Element, error) {
+	if err := e.validateXML(); err != nil {
+		return document.Element{}, err
+	}
+
+	if e == nil || e.ParameterXML == nil {
+		return document.Element{}, nil
+	}
+
+	limits := xmlArchiveLimits()
+	limits.MaxBytes = maximumXMLProofBytes
+	limits.MaxDepth -= 3
+
+	doc, err := document.Parse(ctx, e.ParameterXML, limits)
+	if err != nil {
+		return document.Element{}, xmlArchiveError(err)
+	}
+
+	if _, ok := doc.DTD(); ok || len(tree.Children(doc)) != 1 || doc.Root().Name().Space == "" {
+		return document.Element{}, ErrPolicy
+	}
+
+	return doc.Root(), nil
+}
+
+func (e *Encryption) checkXMLParameter(ctx context.Context, value document.Element) error {
+	doc, node := tree.Unwrap(value)
+	if len(node.Children) != 1 || node.Children[0].Kind != tree.ElementNode {
+		return ErrFormat
+	}
+
+	pin, err := e.xmlParameter(ctx)
+	if err != nil {
+		return err
+	}
+
+	expected, err := canonicalXMLValue(ctx, pin, maximumXMLProofBytes)
+	if err != nil {
+		return err
+	}
+
+	actual, err := canonicalXMLValue(ctx, tree.Wrap(doc, node.Children[0]), maximumXMLProofBytes)
+	if err != nil {
+		return err
+	}
+
+	if !bytes.Equal(expected, actual) {
+		return ErrPolicy
+	}
+
+	return nil
 }

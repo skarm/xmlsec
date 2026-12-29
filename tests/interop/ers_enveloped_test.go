@@ -144,6 +144,12 @@ func TestERSEnvelopedBouncyCastle(t *testing.T) {
 	command(t, f.interopFixture, true, nil, "javac", "-cp", cp, "-d", f.work, filepath.Join(f.interopFixture.root, "tests/interop/testdata/ERSEnvelope.java"))
 	command(t, f.interopFixture, true, nil, "java", "-cp", cp, "ERSEnvelope", f.work, "insert")
 	sealed := read(t, filepath.Join(f.work, "embedded.der"))
+	if got, err := ers.EmbedCMSRecord(ctx, record, env.DER, content, f.verify); err != nil || !bytes.Equal(got, sealed) {
+		t.Fatal("BC and Go disagree on envelope placement", err)
+	}
+	if rec, raw, err := ers.ExtractCMSRecord(ctx, sealed, content, f.verify); err != nil || !bytes.Equal(rec, record) || !bytes.Equal(raw, env.DER) {
+		t.Fatal("failed to restore BC envelope and record", err)
+	}
 	renewed := renewERSEnvelope(t, f, env.DER, sealed, content)
 	write(t, filepath.Join(f.work, "renewed.der"), renewed)
 	command(t, f.interopFixture, true, nil, "java", "-cp", cp, "ERSEnvelope", f.work, "project")
@@ -178,6 +184,13 @@ func TestERSEnvelopedVersionZeroOpenSSL(t *testing.T) {
 	opt := f.options(t, 1, crypto.SHA256)
 	if out, err := ers.IssueCMS(ctx, raw, nil, opt.Hash, opt.Issuer, f.verify); !errors.Is(err, ers.ErrPolicy) || out != nil {
 		t.Fatal("changed v0 to embed an attribute", err)
+	}
+	record, err := ers.IssueCMSRecord(ctx, raw, nil, opt.Hash, opt.Issuer, f.verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := ers.EmbedCMSRecord(ctx, record, raw, nil, f.verify); !errors.Is(err, ers.ErrPolicy) || out != nil {
+		t.Fatal("changed v0 to embed a separate record", err)
 	}
 	checkSeparateCMS(t, f, raw, nil)
 }

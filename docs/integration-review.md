@@ -250,7 +250,8 @@ calibration, rollback protection and key custody remain deployment concerns.
 recovery, caller-pinned alternative timestamps and selected DER CMS
 layouts. DER supports a pinned, nonempty SEQUENCE as an alternative to
 the default OCTET STRING for encryption parameters. XMLERS rejects it.
-Applications validate their metadata schema.
+XMLERS also supports a single pinned, namespace-qualified parameter
+element. Applications validate their metadata schema.
 
 Bouncy Castle 1.84 verifies a Go RFC 3161 record over ciphertext.
 Go and Java exchange DER records and renewals with a test Ed25519
@@ -267,9 +268,29 @@ to preserve the original bytes. Separate records also cover unmodified
 multi-signer SignedData and EncryptedData, optionally with a second
 object. OpenSSL checks all four imprints for EncryptedData.
 
+Single records move between standalone storage and eligible CMS
+containers without a new timestamp. Bouncy Castle, OpenSSL and .NET
+checked 20 SignedData cases with parallel signatures or countersignatures.
+An exhausted combined timestamp budget stops issuance before a TSA call.
+
+Batch issuance uses one timestamp for multiple archive groups and returns
+a separate reduced proof per group. Bouncy Castle verifies Go DER proofs
+and produces proofs for Go to verify and renew. OpenSSL checks the common
+imprint for DER and XMLERS. Native tests cover an odd group count and
+reject using a sibling group's objects.
+
+The encrypted batch exchange covers 13 objects in five groups. Java
+decrypts the test data and verifies 30 timestamp occurrences across ten
+DER and XMLERS records after time and hash-tree renewal. Go recovers
+each group independently and rejects a different group.
+
 DER and XMLERS can archive and renew ciphertext with pinned metadata
-without access to decryption keys. A JDK Ed25519 peer exchanges five
-XMLERS stamps with Go across both renewal types. These local profiles
+without access to decryption keys. A JDK Ed25519 peer exchanges six
+XMLERS stamps with Go for each parameter form across both renewal types.
+The DER exchange with Bouncy Castle covers six stamps, a key change and
+successive transitions from SHA-256 to SHA-384 to SHA-512. OpenSSL checks
+five RFC 3161 stamps over one ciphertext and its renewal history.
+These local profiles
 do not establish interoperability with a deployed alternative TSA.
 
 ## 7. XML Encryption

@@ -88095,7 +88095,10 @@
           "evidence/ers.RenewTimestampDER",
           "evidence/ers.RenewHashTreeDER",
           "evidence/ers.IssueCMS",
-          "evidence/ers.IssueCMSRecord"
+          "evidence/ers.IssueCMSRecord",
+          "evidence/ers.EmbedCMSRecord",
+          "evidence/ers.ExtractCMSRecord",
+          "evidence/ers.IssueDERBatch"
         ],
         "code": [
           "evidence/ers/der_wire.go",
@@ -88106,7 +88109,9 @@
           "evidence/ers/encryption.go",
           "evidence/ers/alternative.go",
           "evidence/ers/cms.go",
-          "evidence/ers/cms_record.go"
+          "evidence/ers/cms_record.go",
+          "evidence/ers/cms_transfer.go",
+          "evidence/ers/batch.go"
         ]
       },
       "tests": {
@@ -88164,6 +88169,18 @@
           {
             "file": "evidence/ers/cms_record_test.go",
             "name": "TestCMSRecordEncryptedMetadata"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordTransfer"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchEncryption"
           }
         ],
         "negative": [
@@ -88218,6 +88235,26 @@
           {
             "file": "evidence/ers/cms_record_test.go",
             "name": "TestCMSRecordEncryptedMetadata"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordTransferRejects"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordBudgetBeforeIssue"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchRejectsGlobalIndex"
           }
         ]
       },
@@ -88263,6 +88300,18 @@
           {
             "file": "tests/interop/ers_enveloped_test.go",
             "name": "TestERSSeparateEncryptedDataOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_transfer_test.go",
+            "name": "TestERSCMSTransferBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_batch_test.go",
+            "name": "TestERSBatchBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_encrypted_batch_test.go",
+            "name": "TestERSEncryptedBatchBouncyCastle"
           }
         ],
         "fixtures": [
@@ -88315,7 +88364,10 @@
           "evidence/ers.RenewHashTreeDER",
           "evidence/ers.VerifyCMS",
           "evidence/ers.RecoverDER",
-          "evidence/ers.VerifyCMSRecord"
+          "evidence/ers.VerifyCMSRecord",
+          "evidence/ers.EmbedCMSRecord",
+          "evidence/ers.ExtractCMSRecord",
+          "evidence/ers.IssueDERBatch"
         ],
         "code": [
           "evidence/ers/der_wire.go",
@@ -88326,7 +88378,9 @@
           "evidence/ers/encryption.go",
           "evidence/ers/alternative.go",
           "evidence/ers/cms.go",
-          "evidence/ers/cms_record.go"
+          "evidence/ers/cms_record.go",
+          "evidence/ers/cms_transfer.go",
+          "evidence/ers/batch.go"
         ]
       },
       "tests": {
@@ -88384,6 +88438,18 @@
           {
             "file": "evidence/ers/cms_record_test.go",
             "name": "TestCMSRecordEncryptedMetadata"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordTransfer"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchEncryption"
           }
         ],
         "negative": [
@@ -88442,6 +88508,26 @@
           {
             "file": "evidence/ers/cms_record_test.go",
             "name": "TestCMSRecordEncryptedMetadata"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordTransferRejects"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordBudgetBeforeIssue"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchRejectsGlobalIndex"
           }
         ]
       },
@@ -88487,6 +88573,18 @@
           {
             "file": "tests/interop/ers_enveloped_test.go",
             "name": "TestERSSeparateEncryptedDataOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_transfer_test.go",
+            "name": "TestERSCMSTransferBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_batch_test.go",
+            "name": "TestERSBatchBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_encrypted_batch_test.go",
+            "name": "TestERSEncryptedBatchBouncyCastle"
           }
         ],
         "fixtures": [
@@ -88539,7 +88637,10 @@
           "evidence/ers.RenewHashTreeDER",
           "evidence/ers.RenewTimestampDERWithObjects",
           "evidence/ers.RenewCMS",
-          "evidence/ers.RenewCMSRecord"
+          "evidence/ers.RenewCMSRecord",
+          "evidence/ers.EmbedCMSRecord",
+          "evidence/ers.ExtractCMSRecord",
+          "evidence/ers.IssueDERBatch"
         ],
         "code": [
           "evidence/ers/der_wire.go",
@@ -88550,7 +88651,9 @@
           "evidence/ers/encryption.go",
           "evidence/ers/alternative.go",
           "evidence/ers/cms.go",
-          "evidence/ers/cms_record.go"
+          "evidence/ers/cms_record.go",
+          "evidence/ers/cms_transfer.go",
+          "evidence/ers/batch.go"
         ]
       },
       "tests": {
@@ -88608,6 +88711,18 @@
           {
             "file": "evidence/ers/cms_record_test.go",
             "name": "TestCMSRecordEncryptedMetadata"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordTransfer"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchEncryption"
           }
         ],
         "negative": [
@@ -88670,6 +88785,26 @@
           {
             "file": "evidence/ers/cms_record_test.go",
             "name": "TestCMSRecordEncryptedMetadata"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordTransferRejects"
+          },
+          {
+            "file": "evidence/ers/cms_transfer_test.go",
+            "name": "TestCMSRecordBudgetBeforeIssue"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchRejectsGlobalIndex"
           }
         ]
       },
@@ -88715,6 +88850,18 @@
           {
             "file": "tests/interop/ers_enveloped_test.go",
             "name": "TestERSSeparateEncryptedDataOpenSSL"
+          },
+          {
+            "file": "tests/interop/ers_transfer_test.go",
+            "name": "TestERSCMSTransferBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_batch_test.go",
+            "name": "TestERSBatchBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_encrypted_batch_test.go",
+            "name": "TestERSEncryptedBatchBouncyCastle"
           }
         ],
         "fixtures": [
@@ -88764,7 +88911,8 @@
           "evidence/ers.IssueXML",
           "evidence/ers.VerifyXML",
           "evidence/ers.VerifyXMLElement",
-          "evidence/ers.RenewXML"
+          "evidence/ers.RenewXML",
+          "evidence/ers.IssueXMLBatch"
         ],
         "code": [
           "evidence/ers/xml_wire.go",
@@ -88774,7 +88922,8 @@
           "pki/historical_past.go",
           "timestamp/authenticate.go",
           "evidence/ers/encryption.go",
-          "evidence/ers/alternative.go"
+          "evidence/ers/alternative.go",
+          "evidence/ers/batch.go"
         ]
       },
       "tests": {
@@ -88804,6 +88953,18 @@
           {
             "file": "evidence/ers/ciphertext_test.go",
             "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/parameter_xml_test.go",
+            "name": "TestArchiveParameterXML"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchEncryption"
           }
         ],
         "negative": [
@@ -88830,6 +88991,22 @@
           {
             "file": "evidence/ers/ciphertext_test.go",
             "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/parameter_xml_test.go",
+            "name": "TestArchiveParameterXMLPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchRejectsGlobalIndex"
           }
         ]
       },
@@ -88851,6 +89028,14 @@
           {
             "file": "tests/interop/ers_xml_alternative_test.go",
             "name": "TestERSXMLAlternativeJDK"
+          },
+          {
+            "file": "tests/interop/ers_batch_test.go",
+            "name": "TestERSBatchBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_encrypted_batch_test.go",
+            "name": "TestERSEncryptedBatchBouncyCastle"
           }
         ],
         "fixtures": [
@@ -88897,7 +89082,8 @@
           "evidence/ers.VerifyXML",
           "evidence/ers.VerifyXMLElement",
           "evidence/ers.RenewXML",
-          "evidence/ers.RecoverXML"
+          "evidence/ers.RecoverXML",
+          "evidence/ers.IssueXMLBatch"
         ],
         "code": [
           "evidence/ers/xml_wire.go",
@@ -88907,7 +89093,8 @@
           "pki/historical_past.go",
           "timestamp/authenticate.go",
           "evidence/ers/encryption.go",
-          "evidence/ers/alternative.go"
+          "evidence/ers/alternative.go",
+          "evidence/ers/batch.go"
         ]
       },
       "tests": {
@@ -88945,6 +89132,18 @@
           {
             "file": "evidence/ers/ciphertext_test.go",
             "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/parameter_xml_test.go",
+            "name": "TestArchiveParameterXML"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchEncryption"
           }
         ],
         "negative": [
@@ -88983,6 +89182,22 @@
           {
             "file": "evidence/ers/ciphertext_test.go",
             "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/parameter_xml_test.go",
+            "name": "TestArchiveParameterXMLPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchRejectsGlobalIndex"
           }
         ]
       },
@@ -89004,6 +89219,14 @@
           {
             "file": "tests/interop/ers_xml_alternative_test.go",
             "name": "TestERSXMLAlternativeJDK"
+          },
+          {
+            "file": "tests/interop/ers_batch_test.go",
+            "name": "TestERSBatchBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_encrypted_batch_test.go",
+            "name": "TestERSEncryptedBatchBouncyCastle"
           }
         ],
         "fixtures": [
@@ -89049,7 +89272,8 @@
           "evidence/ers.IssueXML",
           "evidence/ers.VerifyXML",
           "evidence/ers.VerifyXMLElement",
-          "evidence/ers.RenewXML"
+          "evidence/ers.RenewXML",
+          "evidence/ers.IssueXMLBatch"
         ],
         "code": [
           "evidence/ers/xml_wire.go",
@@ -89059,7 +89283,8 @@
           "pki/historical_past.go",
           "timestamp/authenticate.go",
           "evidence/ers/encryption.go",
-          "evidence/ers/alternative.go"
+          "evidence/ers/alternative.go",
+          "evidence/ers/batch.go"
         ]
       },
       "tests": {
@@ -89097,6 +89322,18 @@
           {
             "file": "evidence/ers/ciphertext_test.go",
             "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/parameter_xml_test.go",
+            "name": "TestArchiveParameterXML"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchEncryption"
           }
         ],
         "negative": [
@@ -89135,6 +89372,22 @@
           {
             "file": "evidence/ers/ciphertext_test.go",
             "name": "TestCiphertextOnly"
+          },
+          {
+            "file": "evidence/ers/parameter_xml_test.go",
+            "name": "TestArchiveParameterXMLPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatch"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchPolicy"
+          },
+          {
+            "file": "evidence/ers/batch_test.go",
+            "name": "TestArchiveBatchRejectsGlobalIndex"
           }
         ]
       },
@@ -89156,6 +89409,14 @@
           {
             "file": "tests/interop/ers_xml_alternative_test.go",
             "name": "TestERSXMLAlternativeJDK"
+          },
+          {
+            "file": "tests/interop/ers_batch_test.go",
+            "name": "TestERSBatchBouncyCastle"
+          },
+          {
+            "file": "tests/interop/ers_encrypted_batch_test.go",
+            "name": "TestERSEncryptedBatchBouncyCastle"
           }
         ],
         "fixtures": [
