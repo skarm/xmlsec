@@ -193,6 +193,62 @@ and reservations. Drain workers and allow the previous window to expire
 before admitting traffic on a replacement. Independent owners each grant
 a full budget.
 
+### Requiring several budget owners
+
+Use `LimitWithBrokers` with the same ordered list of `BrokerDial` functions
+on every worker. Give each owner an independent budget and a stable identity.
+For example, enforce both a site budget and a service-wide budget. Each
+dial must authenticate its designated peer and open a fresh private stream.
+`TestBrokerSetTLS` runs two owners over mutual TLS and replaces one while
+the other retains the previous peer's charges.
+
+The worker acquires all grants in order before lookup and checks every
+confirmation before committing HTTP headers. One worker deadline covers
+the whole sequence. Allow extra time at each broker. A later refusal
+releases earlier slots on a clean exchange but consumes their rate charges.
+A rate refusal returns 429. An unreachable owner or failed confirmation
+returns 503. Requests cannot proceed on a quorum. To change membership,
+drain workers and preserve all outstanding windows and reservations.
+A surviving owner only enforces the limits and history it actually holds.
+
+### Failover and live route changes
+
+Use `NewBrokerPool` for alternative routes to a logical owner or for
+independently budgeted shares. Keep `LimitWithBrokers` when every owner
+must approve each request. The two policies have different semantics.
+
+1. For a common fixed window, configure one row with several routes to
+   the same budget. An active/standby pair must resume the same durable
+   state under exclusive ownership. A fresh empty budget cannot stand
+   in for an unavailable owner.
+2. To survive loss of a whole owner with reduced capacity, use
+   `PartitionRequestLimits(total, n)`. Provision owner i with only share i
+   and put its authenticated routes in row i on every worker. Choose n
+   no greater than the smallest positive limit. All shares together have
+   the original concurrency capacity. Each owner starts and resets its
+   own fixed window, so the pool does not enforce a single synchronized
+   time boundary or a sliding window.
+3. Set a per-route attempt timeout shorter than the overall worker
+   timeout. Bound each worker by a longer owner reservation. The pool
+   rotates the starting share. Connection failure before admission tries
+   an alternate route. An explicit refusal ends that row. Another share
+   may still have capacity. A lost reply can leave an unused charge.
+   Once admitted, the worker never repeats the status lookup or signing
+   on another owner. Loss of confirmation suppresses publication.
+4. Call `pool.ReplaceRoutes(pool.Generation(), routes)` with a complete
+   snapshot and check the returned error. The initial generation is one.
+   A stale update fails. Empty rows temporarily disable their shares.
+   Existing requests finish on the previous snapshot. Drain them before
+   retiring endpoints. A disabled share keeps its history. Changes to
+   the partition count or quotas require a coordinated drain and
+   preservation of outstanding windows and reservations.
+
+All owners throttling returns 429. If no owner grants and at least one
+share is unavailable, parked or busy, the response is 503. The
+[pool tests](broker_pool_test.go) cover mTLS, concurrent replacements,
+per-route deadlines and draining in-flight work. The OpenSSL HTTP test
+checks the same rate charge before and after a route replacement.
+
 ### Cold starts after a broker crash
 
 For a single owner with bounded worker lifetimes, use this constructor
@@ -298,6 +354,51 @@ Missing, damaged or incompatible state prevents startup. Never initialize on
 open failure or fall back to a private budget. For a planned policy change
 or irrecoverable state loss, stop all owners, drain all workers and wait out
 the entire previous window before provisioning a fresh directory.
+
+### Recovering a budget after working volume loss
+
+For a new persistent broker, `AnchoredBudgetStore` keeps an authoritative
+checkpoint on a separately protected local volume. Use a unique nonzero
+32-byte ID per logical budget and two stable private directories under
+the same permission and filesystem rules as above. Every candidate owner
+must lock the same anchor. Workers can connect from other hosts. The two
+directories cannot be used as independent brokers.
+
+Call `store.Create(limits, reservation)` once with both directories empty.
+On every subsequent start call `store.Open(limits, reservation)`. Both
+return a `*PersistentBudget` with the usual admission and close methods.
+This is a distinct format. Drain an existing standalone budget and wait
+out its window and reservations before changing formats.
+
+The broker syncs the anchor before the working copy and confirms admission
+only after both writes. A failed second write stops grants and may consume
+a request and a slot. Reopening retains unfinished slots for a full
+reservation. An older working copy is updated from the anchor. If the
+working volume is lost or damaged, supply a fresh empty Working directory
+and keep the same Anchor and ID. Check configuration and storage errors
+before replacing a directory.
+
+A missing, damaged or mismatched anchor blocks startup. A surviving mirror
+can detect a decrease in cumulative counters. This check cannot detect all
+rollbacks. Protect the anchor externally and never promote a mirror on its
+own. Common loss requires the same drain and waiting procedure as above.
+
+### Recovery after losing both budget volumes
+
+For a new installation, provision three private directories on separate
+local volumes. Call `AnchoredBudgetStore.CreateWitnessed` once with the
+third directory as the witness. All candidate owners must use the same
+protected witness, budget ID and policy. Each grant, release and refusal
+is synced to the witness, anchor and working copy in that order. Failure
+stops grants. The two-directory API cannot open this anchor.
+
+On restart use `OpenWitnessed` with the original witness. Replace lost
+anchor and working volumes with empty private directories. The owner
+locks the witness first and restores counters, remaining window and
+unfinished slots. Never promote a surviving secondary copy. Loss or
+rollback of the authoritative witness still requires external recovery.
+The [volume recovery test](anchored_test.go) checks that replacement
+and later reconnection of stale copies preserve a peer's rate charge.
 
 ## Operational review
 

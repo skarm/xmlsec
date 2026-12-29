@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/hex"
@@ -81,6 +82,45 @@ func managedTimeSource(t *testing.T, clock testcert.Chain, policy asn1.ObjectIde
 
 // OpenSSL creates the client query, verifies the two issuers under separate
 // roots, and recomputes the upstream imprint from the request and local serial.
+func newRangeStore(t *testing.T, id [32]byte) timestamp.AnchoredSerialStore {
+	t.Helper()
+	local := timestamp.LocalSerialStore{Root: managedJournal(t)}
+	if err := local.Initialize(t.Context(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := timestamp.AnchoredSerialStore{Root: local.Root, Anchor: managedJournal(t), ID: id}
+	if err := s.Bind(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func managedRemote(t *testing.T, registry timestamp.AnchoredSerialStore, id [32]byte, remote bool) timestamp.SerialRangeClient {
+	t.Helper()
+	var authority *timestamp.SerialRangeAuthority
+	var err error
+	if remote {
+		dial, pin := testcert.MutualTLS(t, func(conn *tls.Conn, client [32]byte) {
+			if err := registry.ServeGeneration(t.Context(), conn, id, client, 5*time.Second); err != nil {
+				t.Error(err)
+			}
+		})
+		c := timestamp.GenerationClient{RegistryID: registry.ID, Dial: dial, ServerCertificateSHA256: pin, Timeout: 5 * time.Second}
+		authority, err = c.Start(t.Context(), newRangeStore(t, id))
+	} else {
+		authority, err = timestamp.NewSerialRangeAuthority(t.Context(), registry, newRangeStore(t, id))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial, pin := testcert.MutualTLS(t, func(conn *tls.Conn, client [32]byte) {
+		if err := authority.Serve(t.Context(), conn, client, 5*time.Second); err != nil {
+			t.Error(err)
+		}
+	})
+	return timestamp.SerialRangeClient{ID: id, Generation: authority.Generation(), ServerCertificateSHA256: pin, Dial: dial, Timeout: 5 * time.Second}
+}
+
 func TestManagedTSAOpenSSL(t *testing.T) {
 	selected(t, "portable")
 	if runtime.GOOS == "windows" {
@@ -103,15 +143,41 @@ func TestManagedTSAOpenSSL(t *testing.T) {
 	var previousKey, sample []byte
 	steps := []string{"initial", "replayed sample", "fresh key after restart"}
 	var store timestamp.LocalSerialStore
+	var anchored, registry timestamp.AnchoredSerialStore
 	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		store.Root = managedJournal(t)
-		steps = append(steps, "migration", "mirror recovery")
+		steps = append(steps, "migration", "mirror recovery", "anchor", "volume replacement", "remote range", "authority replacement", "remote registry")
+		registry = newRangeStore(t, sha256.Sum256(clock.Root.Raw))
 	}
 	for index, name := range steps {
 		t.Log(name)
 		var next func(context.Context) (*big.Int, error)
 		var err error
+		want := big.NewInt(int64(index+1) << 32)
 		switch name {
+		case "remote range", "authority replacement", "remote registry":
+			client := managedRemote(t, registry, anchored.ID, name == "remote registry")
+			next, err = client.Reserve(t.Context())
+			generation := int64(1)
+			switch name {
+			case "authority replacement":
+				generation = 2
+			case "remote registry":
+				generation = 3
+			}
+			want = new(big.Int).Add(new(big.Int).Lsh(big.NewInt(generation), 96), big.NewInt(1<<32))
+		case "anchor":
+			anchored = timestamp.AnchoredSerialStore{Root: store.Root, Anchor: managedJournal(t), ID: sha256.Sum256(issuer.Root.Raw)}
+			if err := anchored.Bind(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			next, err = anchored.Reserve(t.Context())
+		case "volume replacement":
+			anchored.Root = managedJournal(t)
+			if err := anchored.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			next, err = anchored.Reserve(t.Context())
 		case "migration":
 			if err := store.Initialize(t.Context(), primary, witness); err != nil {
 				t.Fatal(err)
@@ -185,7 +251,6 @@ func TestManagedTSAOpenSSL(t *testing.T) {
 			}
 			continue
 		}
-		want := big.NewInt(int64(index+1) << 32)
 		if record == nil || record.Cmp(want) != 0 || !bytes.Contains(text, []byte("Serial number: 0x"+hex.EncodeToString(want.Bytes()))) || !bytes.Contains(text, []byte("Time stamp: "+testcert.Now().Format("Jan _2 15:04:05 2006 GMT"))) {
 			t.Fatalf("record=%v, expected=%v: %s", record, want, text)
 		}

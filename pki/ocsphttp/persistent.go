@@ -2,16 +2,13 @@ package ocsphttp
 
 import (
 	"errors"
-	"io"
 	"math"
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"sync"
 	"time"
 
-	"github.com/skarm/xmlsec/internal/dirlock"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/pki"
 )
@@ -25,12 +22,13 @@ type PersistentBudget struct {
 
 type persistentOwner struct {
 	*RequestBudget
-	streams   sync.RWMutex // Close waits for every stream before unlocking.
-	dir       *os.File
-	root      *os.Root
-	err       error
-	recovered int
-	reopened  time.Time
+	streams sync.RWMutex // Close waits for every stream before unlocking.
+	*budgetDirectory
+	anchor, witness *budgetDirectory
+	id              [32]byte
+	err             error
+	recovered       int
+	reopened        time.Time
 }
 
 // CreatePersistentBudget initializes an empty, private, existing local
@@ -55,60 +53,24 @@ func openPersistent(path string, limits RequestLimits, reservation time.Duration
 
 	b.maxReservation = reservation
 
-	root, err := os.OpenRoot(path)
+	dir, err := lockBudgetDirectory(path, create)
 	if err != nil {
 		return nil, err
 	}
 
-	dir, err := root.Open(".")
-	if err != nil {
-		_ = root.Close()
-		return nil, err
+	o := &persistentOwner{RequestBudget: b, budgetDirectory: dir}
+	if create {
+		err = o.save()
+	} else {
+		err = o.restore(dir, stateName)
 	}
 
-	o := &persistentOwner{RequestBudget: b, root: root, dir: dir}
-	if err := o.initialize(path, create); err != nil {
-		_ = root.Close()
-		_ = dir.Close()
-
+	if err != nil {
+		_ = dir.close()
 		return nil, err
 	}
 
 	return &PersistentBudget{owner: o}, nil
-}
-
-func (o *persistentOwner) initialize(path string, create bool) error {
-	if err := dirlock.TryAcquire(o.dir); err != nil {
-		return err
-	}
-
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-
-	locked, err := o.dir.Stat()
-	if err != nil {
-		return err
-	}
-
-	if !info.IsDir() || !os.SameFile(info, locked) || !dirlock.Private(locked, 0o700) {
-		return pki.ErrPolicy
-	}
-
-	if create {
-		if _, err := o.dir.Readdirnames(1); !errors.Is(err, io.EOF) {
-			if err == nil {
-				return os.ErrExist
-			}
-
-			return err
-		}
-
-		return o.save()
-	}
-
-	return o.restore()
 }
 
 // ServeAdmission serves one trusted worker. A lost stream without a
@@ -222,7 +184,7 @@ func (b *PersistentBudget) Close() error {
 			o.err = o.save()
 		}
 
-		o.err = errors.Join(o.err, o.root.Close(), o.dir.Close())
+		o.err = errors.Join(o.err, o.closeCopies())
 		o.dir = nil
 	}
 

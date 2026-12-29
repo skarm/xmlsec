@@ -224,6 +224,101 @@ transport latency, contention or other direct entry points.
   rejection. The [local tests](../timestamp/operations_test.go) also cover
   loss of synchronization, revocation, unavailable time and failed logging.
 
+#### Recovering from complete local journal loss
+
+On Linux and macOS, `timestamp.AnchoredSerialStore` can protect an issuer
+against loss or rollback of its local volume. Use two disjoint private
+directories (0700) supporting local locking and durable synchronization.
+Protect the anchor independently against deletion and rollback. Pin a
+unique nonzero 32-byte issuer ID outside both volumes and retain it across
+key changes.
+
+1. Initialize or migrate the local store as above. Stop standalone writers
+   and maintenance. Call `Bind` with the existing Root, an empty Anchor
+   and the pinned ID. Retry an interrupted bind with the same inputs.
+2. Use only the anchored API from then on. `Reserve` locks the anchor
+   before Root, merges all reservations and records a new range in the
+   anchor before the local journals. A crash can consume an unused range.
+   The local binding marker blocks ordinary unanchored reservations.
+3. After local loss, open a fresh empty Root and call `Reconcile` with
+   the original Anchor and ID before reserving again. `Maintain` also
+   reconciles on startup. Independent local roots can share one anchor
+   under the same local locking guarantees.
+
+Never recreate a lost anchor during recovery or clone a running issuer.
+Common rollback and network filesystem coordination are outside this
+profile. `TestAnchoredSerialRecovery` covers an interrupted reservation
+and local rollback. `TestManagedTSAOpenSSL` checks tokens across local
+volume replacement.
+
+#### Allocating serial ranges to remote issuers
+
+`timestamp.NewSerialRangeAuthority(ctx, registry, store)` runs on a
+Linux or macOS allocator. Bind two independent `AnchoredSerialStore`
+instances in advance, each with its own local root and anchor. Keep
+the generation registry on storage independent of the working store.
+All allocators for the same TSA must share that registry. They can use
+local locking or the remote registry below. TSA workers need no filesystem
+access.
+
+Each start permanently consumes one registry epoch as the high 64 bits
+of the serial. The working store supplies the next 64 bits and a worker
+uses the last 32 bits offline. Existing local ranges occupy generation
+zero. Check that earlier custom serial schemes do not overlap this space.
+Never clone a running issuer. After a worker restart request a new range.
+
+On a dedicated, bounded mutual TLS 1.3 listener, call `Serve` with the
+authorized client's leaf certificate SHA-256 pin. Configure the client
+with the working store's issuer ID, the new `Generation()`, the server
+leaf pin, a positive timeout and a fresh TLS dialer. Both sides require
+verified peer chains. Distribute this configuration over a trusted
+management channel. `SerialRangeClient.Reserve` returns the function
+for `TSAConfig.NextSerial`. Each reply echoes the issuer, generation and
+fresh request challenge. A lost reply can consume a range.
+
+After losing both working volumes, stop the old allocator, bind replacement
+storage and start a new allocator with the original registry. Provision
+the new generation on clients. Previous issued ranges remain disjoint.
+If the registry and its anchor are both lost or rolled back, stop issuance.
+The generation history cannot be reconstructed from current worker state.
+
+[Concurrent TLS tests](../timestamp/serial_range_tls_test.go) exercise
+six clients, replacement storage and mismatched pins. OpenSSL checks
+the RFC 3161 replies and clock evidence across allocator replacement.
+
+#### Allocators on separate hosts
+
+On the registry host, dedicate a bound `AnchoredSerialStore` to generation
+allocation. Its nonzero registry ID must differ from the working issuer ID.
+Call `ServeGeneration` on a dedicated mutual TLS 1.3 listener with client
+certificate verification, the expected issuer ID and a pinned allocator
+certificate. Protect the registry and its independent anchor against rollback.
+After loss of its local working directory, call `Reconcile` with the original
+anchor and a new private directory before resuming service.
+
+Each allocator host uses its own working store and anchor. Configure
+`GenerationClient` with the trusted registry ID, registry certificate
+SHA-256 pin, a fresh TLS dialer and timeout. Call `Start(ctx, store)` once
+per allocator start. A separate message tag, both identities and a fresh
+challenge distinguish these requests from worker range requests. The registry
+commits the generation before replying. Lost replies leave gaps. Retry by
+starting again, never by restoring an earlier generation.
+
+An allocator can serve ranges during a registry outage as long as it keeps
+its working history. A new allocator must wait for the registry. Never
+clone a live allocator, replace its storage in place or run separate
+registries for the same issuer. [Loopback tests](../timestamp/serial_registry_test.go)
+cover four simultaneous allocators and recovery from a surviving registry
+anchor. OpenSSL also verifies a token issued through both TLS hops.
+
+For route redundancy call `GenerationClient.StartWithFallback` with up
+to 31 alternate clients. Set a parent deadline and per-route timeouts.
+All endpoints must reach the same durable registry and serve the same
+issuer. Sharing an ID alone cannot make independent histories safe.
+A complete partition prevents startup. After a lost reply another route
+reserves a fresh generation. The [route test](../timestamp/serial_registry_test.go)
+simulates a partition and lost allocation, then rejoins the first route.
+
 ### Private key storage
 
 [keystore.Store](../keys/keystore/store.go) uses the default encrypted PKCS#8

@@ -7408,7 +7408,7 @@
       ],
       "claim": "restricted",
       "inventory": "partial",
-      "gap": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions.",
+      "gap": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Trusted brokers coordinate workers using mandatory grants or preallocated shares with alternate routes. Broker availability, clock, refresh interval and network policy remain deployment decisions.",
       "closure": "Validate the configured production service and complete the remaining deployment guidance review.",
       "matrix": [
         {
@@ -7595,7 +7595,7 @@
       ],
       "claim": "restricted",
       "inventory": "complete",
-      "gap": "The authority delegates trusted time, durable unique serial allocation and dedicated key custody to application providers.",
+      "gap": "Local and remote allocation require durable journals. The application supplies trusted time, protected generation storage and dedicated key custody.",
       "closure": "Require assurance for the deployment clock, allocator and signing credential.",
       "matrix": [
         {
@@ -10618,7 +10618,7 @@
         "pki/ocsp_profile.go",
         "pki/ocsphttp"
       ],
-      "limitations": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions.",
+      "limitations": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Trusted brokers coordinate workers using mandatory grants or preallocated shares with alternate routes. Broker availability, clock, refresh interval and network policy remain deployment decisions.",
       "standards": [
         "RFC9919",
         "RFC6960",
@@ -133631,7 +133631,18 @@
           "timestamp.LocalSerialStore.Initialize",
           "timestamp.LocalSerialStore.Reserve",
           "timestamp.LocalSerialStore.Reconcile",
-          "timestamp.LocalSerialStore.Maintain"
+          "timestamp.LocalSerialStore.Maintain",
+          "timestamp.AnchoredSerialStore.Bind",
+          "timestamp.AnchoredSerialStore.Reserve",
+          "timestamp.AnchoredSerialStore.Reconcile",
+          "timestamp.AnchoredSerialStore.Maintain",
+          "timestamp.NewSerialRangeAuthority",
+          "timestamp.SerialRangeAuthority.Serve",
+          "timestamp.SerialRangeAuthority.Generation",
+          "timestamp.SerialRangeClient.Reserve",
+          "timestamp.GenerationClient.Start",
+          "timestamp.AnchoredSerialStore.ServeGeneration",
+          "timestamp.GenerationClient.StartWithFallback"
         ],
         "code": [
           "timestamp/tsa.go",
@@ -133639,7 +133650,10 @@
           "timestamp/issue.go",
           "timestamp/serial.go",
           "timestamp/local_serial.go",
-          "internal/dirlock/lock.go"
+          "internal/dirlock/lock.go",
+          "timestamp/anchored_serial.go",
+          "timestamp/serial_range_tls.go",
+          "timestamp/serial_registry.go"
         ]
       },
       "tests": {
@@ -133673,6 +133687,34 @@
           {
             "file": "timestamp/local_serial_test.go",
             "name": "TestLocalSerialProcesses"
+          },
+          {
+            "file": "timestamp/anchored_serial_test.go",
+            "name": "TestAnchoredSerialRecovery"
+          },
+          {
+            "file": "timestamp/anchored_serial_test.go",
+            "name": "TestAnchoredSerialSharedAuthority"
+          },
+          {
+            "file": "timestamp/anchored_serial_test.go",
+            "name": "TestAnchoredSerialProcesses"
+          },
+          {
+            "file": "timestamp/anchored_serial_test.go",
+            "name": "TestAnchoredSerialInterruptedBind"
+          },
+          {
+            "file": "timestamp/serial_range_tls_test.go",
+            "name": "TestRemoteSerialRecovery"
+          },
+          {
+            "file": "timestamp/serial_registry_test.go",
+            "name": "TestRemoteGeneration"
+          },
+          {
+            "file": "timestamp/serial_registry_test.go",
+            "name": "TestGenerationRouteRecovery"
           }
         ],
         "negative": [
@@ -133711,6 +133753,34 @@
           {
             "file": "timestamp/local_serial_test.go",
             "name": "TestLocalSerialRejections"
+          },
+          {
+            "file": "timestamp/anchored_serial_test.go",
+            "name": "TestAnchoredSerialRejections"
+          },
+          {
+            "file": "timestamp/anchored_serial_test.go",
+            "name": "TestAnchoredSerialBindPreflight"
+          },
+          {
+            "file": "timestamp/serial_range_tls_test.go",
+            "name": "TestRemoteSerialRejections"
+          },
+          {
+            "file": "timestamp/serial_range_wire_test.go",
+            "name": "TestSerialRangeResponseBinding"
+          },
+          {
+            "file": "timestamp/serial_registry_test.go",
+            "name": "TestRemoteGenerationPolicy"
+          },
+          {
+            "file": "timestamp/serial_registry_test.go",
+            "name": "TestRemoteGeneration"
+          },
+          {
+            "file": "timestamp/serial_registry_test.go",
+            "name": "TestGenerationRouteRecovery"
           }
         ]
       },
@@ -133747,7 +133817,7 @@
         }
       },
       "gap": "",
-      "closure": "Linux and macOS support managed local recovery. Keep the directory, ledger and issued flag intact. Common storage loss, rollback of every copy, cloning a live process, real clock calibration and hardware custody remain outside the guarantee."
+      "closure": "Local recovery requires a surviving ledger or bound anchor. Remote allocation uses mutually authenticated TLS and a separate durable generation registry. Preserve that registry and never clone a running issuer. Common rollback, clock calibration and hardware custody remain deployment concerns."
     },
     {
       "id": "N-TSA-3161-EXCLUSIVE-KEY",
@@ -803133,14 +803203,25 @@
           "pki/ocsphttp.PersistentBudget.ServeAdmission",
           "pki/ocsphttp.PersistentBudget.Stats",
           "pki/ocsphttp.PersistentBudget.Err",
-          "pki/ocsphttp.PersistentBudget.Close"
+          "pki/ocsphttp.PersistentBudget.Close",
+          "pki/ocsphttp.LimitWithBrokers",
+          "pki/ocsphttp.NewBrokerPool",
+          "pki/ocsphttp.PartitionRequestLimits",
+          "pki/ocsphttp.BrokerPool.ReplaceRoutes",
+          "pki/ocsphttp.BrokerPool.ServeHTTP",
+          "pki/ocsphttp.AnchoredBudgetStore.Create",
+          "pki/ocsphttp.AnchoredBudgetStore.Open",
+          "pki/ocsphttp.AnchoredBudgetStore.CreateWitnessed",
+          "pki/ocsphttp.AnchoredBudgetStore.OpenWitnessed"
         ],
         "code": [
           "pki/ocsphttp/limits.go",
           "pki/ocsphttp/broker.go",
           "pki/ocsphttp/persistent.go",
           "pki/ocsphttp/budget_state.go",
-          "internal/dirlock/lock.go"
+          "internal/dirlock/lock.go",
+          "pki/ocsphttp/broker_pool.go",
+          "pki/ocsphttp/anchored.go"
         ]
       },
       "tests": {
@@ -803174,6 +803255,30 @@
           {
             "file": "pki/ocsphttp/persistent_test.go",
             "name": "TestPersistentWorkerLoss"
+          },
+          {
+            "file": "pki/ocsphttp/broker_set_test.go",
+            "name": "TestBrokerSetTLS"
+          },
+          {
+            "file": "pki/ocsphttp/broker_pool_test.go",
+            "name": "TestBrokerPoolFailover"
+          },
+          {
+            "file": "pki/ocsphttp/broker_pool_test.go",
+            "name": "TestBrokerPoolDeadline"
+          },
+          {
+            "file": "pki/ocsphttp/broker_pool_test.go",
+            "name": "TestBrokerPoolDraining"
+          },
+          {
+            "file": "pki/ocsphttp/anchored_test.go",
+            "name": "TestBudgetVolumeRecovery"
+          },
+          {
+            "file": "pki/ocsphttp/anchored_test.go",
+            "name": "TestBudgetWitnessRecovery"
           }
         ],
         "negative": [
@@ -803216,6 +803321,30 @@
           {
             "file": "pki/ocsphttp/persistent_test.go",
             "name": "TestPersistentWorkerLoss"
+          },
+          {
+            "file": "pki/ocsphttp/broker_set_test.go",
+            "name": "TestBrokerSetLossBeforeConfirmation"
+          },
+          {
+            "file": "pki/ocsphttp/broker_pool_test.go",
+            "name": "TestBrokerPoolFailover"
+          },
+          {
+            "file": "pki/ocsphttp/broker_pool_test.go",
+            "name": "TestBrokerPoolDraining"
+          },
+          {
+            "file": "pki/ocsphttp/anchored_test.go",
+            "name": "TestBudgetAnchorFailure"
+          },
+          {
+            "file": "pki/ocsphttp/anchored_test.go",
+            "name": "TestBudgetVolumeRecovery"
+          },
+          {
+            "file": "pki/ocsphttp/anchored_test.go",
+            "name": "TestBudgetWitnessRecovery"
           }
         ]
       },
@@ -803243,7 +803372,7 @@
         }
       },
       "gap": "",
-      "closure": "One local Linux or macOS directory serializes persistent owners for authenticated workers. Operators must bound worker lifetime, protect state against rollback and provide a stable filesystem and trusted transport."
+      "closure": "LimitWithBrokers requires all owners. BrokerPool selects one preallocated share and preserves owner identity across route changes. Windows are independent. Operators must authenticate routes, retain state across restarts and coordinate any repartitioning."
     },
     {
       "id": "N-OCSP-9919-STAPLING",
@@ -803328,7 +803457,7 @@
         }
       },
       "gap": "",
-      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. An optional trusted broker coordinates local processes. Broker availability, clock, refresh interval and network policy remain deployment decisions."
+      "closure": "The selected operations include TLS stapling, optional bounded refresh and shared in-process HTTP admission limits. Trusted brokers coordinate workers using mandatory grants or preallocated shares with alternate routes. Broker availability, clock, refresh interval and network policy remain deployment decisions."
     },
     {
       "id": "N-PKI-10007-CRL-SIGNING-USAGE",

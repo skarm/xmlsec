@@ -233,7 +233,19 @@ It restores the remaining window, counters and peer limits after restart.
 Unfinished reservations keep their slots for the configured maximum lifetime.
 An OpenSSL client received HTTP 429 after the owner reopened the budget.
 Process tests cover competing owners and a crash during an active request.
-Workers still need authenticated streams and bounded work and I/O.
+Multiple owners can now enforce independent budgets together. Tests use
+two mutually authenticated TLS connections and require every owner to
+confirm before publication. Workers still need bounded work and I/O.
+
+A separate pool can spread preallocated shares across owners with
+independent windows. Route replacement drains existing admissions.
+OpenSSL verifies a response through a backup route and receives 429 on
+the next request after switching routes to the same budget.
+
+An optional independent anchor records each OCSP admission before the
+working copy. OpenSSL still receives 429 after replacing the working
+volume. A failed mirror update stops admissions. Restart retains the
+reservation recorded in the anchor.
 
 The refresher checks both MaxAge and NextUpdate at publication and use.
 The [TSA journal checks](profile-review-211.md) cover standalone offline
@@ -241,8 +253,20 @@ reconciliation and a managed local store on Linux and macOS. The store
 imports existing reservations, repairs both working journals on restart
 and supports periodic repair during issuance. OpenSSL verified the tokens,
 serials and clock evidence after migration and loss of both working journals.
-The ledger and its directory must survive. Common storage loss, clock
-calibration, rollback protection and key custody remain deployment concerns.
+Ordinary recovery needs a surviving ledger. With a separately protected
+anchor bound in advance, OpenSSL also verified issuance after replacing
+the entire local store. With a separate generation registry, six remote
+clients acquired distinct ranges over mutual TLS. OpenSSL also checked
+issuance across replacement of the working store and its anchor.
+Four allocators contacted one generation registry over mutual TLS.
+The registry resumed from its anchor after local disk loss. OpenSSL
+verified a token issued through a remote registry and allocator.
+The three-volume OCSP profile restores two lost copies from a protected
+witness. A simulated registry partition prevents a TSA allocator from
+starting. A backup route to the same history skips a lost reservation.
+
+Common storage loss, clock calibration, rollback protection and key
+custody remain deployment concerns.
 
 ## 6. ERS
 

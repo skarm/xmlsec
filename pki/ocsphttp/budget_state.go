@@ -22,13 +22,14 @@ type budgetState struct {
 	Remaining                            time.Duration
 	Stats                                RequestStats
 	Peers                                map[netip.Addr]int
+	ID                                   [32]byte `json:",omitzero"`
 }
 
 func (o *persistentOwner) policy() budgetState {
 	l := o.limits
 
 	return budgetState{
-		Version: 1, Window: l.Window, Reservation: o.maxReservation,
+		Version: 1, ID: o.id, Window: l.Window, Reservation: o.maxReservation,
 		MaxRequests: l.MaxRequests, MaxPerIP: l.MaxPerIP, MaxConcurrent: l.MaxConcurrent,
 	}
 }
@@ -52,18 +53,41 @@ func (o *persistentOwner) save() error {
 
 	sum := sha256.Sum256(body)
 
-	const tmp = stateName + ".tmp"
-	// Only the lock holder may discard an incomplete, unpublished snapshot.
-	if err := o.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+	body = append(body, sum[:]...)
+	if o.anchor == nil {
+		return o.write(stateName, body)
+	}
+
+	name := anchorName
+
+	if o.witness != nil {
+		if err := o.witness.write(witnessName, body); err != nil {
+			return err
+		}
+
+		name = secondaryName
+	}
+
+	if err := o.anchor.write(name, body); err != nil {
 		return err
 	}
 
-	f, err := o.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	return o.write(mirrorName, body)
+}
+
+func (d *budgetDirectory) write(name string, data []byte) error {
+	tmp := name + ".tmp"
+	// Only the lock holder may discard an incomplete, unpublished snapshot.
+	if err := d.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	f, err := d.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 
-	if _, err = f.Write(append(body, sum[:]...)); err == nil {
+	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
 
@@ -71,15 +95,15 @@ func (o *persistentOwner) save() error {
 		return err
 	}
 
-	if err := o.root.Rename(tmp, stateName); err != nil {
+	if err := d.root.Rename(tmp, name); err != nil {
 		return err
 	}
 
-	return o.dir.Sync()
+	return d.dir.Sync()
 }
 
-func (o *persistentOwner) restore() error {
-	info, err := o.root.Lstat(stateName)
+func (o *persistentOwner) restore(d *budgetDirectory, name string) error {
+	info, err := d.root.Lstat(name)
 	if err != nil {
 		return err
 	}
@@ -88,7 +112,7 @@ func (o *persistentOwner) restore() error {
 		return pki.ErrPolicy
 	}
 
-	data, err := o.root.ReadFile(stateName)
+	data, err := d.root.ReadFile(name)
 	if err != nil {
 		return err
 	}

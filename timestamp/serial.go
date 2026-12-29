@@ -83,9 +83,15 @@ func claimRange(root *os.Root, name string) (bool, error) {
 }
 
 func newSerialRange(epoch uint64) func(context.Context) (*big.Int, error) {
-	const shift = 32
+	return serialRange(0, epoch)
+}
 
-	base := new(big.Int).Lsh(new(big.Int).SetUint64(epoch), shift)
+// A remote generation occupies the high 64 bits. Local reservations
+// always use generation zero, including ranges issued before migration.
+func serialRange(generation, epoch uint64) func(context.Context) (*big.Int, error) {
+	base := new(big.Int).SetUint64(generation)
+	base.Lsh(base, 64).Or(base, new(big.Int).SetUint64(epoch))
+	base.Lsh(base, 32)
 
 	var offset atomic.Uint64
 
@@ -100,7 +106,7 @@ func newSerialRange(epoch uint64) func(context.Context) (*big.Int, error) {
 
 		for {
 			n := offset.Load()
-			if n >= 1<<shift {
+			if n >= 1<<32 {
 				return nil, ErrPolicy
 			}
 

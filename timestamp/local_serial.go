@@ -28,7 +28,7 @@ type LocalSerialStore struct {
 // sources. An existing ledger is never reset.
 func (s LocalSerialStore) Initialize(ctx context.Context, primary, witness *os.Root) error {
 	return s.locked(ctx, func() (err error) {
-		for _, name := range []string{"ledger", "issued"} {
+		for _, name := range []string{"ledger", "issued", "anchored"} {
 			if _, err := s.Root.Lstat(name); err == nil {
 				return ErrPolicy
 			} else if !errors.Is(err, os.ErrNotExist) {
@@ -48,7 +48,7 @@ func (s LocalSerialStore) Initialize(ctx context.Context, primary, witness *os.R
 			}
 		}
 
-		if _, err := s.synchronize(ctx, staging, false); err != nil {
+		if _, err := s.synchronize(ctx, staging, nil, false); err != nil {
 			return err
 		}
 		// Publish only after the entire import and both mirrors are durable.
@@ -104,13 +104,19 @@ func (s LocalSerialStore) update(ctx context.Context, reserve bool) (func(contex
 	var next func(context.Context) (*big.Int, error)
 
 	err := s.locked(ctx, func() (err error) {
+		if _, err := s.Root.Lstat("anchored"); err == nil {
+			return ErrPolicy
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+
 		ledger, err := s.journal("ledger", false)
 		if err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, ledger.Close()) }()
 
-		next, err = s.synchronize(ctx, ledger, reserve)
+		next, err = s.synchronize(ctx, ledger, nil, reserve)
 
 		return err
 	})
@@ -125,12 +131,16 @@ func (s LocalSerialStore) update(ctx context.Context, reserve bool) (func(contex
 // It returns on cancellation or the first failure so the caller can report
 // storage faults and restart maintenance once the fault clears.
 func (s LocalSerialStore) Maintain(ctx context.Context, interval time.Duration) error {
+	return maintainSerial(ctx, interval, s.Reconcile)
+}
+
+func maintainSerial(ctx context.Context, interval time.Duration, reconcile func(context.Context) error) error {
 	if interval <= 0 {
 		return ErrPolicy
 	}
 
 	for {
-		if err := s.Reconcile(ctx); err != nil {
+		if err := reconcile(ctx); err != nil {
 			return err
 		}
 
@@ -210,7 +220,7 @@ func (s LocalSerialStore) journal(name string, create bool) (*os.Root, error) {
 	return s.Root.OpenRoot(name)
 }
 
-func (s LocalSerialStore) synchronize(ctx context.Context, ledger *os.Root, reserve bool) (next func(context.Context) (*big.Int, error), err error) {
+func (s LocalSerialStore) synchronize(ctx context.Context, ledger, anchor *os.Root, reserve bool) (next func(context.Context) (*big.Int, error), err error) {
 	primary, err := s.journal("primary", true)
 	if err != nil {
 		return nil, err
@@ -228,7 +238,12 @@ func (s LocalSerialStore) synchronize(ctx context.Context, ledger *os.Root, rese
 		return nil, err
 	}
 
-	for _, replica := range []*os.Root{primary, witness} {
+	replicas := []*os.Root{primary, witness}
+	if anchor != nil {
+		replicas = append(replicas, anchor)
+	}
+
+	for _, replica := range replicas {
 		if err := checkSerialJournals(ctx, ledger, replica); err != nil {
 			return nil, err
 		}
@@ -239,7 +254,7 @@ func (s LocalSerialStore) synchronize(ctx context.Context, ledger *os.Root, rese
 	}
 
 	var found bool
-	for _, replica := range []*os.Root{primary, witness} {
+	for _, replica := range replicas {
 		found, err = mirrorSerialRanges(ctx, ledger, replica)
 		if err != nil {
 			return nil, err
@@ -255,9 +270,14 @@ func (s LocalSerialStore) synchronize(ctx context.Context, ledger *os.Root, rese
 	}
 
 	if reserve {
-		// Commit to the stable ledger first. Even a crash before either
-		// mirror is updated permanently consumes the interrupted claim.
-		next, err := reserveRange(ctx, ledger, primary, witness)
+		// The first durable claim consumes the range even if local
+		// publication is interrupted or the local volume is lost.
+		journals := []*os.Root{ledger, primary, witness}
+		if anchor != nil {
+			journals = []*os.Root{anchor, ledger, primary, witness}
+		}
+
+		next, err := reserveRange(ctx, journals...)
 		if err != nil {
 			return nil, err
 		}

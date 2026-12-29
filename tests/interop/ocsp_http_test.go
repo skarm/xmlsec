@@ -277,6 +277,7 @@ func TestOCSPStapleOpenSSL(t *testing.T) {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		t.Run("persistent broker restart", func(t *testing.T) {
 			checkPersistentOCSP(t, fixture, ocspHTTPResponder(t, chain, now, "/ocsp"), root, leaf)
+			checkFailoverOCSP(t, fixture, ocspHTTPResponder(t, chain, now, "/secondary"), root, leaf)
 		})
 	}
 
@@ -345,45 +346,110 @@ func ocspIssuerFiles(t *testing.T, fixture *interopFixture, chain testcert.Chain
 
 func checkPersistentOCSP(t *testing.T, f *interopFixture, r *ocsphttp.Responder, root, leaf string) {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	private := func() string {
+		path := t.TempDir()
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
 	limits := ocsphttp.RequestLimits{Window: time.Minute, MaxRequests: 10, MaxPerIP: 1, MaxConcurrent: 2}
 	const timeout = 6 * time.Second
-	for i, open := range []func(string, ocsphttp.RequestLimits, time.Duration) (*ocsphttp.PersistentBudget, error){ocsphttp.CreatePersistentBudget, ocsphttp.OpenPersistentBudget} {
-		b, err := open(dir, limits, timeout)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := b.Close(); err != nil {
-				t.Error(err)
+	dir := private()
+	store := ocsphttp.AnchoredBudgetStore{Working: private(), Anchor: private(), ID: [32]byte{1}}
+	type start func() (*ocsphttp.PersistentBudget, error)
+	for _, steps := range [][2]start{
+		{
+			func() (*ocsphttp.PersistentBudget, error) {
+				return ocsphttp.CreatePersistentBudget(dir, limits, timeout)
+			},
+			func() (*ocsphttp.PersistentBudget, error) { return ocsphttp.OpenPersistentBudget(dir, limits, timeout) },
+		},
+		{
+			func() (*ocsphttp.PersistentBudget, error) { return store.Create(limits, timeout) },
+			func() (*ocsphttp.PersistentBudget, error) {
+				store.Working = private()
+				return store.Open(limits, timeout)
+			},
+		},
+	} {
+		for i, open := range steps {
+			b, err := open()
+			if err != nil {
+				t.Fatal(err)
 			}
-		})
-		handler, err := ocsphttp.LimitWithBroker(r, func(context.Context) (net.Conn, error) {
-			c, s := net.Pipe()
-			go b.ServeAdmission(s, timeout)
-			return c, nil
-		}, timeout/2)
-		if err != nil {
-			t.Fatal(err)
+			t.Cleanup(func() {
+				if err := b.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			// A fresh front broker cannot undo the second owner's durable rate charge.
+			front, err := ocsphttp.NewRequestBudget(limits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dial := func(serve func(net.Conn, time.Duration)) ocsphttp.BrokerDial {
+				return func(context.Context) (net.Conn, error) {
+					c, s := net.Pipe()
+					go serve(s, timeout)
+					return c, nil
+				}
+			}
+			handler, err := ocsphttp.LimitWithBrokers(r, []ocsphttp.BrokerDial{dial(front.ServeAdmission), dial(b.ServeAdmission)}, timeout/2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(handler)
+			t.Cleanup(server.Close)
+			out, diag := command(t, f, i == 0, nil, "openssl", "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-url", server.URL+"/ocsp", "-CAfile", root, "-verify_other", root)
+			server.Close()
+			if err := b.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 && (!bytes.Contains(out, []byte(leaf+": good")) || !bytes.Contains(diag, []byte("Response verify OK"))) {
+				t.Fatalf("first response: %s %s", out, diag)
+			}
+			if i == 1 && !bytes.Contains(append(out, diag...), []byte("429")) {
+				t.Fatalf("expected 429 after restart: %s %s", out, diag)
+			}
+			if got := front.Stats(); got != (ocsphttp.RequestStats{Accepted: 1}) {
+				t.Fatal("front broker", got)
+			}
+			if got := b.Stats(); got != (ocsphttp.RequestStats{Accepted: 1, RateLimited: uint64(i)}) {
+				t.Fatalf("budget after request %d: %+v", i, got)
+			}
 		}
-		server := httptest.NewServer(handler)
-		t.Cleanup(server.Close)
-		out, diag := command(t, f, i == 0, nil, "openssl", "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-url", server.URL+"/ocsp", "-CAfile", root, "-verify_other", root)
-		server.Close()
-		if err := b.Close(); err != nil {
-			t.Fatal(err)
-		}
+	}
+}
+
+func checkFailoverOCSP(t *testing.T, f *interopFixture, r *ocsphttp.Responder, root, leaf string) {
+	t.Helper()
+	b, err := ocsphttp.NewRequestBudget(ocsphttp.RequestLimits{Window: time.Minute, MaxRequests: 1, MaxPerIP: 1, MaxConcurrent: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline := func(context.Context) (net.Conn, error) { return nil, net.ErrClosed }
+	dial := func(context.Context) (net.Conn, error) {
+		c, s := net.Pipe()
+		go b.ServeAdmission(s, 10*time.Second)
+		return c, nil
+	}
+	pool, err := ocsphttp.NewBrokerPool(r, [][]ocsphttp.BrokerDial{{offline, dial}}, time.Second, 4*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httptest.NewServer(pool)
+	defer h.Close()
+	for i := range 2 {
+		out, diag := command(t, f, i == 0, nil, "openssl", "ocsp", "-issuer", root, "-sha256", "-cert", leaf, "-no_nonce", "-url", h.URL+"/secondary", "-CAfile", root, "-verify_other", root)
 		if i == 0 && (!bytes.Contains(out, []byte(leaf+": good")) || !bytes.Contains(diag, []byte("Response verify OK"))) {
-			t.Fatalf("first response: %s %s", out, diag)
+			t.Fatal(string(out), string(diag))
 		}
 		if i == 1 && !bytes.Contains(append(out, diag...), []byte("429")) {
-			t.Fatalf("expected 429 after restart: %s %s", out, diag)
+			t.Fatal("route change did not preserve charge")
 		}
-		if got := b.Stats(); got != (ocsphttp.RequestStats{Accepted: 1, RateLimited: uint64(i)}) {
-			t.Fatalf("budget after request %d: %+v", i, got)
+		if err := pool.ReplaceRoutes(pool.Generation(), [][]ocsphttp.BrokerDial{{dial}}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

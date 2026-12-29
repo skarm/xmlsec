@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -137,10 +138,49 @@ func readSignal(conn net.Conn) byte {
 // worker's reservation including dialing. Use a longer broker timeout.
 // Hooks must honor cancellation and the HTTP server must bound body I/O.
 func LimitWithBroker(r *Responder, dial func(context.Context) (net.Conn, error), timeout time.Duration) (http.Handler, error) {
-	if r == nil || r.config.StatusSource == nil || dial == nil || timeout <= 0 {
+	return LimitWithBrokers(r, []BrokerDial{dial}, timeout)
+}
+
+// BrokerDial opens one fresh, authenticated stream to a fixed budget owner.
+// Honor cancellation and return a connection supporting concurrent I/O and deadlines.
+type BrokerDial func(context.Context) (net.Conn, error)
+
+// LimitWithBrokers requires a grant and confirmation from every configured
+// owner. All workers must use the same nonempty, ordered set. The timeout
+// covers the entire request, including all dials. Use longer broker deadlines.
+// A partial admission consumes rate budget even if a later owner refuses.
+// There is no fallback to a smaller set on failure.
+func LimitWithBrokers(r *Responder, owners []BrokerDial, timeout time.Duration) (http.Handler, error) {
+	if r == nil || r.config.StatusSource == nil || len(owners) == 0 || timeout <= 0 {
 		return nil, pki.ErrPolicy
 	}
 
+	for _, dial := range owners {
+		if dial == nil {
+			return nil, pki.ErrPolicy
+		}
+	}
+
+	owners = slices.Clone(owners)
+
+	return brokerHandler(r, timeout, func(ctx, transport context.Context, peer netip.Addr) ([]net.Conn, int) {
+		held := make([]net.Conn, 0, len(owners))
+		for _, dial := range owners {
+			conn, status, _ := acquireBroker(ctx, transport, dial, peer)
+			if status != 0 {
+				return held, status
+			}
+
+			held = append(held, conn)
+		}
+
+		return held, 0
+	}), nil
+}
+
+type brokerAdmission func(context.Context, context.Context, netip.Addr) ([]net.Conn, int)
+
+func brokerHandler(r *Responder, timeout time.Duration, admit brokerAdmission) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		peer, err := netip.ParseAddrPort(req.RemoteAddr)
 		if err != nil {
@@ -157,25 +197,20 @@ func LimitWithBroker(r *Responder, dial func(context.Context) (net.Conn, error),
 		unlink := context.AfterFunc(ctx, stop)
 		defer unlink()
 
-		conn, err := dial(transport)
-		if err != nil || nilcheck.IsNil(conn) {
-			writeHTTPError(w, http.StatusServiceUnavailable)
-			return
-		}
-		defer func() { _ = conn.Close() }()
+		held, status := admit(ctx, transport, peer.Addr())
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
 
-		deadline, _ := ctx.Deadline()
-		if conn.SetDeadline(deadline) != nil {
-			writeHTTPError(w, http.StatusServiceUnavailable)
-			return
-		}
-
-		interrupt := context.AfterFunc(ctx, func() { _ = conn.Close() })
-		defer interrupt()
-
-		if status := reserve(conn, peer.Addr()); status != 0 || ctx.Err() != nil {
-			if status == 0 {
-				status = http.StatusServiceUnavailable
+		if status != 0 {
+			// No lookup started. Finish earlier grants without undoing their
+			// rate charges or waiting out their crash quarantine.
+			for _, c := range held {
+				if _, e := c.Write([]byte{confirm}); e == nil && readSignal(c) == confirm {
+					releaseBroker(c)
+				}
 			}
 
 			writeHTTPError(w, status)
@@ -183,46 +218,95 @@ func LimitWithBroker(r *Responder, dial func(context.Context) (net.Conn, error),
 			return
 		}
 
-		interrupt()
-		serveReserved(ctx, cancel, conn, r, w, req)
-	}), nil
+		serveReserved(ctx, cancel, held, r, w, req)
+	})
 }
 
-func reserve(conn net.Conn, peer netip.Addr) int {
+// The final result distinguishes a broker decision from transport failure.
+func acquireBroker(ctx, transport context.Context, dial BrokerDial, peer netip.Addr) (net.Conn, int, bool) {
+	if ctx.Err() != nil {
+		return nil, http.StatusServiceUnavailable, false
+	}
+
+	conn, err := dial(transport)
+	if err != nil || nilcheck.IsNil(conn) {
+		if !nilcheck.IsNil(conn) {
+			_ = conn.Close()
+		}
+
+		return nil, http.StatusServiceUnavailable, false
+	}
+
+	deadline, _ := ctx.Deadline()
+	if conn.SetDeadline(deadline) != nil {
+		_ = conn.Close()
+		return nil, http.StatusServiceUnavailable, false
+	}
+
+	interrupt := context.AfterFunc(ctx, func() { _ = conn.Close() })
+
+	status, decided := reserve(conn, peer)
+	if !interrupt() || ctx.Err() != nil {
+		status, decided = http.StatusServiceUnavailable, false
+	}
+
+	if status != 0 {
+		_ = conn.Close()
+		return nil, status, decided
+	}
+
+	return conn, 0, true
+}
+
+func reserve(conn net.Conn, peer netip.Addr) (int, bool) {
 	addr := peer.As16()
 	if _, err := conn.Write(append([]byte{budgetVersion}, addr[:]...)); err != nil {
-		return http.StatusServiceUnavailable
+		return http.StatusServiceUnavailable, false
 	}
 
 	switch readSignal(conn) {
 	case grant:
-		return 0
+		return 0, true
 	case throttle:
-		return http.StatusTooManyRequests
+		return http.StatusTooManyRequests, true
+	case busy:
+		return http.StatusServiceUnavailable, true
 	default:
-		return http.StatusServiceUnavailable
+		return http.StatusServiceUnavailable, false
 	}
 }
 
-func serveReserved(ctx context.Context, cancel context.CancelFunc, conn net.Conn, responder *Responder, w http.ResponseWriter, req *http.Request) {
-	// Detect connection loss while a status lookup is still running.
-	confirmed := make(chan bool, 1)
+func serveReserved(ctx context.Context, cancel context.CancelFunc, held []net.Conn, responder *Responder, w http.ResponseWriter, req *http.Request) {
+	// Monitor every owner while the status source runs. A failed
+	// confirmation cancels the lookup and suppresses cache headers.
+	confirmed := make(chan bool, len(held))
+	for _, conn := range held {
+		go func() {
+			ok := readSignal(conn) == confirm
+			if !ok {
+				cancel()
+			}
 
-	go func() {
-		ok := readSignal(conn) == confirm
-		if !ok {
-			cancel()
-		}
-
-		confirmed <- ok
-	}()
+			confirmed <- ok
+		}()
+	}
 
 	gate := &admissionWriter{
 		ResponseWriter: w, header: w.Header().Clone(),
 		check: sync.OnceValue(func() bool {
-			_, err := conn.Write([]byte{confirm})
+			for _, conn := range held {
+				if _, err := conn.Write([]byte{confirm}); err != nil {
+					return false
+				}
+			}
 
-			return err == nil && <-confirmed && ctx.Err() == nil
+			for range held {
+				if !<-confirmed {
+					return false
+				}
+			}
+
+			return ctx.Err() == nil
 		}),
 	}
 
@@ -233,6 +317,12 @@ func serveReserved(ctx context.Context, cancel context.CancelFunc, conn net.Conn
 		return
 	}
 
+	for _, conn := range held {
+		releaseBroker(conn)
+	}
+}
+
+func releaseBroker(conn net.Conn) {
 	if _, err := conn.Write([]byte{release}); err == nil {
 		readSignal(conn)
 	}
