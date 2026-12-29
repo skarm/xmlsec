@@ -3,7 +3,10 @@
 package interop_test
 
 import (
+	"context"
 	"crypto"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -42,6 +45,18 @@ func TestWellKnownMetadataJava(t *testing.T) {
 	trust := write(t, filepath.Join(t.TempDir(), "trust.der"), srv.Certificate().Raw)
 
 	resolver := metadata.WellKnownResolver{EntityID: id, Client: srv.Client(), Verifier: verifier, Redirects: []string{srv.URL + "/metadata"}}
+	var version metadata.PublicationVersion
+	source := resolver
+	source.Verifier = nil
+	set, err := metadata.NewRefreshSet([]metadata.RefreshConfig{{
+		Source: source, Interval: time.Minute,
+		Publication: func(context.Context, string) (metadata.Publication, error) {
+			return metadata.Publication{Version: version, Verifier: verifier}, nil
+		},
+	}}, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	first, next := generateKey(t, t.TempDir(), nameRSASHA256), generateKey(t, t.TempDir(), nameRSASHA256)
 	for _, tc := range []struct {
 		key              crypto.PublicKey
@@ -62,7 +77,27 @@ func TestWellKnownMetadataJava(t *testing.T) {
 		}
 
 		published.Store(signed)
-		java(t, f, "PublicationOracle", id, trust, signer.public, tc.path)
+		wire, err := signed.XML(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		version.Generation++
+		version.SHA256 = sha256.Sum256(wire)
+		java(t, f, "PublicationOracle", id, trust, signer.public, tc.path, hex.EncodeToString(version.SHA256[:]))
+		if err := set.Refresh(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := set.CurrentVersion(id); err != nil || got != version {
+			t.Fatal(got, err)
+		}
+		active, err := set.Lookup(t.Context(), id, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activeRole, err := active.Role(metadata.ServiceProvider, at)
+		if err != nil || !activeRole.MatchesTLSKey(tc.present) || activeRole.MatchesTLSKey(tc.removed) {
+			t.Fatal("wrong versioned role", err)
+		}
 		entity, err := resolver.Lookup(t.Context(), id, at)
 		if err != nil {
 			t.Fatal(err)

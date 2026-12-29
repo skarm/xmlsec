@@ -3,6 +3,7 @@ package metadata
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"mime"
@@ -92,6 +93,10 @@ func (r WellKnownResolver) Lookup(ctx context.Context, id string, at time.Time) 
 }
 
 func (r WellKnownResolver) retrieve(ctx context.Context, target string, at time.Time, group bool) (*Entity, error) {
+	return r.retrievePinned(ctx, target, at, group, nil)
+}
+
+func (r WellKnownResolver) retrievePinned(ctx context.Context, target string, at time.Time, group bool, digest *[32]byte) (*Entity, error) {
 	const maxRedirects = 5
 
 	client, err := httpclient.WithoutRedirects(r.Client, ErrMetadata)
@@ -115,7 +120,7 @@ func (r WellKnownResolver) retrieve(ctx context.Context, target string, at time.
 			return nil, err
 		}
 
-		entity, next, err := r.consume(ctx, res, at, group)
+		entity, next, err := r.consume(ctx, res, at, group, digest)
 		if err = errors.Join(err, res.Body.Close(), ctx.Err()); err != nil {
 			return nil, err
 		}
@@ -130,7 +135,7 @@ func (r WellKnownResolver) retrieve(ctx context.Context, target string, at time.
 	return nil, ErrMetadata
 }
 
-func (r WellKnownResolver) consume(ctx context.Context, res *http.Response, at time.Time, group bool) (*Entity, string, error) {
+func (r WellKnownResolver) consume(ctx context.Context, res *http.Response, at time.Time, group bool, digest *[32]byte) (*Entity, string, error) {
 	if res.Request == nil || res.Request.URL == nil || res.TLS == nil || len(res.TLS.VerifiedChains) == 0 || len(res.TLS.PeerCertificates) == 0 || res.TLS.PeerCertificates[0] == nil || res.TLS.PeerCertificates[0].VerifyHostname(res.Request.URL.Hostname()) != nil {
 		return nil, "", ErrMetadata
 	}
@@ -152,7 +157,7 @@ func (r WellKnownResolver) consume(ctx context.Context, res *http.Response, at t
 		return nil, "", ErrMetadata
 	}
 
-	d, err := document.ParseReader(ctx, res.Body, xmlutil.XMLLimits(document.Limits{}, r.Verifier.o.MaxBytes))
+	d, err := r.readPublication(ctx, res.Body, digest)
 	if err != nil {
 		return nil, "", err
 	}
@@ -175,4 +180,24 @@ func (r WellKnownResolver) consume(ctx context.Context, res *http.Response, at t
 	e, err := r.Verifier.verifyOne(ctx, r.EntityID, d, at)
 
 	return e, "", err
+}
+
+func (r WellKnownResolver) readPublication(ctx context.Context, body io.Reader, digest *[32]byte) (*document.Document, error) {
+	limits := xmlutil.XMLLimits(document.Limits{}, r.Verifier.o.MaxBytes)
+	if digest == nil {
+		return document.ParseReader(ctx, body, limits)
+	}
+
+	h := sha256.New()
+
+	doc, err := document.ParseReader(ctx, io.TeeReader(body, h), limits)
+	if err != nil {
+		return nil, err
+	}
+
+	if !bytes.Equal(h.Sum(nil), digest[:]) {
+		return nil, ErrMetadata
+	}
+
+	return doc, nil
 }

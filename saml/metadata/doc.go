@@ -32,6 +32,9 @@
 // entity URL with pinned XML signing keys and an allowlist for redirects.
 // [RefreshingResolver] can poll a pinned signed publication and replace the
 // peer's complete role and key set without rebuilding the local SP or IdP.
+// [RefreshSet] schedules multiple publishers with a shared concurrency limit.
+// [Publication] optionally binds the publisher verifier and exact document
+// digest to a trusted generation. [RefreshReplicas] checks local readiness.
 // Parsing a document alone never triggers remote resource retrieval.
 // Artifact/SOAP, SLO, NameID and PAOS declarations are used by the
 // corresponding protocol, artifact, session and ECP packages. Authentication,

@@ -103,6 +103,23 @@ one. The [polling tests](../saml/metadata/refresh_test.go) use a virtual
 clock for deadlines and failed refreshes. Production rollover with an
 independently operated IdP remains untested.
 
+[Multi-peer refresh](saml.md#several-peers-and-coordinated-publication-changes)
+limits simultaneous fetches and checks an optional externally trusted
+publisher generation and digest. Java checks each exact publication.
+Separate local SP and IdP snapshots must both reach the overlap version
+before the simulated switch. SP and Authority signers can rotate without
+a restart. Authority checks signing keys and SOAP locations for every
+enabled role. Two loopback replicas use mutual TLS and separate persistent
+stores to exercise partial failure, rejection of a stale controller and
+successful retry. SP, IdP and Authority tests cover decryption key changes.
+The Authority can rotate its assertion signer separately from SOAP signing.
+Independent production hosts and key custody are outside these tests.
+
+[Automated rollover](saml.md#automating-one-approved-rollover) retries
+an unavailable route before switching an IdP signer. A separate process
+reloads the resulting policy and checks the signed publication. Failed
+local activation stops the job for reconciliation.
+
 Stock OpenAM requires an explicit signed mapping order exception and encrypts for
 the requester. GSA returns HTTP 400 with Destination and an unsigned
 response without it. The SP still requires the configured signatures.

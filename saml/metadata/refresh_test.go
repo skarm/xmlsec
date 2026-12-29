@@ -61,9 +61,14 @@ func (p *publication) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func refreshWire(t *testing.T, c testcert.Chain, cert []byte, until bool) []byte {
 	t.Helper()
+	return refreshEntityWire(t, refreshID, c, cert, until)
+}
+
+func refreshEntityWire(t *testing.T, id string, c testcert.Chain, cert []byte, until bool) []byte {
+	t.Helper()
 	ctx, at := t.Context(), time.Now()
 	doc, err := metadata.Build(ctx, metadata.EntityDescriptor{
-		EntityID: refreshID, ValidUntil: at.Add(time.Hour), CacheDuration: 10 * time.Second,
+		EntityID: id, ValidUntil: at.Add(time.Hour), CacheDuration: 10 * time.Second,
 		IDP: &metadata.RoleDescriptor{
 			CacheDuration: 6 * time.Second,
 			Keys:          []metadata.KeyDescriptor{{CertificateDER: cert}},

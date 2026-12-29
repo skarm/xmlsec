@@ -6,12 +6,10 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"io"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/skarm/xmlsec/saml/schema"
@@ -24,6 +22,7 @@ import (
 	"github.com/skarm/xmlsec/saml/binding"
 	"github.com/skarm/xmlsec/saml/ecp"
 	"github.com/skarm/xmlsec/saml/internal/profile"
+	"github.com/skarm/xmlsec/saml/internal/rotation"
 	"github.com/skarm/xmlsec/saml/internal/xmlsig"
 	"github.com/skarm/xmlsec/saml/metadata"
 	"github.com/skarm/xmlsec/saml/proof"
@@ -54,6 +53,9 @@ type Config struct {
 	Signing protocol.SigningKey
 	// AllowSigningKeyRotation enables explicit RotateSigningKey calls.
 	AllowSigningKeyRotation bool
+	// AllowDecryptionKeyRotation enables RotateDecryptionKeys and requires a
+	// nonempty SubjectDecryption policy with a published key at use time.
+	AllowDecryptionKeyRotation bool
 	// VerificationPolicy sets algorithms accepted for peer XML signatures.
 	VerificationPolicy xmldsig.Policy
 	// Replay atomically consumes scoped identifiers; use shared storage across service
@@ -92,8 +94,9 @@ type Config struct {
 // application.
 type IdentityProvider struct {
 	proxyIssuance
-	active *atomic.Pointer[protocol.SigningKey]
-	c      Config
+	active     *rotation.Store
+	decryption *rotation.Decryption
+	c          Config
 }
 
 // NewIdentityProvider validates and snapshots IdentityProvider policy and required trusted adapters.
@@ -146,10 +149,17 @@ func NewIdentityProvider(c Config) (*IdentityProvider, error) {
 	}
 
 	identity := &IdentityProvider{c: c}
+	if c.AllowDecryptionKeyRotation {
+		if c.SubjectDecryption == nil {
+			return nil, ErrPolicy
+		}
+
+		identity.decryption = rotation.NewDecryption(c.SubjectDecryption, c.Metadata, c.EntityID, ErrPolicy, rotation.Pin{Role: metadata.IdentityProvider})
+		identity.c.SubjectDecryption = nil
+	}
+
 	if c.AllowSigningKeyRotation {
-		initial := c.Signing
-		identity.active = new(atomic.Pointer[protocol.SigningKey])
-		identity.active.Store(&initial)
+		identity.active = rotation.New(c.Signing, c.Metadata, c.EntityID, ErrPolicy, rotation.Pin{Role: metadata.IdentityProvider})
 		identity.c.Signing = protocol.SigningKey{}
 	}
 
@@ -407,6 +417,10 @@ func (i *IdentityProvider) roles(ctx context.Context, sp string, at time.Time) (
 		return nil, nil, e
 	}
 
+	if own == nil || own.ID() != i.c.EntityID {
+		return nil, nil, ErrPolicy
+	}
+
 	idprole, e := own.Role(metadata.IdentityProvider, at)
 	if e != nil {
 		return nil, nil, e
@@ -415,6 +429,10 @@ func (i *IdentityProvider) roles(ctx context.Context, sp string, at time.Time) (
 	other, e := i.c.Metadata.Lookup(ctx, sp, at)
 	if e != nil {
 		return nil, nil, e
+	}
+
+	if other == nil || other.ID() != sp {
+		return nil, nil, ErrPolicy
 	}
 
 	sprole, e := other.Role(metadata.ServiceProvider, at)
@@ -449,6 +467,13 @@ func (i *IdentityProvider) requestPolicyWithProof(ctx context.Context, sp, desti
 	}
 
 	opt := protocol.RequestOptions{AllowSubject: i.c.AllowSubject, SubjectDecryption: i.c.SubjectDecryption, Schemas: i.c.Schemas, Issuer: sp, Destination: destination, ACS: other.Endpoints(metadata.AssertionConsumerService), At: at, Limits: i.c.Limits, Policy: i.c.VerificationPolicy, AllowScoping: i.c.AllowScoping || len(i.c.ProxyIDPs) != 0}
+
+	if i.decryption != nil {
+		opt.SubjectDecryption, e = i.decryption.ForRole(own)
+		if e != nil {
+			return protocol.RequestOptions{}, nil, e
+		}
+	}
 
 	opt.TransportBinding = bindingURI
 
@@ -855,21 +880,7 @@ func (r *Issued) relayState() *string {
 	return &r.relay
 }
 
-func keyAllowed(key crypto.PublicKey, role *metadata.Role) bool {
-	b, e := x509.MarshalPKIXPublicKey(key)
-	if e != nil {
-		return false
-	}
-
-	for _, candidate := range role.SigningKeys() {
-		v, e := x509.MarshalPKIXPublicKey(candidate)
-		if e == nil && bytes.Equal(b, v) {
-			return true
-		}
-	}
-
-	return false
-}
+func keyAllowed(key crypto.PublicKey, role *metadata.Role) bool { return rotation.Allowed(key, role) }
 
 func contains(a []string, s string) bool {
 	return slices.Contains(a, s)

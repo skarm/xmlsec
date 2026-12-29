@@ -9,6 +9,56 @@ producer, consumer and application integration APIs.
 Authority queries and mapping use NameID. The separate Web SSO APIs support
 registered BaseID types and explicit proxying. [SAML integration](saml.md)
 
+## Switching the local authority signer
+
+Set `authority.Config.AllowSigningKeyRotation` and supply a trusted local
+`Metadata` resolver. For assertion-ID queries set `AssertionRequestRole` to
+the role that publishes the SOAP retrieval endpoint. Use asymmetric signing.
+The local metadata must advertise the same signing key and exact SOAP URL for
+every enabled query and mapping service. NameID Mapping uses the IdP role.
+A metadata failure blocks the request before replay consumption or backend
+execution. Requester trust still comes from `Trust`.
+
+Publish both keys on every enabled role. After distribution, call
+`service.RotateSigningKey(ctx, signer, certificateDER, at)` on each instance
+with the same key family. A competing update based on an older snapshot
+fails. Each accepted operation retains one response signer through response
+creation and final SOAP signing. Keep the old signer usable until
+pending work finishes, then remove its publication. The replay store survives
+the change. With `Query`, the application manages assertion issuers separately. Supply
+`AssertionTrust` for assertions signed by another key during overlap.
+The [handover test](../saml/authority/rotation_test.go) checks a query in
+progress, a mapping response after rotation, endpoint changes and replay.
+
+## Separate assertion and decryption keys
+
+For locally issued assertions, configure `QueryAssertions` instead of `Query`
+and supply `AssertionSigning` and trusted local `Metadata`. The backend still
+authorizes disclosure. Return unsigned `protocol.AuthorityAssertion` values
+with the facts to disclose. The service supplies its issuer, operation time
+and configured limits. It rejects conflicting issuers or times and per-draft
+encryption. Use `EncryptAssertions` after verification and query matching.
+Existing `AssertionTrust` and `Signing.PreserveKeys` callbacks must authorize
+the new signer if supplied. For previously issued or third-party assertions
+continue using `Query`.
+
+Publish the assertion signing key for each enabled query role at its exact
+SOAP endpoint. Call `service.RotateAssertionSigningKey(ctx, signer, certificateDER, at)`
+to switch within the same key family. Mapping requests do not need this
+key. The operation retains its assertion signer even if rotation occurs
+during the application callback.
+
+For encrypted requests, set `AllowDecryptionKeyRotation`, `Options.Decryption`
+and trusted local `Metadata`. Publish both RSA keys for encryption on all
+enabled roles at this endpoint. Call
+`service.RotateDecryptionKeys(ctx, []crypto.Decrypter{next, old}, at)`
+on each instance. Once messages for the old key have drained, pass only
+`next` and withdraw the old descriptor. This replaces the whole list and
+retains the configured algorithms, limits and attempt budget. Each request
+uses only keys still published for every enabled role. An empty intersection
+denies the request before replay consumption. Provider lifetimes and the
+length of overlap remain under application control.
+
 ## Common requirements by role
 
 This inventory covers the operations selected by `saml/authority`. It

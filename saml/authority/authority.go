@@ -20,6 +20,7 @@ import (
 	"github.com/skarm/xmlsec/document"
 	"github.com/skarm/xmlsec/internal/nilcheck"
 	"github.com/skarm/xmlsec/saml/internal/profile"
+	"github.com/skarm/xmlsec/saml/internal/rotation"
 	"github.com/skarm/xmlsec/saml/internal/xmlsig"
 	"github.com/skarm/xmlsec/saml/metadata"
 	"github.com/skarm/xmlsec/saml/protocol"
@@ -45,6 +46,16 @@ type Config struct {
 	Endpoint string
 	// Signing supplies the authority's response signing key and policy.
 	Signing protocol.SigningKey
+	// AllowSigningKeyRotation requires asymmetric signing and current local
+	// signing pins and SOAP endpoints for every enabled role.
+	AllowSigningKeyRotation bool
+	// AllowDecryptionKeyRotation enables RotateDecryptionKeys for Options.Decryption.
+	AllowDecryptionKeyRotation bool
+	// Metadata resolves local roles for key rotation and QueryAssertions.
+	Metadata metadata.Resolver
+	// AssertionRequestRole selects the role providing AssertionIDRequestService
+	// when assertion requests require local metadata checks.
+	AssertionRequestRole metadata.RoleType
 	// Trust resolves trusted request verification keys for the expected peer.
 	Trust Trust
 	// AssertionTrust optionally resolves assertion issuer keys. Nil uses the local
@@ -60,9 +71,15 @@ type Config struct {
 	Matcher protocol.QueryMatchOptions
 	// Kinds explicitly lists enabled query kinds; Query requires at least one.
 	Kinds []protocol.QueryKind
-	// Query authorizes disclosure and returns already signed assertions. Nil
-	// disables queries.
+	// Query authorizes disclosure and returns already signed assertions.
 	Query func(context.Context, *protocol.VerifiedQuery) ([]*document.Document, error)
+	// QueryAssertions authorizes disclosure and supplies unsigned local facts.
+	// It requires AssertionSigning and Metadata and excludes Query. The service
+	// supplies the issuer, time and limits. Use EncryptAssertions for encryption.
+	QueryAssertions func(context.Context, *protocol.VerifiedQuery) ([]protocol.AuthorityAssertion, error)
+	// AssertionSigning signs QueryAssertions results and enables
+	// RotateAssertionSigningKey independently of response key rotation.
+	AssertionSigning *protocol.SigningKey
 	// Mapping authorizes an identifier mapping and returns its identifier document.
 	// Nil disables mapping.
 	Mapping func(context.Context, *protocol.VerifiedNameIDMappingRequest) (*document.Document, error)
@@ -79,6 +96,9 @@ type Config struct {
 // consumption occurs before a backend can create an identifier. A failed backend
 // does not make the same signed request executable again.
 type Service struct {
+	active     *rotation.Store
+	assertions *rotation.Store
+	decryption *rotation.Decryption
 	// c retains the validated configuration snapshot and application adapters.
 	c Config
 	// kinds contains the explicitly enabled query forms.
@@ -88,7 +108,7 @@ type Service struct {
 // NewService validates and snapshots role selection. Signing providers, replay
 // storage and callbacks remain application-owned concurrent adapters.
 func NewService(c Config) (*Service, error) {
-	if !profile.URI(c.EntityID) || !profile.Endpoint(c.Endpoint, true) || c.Trust == nil || nilcheck.IsNil(c.Replay) || c.Query == nil && c.Mapping == nil {
+	if !profile.URI(c.EntityID) || !profile.Endpoint(c.Endpoint, true) || c.Trust == nil || nilcheck.IsNil(c.Replay) || c.Query == nil && c.QueryAssertions == nil && c.Mapping == nil {
 		return nil, ErrDenied
 	}
 
@@ -112,7 +132,7 @@ func NewService(c Config) (*Service, error) {
 		}
 	}
 
-	if c.Query != nil && len(kinds) == 0 {
+	if (c.Query != nil || c.QueryAssertions != nil) && len(kinds) == 0 || c.Query != nil && c.QueryAssertions != nil || (c.QueryAssertions == nil) != (c.AssertionSigning == nil) {
 		return nil, ErrDenied
 	}
 
@@ -134,7 +154,14 @@ func NewService(c Config) (*Service, error) {
 		return nil, err
 	}
 
-	return &Service{c: c, kinds: kinds}, nil
+	service := &Service{c: c, kinds: kinds}
+	if c.AllowSigningKeyRotation || c.AllowDecryptionKeyRotation || c.AssertionSigning != nil {
+		if err := service.enableRotation(); err != nil {
+			return nil, err
+		}
+	}
+
+	return service, nil
 }
 
 // Respond authenticates one SOAP payload for the expected peer and returns a
@@ -143,6 +170,15 @@ func NewService(c Config) (*Service, error) {
 func (s *Service) Respond(ctx context.Context, d *document.Document, peer string, at time.Time) (*document.Document, error) {
 	if s == nil || s.c.Trust == nil || ctx == nil || d == nil || at.IsZero() {
 		return nil, ErrDenied
+	}
+
+	mapping := d.Root().Name() == (document.Name{Space: protocol.ProtocolNamespace, Local: lexicon.SAMLElementNameIDMappingRequest})
+
+	var err error
+
+	s, err = s.snapshot(ctx, at, mapping)
+	if err != nil {
+		return nil, err
 	}
 
 	keys, err := s.c.Trust(ctx, peer, at)
@@ -156,7 +192,7 @@ func (s *Service) Respond(ctx context.Context, d *document.Document, peer string
 	o.At = at
 	o.Binding = metadata.SOAP
 
-	if d.Root().Name() == (document.Name{Space: protocol.ProtocolNamespace, Local: lexicon.SAMLElementNameIDMappingRequest}) {
+	if mapping {
 		return s.respondMapping(ctx, d, peer, at, keys, o)
 	}
 
@@ -262,7 +298,7 @@ func (s *Service) respondMapping(ctx context.Context, d *document.Document, peer
 
 func (s *Service) respondQuery(ctx context.Context, d *document.Document, peer string, at time.Time, keys []crypto.PublicKey, o protocol.ExchangeOptions) (*document.Document, error) {
 	kind := protocol.QueryKind(d.Root().Name().Local)
-	if !s.kinds[kind] || s.c.Query == nil {
+	if !s.kinds[kind] || s.c.Query == nil && s.c.QueryAssertions == nil {
 		return nil, ErrDenied
 	}
 
@@ -276,22 +312,10 @@ func (s *Service) respondQuery(ctx context.Context, d *document.Document, peer s
 		return nil, err
 	}
 
-	assertions, backendErr := s.c.Query(ctx, r)
-
-	status, err := backendStatus(backendErr)
+	assertions, status, err := s.queryResults(ctx, r, at)
 	if err != nil {
 		return nil, err
 	}
-
-	if status.Code != protocol.Success {
-		assertions = nil
-	}
-
-	if len(assertions) > protocol.MaxQueryAssertions {
-		return nil, protocol.ErrProfile
-	}
-
-	assertions = slices.Clone(assertions)
 
 	verified, err := s.verifyAssertions(ctx, assertions, peer, at, o)
 	if err != nil {
@@ -340,6 +364,61 @@ func (s *Service) respondQuery(ctx context.Context, d *document.Document, peer s
 	}
 
 	return protocol.SignSOAP(ctx, out, key)
+}
+
+func (s *Service) queryResults(ctx context.Context, r *protocol.VerifiedQuery, at time.Time) ([]*document.Document, protocol.Status, error) {
+	var (
+		assertions []*document.Document
+		facts      []protocol.AuthorityAssertion
+		backendErr error
+	)
+	if s.c.Query != nil {
+		assertions, backendErr = s.c.Query(ctx, r)
+	} else {
+		facts, backendErr = s.c.QueryAssertions(ctx, r)
+	}
+
+	status, err := backendStatus(backendErr)
+	if err != nil || status.Code != protocol.Success {
+		return nil, status, err
+	}
+
+	if s.c.QueryAssertions != nil {
+		assertions, err = s.signAssertions(ctx, facts, at)
+		return assertions, status, err
+	}
+
+	if len(assertions) > protocol.MaxQueryAssertions {
+		return nil, status, protocol.ErrProfile
+	}
+
+	return slices.Clone(assertions), status, nil
+}
+
+func (s *Service) signAssertions(ctx context.Context, facts []protocol.AuthorityAssertion, at time.Time) ([]*document.Document, error) {
+	if len(facts) > protocol.MaxQueryAssertions {
+		return nil, protocol.ErrProfile
+	}
+
+	docs := make([]*document.Document, len(facts))
+	for i, fact := range facts {
+		if fact.Issuer != "" && fact.Issuer != s.c.EntityID || !fact.IssueInstant.IsZero() && !fact.IssueInstant.Equal(at) || fact.Encryption != nil {
+			return nil, ErrDenied
+		}
+
+		fact.Issuer = s.c.EntityID
+		fact.IssueInstant = at
+		fact.Limits = s.c.Options.Limits
+
+		doc, err := protocol.SignAuthorityAssertion(ctx, fact, *s.c.AssertionSigning)
+		if err != nil {
+			return nil, err
+		}
+
+		docs[i] = doc
+	}
+
+	return docs, nil
 }
 
 func (s *Service) forwardingKey(at time.Time) protocol.SigningKey {
@@ -397,6 +476,10 @@ func (s *Service) assertionKeys(ctx context.Context, issuer string, at time.Time
 
 	if issuer != s.c.EntityID {
 		return s.c.Trust(ctx, issuer, at)
+	}
+
+	if s.c.AssertionSigning != nil {
+		return []crypto.PublicKey{signature.SignerPublic(s.c.AssertionSigning.Key)}, nil
 	}
 
 	if s.c.Signing.Secret != nil {

@@ -1,15 +1,10 @@
 package idp
 
 import (
-	"bytes"
 	"context"
 	"crypto"
-	"reflect"
 	"time"
 
-	"github.com/skarm/xmlsec/internal/signature"
-	"github.com/skarm/xmlsec/internal/x509cert"
-	"github.com/skarm/xmlsec/saml/metadata"
 	"github.com/skarm/xmlsec/saml/protocol"
 )
 
@@ -18,7 +13,7 @@ func (i *IdentityProvider) signingKey() protocol.SigningKey {
 		return i.c.Signing
 	}
 
-	return *i.active.Load()
+	return i.active.Load()
 }
 
 // RotateSigningKey switches response signing to a matching certificate and
@@ -30,47 +25,21 @@ func (i *IdentityProvider) signingKey() protocol.SigningKey {
 // progress may complete with its original signer. The caller owns the signer
 // and must keep it immutable. The certificate bytes are copied.
 func (i *IdentityProvider) RotateSigningKey(ctx context.Context, key crypto.Signer, certificateDER []byte, at time.Time) error {
-	if i == nil || i.active == nil || ctx == nil || at.IsZero() {
+	if i == nil || i.active == nil {
 		return ErrPolicy
 	}
 
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	return i.active.Rotate(ctx, key, certificateDER, at)
+}
 
-	current := i.active.Load()
-
-	cert, err := x509cert.ParseDefault(certificateDER)
-	if err != nil || signature.MatchCertificate(key, cert) != nil ||
-		reflect.TypeOf(cert.PublicKey) != reflect.TypeOf(signature.SignerPublic(current.Key)) {
+// RotateDecryptionKeys replaces the entire ordered RSA provider list. Enable
+// AllowDecryptionKeyRotation and publish all keys for encryption first. Install
+// both providers during overlap, then only the new one. Keep providers usable
+// for exchanges in flight. Algorithm policy and attempt limits stay fixed.
+func (i *IdentityProvider) RotateDecryptionKeys(ctx context.Context, keys []crypto.Decrypter, at time.Time) error {
+	if i == nil || i.decryption == nil {
 		return ErrPolicy
 	}
 
-	entity, err := i.c.Metadata.Lookup(ctx, i.c.EntityID, at)
-	if err != nil {
-		return err
-	}
-
-	own, err := entity.Role(metadata.IdentityProvider, at)
-	if err != nil {
-		return err
-	}
-
-	if entity.ID() != i.c.EntityID || !keyAllowed(cert.PublicKey, own) {
-		return ErrPolicy
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	next := *current
-	next.Key = key
-	next.CertificateDER = bytes.Clone(certificateDER)
-
-	if !i.active.CompareAndSwap(current, &next) {
-		return ErrPolicy
-	}
-
-	return nil
+	return i.decryption.Rotate(ctx, keys, at)
 }

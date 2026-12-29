@@ -21,6 +21,9 @@ final class PublicationOracle {
             if (result.statusCode()!=200 || !"application/samlmetadata+xml".equals(result.headers().firstValue("Content-Type").orElse(""))
                     || !"no-store".equals(result.headers().firstValue("Cache-Control").orElse("")))
                 throw new IllegalStateException("publication");
+            var digest = java.security.MessageDigest.getInstance("SHA-256").digest(result.body());
+            if (!java.util.HexFormat.of().formatHex(digest).equals(args[4]))
+                throw new IllegalStateException("publication digest");
             var root = DetachedOracle.builder().parse(new ByteArrayInputStream(result.body())).getDocumentElement();
             if (!AssertionURIOracle.MD.equals(root.getNamespaceURI()) || !"EntityDescriptor".equals(root.getLocalName())
                     || !args[0].equals(root.getAttribute("entityID"))

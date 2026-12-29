@@ -491,6 +491,87 @@ A signature cannot distinguish two still-valid versions by recency. The
 trusted publication endpoint must serve the current version. For emergency
 removal, confirm the replacement on each instance or stop using that peer.
 
+### Several peers and coordinated publication changes
+
+`metadata.NewRefreshSet(configs, fallback, parallel)` combines one to 4,096
+distinct peer configurations. Leave each individual fallback empty.
+Install the set as the resolver and supervise its `Run(ctx)`. Each peer
+keeps an independent polling schedule and expiry. The parallel limit also
+applies to manual `Refresh(ctx, id)` calls. Time spent waiting for a slot
+counts against that peer's timeout. Monitor `LastError(id)` per peer. A
+failed peer never falls through to the shared fallback.
+
+For versioned publications, leave `Source.Verifier` nil and configure
+`RefreshConfig.Publication` to return a trusted verifier and a
+`PublicationVersion` for the expected entity ID. Use a separate authenticated
+configuration source that persists the latest version across restarts.
+Start generations at one and increase the generation for every change
+of bytes or verifier policy. Pin SHA-256 of the entire decoded HTTP body,
+including whitespace. All instances must share the same immutable mapping
+of generation to digest and publisher trust. Never obtain these pins from
+the descriptor being checked.
+
+The resolver reads this policy before download and again after signature
+verification. A generation change during retrieval requires another attempt.
+A lower generation or conflicting digest is rejected even after a failed
+download of the newer publication. The last successful snapshot stays
+usable until expiry. An emergency withdrawal requires stopping use of
+the old snapshot if refresh fails.
+
+During overlap, keep the target publication stable. Call
+`metadata.RefreshReplicas(ctx, entityID, version, spView, idpView)` with
+the distinct local sets. Switch signers only after all have refreshed and
+reported the exact expected live version. A partial failure leaves successful
+updates installed. Retry after correcting the failing instance.
+
+### Persistent publisher policy and remote refresh
+
+On Linux and macOS, set `RefreshConfig.Store` instead of `Publication`
+or `Source.Verifier`. Give each replica and the controller a separate
+`metadata.PublicationStore` per entity. Use a stable 0700 local directory,
+opened with `os.OpenRoot`, on a filesystem supporting advisory locks,
+atomic rename and directory sync. Provision each empty store once with
+`Initialize(ctx, entityID, version, publicKeys)` from trusted inputs.
+Only PKIX public keys are persisted. Configure the same immutable verifier
+options locally. Protect storage from deletion, tampering and rollback.
+Checksums detect accidental damage. On restart use `Read` and refresh
+again before serving. A missing or corrupt policy blocks refresh.
+
+Use `Advance(ctx, entityID, expected, next, publicKeys)` on the controller
+to replace the expected version with a higher generation. For each
+replica, call `RefreshSet.ServePublication` on a dedicated TLS 1.3
+listener requiring verified client certificates. Pin the controller leaf
+certificate by SHA-256. It is authorized to replace all publisher keys
+for this entity. Give each replica its own certificate and pin its leaf
+in `PublicationReplica`. Keep clocks synchronized and the target stable.
+Use `store.Publish(ctx, entityID, next, timeout, replicas...)` to contact
+each replica in order within one deadline. Each stores the policy before
+fetching and verifying signed metadata. Acknowledgments bind the request
+and expire with the earliest role or descriptor. Retry the same policy
+after any failure. A successful call confirms readiness at that point.
+It cannot guarantee continuing availability or an atomic fleet switch.
+Keep private keys local and switch them separately.
+
+### Automating one approved rollover
+
+Configure `metadata.Rollover` with the controller store, entity ID,
+exact version, distinct pinned replicas, an attempt timeout and a retry
+interval of at least one second. Call `Run` with a deadline. Delivery
+failures trigger retries of the same version. A superseding publication
+stops the job. The controller checks the publication again and holds
+its store lock while calling `Activate` once per successful delivery run.
+Use independent local metadata stores for the providers. Do not access
+the controller store from `Activate`. The callback must honor the earlier
+of the attempt deadline and replica expiration.
+
+In the callback, use the approved local key for that exact version with
+`RotateSigningKey` or `RotateDecryptionKeys`. Reconcile any activation
+error before starting a new run. Serialize transitions per entity and
+persist the activated key identity externally for restart. The
+[rollover test](../saml/metadata/rollover_test.go) exercises a lost
+route, a real IdP signer change, an activation failure and refresh from
+the saved publication in another process.
+
 ### Switching the local IdP signer
 
 Set `idp.Config.AllowSigningKeyRotation` when constructing the IdP.
@@ -508,6 +589,28 @@ signer even if rotation occurs between signatures. Each issuance checks
 the active key against trusted role metadata. The IdP never reads private
 keys from metadata. Rotate separately on each instance and manage any
 keys used by separate session, artifact or authority services independently.
+
+### SP and Authority signing keys
+
+Enable `sp.Config.AllowSigningKeyRotation` and call
+`ServiceProvider.RotateSigningKey(ctx, signer, certificateDER, at)` after
+publishing the new SP signing key. Keep the old key available for pending
+requests. A prepared POST retains its original signature. A later Begin
+uses the current snapshot for the whole request. For SOAP responses,
+see [Authority rotation](saml-authority.md). Local switching preserves the
+configured key family.
+
+### Decryption key rollover
+
+For SP, IdP or Authority, set `AllowDecryptionKeyRotation` with a nonempty
+decryption policy. Publish both RSA keys for encryption and wait for
+refresh. Call `RotateDecryptionKeys(ctx, providers, at)` with the complete
+ordered list, first new and old, then new alone after outstanding messages
+expire. Keep providers usable for in-flight operations. Set the attempt
+limit to accommodate overlap when configuring the service. Replacement
+preserves the original algorithms and attempt limit. Keys withdrawn from
+the active metadata are filtered at use time. See [Authority rotation](saml-authority.md)
+for independent assertion signing.
 
 ## Descriptive metadata and requested attributes
 

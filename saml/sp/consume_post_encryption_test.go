@@ -35,6 +35,11 @@ func TestEncryptedWebSSO(t *testing.T) {
 	certificate := *c.Leaf
 	certificate.KeyUsage = x509.KeyUsageKeyEncipherment
 	encryptionCert := testcert.Issue(t, &certificate, c.Root, &recipient.PublicKey, c.RootKey)
+	next, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextCert := testcert.Issue(t, &certificate, c.Root, &next.PublicKey, c.RootKey)
 	for _, wireBinding := range []string{metadata.HTTPRedirect, metadata.HTTPPost} {
 		for _, policy := range []struct {
 			keyUse, requestedFormat            string
@@ -49,12 +54,17 @@ func TestEncryptedWebSSO(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				keyUse := policy.keyUse
+				rotate := keyUse == "encryption" && policy.requestedFormat == ""
+				keys := []metadata.KeyDescriptor{{Use: "signing", CertificateDER: c.Leaf.Raw}, {Use: keyUse, CertificateDER: encryptionCert.Raw}}
+				if rotate {
+					keys = append(keys, metadata.KeyDescriptor{Use: "encryption", CertificateDER: nextCert.Raw})
+				}
 				at := testcert.Now()
 				var aggregate bytes.Buffer
 				aggregate.WriteString(`<md:EntitiesDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata">`)
 				for _, spec := range []metadata.EntityDescriptor{
 					{ID: "_sp", EntityID: spID, ValidUntil: at.Add(time.Hour), SP: &metadata.RoleDescriptor{
-						Keys:                []metadata.KeyDescriptor{{Use: "signing", CertificateDER: c.Leaf.Raw}, {Use: keyUse, CertificateDER: encryptionCert.Raw}},
+						Keys:                keys,
 						Endpoints:           map[string][]metadata.Endpoint{"AssertionConsumerService": {{Binding: metadata.HTTPPost, Location: acs, Indexed: true, Default: true}}},
 						NameIDFormats:       []string{protocol.NameIDUnspecified, innerFormat},
 						AuthnRequestsSigned: true, WantAssertionsSigned: true,
@@ -115,7 +125,7 @@ func TestEncryptedWebSSO(t *testing.T) {
 				if policy.consumerDisabled {
 					consumerPolicy = nil
 				}
-				service, err := sp.NewServiceProvider(sp.Config{AllowMultipleAssertions: wireBinding == metadata.HTTPPost, EntityID: spID, Metadata: partners, Requests: requests, Replay: spReplay, Signing: protocol.SigningKey{Key: c.LeafKey}, Decryption: consumerPolicy, RequireEncryption: requireEncryption})
+				service, err := sp.NewServiceProvider(sp.Config{AllowDecryptionKeyRotation: rotate, AllowMultipleAssertions: wireBinding == metadata.HTTPPost, EntityID: spID, Metadata: partners, Requests: requests, Replay: spReplay, Signing: protocol.SigningKey{Key: c.LeafKey}, Decryption: consumerPolicy, RequireEncryption: requireEncryption})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -177,6 +187,16 @@ func TestEncryptedWebSSO(t *testing.T) {
 					if result, err := service.ConsumePOST(t.Context(), post, sp.ConsumeOptions{BrowserBinding: browser, At: at}); result != nil || !errors.Is(err, protocol.ErrEncryption) {
 						t.Fatalf("NameIDPolicy downgrade accepted: %v", err)
 					}
+				}
+				if rotate {
+					// A response encrypted before cutover still needs the old provider.
+					ring := []crypto.Decrypter{next, recipient}
+					if err := service.RotateDecryptionKeys(t.Context(), ring, at); err != nil {
+						t.Fatal(err)
+					}
+					ring[1] = nil
+				} else if err := service.RotateDecryptionKeys(t.Context(), []crypto.Decrypter{recipient}, at); !errors.Is(err, sp.ErrPolicy) {
+					t.Fatal("missing opt-in", err)
 				}
 				wrong := bytes.Clone(browser)
 				wrong[0] ^= 1

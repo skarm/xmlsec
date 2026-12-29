@@ -15,6 +15,13 @@ type RefreshConfig struct {
 	// Source supplies the expected entity ID, publisher keys, TLS client and
 	// allowed redirects. Keep its verifier and HTTP transport immutable.
 	Source WellKnownResolver
+	// Publication optionally replaces Source.Verifier with an independently
+	// trusted version and publisher verifier. Consulted before and after each
+	// download. Return immutable policy for each generation, honor cancellation
+	// and persist the generation floor across restarts outside this resolver.
+	Publication func(ctx context.Context, entityID string) (Publication, error)
+	// Store selects persistent publisher policy instead of Publication or Source.Verifier.
+	Store *PublicationStore
 	// URL is the trusted HTTPS publication endpoint. Empty uses Source.EntityID.
 	URL string
 	// Fallback optionally resolves other entities, such as the local provider.
@@ -31,25 +38,47 @@ type RefreshConfig struct {
 // RefreshingResolver publishes authenticated replacements as a unit. Lookups
 // of the configured peer never wait for network I/O. Do not copy a resolver.
 type RefreshingResolver struct {
+	slots   chan struct{}
 	config  RefreshConfig
 	writer  chan struct{}
 	changed chan struct{}
 
-	mu      sync.Mutex
-	running bool
-	current *Entity
-	lastErr error
+	mu             sync.Mutex
+	running        bool
+	current        *Entity
+	lastErr        error
+	currentVersion PublicationVersion
+	// Only the serialized writer accesses floor, even on failed downloads.
+	floor PublicationVersion
 }
 
 // NewRefreshingResolver validates the configuration without starting a goroutine
 // or performing I/O. Call Refresh or Run to make the peer available.
 func NewRefreshingResolver(c RefreshConfig) (*RefreshingResolver, error) {
+	if c.Store != nil {
+		if c.Publication != nil || c.Store.Root == nil {
+			return nil, ErrMetadata
+		}
+
+		store := *c.Store
+
+		options, err := normalize(store.Options)
+		if err != nil {
+			return nil, err
+		}
+
+		store.Options = options
+		c.Store = &store
+		c.Publication = store.Read
+	}
+
 	if c.URL == "" {
 		c.URL = c.Source.EntityID
 	}
 
 	if !validEntityID(c.Source.EntityID) || !profile.Endpoint(c.URL, false) ||
-		c.Source.Verifier == nil || len(c.Source.Verifier.keys) == 0 ||
+		(c.Publication == nil) == (c.Source.Verifier == nil) ||
+		c.Source.Verifier != nil && len(c.Source.Verifier.keys) == 0 ||
 		c.Interval < time.Second || c.Timeout < 0 ||
 		c.Fallback != nil && nilcheck.IsNil(c.Fallback) {
 		return nil, ErrMetadata
@@ -130,7 +159,7 @@ func (r *RefreshingResolver) Refresh(ctx context.Context) error {
 		return err
 	}
 
-	entity, err := r.fetch(ctx)
+	entity, version, err := r.attempt(ctx)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -141,6 +170,7 @@ func (r *RefreshingResolver) Refresh(ctx context.Context) error {
 
 	if err == nil {
 		r.current = entity
+		r.currentVersion = version
 		// An explicit refresh can shorten the next polling deadline.
 		select {
 		case r.changed <- struct{}{}:
@@ -153,27 +183,68 @@ func (r *RefreshingResolver) Refresh(ctx context.Context) error {
 	return err
 }
 
-func (r *RefreshingResolver) fetch(ctx context.Context) (*Entity, error) {
-	start := r.config.Now()
-	if start.IsZero() {
-		return nil, ErrMetadata
+func (r *RefreshingResolver) attempt(ctx context.Context) (*Entity, PublicationVersion, error) {
+	if r.slots != nil {
+		select {
+		case r.slots <- struct{}{}:
+			defer func() { <-r.slots }()
+		case <-ctx.Done():
+			return nil, PublicationVersion{}, ctx.Err()
+		}
 	}
 
-	entity, err := r.config.Source.retrieve(ctx, r.config.URL, start, false)
+	return r.fetch(ctx)
+}
+
+func (r *RefreshingResolver) fetch(ctx context.Context) (*Entity, PublicationVersion, error) {
+	var zero PublicationVersion
+
+	start := r.config.Now()
+	if start.IsZero() {
+		return nil, zero, ErrMetadata
+	}
+
+	source := r.config.Source
+
+	var digest *[32]byte
+
+	if r.config.Publication != nil {
+		publication, err := r.readPolicy(ctx)
+		if err != nil {
+			return nil, zero, err
+		}
+
+		source.Verifier = publication.Verifier
+		digest = &publication.Version.SHA256
+	}
+
+	version := r.floor
+
+	entity, err := source.retrievePinned(ctx, r.config.URL, start, false, digest)
 	if err != nil {
-		return nil, err
+		return nil, zero, err
 	}
 
 	if !entity.hasValidUntil {
-		return nil, ErrMetadata
+		return nil, zero, ErrMetadata
+	}
+
+	if digest != nil {
+		if _, err := r.readPolicy(ctx); err != nil {
+			return nil, zero, err
+		}
+
+		if r.floor != version {
+			return nil, zero, ErrMetadata
+		}
 	}
 
 	now := r.config.Now()
 	if now.Before(start) || !now.Before(entity.refreshDeadline()) {
-		return nil, ErrExpired
+		return nil, zero, ErrExpired
 	}
 
-	return entity, nil
+	return entity, version, nil
 }
 
 // refreshDeadline accounts for shorter role and affiliation lifetimes when

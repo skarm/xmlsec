@@ -9,7 +9,6 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -27,6 +26,7 @@ import (
 	"github.com/skarm/xmlsec/saml/binding"
 	"github.com/skarm/xmlsec/saml/ecp"
 	"github.com/skarm/xmlsec/saml/internal/profile"
+	"github.com/skarm/xmlsec/saml/internal/rotation"
 	"github.com/skarm/xmlsec/saml/internal/xmlsig"
 	"github.com/skarm/xmlsec/saml/metadata"
 	"github.com/skarm/xmlsec/saml/proof"
@@ -69,6 +69,11 @@ type Config struct {
 	Metadata metadata.Resolver
 	// Signing supplies the local signer and its matching certificate.
 	Signing protocol.SigningKey
+	// AllowSigningKeyRotation enables explicit RotateSigningKey calls.
+	AllowSigningKeyRotation bool
+	// AllowDecryptionKeyRotation enables RotateDecryptionKeys and requires a
+	// nonempty Decryption policy with a published key at use time.
+	AllowDecryptionKeyRotation bool
 	// VerificationPolicy sets algorithms accepted for peer XML signatures.
 	VerificationPolicy xmldsig.Policy
 	// Requests stores browser-bound pending requests; use shared storage across service
@@ -166,7 +171,11 @@ type ConsumeOptions struct {
 
 // ServiceProvider initiates solicited SAML login and validates and consumes correlated
 // responses.
-type ServiceProvider struct{ c Config }
+type ServiceProvider struct {
+	active     *rotation.Store
+	decryption *rotation.Decryption
+	c          Config
+}
 
 // EntityID returns the service provider's configured SAML entity identifier.
 func (s *ServiceProvider) EntityID() string {
@@ -231,7 +240,46 @@ func NewServiceProvider(c Config) (*ServiceProvider, error) {
 		return nil, ErrPolicy
 	}
 
-	return &ServiceProvider{c: c}, nil
+	provider := &ServiceProvider{c: c}
+	if c.AllowDecryptionKeyRotation {
+		if c.Decryption == nil {
+			return nil, ErrPolicy
+		}
+
+		provider.decryption = rotation.NewDecryption(c.Decryption, c.Metadata, c.EntityID, ErrPolicy, rotation.Pin{Role: metadata.ServiceProvider})
+		provider.c.Decryption = nil
+	}
+
+	if c.AllowSigningKeyRotation {
+		provider.active = rotation.New(c.Signing, c.Metadata, c.EntityID, ErrPolicy, rotation.Pin{Role: metadata.ServiceProvider})
+		provider.c.Signing = protocol.SigningKey{}
+	}
+
+	return provider, nil
+}
+
+// RotateDecryptionKeys replaces the entire ordered RSA provider list. Enable
+// AllowDecryptionKeyRotation and publish all keys for encryption first. Install
+// both providers during overlap, then only the new one. Keep providers usable
+// for exchanges in flight. Algorithm policy and attempt limits stay fixed.
+func (s *ServiceProvider) RotateDecryptionKeys(ctx context.Context, keys []crypto.Decrypter, at time.Time) error {
+	if s == nil || s.decryption == nil {
+		return ErrPolicy
+	}
+
+	return s.decryption.Rotate(ctx, keys, at)
+}
+
+// RotateSigningKey switches future requests to a matching signer and certificate
+// of the same key family. Enable AllowSigningKeyRotation and publish the key in
+// trusted SP metadata first. Keep both signers usable during the handover.
+// A competing change during validation returns ErrPolicy.
+func (s *ServiceProvider) RotateSigningKey(ctx context.Context, key crypto.Signer, certificateDER []byte, at time.Time) error {
+	if s == nil || s.active == nil {
+		return ErrPolicy
+	}
+
+	return s.active.Rotate(ctx, key, certificateDER, at)
 }
 
 // Begin creates a signed solicited request and records its browser-bound pending state
@@ -269,7 +317,12 @@ func (s *ServiceProvider) Begin(ctx context.Context, o BeginOptions) (*Outbound,
 		return nil, e
 	}
 
-	if !keyAllowed(signature.SignerPublic(s.c.Signing.Key), own) {
+	signing := s.c.Signing
+	if s.active != nil {
+		signing = s.active.Load()
+	}
+
+	if !rotation.Allowed(signature.SignerPublic(signing.Key), own) {
 		return nil, ErrPolicy
 	}
 
@@ -337,12 +390,12 @@ func (s *ServiceProvider) Begin(ctx context.Context, o BeginOptions) (*Outbound,
 		signed, e = protocol.BuildAuthnRequest(ctx, spec)
 	case metadata.PAOS:
 		if o.HolderOfKey {
-			signed, e = ecp.HoKChallenge(ctx, spec, s.c.Signing, &relay, "")
+			signed, e = ecp.HoKChallenge(ctx, spec, signing, &relay, "")
 		} else {
-			signed, e = ecp.Challenge(ctx, spec, s.c.Signing, &relay, "")
+			signed, e = ecp.Challenge(ctx, spec, signing, &relay, "")
 		}
 	default:
-		signed, e = protocol.SignAuthnRequest(ctx, spec, s.c.Signing)
+		signed, e = protocol.SignAuthnRequest(ctx, spec, signing)
 	}
 
 	if e != nil {
@@ -355,7 +408,7 @@ func (s *ServiceProvider) Begin(ctx context.Context, o BeginOptions) (*Outbound,
 	out.recipient = o.IDP
 	switch o.Binding {
 	case metadata.HTTPRedirect:
-		out.query, e = s.signRedirect(ctx, signed, &relay)
+		out.query, e = s.signRedirect(ctx, signed, &relay, signing)
 	case metadata.HTTPPost:
 		_, e = binding.WritePOST(ctx, io.Discard, signed, binding.Request, &relay, s.c.POSTLimits)
 	}
@@ -378,22 +431,22 @@ func (s *ServiceProvider) Begin(ctx context.Context, o BeginOptions) (*Outbound,
 	return out, nil
 }
 
-func (s *ServiceProvider) signRedirect(ctx context.Context, d *document.Document, relay *string) (string, error) {
+func (s *ServiceProvider) signRedirect(ctx context.Context, d *document.Document, relay *string, signing protocol.SigningKey) (string, error) {
 	opt := s.c.RedirectLimits
 	if opt.Policy.IsZero() {
-		opt.Policy = s.c.Signing.Policy
+		opt.Policy = signing.Policy
 	}
 
 	var err error
 
-	opt.Policy, err = xmldsig.IntersectPolicies(s.c.Signing.Policy, opt.Policy)
+	opt.Policy, err = xmldsig.IntersectPolicies(signing.Policy, opt.Policy)
 	if err != nil {
 		return "", err
 	}
 
-	opt.SignatureMethod = s.c.Signing.SignatureMethod
+	opt.SignatureMethod = signing.SignatureMethod
 
-	return binding.SignRedirect(ctx, d, binding.Request, relay, s.c.Signing.Key, opt)
+	return binding.SignRedirect(ctx, d, binding.Request, relay, signing.Key, opt)
 }
 
 func pendingNameID(s string) string {
@@ -658,6 +711,10 @@ func (s *ServiceProvider) roles(ctx context.Context, idp string, at time.Time) (
 		return nil, nil, e
 	}
 
+	if a.ID() != s.c.EntityID {
+		return nil, nil, ErrPolicy
+	}
+
 	own, e := a.Role(metadata.ServiceProvider, at)
 	if e != nil {
 		return nil, nil, e
@@ -666,6 +723,10 @@ func (s *ServiceProvider) roles(ctx context.Context, idp string, at time.Time) (
 	b, e := s.c.Metadata.Lookup(ctx, idp, at)
 	if e != nil {
 		return nil, nil, e
+	}
+
+	if b.ID() != idp {
+		return nil, nil, ErrPolicy
 	}
 
 	other, e := b.Role(metadata.IdentityProvider, at)
@@ -806,22 +867,6 @@ func (o *Outbound) RedirectURL() (string, error) {
 	return u.String(), nil
 }
 
-func keyAllowed(key crypto.PublicKey, role *metadata.Role) bool {
-	b, e := x509.MarshalPKIXPublicKey(key)
-	if e != nil {
-		return false
-	}
-
-	for _, candidate := range role.SigningKeys() {
-		v, e := x509.MarshalPKIXPublicKey(candidate)
-		if e == nil && bytes.Equal(b, v) {
-			return true
-		}
-	}
-
-	return false
-}
-
 func contains(a []string, s string) bool {
 	return slices.Contains(a, s)
 }
@@ -838,33 +883,11 @@ func scope(kind, sp, idp string) string {
 }
 
 func (s *ServiceProvider) decryptionFor(own *metadata.Role) (*protocol.DecryptionOptions, error) {
-	if s.c.Decryption == nil {
-		return nil, nil
+	if s.decryption != nil {
+		return s.decryption.ForRole(own)
 	}
 
-	decryption := *s.c.Decryption
-
-	decryption.Keys = nil
-	for _, candidate := range s.c.Decryption.Keys {
-		encoded, err := x509.MarshalPKIXPublicKey(candidate.Public())
-		if err != nil {
-			return nil, ErrPolicy
-		}
-
-		for _, allowed := range own.EncryptionKeys() {
-			other, err := x509.MarshalPKIXPublicKey(allowed)
-			if err == nil && bytes.Equal(encoded, other) {
-				decryption.Keys = append(decryption.Keys, candidate)
-				break
-			}
-		}
-	}
-
-	if len(decryption.Keys) != 0 {
-		return &decryption, nil
-	}
-
-	return nil, nil
+	return rotation.Filter(s.c.Decryption, own), nil
 }
 
 func normalizeBeginBindings(o *BeginOptions) error {

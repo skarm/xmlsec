@@ -887167,7 +887167,21 @@
           "saml/metadata.NewRefreshingResolver",
           "saml/metadata.RefreshingResolver.Refresh",
           "saml/metadata.RefreshingResolver.Run",
-          "saml/metadata.RefreshingResolver.Lookup"
+          "saml/metadata.RefreshingResolver.Lookup",
+          "saml/metadata.NewRefreshSet",
+          "saml/metadata.RefreshSet.Run",
+          "saml/metadata.RefreshSet.Refresh",
+          "saml/metadata.RefreshSet.Lookup",
+          "saml/metadata.RefreshSet.CurrentVersion",
+          "saml/metadata.RefreshReplicas",
+          "saml/sp.ServiceProvider.RotateSigningKey",
+          "saml/metadata.PublicationStore.Initialize",
+          "saml/metadata.PublicationStore.Advance",
+          "saml/metadata.PublicationStore.Read",
+          "saml/metadata.PublicationStore.Publish",
+          "saml/metadata.RefreshSet.ServePublication",
+          "saml/sp.ServiceProvider.RotateDecryptionKeys",
+          "saml/metadata.Rollover.Run"
         ],
         "code": [
           "saml/metadata/metadata.go",
@@ -887178,7 +887192,14 @@
           "saml/metadata/well_known.go",
           "saml/sp/sp.go",
           "saml/idp/idp.go",
-          "saml/metadata/refresh.go"
+          "saml/metadata/refresh.go",
+          "saml/metadata/publication.go",
+          "saml/metadata/refresh_set.go",
+          "saml/internal/rotation/rotation.go",
+          "saml/metadata/publication_store.go",
+          "saml/metadata/publication_tls.go",
+          "saml/internal/rotation/decryption.go",
+          "saml/metadata/rollover.go"
         ]
       },
       "tests": {
@@ -887239,6 +887260,38 @@
           {
             "file": "saml/sp/metadata_rotation_test.go",
             "name": "TestLiveIDPSigningKeyRotation"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestRefreshSetScheduling"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestPublicationUpdates"
+          },
+          {
+            "file": "saml/sp/metadata_rotation_test.go",
+            "name": "TestCoordinatedSigningKeyRotation"
+          },
+          {
+            "file": "saml/sp/rotation_test.go",
+            "name": "TestRotateSigningKeyDuringBegin"
+          },
+          {
+            "file": "saml/sp/rotation_test.go",
+            "name": "TestSPRotationKeepsPreparedPOST"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestPublicationStore"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestRemotePublication"
+          },
+          {
+            "file": "saml/metadata/rollover_test.go",
+            "name": "TestRolloverRestart"
           }
         ],
         "negative": [
@@ -887297,6 +887350,38 @@
           {
             "file": "saml/sp/metadata_rotation_test.go",
             "name": "TestLiveIDPSigningKeyRotation"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestRefreshSetConfiguration"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestRefreshSetAdmission"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestPublicationUpdates"
+          },
+          {
+            "file": "saml/sp/metadata_rotation_test.go",
+            "name": "TestCoordinatedSigningKeyRotation"
+          },
+          {
+            "file": "saml/sp/rotation_test.go",
+            "name": "TestRotateSigningKeyDuringBegin"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestPublicationStore"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestRemotePublication"
+          },
+          {
+            "file": "saml/metadata/rollover_test.go",
+            "name": "TestRolloverRestart"
           }
         ],
         "reason": "Trusted single and aggregate metadata, nested expiry, signing, encryption and TLS role pins, acceptance of expired certificate carriers, EC KeyValue and mixed descriptors, conflicting keys, disallowed retrieval targets, tampered signatures and encrypted Web SSO are exercised. Periodic retrieval checks the signed publication before replacement and preserves the previous expiry on failure. A running SP accepts overlapping IdP signing keys, rejects the retired key and retains replay state."
@@ -940092,7 +940177,20 @@
           "saml/metadata.RefreshingResolver.Refresh",
           "saml/metadata.RefreshingResolver.Run",
           "saml/metadata.RefreshingResolver.Lookup",
-          "saml/idp.IdentityProvider.RotateSigningKey"
+          "saml/idp.IdentityProvider.RotateSigningKey",
+          "saml/metadata.NewRefreshSet",
+          "saml/metadata.RefreshSet.Run",
+          "saml/metadata.RefreshSet.Refresh",
+          "saml/metadata.RefreshSet.Lookup",
+          "saml/metadata.RefreshSet.CurrentVersion",
+          "saml/metadata.RefreshReplicas",
+          "saml/metadata.PublicationStore.Initialize",
+          "saml/metadata.PublicationStore.Advance",
+          "saml/metadata.PublicationStore.Read",
+          "saml/metadata.PublicationStore.Publish",
+          "saml/metadata.RefreshSet.ServePublication",
+          "saml/idp.IdentityProvider.RotateDecryptionKeys",
+          "saml/metadata.Rollover.Run"
         ],
         "code": [
           "saml/metadata/metadata.go",
@@ -940104,7 +940202,14 @@
           "saml/sp/sp.go",
           "saml/idp/idp.go",
           "saml/metadata/refresh.go",
-          "saml/idp/rotation.go"
+          "saml/idp/rotation.go",
+          "saml/metadata/publication.go",
+          "saml/metadata/refresh_set.go",
+          "saml/internal/rotation/rotation.go",
+          "saml/metadata/publication_store.go",
+          "saml/metadata/publication_tls.go",
+          "saml/internal/rotation/decryption.go",
+          "saml/metadata/rollover.go"
         ]
       },
       "tests": {
@@ -940165,6 +940270,34 @@
           {
             "file": "saml/idp/rotation_test.go",
             "name": "TestRotateSigningKeyDuringIssue"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestRefreshSetScheduling"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestPublicationUpdates"
+          },
+          {
+            "file": "saml/sp/metadata_rotation_test.go",
+            "name": "TestCoordinatedSigningKeyRotation"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestPublicationStore"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestRemotePublication"
+          },
+          {
+            "file": "saml/idp/rotation_test.go",
+            "name": "TestSubjectDecryptionHandover"
+          },
+          {
+            "file": "saml/metadata/rollover_test.go",
+            "name": "TestRolloverRestart"
           }
         ],
         "negative": [
@@ -940223,6 +940356,38 @@
           {
             "file": "saml/idp/rotation_test.go",
             "name": "TestRotateSigningKeyDuringIssue"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestRefreshSetConfiguration"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestRefreshSetAdmission"
+          },
+          {
+            "file": "saml/metadata/refresh_set_test.go",
+            "name": "TestPublicationUpdates"
+          },
+          {
+            "file": "saml/sp/metadata_rotation_test.go",
+            "name": "TestCoordinatedSigningKeyRotation"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestPublicationStore"
+          },
+          {
+            "file": "saml/metadata/publication_store_test.go",
+            "name": "TestRemotePublication"
+          },
+          {
+            "file": "saml/idp/rotation_test.go",
+            "name": "TestSubjectDecryptionHandover"
+          },
+          {
+            "file": "saml/metadata/rollover_test.go",
+            "name": "TestRolloverRestart"
           }
         ],
         "reason": "Trusted single and aggregate metadata, nested expiry, signing, encryption and TLS role pins, acceptance of expired certificate carriers, EC KeyValue and mixed descriptors, conflicting keys, disallowed retrieval targets, tampered signatures and encrypted Web SSO are exercised. Periodic retrieval checks the signed publication before replacement and preserves the previous expiry on failure."
@@ -956080,7 +956245,10 @@
           "saml/protocol.VerifyQuery",
           "saml/protocol.SignQueryResponse",
           "saml/protocol.VerifyQueryResponse",
-          "saml/authority.NewService"
+          "saml/authority.NewService",
+          "saml/authority.Service.RotateSigningKey",
+          "saml/authority.Service.RotateAssertionSigningKey",
+          "saml/authority.Service.RotateDecryptionKeys"
         ],
         "code": [
           "saml/authority/authority.go",
@@ -956090,7 +956258,10 @@
           "saml/protocol/query_response.go",
           "saml/protocol/mapping.go",
           "saml/binding/uri.go",
-          "saml/metadata/authority.go"
+          "saml/metadata/authority.go",
+          "saml/internal/rotation/rotation.go",
+          "saml/authority/rotation.go",
+          "saml/internal/rotation/decryption.go"
         ]
       },
       "tests": {
@@ -956104,12 +956275,40 @@
           {
             "file": "saml/authority/authority_test.go",
             "name": "TestAuthoritySOAPAndURI"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestRotateAuthoritySigningKey"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestIndependentAssertionRotation"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestMappingDecryptionRotation"
           }
         ],
         "negative": [
           {
             "file": "saml/protocol/query_test.go",
             "name": "TestQueryFiltersRejectDisclosure"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestAuthorityRotationRequiresEveryRole"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestRotateAuthoritySigningKey"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestIndependentAssertionRotation"
+          },
+          {
+            "file": "saml/authority/rotation_test.go",
+            "name": "TestMappingDecryptionRotation"
           }
         ]
       },

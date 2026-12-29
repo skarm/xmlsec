@@ -16,6 +16,13 @@
 // [ServiceProvider.ConsumePOST] returns a verified assertion only after metadata,
 // signature, protocol, correlation and atomic replay checks pass.
 //
+// Set AllowSigningKeyRotation and publish both signing keys in trusted SP
+// metadata before calling [ServiceProvider.RotateSigningKey]. Each Begin
+// call checks one key against the SP role and uses it for the complete
+// request across Redirect, POST, Artifact and PAOS. Rotation leaves pending
+// requests, replay state and decryption keys in place. Keep the previous
+// signer usable until in-flight requests have finished.
+//
 // # Application integration
 //
 // The application owns HTTP routing, transport security, cookies, redirects and
