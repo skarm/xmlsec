@@ -17809,7 +17809,19 @@
           "evidence/ers.SignedDataUpdate.RenewDER",
           "evidence/ers.CollectDER",
           "evidence/ers.CollectXML",
-          "evidence/ers.CollectXMLTimestampEvidence"
+          "evidence/ers.CollectXMLTimestampEvidence",
+          "xades.HistoricalResult.SealingRenewalPlan",
+          "xades.HistoricalValidator.RenewDueSealingEvidenceRecords",
+          "xades.SealingRenewalJob.Run",
+          "evidence/ers.Result.LastHash",
+          "xades.SealingRenewalJob.RunOnce",
+          "xades.SealingRenewalStore.Initialize",
+          "xades.SealingRenewalStore.Pending",
+          "xades.SealingRenewalStore.Resolve",
+          "xades.SealingRenewalStore.Discard",
+          "xades.SealingRequestID",
+          "xades.SealingController.RunOnce",
+          "xades.SealingRenewalJob.ServeRenewal"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -17829,7 +17841,13 @@
           "evidence/ers/signed_data.go",
           "timestamp/validation_data.go",
           "xades/historical_collect.go",
-          "evidence/ers/collect.go"
+          "evidence/ers/collect.go",
+          "xades/historical_sealing_lifecycle.go",
+          "xades/historical_sealing_job.go",
+          "evidence/ers/common.go",
+          "xades/historical_sealing_store.go",
+          "xades/historical_sealing_journal.go",
+          "xades/historical_sealing_remote.go"
         ]
       },
       "tests": {
@@ -17910,6 +17928,30 @@
           {
             "file": "xades/historical_sealing_data_test.go",
             "name": "TestFirstSealEmbeddedSignerAndTimestamp"
+          },
+          {
+            "file": "xades/historical_sealing_lifecycle_test.go",
+            "name": "TestSealingRenewalLifecycle"
+          },
+          {
+            "file": "xades/historical_sealing_lifecycle_test.go",
+            "name": "TestSealingRenewalEmbedded"
+          },
+          {
+            "file": "xades/historical_sealing_job_test.go",
+            "name": "TestSealingRenewalJob"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreReplay"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreCrash"
+          },
+          {
+            "file": "xades/historical_sealing_remote_test.go",
+            "name": "TestRemoteSealingRecovery"
           }
         ],
         "negative": [
@@ -17996,6 +18038,26 @@
           {
             "file": "xades/historical_sealing_data_test.go",
             "name": "TestFirstSealEmbeddedSignerAndTimestamp"
+          },
+          {
+            "file": "xades/historical_sealing_lifecycle_test.go",
+            "name": "TestSealingRenewalFailure"
+          },
+          {
+            "file": "xades/historical_sealing_job_test.go",
+            "name": "TestSealingRenewalJobFailure"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreIntegrity"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreRejectsInvalidRecovery"
+          },
+          {
+            "file": "xades/historical_sealing_remote_test.go",
+            "name": "TestRemoteSealingRecovery"
           }
         ],
         "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms. Before serial sealing each parallel predecessor can collect verified TSA material and replay without detached evidence. Issuance and renewal can collect verified TSA material in the new token and in the selected predecessor. Failed collection never returns a draft."
@@ -18206,7 +18268,19 @@
           "xades.HistoricalEvidenceRecordPolicy",
           "xades.HistoricalValidator.Validate",
           "xades.HistoricalResult.EvidenceRecords",
-          "xades.HistoricalValidator.RenewSealingEvidenceRecord"
+          "xades.HistoricalValidator.RenewSealingEvidenceRecord",
+          "xades.HistoricalResult.SealingRenewalPlan",
+          "xades.HistoricalValidator.RenewDueSealingEvidenceRecords",
+          "xades.SealingRenewalJob.Run",
+          "evidence/ers.Result.LastHash",
+          "xades.SealingRenewalJob.RunOnce",
+          "xades.SealingRenewalStore.Initialize",
+          "xades.SealingRenewalStore.Pending",
+          "xades.SealingRenewalStore.Resolve",
+          "xades.SealingRenewalStore.Discard",
+          "xades.SealingRequestID",
+          "xades.SealingController.RunOnce",
+          "xades.SealingRenewalJob.ServeRenewal"
         ],
         "code": [
           "xades/historical_evidence_record.go",
@@ -18221,7 +18295,13 @@
           "xades/baseline_data_time.go",
           "xades/distributed.go",
           "xades/historical_embedded.go",
-          "xades/historical_renew.go"
+          "xades/historical_renew.go",
+          "xades/historical_sealing_lifecycle.go",
+          "xades/historical_sealing_job.go",
+          "evidence/ers/common.go",
+          "xades/historical_sealing_store.go",
+          "xades/historical_sealing_journal.go",
+          "xades/historical_sealing_remote.go"
         ]
       },
       "tests": {
@@ -18278,6 +18358,30 @@
           {
             "file": "xades/historical_embedded_test.go",
             "name": "TestEmbeddedSealRevocationBoundary"
+          },
+          {
+            "file": "xades/historical_sealing_lifecycle_test.go",
+            "name": "TestSealingRenewalLifecycle"
+          },
+          {
+            "file": "xades/historical_sealing_lifecycle_test.go",
+            "name": "TestSealingRenewalEmbedded"
+          },
+          {
+            "file": "xades/historical_sealing_job_test.go",
+            "name": "TestSealingRenewalJob"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreReplay"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreCrash"
+          },
+          {
+            "file": "xades/historical_sealing_remote_test.go",
+            "name": "TestRemoteSealingRecovery"
           }
         ],
         "negative": [
@@ -18336,6 +18440,26 @@
           {
             "file": "xades/historical_embedded_test.go",
             "name": "TestEmbeddedSealRevocationBoundary"
+          },
+          {
+            "file": "xades/historical_sealing_lifecycle_test.go",
+            "name": "TestSealingRenewalFailure"
+          },
+          {
+            "file": "xades/historical_sealing_job_test.go",
+            "name": "TestSealingRenewalJobFailure"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreIntegrity"
+          },
+          {
+            "file": "xades/historical_sealing_store_test.go",
+            "name": "TestSealingRenewalStoreRejectsInvalidRecovery"
+          },
+          {
+            "file": "xades/historical_sealing_remote_test.go",
+            "name": "TestRemoteSealingRecovery"
           }
         ],
         "reason": "The selected profile binds processed references, signature elements, other Objects, recursive Manifest leaves, earlier seals and each unsigned property. Serial creation can incorporate caller-selected missing material for a signed content timestamp by URI or an unsigned timestamp by adjacency. Ordinary tokens must validate with embedded evidence before issuance. Tests cover insufficient evidence, earlier expired TSA, altered leaves and predecessor, independent attachment, immutable source and mixed forms."

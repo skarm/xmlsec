@@ -19,6 +19,7 @@ import (
 
 	"github.com/skarm/xmlsec/c14n"
 	"github.com/skarm/xmlsec/document"
+	"github.com/skarm/xmlsec/evidence/ers"
 	"github.com/skarm/xmlsec/pki"
 	"github.com/skarm/xmlsec/reference"
 	"github.com/skarm/xmlsec/timestamp"
@@ -75,13 +76,10 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 			t.Fatal(err)
 		}
 		save([]string{"der.xml", "xml.xml"}[index], raw)
-		issuer, _ := f.issuer(t, f.at.Add(-time.Second), int64(50+index))
-		renewal := SealingRenewalOptions{RecordIndex: 1}
-		if format == SealingEvidenceXML {
-			renewal.CollectPreviousEvidence = true
-			renewal.CollectTimestampEvidence = true
-		}
-		renewed, _, err := f.validator(t).RenewSealingEvidenceRecord(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, input, issuer, renewal)
+		first, _ := f.issuer(t, f.at.Add(-2*time.Second), int64(50+2*index))
+		second, _ := f.issuer(t, f.at.Add(-time.Second), int64(51+2*index))
+		renewal := SealingRenewalPolicy{Interval: 7 * time.Second, CollectPrevious: format == SealingEvidenceXML, CollectTimestamp: format == SealingEvidenceXML}
+		renewed, _, err := f.validator(t).RenewDueSealingEvidenceRecords(t.Context(), doc, xmldsig.Signatures(doc)[0], f.chain.Leaf.Raw, f.at, input, []ers.TokenIssuer{first, second}, renewal)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,11 +148,14 @@ func TestAdESSealingJDKOpenSSL(t *testing.T) {
 		t.Fatalf("indirect proof %v, digest facts %v", indirect, ids)
 	}
 	for _, kind := range []string{"der", "xml"} {
-		input, token := load(kind+".previous"), load(kind+".renewal")
-		if kind == "der" {
-			input, token = lastSealingToken(t, input), lastSealingToken(t, token)
+		for i := range 2 {
+			peer := kind + strconv.Itoa(i+2)
+			input, token := load(peer+".previous"), load(peer+".renewal")
+			if kind == "der" {
+				input, token = lastSealingToken(t, input), lastSealingToken(t, token)
+			}
+			checkSealingImprint(t, dir, f.at, peer+" renewal", input, token)
 		}
-		checkSealingImprint(t, dir, f.at, kind+" renewal", input, token)
 	}
 	for _, name := range []string{"der", "xml", "manifest", "external", "mixed"} {
 		count := 4

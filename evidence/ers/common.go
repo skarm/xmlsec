@@ -5,6 +5,7 @@ package ers
 
 import (
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -95,6 +96,7 @@ type Result struct {
 	first        time.Time
 	proof        time.Time
 	last         time.Time
+	lastHash     crypto.Hash
 	initialToken [sha256.Size]byte
 	tokens       [][sha256.Size]byte
 }
@@ -125,6 +127,16 @@ func (r *Result) LastTime() time.Time {
 	}
 
 	return r.last
+}
+
+// LastHash returns the authenticated message imprint algorithm of the last
+// archive timestamp, or zero for an empty result.
+func (r *Result) LastHash() crypto.Hash {
+	if r == nil {
+		return 0
+	}
+
+	return r.lastHash
 }
 
 // InitialTokenSHA256 identifies the authenticated initial token (DER or canonical XML).
@@ -206,5 +218,5 @@ func verifyArchiveTimestamps(ctx context.Context, stamps []archiveBinding, optio
 		tokens = append(tokens, sha256.Sum256(stamp.token.DER()))
 	}
 
-	return &Result{first: first.Generation, proof: first.Upper, last: last.Generation, initialToken: first.Token, tokens: tokens}, nil
+	return &Result{first: first.Generation, proof: first.Upper, last: last.Generation, lastHash: stamps[len(stamps)-1].imprint.Hash, initialToken: first.Token, tokens: tokens}, nil
 }

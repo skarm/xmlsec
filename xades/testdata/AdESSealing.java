@@ -107,38 +107,44 @@ class AdESSealing extends BaselineProperties {
         boolean der = kind.equals("der");
         var records = last.getElementsByTagNameNS(der?SEAL:ERS,der?"ASN1EvidenceRecord":"EvidenceRecord");
         check(records.getLength()==2,"renewal must preserve both peers");
-        var renewed = (Element) records.item(1);
-        byte[] previous, token;
-        if (der) {
-            previous = Files.readAllBytes(dir.resolve("der3.record"));
-            token = Base64.getDecoder().decode(renewed.getTextContent());
-        } else {
-            var stamps = renewed.getElementsByTagNameNS(ERS,"TimeStamp");
-            check(stamps.getLength()==2,"single XML timestamp renewal");
-            var crl = Files.readAllBytes(dir.resolve("status.crl"));
-            for (int i = 0; i < stamps.getLength(); i++) {
-                var stamp = (Element) stamps.item(i);
-                var list = first(stamp,ERS,"CryptographicInformationList");
-                check(list.getParentNode()==stamp,"timestamp-local status");
-                var entries = list.getElementsByTagNameNS(ERS,"CryptographicInformation");
-                int matches = 0;
-                for (int j = 0; j < entries.getLength(); j++) {
-                    var entry = (Element) entries.item(j);
-                    if ("CRL".equals(entry.getAttribute("Type"))) {
-                        check(Arrays.equals(crl,Base64.getDecoder().decode(entry.getTextContent())),"selected TSA CRL");
-                        matches++;
+        var originalSig = first(parse(dir.resolve(kind+".xml")).getDocumentElement(),DS,"Signature");
+        var frozen = first(originalSig,SEAL,"SealingEvidenceRecords");
+        check(Arrays.equals(canonical(frozen), canonical((Element) boxes.item(0))),"earlier serial property");
+        for (int i=0; i<2; ++i) {
+            var peer = kind + (i+2);
+            var renewed = (Element) records.item(i);
+            byte[] previous, token;
+            if (der) {
+                previous = Files.readAllBytes(dir.resolve(peer+".record"));
+                token = Base64.getDecoder().decode(renewed.getTextContent());
+            } else {
+                var stamps = renewed.getElementsByTagNameNS(ERS,"TimeStamp");
+                check(stamps.getLength()==2,"single XML timestamp renewal");
+                var crl = Files.readAllBytes(dir.resolve("status.crl"));
+                for (int k = 0; k < stamps.getLength(); k++) {
+                    var stamp = (Element) stamps.item(k);
+                    var list = first(stamp,ERS,"CryptographicInformationList");
+                    check(list.getParentNode()==stamp,"timestamp-local status");
+                    var entries = list.getElementsByTagNameNS(ERS,"CryptographicInformation");
+                    int matches = 0;
+                    for (int j = 0; j < entries.getLength(); j++) {
+                        var entry = (Element) entries.item(j);
+                        if ("CRL".equals(entry.getAttribute("Type"))) {
+                            check(Arrays.equals(crl,Base64.getDecoder().decode(entry.getTextContent())),"selected TSA CRL");
+                            matches++;
+                        }
                     }
+                    check(matches==1,"one CRL per timestamp");
                 }
-                check(matches==1,"one CRL per timestamp");
+                var prior = (Element) stamps.item(0);
+                byte[] original = Base64.getDecoder().decode(first(prior,ERS,"TimeStampToken").getTextContent());
+                check(Arrays.equals(original, Files.readAllBytes(dir.resolve(peer+".record"))),"prior XML token");
+                previous = canonical(prior);
+                token = Base64.getDecoder().decode(first((Element)stamps.item(1),ERS,"TimeStampToken").getTextContent());
             }
-            var prior = (Element) stamps.item(0);
-            byte[] original = Base64.getDecoder().decode(first(prior,ERS,"TimeStampToken").getTextContent());
-            check(Arrays.equals(original, Files.readAllBytes(dir.resolve("xml3.record"))),"prior XML token");
-            previous = canonical(prior);
-            token = Base64.getDecoder().decode(first((Element)stamps.item(1),ERS,"TimeStampToken").getTextContent());
+            Files.write(dir.resolve(peer+".previous"),previous);
+            Files.write(dir.resolve(peer+".renewal"),token);
         }
-        Files.write(dir.resolve(kind+".previous"),previous);
-        Files.write(dir.resolve(kind+".renewal"),token);
     }
 
     static void distributed(Path dir, String kind) throws Exception {

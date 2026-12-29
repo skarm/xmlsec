@@ -210,6 +210,7 @@ func verifyAlternatives(stamps []archiveBinding) (*Result, error) {
 		}
 
 		result.last = proof.generation
+		result.lastHash = stamp.imprint.Hash
 		seen[proof.identity] = true
 		result.tokens = append(result.tokens, proof.identity)
 	}

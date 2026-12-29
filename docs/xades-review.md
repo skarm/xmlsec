@@ -289,3 +289,124 @@ protect the additions. The [lifecycle tests](../xades/historical_collect_xml_tes
 cover CRLs and OCSP, timestamp and hash-tree renewal, and a serial seal
 over parallel records. These checks complement the [SignedData and
 embedded validation profiles](ades-review.md#sealing-records).
+
+### Scheduled renewal of the final sealing property
+
+Use `SealingRenewalPolicy` after the initial seal. The application supplies
+a positive interval and optionally a minimum SHA-2 imprint algorithm and
+its activation time. Choose dates early enough to renew while all required
+evidence still verifies. The schedule does not infer a key's lifetime,
+algorithm retirement date or certificate status.
+
+1. Call `HistoricalResult.SealingRenewalPlan` on a verified snapshot. The
+   plan contains one entry per parallel record in the final property.
+   Each age deadline starts at the latest authenticated timestamp generation
+   time. The deadline is inclusive. A stronger digest takes precedence
+   once activated, even if a timestamp renewal was already overdue.
+2. Run `HistoricalValidator.RenewDueSealingEvidenceRecords` at startup and
+   at the earliest deadline, using a fresh validation instant and evidence.
+   Provide the corresponding issuer for each due child by zero-based index.
+   The validator recomputes the plan, checks the group timestamp budget
+   and issuer list before calling a TSA, then revalidates each update.
+   A current snapshot needs no issuer. A replacement already due for
+   another renewal at the supplied instant fails the batch.
+3. Persist the returned signature and all `Baseline().IndirectProperties()`
+   together. An external renewal can leave the signature document unchanged.
+   Recompute the plan after each pass and whenever policy changes. Serialize
+   writers for one archive. A failed operation returns no edited document,
+   but the application must account for any TSA calls already made.
+
+`CollectPrevious` and `CollectTimestamp` select authenticated evidence for
+the preceding and new timestamps of each due record. XMLERS stores it in
+the timestamp list. DER uses SignedData and requires
+`UseSignedDataRevocation`. Collect evidence before a serial seal makes the
+previous property immutable. A later maintenance pass cannot fill gaps in
+that property.
+
+The [lifecycle tests](../xades/historical_sealing_lifecycle_test.go) cover
+direct, indirect, mixed and distributed snapshots, selective timestamp
+renewal, two digest upgrades, failure at the second issuer and replay from
+serialized embedded evidence. The [JDK and OpenSSL check](../xades/historical_sealing_interop_test.go)
+compares the prior serial property and independently verifies both parallel
+timestamp renewals for DER and XMLERS. These checks cover the supported
+placement rules. Complete TS 119 132-3 coverage and exchange with an
+independent preservation service remain open.
+
+For automatic scheduling, use one `SealingRenewalJob` per archive. Set
+`MaxWait` to a positive upper bound for reloading policy and evidence.
+`Run(ctx)` calls `Load` immediately and at the earlier of the next deadline
+and the reload interval. Return a consistent `SealingSnapshot` and a
+`Commit` callback bound to that revision. Include evidence for previous
+timestamps before the successor is issued. An observation first obtained
+after the successor may be too late to support historical replay.
+
+Commit the signature and the returned indirect properties in one storage
+transaction, checking the original revision for concurrent changes. A
+no-op pass makes no archive write. Cancellation or the first failure stops the
+job. Without a store, serialize writers and reconcile any issued timestamps
+before retrying a failed commit.
+The [scheduler tests](../xades/historical_sealing_job_test.go) exercise
+two deadlines with a virtual clock, unchanged signature bytes, refreshed
+external bindings and a rejected write.
+
+### Coordinated local renewal and restart
+
+For a local archive on Linux or macOS, set `SealingRenewalJob.Store` to a
+`SealingRenewalStore` shared by all writers. Pin its unique nonzero `ID`
+outside a dedicated private directory (0700), opened with `os.OpenRoot`.
+Call `Initialize` once on the empty directory. Keep the directory stable
+and protect the journal against deletion, tampering and rollback. Its
+checksum detects accidental damage. Local advisory locks and synced
+renames require a filesystem supporting both. They do not coordinate
+replicas on separate hosts. The encoded journal is limited to 64 MiB.
+
+`RunOnce(ctx)` returns the next deadline for external schedulers. Both
+`Run` and `RunOnce` lock before reading the clock and loading the snapshot.
+They hold the lock through validation, issuance and commit, release it
+before sleeping and reject clock regression across successful passes.
+Callbacks must not reenter this store. Assign each snapshot an immutable
+nonzero `Revision` covering the document, external bindings, renewal policy
+and issuer selection. Atomically replace that identifier with the archive
+on commit. Never reuse a previous identifier. Reads must reflect committed
+writes.
+
+Before contacting a TSA the job records the peer index, exact imprint and
+a random ID available through `SealingRequestID(ctx)` in the issuer. Log
+the ID with the external request. The job saves returned tokens before
+validation. Restarting on the same revision replays matching responses
+through normal validation, including after a failed commit. The journal
+is cleared only after a successful pass.
+
+Inspect `Pending(ctx)` if interrupted. An empty token means the outcome
+is unknown and automatic issuance stops with `ErrSealingPending`. Use
+`Resolve(ctx, pending.Version, token)` with the recovered response. Pass
+nil only after confirming that no timestamp was issued. A changed
+revision also blocks replay. When `CommitStarted` is set, check the
+archive transaction outcome. Use `Discard(ctx, pending.Version)` only
+after reconciling every request and any commit. This clears the batch
+and can permit new issuance. A lost journal requires separate external
+reconciliation. The [recovery tests](../xades/historical_sealing_store_test.go)
+cover process exit inside an issuer, response recovery and commit retry.
+
+### Remote scheduling and TSA response lookup
+
+A scheduler can use `SealingController.RunOnce` to trigger one pass on
+the archive owner and receive its next UTC deadline. On the owner, set
+`Store` and call `SealingRenewalJob.ServeRenewal` for each connection
+on a dedicated mutual TLS 1.3 listener with client verification. Pin the
+authorized controller and owner leaf certificates by SHA-256. Configure
+the same archive ID at both ends and positive timeouts. The client sends
+only the archive ID and a fresh challenge. The owner chooses the policy,
+clock, storage, issuer and revision. Multiple schedulers must use the
+same authoritative journal. A lost reply can follow a successful commit.
+Retry against that owner, which checks the current revision and deadline.
+
+Set `RecoverToken` for automatic lookup of missing responses by revision,
+request ID, record index and imprint. Query a trusted TSA log under the
+journal lock. Honor cancellation and never reenter this store or issue
+a token in the lookup callback. Empty or failed lookups leave the batch
+pending. Recovered bytes are journaled before normal replay and validation.
+An invalid response requires reconciliation. Only the explicit manual
+procedure above can authorize another issuance after an unknown result.
+The [loopback test](../xades/historical_sealing_remote_test.go) checks
+a lost TSA reply, an inconclusive lookup and recovery without reissuance.

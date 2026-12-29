@@ -32,6 +32,20 @@ without changing the RFC 3161 token. The [JDK comparison](../xades/testdata/AdES
 includes the signer's RevocationValues in the first XML seal, checks the
 shared CRL in both timestamps after renewal and compares the original
 token bytes. OpenSSL checks the renewal against the canonicalized predecessor.
+
+[Scheduled maintenance](xades-review.md#scheduled-renewal-of-the-final-sealing-property)
+checks the age and digest of each parallel record. A virtual clock drives
+two renewals in a distributed layout. JDK and OpenSSL check parallel
+timestamp renewals and the frozen prior property. Storage must atomically
+replace the complete revision, including external property bindings.
+
+[Local journal tests](xades-review.md#coordinated-local-renewal-and-restart)
+exercise process exit, recovery of returned tokens after a failed commit
+and rejection of invalid recovery data. Writers coordinate through one
+local directory. A remote scheduler can
+trigger the owner via mutual TLS. A trusted lookup recovers a missing TSA
+reply by request ID. Inconclusive lookups leave issuance blocked.
+
 Full XAdES-E-ERS lifecycle
 coverage and cross-vendor end-to-end preservation remain open. Authority,
 signer role, countersignature, policy, algorithm and historical indication
