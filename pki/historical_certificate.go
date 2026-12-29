@@ -15,6 +15,9 @@ import (
 type CertificateAssessment struct {
 	// At is the session's explicit evaluation instant.
 	At time.Time
+	// FreshnessAt is the proof time used for a separate freshness retry.
+	// Zero indicates the ordinary evaluation at At.
+	FreshnessAt time.Time
 	// Path is the successful path or the last prospective chain evaluated.
 	Path *HistoricalPath
 	// SubIndication is empty on success.
@@ -33,6 +36,23 @@ type CertificateAssessment struct {
 // session's temporal constraints. It retains diagnostics when the ordinary
 // validity check fails before revocation processing. No proof is inferred.
 func (s *HistoricalSession) ValidateCurrentCertificate(ctx context.Context, targetDER []byte) (*Result, CertificateAssessment, error) {
+	return s.validateCertificate(ctx, targetDER, time.Time{})
+}
+
+// ValidateCertificateFreshnessAt repeats current path validation with an
+// independently authenticated signature proof time for §5.5.4(6). Only
+// revocation freshness on the main path uses proof. Certificate validity,
+// status selection, authorization paths and revocation remain current.
+// Never supply an unauthenticated signing-time claim.
+func (s *HistoricalSession) ValidateCertificateFreshnessAt(ctx context.Context, targetDER []byte, proof time.Time) (*Result, CertificateAssessment, error) {
+	if s == nil || proof.IsZero() || proof.After(s.now) {
+		return nil, CertificateAssessment{}, ErrPolicy
+	}
+
+	return s.validateCertificate(ctx, targetDER, proof)
+}
+
+func (s *HistoricalSession) validateCertificate(ctx context.Context, targetDER []byte, proof time.Time) (*Result, CertificateAssessment, error) {
 	if err := s.request(ctx); err != nil {
 		return nil, CertificateAssessment{}, err
 	}
@@ -62,7 +82,7 @@ func (s *HistoricalSession) ValidateCurrentCertificate(ctx context.Context, targ
 
 			var cause error
 
-			report, cause = s.assessPath(ctx, path)
+			report, cause = s.assessPath(ctx, path, proof)
 			if errors.Is(cause, ErrLimit) || report.finalStatus(cause) {
 				fatal = cause
 			}
@@ -86,7 +106,7 @@ func (s *HistoricalSession) ValidateCurrentCertificate(ctx context.Context, targ
 	// a path. Run source authentication separately, without granting trust.
 	if report.Path == nil {
 		for _, path := range paths {
-			report, err = s.assessPath(ctx, path)
+			report, err = s.assessPath(ctx, path, proof)
 			if ctx.Err() != nil || errors.Is(err, ErrLimit) || report.finalStatus(err) || report.SubIndication == "OUT_OF_BOUNDS_NOT_REVOKED" {
 				break
 			}
@@ -104,12 +124,12 @@ func (a *CertificateAssessment) finalStatus(err error) bool {
 	return a.SubIndication == codeRevokedNoPoe || a.SubIndication == historicalTryLater && errors.Is(err, ErrRevoked)
 }
 
-func (s *HistoricalSession) assessPath(ctx context.Context, path *HistoricalPath) (CertificateAssessment, error) {
+func (s *HistoricalSession) assessPath(ctx context.Context, path *HistoricalPath, proof time.Time) (CertificateAssessment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	report := CertificateAssessment{At: s.now, Path: path}
-	evaluation := currentPolicyEvaluation{session: s, active: make(map[[sha256.Size]byte]struct{}), report: &report}
+	report := CertificateAssessment{At: s.now, Path: path, FreshnessAt: proof}
+	evaluation := currentPolicyEvaluation{session: s, active: make(map[[sha256.Size]byte]struct{}), report: &report, freshnessAt: proof}
 
 	sub, cause := evaluation.check(ctx, path, false, false)
 	report.SubIndication = sub

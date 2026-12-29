@@ -62,14 +62,96 @@ includes the certificate. Neither diagnosis establishes the signature time.
 also allows an issuer assurance about status at signing. This profile
 does not infer such an assurance from a pre-expiry list.
 
-Four more no-archive controls keep the signature and timestamp fixed.
-Go and DSS agree on `OUT_OF_BOUNDS_NOT_REVOKED` for a signed post-expiry
-list retaining entries from the exact expiry instant. A cutoff one second
-later or an absent cutoff leaves only unusable post-expiry status. Both
-engines return `CERTIFICATE_CHAIN_GENERAL_FAILURE` at path validation
-(step 4e) and neither selects the CRL for freshness checking. A list
-issued one second before expiry reproduces the original difference.
-All four decisions remain indeterminate.
+Eight [CRL controls](../xades/with_time_test.go) and eight
+[OCSP controls](../xades/historical_ocsp_test.go) keep the signature
+and timestamp fixed without an archive. The CRL covers both certificates.
+The issuer signs separate OCSP responses for the TSA and signer. Each has
+a different CertID. For the expired TSA, historical validation proceeds
+through certificate assessment even when ordinary PKIX stops at expiry.
+The DSS comparison checks the same timestamp, signed status, update
+interval and certificate decision. For OCSP it also matches the issuer,
+production time and archive cutoff. All sixteen outcomes are indeterminate.
+
+- In each group both validators agree in all six post-expiry cases.
+  At one second after expiry, a signed cutoff at expiry gives
+  `OUT_OF_BOUNDS_NOT_REVOKED`, while a missing cutoff gives
+  `CERTIFICATE_CHAIN_GENERAL_FAILURE`. With a later update the same
+  rules apply. A cutoff one second earlier still retains the certificate,
+  and one second later excludes it. Neither engine checks freshness
+  against an unretained status.
+- With `thisUpdate` one second before or exactly at expiry, DSS reports
+  `OUT_OF_BOUNDS_NOT_REVOKED` in both groups. Go reports
+  `OUT_OF_BOUNDS_NO_POE`. The [native check](../pki/historical_certificate.go)
+  includes the expiry instant in the certificate's validity interval
+  and requires an update strictly after that interval for known good
+  status. A later OCSP `producedAt` alone cannot establish this.
+
+For the alternative in note 8, `HistoricalConfig.TSAIssuerAssurances`
+accepts up to 64 bindings from token SHA-256 to TSA certificate SHA-256.
+The caller must independently verify the issuing CA's assurance for the
+exact token before adding a binding. The validator snapshots this policy.
+It requires authenticated, fresh status for the same certificate and
+a generation time inside its validity interval. When the assurance
+changes the expiry diagnosis, `HistoricalTimestamp.IssuerAssured` is true.
+
+The CRL and OCSP controls simulate this extra input separately. In the
+four before/at-expiry cases, the diagnosis then agrees with DSS. The
+result remains indeterminate. A different token or certificate leaves
+the original diagnosis intact. This control supplies no archive proof
+and does not establish an assurance from the original fixtures.
+
+The [intermediate CA test](../pki/historical_session_test.go) runs the
+native certificate process with separate issuer and leaf status in CRL
+and OCSP modes. At an exclusive ten-minute freshness limit, the first
+slide moves back ten minutes for the CA and the second moves back ten
+more for the leaf. The process excludes newer leaf evidence unavailable
+at the first boundary. Proof of the leaf and its earlier status must
+exist by that boundary. A delay of one nanosecond for either yields
+`NO_POE` after the first slide.
+
+The [XAdES test](../xades/historical_chain_test.go) checks the complete
+signature against that two-step path in both modes. With verification
+at 12:00 UTC, the archive at 11:50 proves the leaf and its earlier
+status. The signature timestamp at 11:40 proves the signature by the
+second boundary. Both steps identify the exact target and status,
+and the signature passes with past trust at 11:40. Delaying the archive
+by one second interrupts the path after the CA step with `NO_POE`.
+Delaying just the signature timestamp by one second allows both steps
+but prevents signature recovery. Both negative controls retain
+`TRY_LATER` at signature level.
+
+The optional [DSS chain replay](../tests/interop/dss_historical_chain_test.go)
+uses the same six signed documents and only their embedded evidence.
+It omits the additional newer leaf status in both engines. It sets
+identical freshness limits on the signer and intermediate CA in DSS
+6.5.1 and Go. The controls cover one second before, at and after
+both ages (600 and 1,200 seconds). They compare the path, timestamps,
+selected revocation sources and initial freshness decisions.
+
+Initial results agree in all 36 runs. With the default archive policy,
+final results agree in 28.
+For limits of 599 and 600 seconds, Go requires both historical
+boundaries. It reports `TRY_LATER` when either proof is late, in both
+CRL and OCSP mode. DSS accepts all eight of these cases at its
+long-term stage without recording a past control time. Matching
+initial decisions therefore do not imply matching historical recovery.
+The [offline runner](testing.md#xades-baseline-and-historical-checks)
+enables these checks with `XMLSEC_DSS_CHAIN=1`.
+
+Setting `xades.HistoricalConfig.RecheckSignerFreshness` enables
+[clause 5.5.4(6)](https://www.etsi.org/deliver/etsi_en/319100_319199/31910201/01.04.01_60/en_31910201v010401p.pdf#page=63)
+before archive recovery. This gives the same final indication as DSS in
+all 36 runs. The validator repeats current validation on the same path,
+using the earliest verified proof only for freshness of signer and CA
+status. It keeps current checks for revocation, certificate validity,
+algorithm constraints and delegated status signers. A successful retry
+does not require proof at each archival boundary. The report retains
+the original failure in `InitialCertificateAssessment()` and the proof
+instant in `SignerCertificateAssessment().FreshnessAt`. The current trust
+decision remains at verification time. An unsuccessful retry leaves
+the original archive recovery process in place.
+
+The following controls use a single signer slide.
 
 The default DSS policy ignores freshness. Eight additional policies vary
 only the signer freshness constraint and policy name. Both engines agree

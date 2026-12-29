@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 )
@@ -82,9 +83,10 @@ func historicalResultPath(result *Result, path *HistoricalPath) bool {
 }
 
 type currentPolicyEvaluation struct {
-	report  *CertificateAssessment
-	session *HistoricalSession
-	active  map[[sha256.Size]byte]struct{}
+	freshnessAt time.Time
+	report      *CertificateAssessment
+	session     *HistoricalSession
+	active      map[[sha256.Size]byte]struct{}
 }
 
 func (e *currentPolicyEvaluation) check(ctx context.Context, path *HistoricalPath, source, skipLeaf bool) (string, error) {
@@ -176,16 +178,21 @@ func (e *currentPolicyEvaluation) checkCertificate(ctx context.Context, path *Hi
 		return codeRevokedCaNoPoe, ErrRevoked
 	}
 
-	return e.checkSources(ctx, path, index, selected)
+	return e.checkSources(ctx, path, index, selected, source)
 }
 
-func (e *currentPolicyEvaluation) checkSources(ctx context.Context, path *HistoricalPath, index int, status historicalStatus) (string, error) {
+func (e *currentPolicyEvaluation) checkSources(ctx context.Context, path *HistoricalPath, index int, status historicalStatus, source bool) (string, error) {
 	for _, claim := range status.claims {
 		if e.session.now.Before(claim.signer.NotBefore) || e.session.now.After(claim.signer.NotAfter) {
 			return historicalRevocationBounds, ErrUnavailable
 		}
 
-		if !claim.dependency && !historicalFresh(claim.fact.this, claim.fact.next, e.session.now, e.session.options.RevocationFreshness) {
+		at := e.session.now
+		if !source && !e.freshnessAt.IsZero() {
+			at = e.freshnessAt
+		}
+
+		if !claim.dependency && !historicalFresh(claim.fact.this, claim.fact.next, at, e.session.options.RevocationFreshness) {
 			if e.report != nil {
 				e.report.StaleEvidence = claim.fact
 				e.report.RetryAt = claim.fact.next

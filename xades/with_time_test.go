@@ -799,8 +799,13 @@ func exportHistoricalPair(t testing.TB, chain testcert.Chain, sufficient, insuff
 			t.Fatal(err)
 		}
 	})
+	expiredOCSPVariants(t, chain, insufficient, at, func(name, _ string, raw, _ []byte) {
+		if err := os.WriteFile(filepath.Join(root, "ocsp-"+name+".xml"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
 	anchor := sha256.Sum256(chain.Root.Raw)
-	manifest := map[string]any{"version": "6.5.1", "validation_time": at.Format(time.RFC3339), "trust_anchor_sha256": hex.EncodeToString(anchor[:]), "pairs": []any{map[string]any{"name": "expired TSA archive recovery with distinct canonicalization", "sufficient": "sufficient.xml", "insufficient": "insufficient.xml", "status_controls": true, "want_sufficient": map[string]string{"indication": "TOTAL_PASSED", "best_signature_time": testcert.Now().Add(-time.Second).Format(time.RFC3339)}, "want_insufficient": map[string]string{"indication": "INDETERMINATE", "sub_indication": "OUT_OF_BOUNDS_NOT_REVOKED", "best_signature_time": negativeBest.Format(time.RFC3339)}}}}
+	manifest := map[string]any{"version": "6.5.1", "validation_time": at.Format(time.RFC3339), "trust_anchor_sha256": hex.EncodeToString(anchor[:]), "pairs": []any{map[string]any{"name": "expired TSA archive recovery with distinct canonicalization", "sufficient": "sufficient.xml", "insufficient": "insufficient.xml", "status_controls": true, "expiry_controls": true, "ocsp_controls": true, "want_sufficient": map[string]string{"indication": "TOTAL_PASSED", "best_signature_time": testcert.Now().Add(-time.Second).Format(time.RFC3339)}, "want_insufficient": map[string]string{"indication": "INDETERMINATE", "sub_indication": "OUT_OF_BOUNDS_NOT_REVOKED", "best_signature_time": negativeBest.Format(time.RFC3339)}}}}
 	raw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -1610,6 +1615,10 @@ func expiredStatusVariants(t testing.TB, chain testcert.Chain, doc *document.Doc
 		want           string
 	}{
 		{"pre-expiry", chain.Leaf.NotAfter.Add(-time.Second), time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
+		{"at", chain.Leaf.NotAfter, time.Time{}, "OUT_OF_BOUNDS_NO_POE"},
+		{"after", chain.Leaf.NotAfter.Add(time.Second), chain.Leaf.NotAfter, "OUT_OF_BOUNDS_NOT_REVOKED"},
+		{"after-absent", chain.Leaf.NotAfter.Add(time.Second), time.Time{}, "CERTIFICATE_CHAIN_GENERAL_FAILURE"},
+		{"earlier", at.Add(-time.Minute), chain.Leaf.NotAfter.Add(-time.Second), "OUT_OF_BOUNDS_NOT_REVOKED"},
 		{"retained", at.Add(-time.Minute), chain.Leaf.NotAfter, "OUT_OF_BOUNDS_NOT_REVOKED"},
 		{"excluded", at.Add(-time.Minute), chain.Leaf.NotAfter.Add(time.Second), "CERTIFICATE_CHAIN_GENERAL_FAILURE"},
 		{"absent", at.Add(-time.Minute), time.Time{}, "CERTIFICATE_CHAIN_GENERAL_FAILURE"},
@@ -1630,6 +1639,36 @@ func expiredStatusVariants(t testing.TB, chain testcert.Chain, doc *document.Doc
 	}
 }
 
+// Simulate separately authenticated CA input. Neither the token nor the
+// embedded status is an issuer assurance on its own.
+func checkTSAIssuerAssurance(t *testing.T, cfg xades.HistoricalConfig, chain testcert.Chain, input *document.Document, at time.Time, initial *xades.HistoricalReport) {
+	t.Helper()
+	stamp := initial.Timestamps()[0]
+	var token [sha256.Size]byte
+	if _, err := hex.Decode(token[:], []byte(stamp.TokenSHA256)); err != nil {
+		t.Fatal(err)
+	}
+	other := token
+	other[0] ^= 1
+	cert := sha256.Sum256(chain.TSA.Raw)
+	for _, tc := range []struct{ key, value [sha256.Size]byte }{
+		{token, cert}, {other, cert}, {token, sha256.Sum256(chain.Leaf.Raw)},
+	} {
+		cfg.TSAIssuerAssurances = map[[sha256.Size]byte][sha256.Size]byte{tc.key: tc.value}
+		v := newHistoricalValidator(t, cfg)
+		clear(cfg.TSAIssuerAssurances)
+		result, report, err := v.Validate(t.Context(), input, xmldsig.Signatures(input)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
+		want := initial.SubIndication()
+		applied := tc.key == token && tc.value == cert && want == "OUT_OF_BOUNDS_NO_POE"
+		if applied {
+			want = "OUT_OF_BOUNDS_NOT_REVOKED"
+		}
+		if err == nil || result != nil || report.Indication() != xades.Indeterminate || report.SubIndication() != want || report.TimestampCertificateAssessment(0).SubIndication != want || report.Timestamps()[0].IssuerAssured != applied || !report.BestSignatureTime().Equal(at) {
+			t.Fatal("wrong issuer assurance decision", want, report.SubIndication(), err)
+		}
+	}
+}
+
 // A list issued before expiry cannot exclude revocation during the
 // remaining validity interval. A post-expiry list needs signed retention.
 func TestHistoricalExpiredStatusEvidence(t *testing.T) {
@@ -1641,6 +1680,7 @@ func TestHistoricalExpiredStatusEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			input := baselineDocument(t, string(raw))
 			result, report, err := newHistoricalValidator(t, cfg).Validate(t.Context(), input, xmldsig.Signatures(input)[0], chain.Leaf.Raw, at, xades.ValidationEvidence{})
+			checkTSAIssuerAssurance(t, cfg, chain, input, at, report)
 			a := report.TimestampCertificateAssessment(0)
 			if a.SubIndication != want || !a.At.Equal(at) || !report.SignerCertificateAssessment().At.IsZero() {
 				t.Fatal("wrong assessment phase", a.SubIndication)

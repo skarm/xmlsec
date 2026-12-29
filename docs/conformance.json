@@ -15992,6 +15992,14 @@
           {
             "file": "xades/with_time_test.go",
             "name": "TestHistoricalExpiredStatusEvidence"
+          },
+          {
+            "file": "pki/historical_session_test.go",
+            "name": "TestHistoricalIntermediateStatusTransitions"
+          },
+          {
+            "file": "xades/historical_chain_test.go",
+            "name": "TestHistoricalChainFreshness"
           }
         ],
         "negative": [
@@ -16038,6 +16046,18 @@
           {
             "file": "xades/with_time_test.go",
             "name": "TestHistoricalExpiredStatusEvidence"
+          },
+          {
+            "file": "xades/historical_ocsp_test.go",
+            "name": "TestHistoricalExpiredOCSP"
+          },
+          {
+            "file": "pki/historical_session_test.go",
+            "name": "TestHistoricalIntermediateStatusTransitions"
+          },
+          {
+            "file": "xades/historical_chain_test.go",
+            "name": "TestHistoricalChainFreshness"
           }
         ],
         "reason": "The selected historical process uses authenticated status evidence and object-specific proofs. Process the protecting archive before its covered token and signature. Check separate proof sources and status material, preserving rejection without the covering archive. Compare the protected and unprotected inputs in all three modes."
@@ -828762,7 +828782,8 @@
           "pki/evidence.go",
           "pki/crl_parse.go",
           "pki/ocsp_parse.go",
-          "pki/ocsp_verify.go"
+          "pki/ocsp_verify.go",
+          "internal/historical/workflow.go"
         ]
       },
       "tests": {
@@ -828792,6 +828813,14 @@
           {
             "file": "pki/historical_session_test.go",
             "name": "TestHistoricalFreshnessDependenciesAreTargetBound"
+          },
+          {
+            "file": "pki/historical_session_test.go",
+            "name": "TestHistoricalIntermediateStatusTransitions"
+          },
+          {
+            "file": "xades/historical_chain_test.go",
+            "name": "TestHistoricalChainFreshness"
           }
         ],
         "negative": [
@@ -828818,6 +828847,18 @@
           {
             "file": "pki/historical_session_test.go",
             "name": "TestHistoricalFreshnessDependenciesAreTargetBound"
+          },
+          {
+            "file": "xades/historical_ocsp_test.go",
+            "name": "TestHistoricalExpiredOCSP"
+          },
+          {
+            "file": "pki/historical_session_test.go",
+            "name": "TestHistoricalIntermediateStatusTransitions"
+          },
+          {
+            "file": "xades/historical_chain_test.go",
+            "name": "TestHistoricalChainFreshness"
           }
         ]
       },
@@ -830985,6 +831026,14 @@
           {
             "file": "xades/with_time_test.go",
             "name": "TestHistoricalDigestMaterialRequiresItsOwnProof"
+          },
+          {
+            "file": "pki/historical_session_test.go",
+            "name": "TestHistoricalIntermediateStatusTransitions"
+          },
+          {
+            "file": "xades/historical_chain_test.go",
+            "name": "TestHistoricalChainFreshness"
           }
         ],
         "negative": [
@@ -831015,6 +831064,18 @@
           {
             "file": "xades/with_time_test.go",
             "name": "TestHistoricalDigestMaterialRequiresItsOwnProof"
+          },
+          {
+            "file": "xades/historical_ocsp_test.go",
+            "name": "TestHistoricalExpiredOCSP"
+          },
+          {
+            "file": "pki/historical_session_test.go",
+            "name": "TestHistoricalIntermediateStatusTransitions"
+          },
+          {
+            "file": "xades/historical_chain_test.go",
+            "name": "TestHistoricalChainFreshness"
           }
         ],
         "reason": "The selected historical process uses authenticated status evidence and object-specific proofs. Check certificate bounds, proof availability and digest constraints independently for the signer and timestamp authority. Compare the protected and unprotected inputs in all three modes."

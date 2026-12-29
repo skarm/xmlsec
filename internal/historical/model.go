@@ -137,6 +137,8 @@ type Config struct {
 	SignerHistory pki.HistoricalOptions
 	// TSAHistory supplies historical certificate policy for timestamp authorities.
 	TSAHistory pki.HistoricalOptions
+	// TSAIssuerAssurances binds exact tokens to issuer-assured TSA certificates.
+	TSAIssuerAssurances map[[sha256.Size]byte][sha256.Size]byte
 	// Signer supplies the signer's current certificate and revocation policy.
 	Signer *pki.Verifier
 	// TSA supplies timestamp authentication and trust policy.
@@ -156,8 +158,9 @@ type Config struct {
 	// MaxTimestamps bounds supplied timestamp candidates.
 	MaxTimestamps int
 	// CheckBasicFirst requires a current status assessment before recovery at signature time.
-	CheckBasicFirst bool
-	Scope           Scope
+	CheckBasicFirst        bool
+	RecheckSignerFreshness bool
+	Scope                  Scope
 	// RequireAllTimestamps requires every supplied timestamp candidate to pass.
 	RequireAllTimestamps bool
 }
@@ -182,11 +185,6 @@ type Step struct {
 
 // Stamp records a timestamp's outcome and its exact token/binding identity.
 type Stamp struct {
-	// Assessment retains the TSA role check before historical recovery.
-	Assessment *pki.CertificateAssessment
-	// ImprintHash and ImprintHex retain the verified message imprint.
-	ImprintHash crypto.Hash
-	ImprintHex  string
 	// Generation is the authenticated timestamp generation time.
 	Generation time.Time
 	// Upper is the generation-time upper bound including the accepted accuracy.
@@ -195,16 +193,23 @@ type Stamp struct {
 	Best time.Time
 	// Validation is the time selected for historical certificate validation.
 	Validation time.Time
+	// Assessment retains the TSA role check before historical recovery.
+	Assessment *pki.CertificateAssessment
 	// Past retains the exact TSA path, control time and selected status evidence.
 	Past *pki.PastCertificateResult
 	// Path is the selected historical TSA certificate path.
-	Path *pki.HistoricalPath
+	Path       *pki.HistoricalPath
+	ImprintHex string
 	// SubIndication records the detailed timestamp outcome.
 	SubIndication string
+	// ImprintHash and ImprintHex retain the verified message imprint.
+	ImprintHash crypto.Hash
 	// Token identifies the exact timestamp encoding by SHA-256.
 	Token [sha256.Size]byte
 	// Certificate identifies the TSA certificate encoding by SHA-256.
 	Certificate [sha256.Size]byte
+	// IssuerAssured records an explicit issuer assurance used at expiry.
+	IssuerAssured bool
 	// Indication records the timestamp's three-state validation outcome.
 	Indication Indication
 	// Archive identifies an archive timestamp.

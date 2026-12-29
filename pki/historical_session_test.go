@@ -333,6 +333,16 @@ func TestHistoricalCurrentPolicyRechecksEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			for _, bad := range []time.Time{{}, now.Add(time.Nanosecond)} {
+				if trust, _, cause := session.ValidateCertificateFreshnessAt(t.Context(), c.leaf.Raw, bad); trust != nil || !errors.Is(cause, pki.ErrPolicy) {
+					t.Fatal("accepted invalid proof time", bad, cause)
+				}
+			}
+			proof := now.Add(-2 * time.Minute)
+			trust, assessment, cause := session.ValidateCertificateFreshnessAt(t.Context(), c.leaf.Raw, proof)
+			if (tc.want == nil) != (trust != nil) || (cause == nil) != (trust != nil) || assessment.SubIndication != tc.sub || !assessment.At.Equal(now) || !assessment.FreshnessAt.Equal(proof) {
+				t.Fatal("proof time changed a current policy decision", assessment, cause)
+			}
 			sub, err := session.CheckCurrentPolicy(t.Context(), current)
 			if sub != tc.sub || tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("policy reassessment: %s, %v; want %s, %v", sub, err, tc.sub, tc.want)
@@ -2541,4 +2551,81 @@ func p7Proofs(t *testing.T, now time.Time, objects [][]byte, roles []string, at 
 		t.Fatal(err)
 	}
 	return set
+}
+
+// An issuer's stale status moves the control time for its child. A child
+// response or proof first seen after that boundary must not be used, even
+// if it would otherwise be preferred at the original validation time.
+func TestHistoricalIntermediateStatusTransitions(t *testing.T) {
+	c := makeChain(t)
+	now := verificationTime()
+	key := testcert.Key(t)
+	ca := testcert.Issue(t, &x509.Certificate{SerialNumber: big.NewInt(44), Subject: pkix.Name{CommonName: "intermediate status"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign, SubjectKeyId: []byte{4, 5, 6}}, c.root, key.Public(), c.rootKey)
+	leaf := testcert.Issue(t, c.leaf, ca, c.leafKey.Public(), key)
+	bound := now.Add(-10 * time.Minute)
+	earlier := bound.Add(-10 * time.Minute)
+	limit := 10 * time.Minute
+	for _, mode := range []pki.RevocationMode{pki.RequireCRL, pki.RequireOCSP} {
+		t.Run(string(mode), func(t *testing.T) {
+			issue := func(pair chainData, issued time.Time, number int64) []byte {
+				t.Helper()
+				if mode == pki.RequireCRL {
+					return makeCRL(t, pair, false, &x509.RevocationList{Number: big.NewInt(number), ThisUpdate: issued, NextUpdate: now.Add(time.Hour)})
+				}
+				return p7Response(t, pair, pki.OCSPResponseTemplate{Status: pki.OCSPGood, ProducedAt: issued, ThisUpdate: issued, NextUpdate: now.Add(time.Hour)})
+			}
+			parent := issue(chainData{root: c.root, rootKey: c.rootKey, leaf: ca}, bound, 1)
+			child := chainData{root: ca, rootKey: key, leaf: leaf}
+			old := issue(child, earlier, 1)
+			newer := issue(child, bound.Add(time.Second), 2)
+			evidence := pki.Evidence{}
+			inputs := [][]byte{newer, old, parent}
+			kind := historicalproof.CRL
+			if mode == pki.RequireOCSP {
+				kind = historicalproof.OCSP
+				evidence.OCSPResponses = inputs
+			} else {
+				evidence.CRLs = inputs
+			}
+			cfg := pki.HistoricalConfig{PKI: pki.Config{Roots: [][]byte{c.root.Raw}, Intermediates: [][]byte{ca.Raw}, Revocation: mode}, RevocationFreshness: &limit}
+			session, err := pki.NewHistoricalSession(t.Context(), cfg, now, evidence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := func(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
+			for _, late := range []int{-1, 0, 1} {
+				facts := []historicalproof.Fact{
+					{Digest: sha256.Sum256(leaf.Raw), Kind: historicalproof.Certificate, At: bound},
+					{Digest: sha256.Sum256(old), Kind: kind, At: bound},
+					{Digest: sha256.Sum256(ca.Raw), Kind: historicalproof.Certificate, At: now},
+					{Digest: sha256.Sum256(parent), Kind: kind, At: now},
+					{Digest: sha256.Sum256(newer), Kind: kind, At: now},
+				}
+				if late >= 0 {
+					facts[late].At = bound.Add(time.Nanosecond)
+				}
+				for i := range facts {
+					facts[i].Source = sha256.Sum256([]byte("historical chain proof"))
+				}
+				proofs, err := historicalproof.New(t.Context(), now, facts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, report, err := pkipast.Validate(t.Context(), session, leaf.Raw, proofs)
+				changes := report.Transitions()
+				if len(changes) == 0 || changes[0].Reason != "freshness" || changes[0].CertificateSHA256 != digest(ca.Raw) || changes[0].EvidenceSHA256 != digest(parent) || !changes[0].Before.Equal(now) || !changes[0].After.Equal(bound) {
+					t.Fatal("wrong issuer transition", changes, err)
+				}
+				if late >= 0 {
+					if result != nil || !errors.Is(err, pki.ErrUnavailable) || report.SubIndication() != "NO_POE" || len(changes) != 1 {
+						t.Fatal("late child proof accepted", late, changes, err)
+					}
+					continue
+				}
+				if err != nil || result == nil || !result.ValidationTime().Equal(earlier) || len(result.Evidence()) != 2 || len(changes) != 2 || changes[1].Reason != "freshness" || changes[1].CertificateSHA256 != digest(leaf.Raw) || changes[1].EvidenceSHA256 != digest(old) || !changes[1].Before.Equal(bound) || !changes[1].After.Equal(earlier) {
+					t.Fatal("wrong child transition", changes, err)
+				}
+			}
+		})
+	}
 }

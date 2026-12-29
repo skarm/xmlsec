@@ -321,10 +321,23 @@ XMLSEC_DSS_FIXTURE_DIR=/tmp/xmlsec-history XMLSEC_DSS_CA_PEM=root.pem \
 XMLSEC_DSS_IMAGE=xmlsec-interop:local sh build/dss.sh
 ```
 
-The [script](../build/dss.sh) verifies the WAR, uses only the fixture CA and runs
+The [script](../build/dss.sh) verifies the WAR, uses only fixture CAs and runs
 DSS and Go inside an offline container. `XMLSEC_DSS_REPORT_DIR` selects saved
 reports. These checks compare the documented historical subset, not complete
 ETSI validation.
+
+To include the [CA and signer freshness comparison](ades-review.md#historical-pki-controls),
+generate six additional signed samples in the same fixture directory.
+Then repeat the launch with the explicit opt-in. The script imports
+`chain-root.pem` into the temporary truststore alongside the first CA.
+
+```sh
+XMLSEC_P7_EXPORT_CHAIN=/tmp/xmlsec-history go test ./xades \
+  -run '^TestHistoricalChainFreshness$' -count=1
+XMLSEC_DSS_TOMCAT=/path/to/extracted/apache-tomcat-11.0.27 \
+  XMLSEC_DSS_FIXTURE_DIR=/tmp/xmlsec-history XMLSEC_DSS_CA_PEM=root.pem \
+  XMLSEC_DSS_CHAIN=1 XMLSEC_DSS_IMAGE=xmlsec-interop:local sh build/dss.sh
+```
 
 `TestDERRecordBouncyCastleFixture` verifies independently generated DER ERS
 with a reduced hash tree and both renewal kinds. `TestXMLERSNativeRenewals`

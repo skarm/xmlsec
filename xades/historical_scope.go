@@ -116,7 +116,7 @@ func (r *HistoricalReport) TimestampCertificateAssessment(index int) pki.Certifi
 }
 
 // InitialCertificateAssessment returns the basic current-time check
-// preceding the named with-time process. A zero At means no separate
+// preceding the named with-time process or a successful freshness retry. A zero At means no separate
 // current assessment was needed.
 func (r *HistoricalReport) InitialCertificateAssessment() pki.CertificateAssessment {
 	if r == nil || r.state == nil {

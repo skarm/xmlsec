@@ -51,11 +51,23 @@ coverage and cross-vendor end-to-end preservation remain open. Authority,
 signer role, countersignature, policy, algorithm and historical indication
 checks retain their documented scope.
 
-[The DSS comparison](ades-review.md#historical-pki-controls) tests
-CRL retention at certificate expiry and freshness at the exact age
-of the list. Three of the four retention controls agree. For a CRL
-issued one second before expiry both results are indeterminate, with
-different subindications.
+[The DSS comparison](ades-review.md#historical-pki-controls) checks
+eight CRL and eight OCSP cases for an expired TSA. All sixteen final
+decisions agree. The subindications agree in six cases per mechanism.
+An update at expiry or one second earlier triggers the differences.
+Go requires a good status issued strictly after the inclusive validity
+period for this retention check.
+
+Native XAdES tests exercise two successive changes of certificate control
+time across the intermediate CA and signer. They cover both CRL and OCSP
+and check how late proofs affect the complete signature decision.
+
+The [multi-step comparison](ades-review.md#historical-pki-controls)
+uses six signed documents and six freshness thresholds. Initial decisions
+match DSS 6.5.1 in all 36 cases. Final decisions match in 28. At 599 and
+600 seconds DSS accepts eight late-proof cases at the long-term stage
+where Go still returns TRY_LATER. These are separate from the sixteen
+expired TSA cases above.
 
 All eight signer freshness limits give the same final decisions. In the
 six initially stale cases Go moves the certificate control time to the

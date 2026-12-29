@@ -112,10 +112,29 @@ func Normalize(c Config) (Config, error) {
 		}
 	}
 
+	if err := c.checkTSAIssuerAssurances(); err != nil {
+		return c, err
+	}
+
+	c.TSAIssuerAssurances = maps.Clone(c.TSAIssuerAssurances)
 	c.SignerHistory = cloneOptions(c.SignerHistory)
 	c.TSAHistory = cloneOptions(c.TSAHistory)
 
 	return c, nil
+}
+
+func (c Config) checkTSAIssuerAssurances() error {
+	if len(c.TSAIssuerAssurances) > maximumTimestamps {
+		return ErrLimit
+	}
+
+	for token, cert := range c.TSAIssuerAssurances {
+		if token == ([sha256.Size]byte{}) || cert == ([sha256.Size]byte{}) {
+			return ErrInput
+		}
+	}
+
+	return nil
 }
 
 func cloneOptions(options pki.HistoricalOptions) pki.HistoricalOptions {
@@ -625,6 +644,21 @@ func (w *validationWorkflow) verifySigner() error {
 	w.material = signedMaterial{digest: w.input.Signature, certificate: w.input.Certificate, algorithm: w.input.SignatureMethod, hashes: w.input.Hashes, uses: w.input.Uses}
 	sub := assessment.SubIndication
 
+	if w.config.RecheckSignerFreshness && sub == tryLater && assessment.StaleEvidence != nil && w.report.Best.Before(w.now) && materialReliable(w.material, w.certificate, w.now, w.config.SignerHistory.CryptoConstraints) {
+		retry, detail, err := w.signerSession.ValidateCertificateFreshnessAt(w.ctx, w.input.Certificate, w.report.Best)
+		if w.ctx.Err() != nil || errors.Is(err, pki.ErrLimit) {
+			return errors.Join(w.ctx.Err(), err)
+		}
+
+		if err == nil && detail.Path.FingerprintSHA256() == assessment.Path.FingerprintSHA256() {
+			w.report.Initial, w.report.Certificate = assessment, detail
+			w.report.Steps = append(w.report.Steps, Step{Clause: "5.5.4", Action: "recheck-signer-freshness", Object: w.input.Signature, Before: w.now, After: w.report.Best})
+			w.report.Current, w.report.Validation = retry, w.now
+
+			return nil
+		}
+	}
+
 	if currentErr == nil {
 		if materialReliable(w.material, w.certificate, w.now, w.config.SignerHistory.CryptoConstraints) {
 			w.report.Current, w.report.Validation = current, w.now
@@ -771,6 +805,13 @@ func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.
 		return out, err
 	}
 
+	if assessment.SubIndication == outOfBounds && now.After(stamp.certificate.NotAfter) &&
+		withinCertificate(out.Generation, stamp.certificate) && c.TSAIssuerAssurances[out.Token] == out.Certificate &&
+		hasCurrentTSAStatus(assessment, out.Certificate) {
+		assessment.SubIndication = outNotRevoked
+		out.IssuerAssured = true
+	}
+
 	if err == nil && materialReliable(material, stamp.certificate, now, c.TSAHistory.CryptoConstraints) {
 		out.Validation = now
 	} else {
@@ -813,11 +854,31 @@ func validateStamp(ctx context.Context, c Config, stamp preparedStamp, now time.
 	return out, nil
 }
 
+// An issuer assurance supplements authenticated status. It never replaces
+// a missing, stale, revoked or unretained response.
+func hasCurrentTSAStatus(a pki.CertificateAssessment, target [sha256.Size]byte) bool {
+	if a.Path == nil || a.StaleEvidence != nil {
+		return false
+	}
+
+	for _, fact := range a.Evidence {
+		if decodeDigest(fact.TargetCertificateSHA256()) == target && fact.AuthenticationStatus() == pki.Valid &&
+			(fact.AssertedStatus() == string(pki.OCSPGood) || fact.AssertedStatus() == "not-listed") {
+			return true
+		}
+	}
+
+	return false
+}
+
 // A rejected delegated responder has its own historical proof obligations.
 // Preserve the current OCSP verifier's target-level failure in that case.
 // A responder is not a CA in the timestamp certificate chain.
 func checkTSACertificate(ctx context.Context, c Config, session *pki.HistoricalSession, stamp preparedStamp, now time.Time) (pki.CertificateAssessment, error) {
-	if c.TSA.RevocationMode() == pki.RequireOCSP {
+	// An expired TSA fails ordinary PKIX before OCSP is considered. Let
+	// the historical session authenticate status and apply archiveCutoff
+	// before classifying expiry, as for a CRL-backed TSA.
+	if c.TSA.RevocationMode() == pki.RequireOCSP && !now.After(stamp.certificate.NotAfter) {
 		_, detail, err := session.VerifyCurrent(ctx, stamp.certificate.Raw)
 		if err != nil {
 			return pki.CertificateAssessment{At: now, SubIndication: currentSubIndication(err, detail, stamp.certificate, now), Evidence: detail.Evidence()}, err

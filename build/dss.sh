@@ -47,6 +47,11 @@ inside() {
     ln -s "$CATALINA_HOME/webapps/ROOT.war" "$CATALINA_BASE/webapps/ROOT.war"
     keytool -importcert -noprompt -alias xmlsec-fixture-ca -file "$fixtures_dir/$XMLSEC_DSS_CA_PEM" \
         -keystore "$CATALINA_BASE/lib/xmlsec-dss-roots.p12" -storetype PKCS12 -storepass xmlsec-dss-offline
+    if [ "${XMLSEC_DSS_CHAIN:-0}" = 1 ]; then
+        keytool -importcert -noprompt -alias xmlsec-chain-ca -file "$fixtures_dir/chain-root.pem" \
+            -keystore "$CATALINA_BASE/lib/xmlsec-dss-roots.p12" -storetype PKCS12 -storepass xmlsec-dss-offline
+        export XMLSEC_DSS_CHAIN_EXPORT="$fixtures_dir"
+    fi
     # DSS loads the explicit fixture truststore and properties as classpath resources.
     cat > "$CATALINA_BASE/lib/dss-custom.properties" <<'PROPERTIES'
 cron.tl.loader.enable=false
@@ -121,6 +126,18 @@ fixtures=$(CDPATH='' cd -- "$XMLSEC_DSS_FIXTURE_DIR" && pwd -P)
 [ -f "$tomcat/webapps/ROOT.war" ] && [ -f "$tomcat/bin/catalina.sh" ] || fail 'official Tomcat ROOT.war/launcher is missing'
 [ -f "$fixtures/$XMLSEC_DSS_CA_PEM" ] || fail 'fixture CA file is missing'
 [ -f "$fixtures/$XMLSEC_DSS_MANIFEST_NAME" ] || fail 'fixture manifest is missing'
+case "${XMLSEC_DSS_CHAIN:-0}" in
+    0) ;;
+    1)
+        [ -f "$fixtures/chain-root.pem" ] || fail 'chain fixture CA is missing'
+        for method in crl ocsp; do
+            for variant in on-time late-archive late-signature; do
+                [ -f "$fixtures/chain-$method-$variant.xml" ] || fail "missing chain fixture $method/$variant"
+            done
+        done
+        ;;
+    *) fail 'XMLSEC_DSS_CHAIN must be 0 or 1' ;;
+esac
 if command -v sha256sum >/dev/null 2>&1; then
     actual=$(sha256sum "$tomcat/webapps/ROOT.war" | awk '{print $1}')
 else
@@ -139,7 +156,7 @@ set -- run --rm --init --network none --memory 3g --cpus 2 \
     --env GOPROXY=off --env GOSUMDB=off --env GOTOOLCHAIN=local --env GOFLAGS=-mod=readonly \
     --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/source \
     --env XMLSEC_DSS_CA_PEM="$XMLSEC_DSS_CA_PEM" --env XMLSEC_DSS_MANIFEST_NAME="$XMLSEC_DSS_MANIFEST_NAME" \
-    --workdir /source
+    --env XMLSEC_DSS_CHAIN="${XMLSEC_DSS_CHAIN:-0}" --workdir /source
 if [ -f "$workspace/.git" ]; then
     # A worktree's .git file points outside its source mount. Keep the common
     # repository metadata available read-only for source-bound proof capture.

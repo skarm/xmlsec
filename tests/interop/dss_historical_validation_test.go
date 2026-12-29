@@ -110,10 +110,25 @@ func TestDSSHistoricalValidation(t *testing.T) {
 
 					if manifest.Policy == "" && pair.Name == "expired TSA archive recovery with distinct canonicalization" {
 						dssComparePKI(t, directory, item.raw, &report, manifest, item.want)
-						if item.name == "insufficient" && pair.StatusControls {
-							for _, status := range []string{"pre-expiry", "retained", "excluded", "absent"} {
-								t.Run(status, func(t *testing.T) {
-									name := "status-" + status + ".xml"
+						if item.name == "insufficient" {
+							var controls []string
+							if pair.StatusControls {
+								controls = append(controls, "status-pre-expiry", "status-retained", "status-excluded", "status-absent")
+							}
+							if pair.OCSPControls {
+								controls = append(controls, "ocsp-before", "ocsp-at", "ocsp-earlier", "ocsp-retained", "ocsp-excluded", "ocsp-absent")
+							}
+							if pair.ExpiryControls {
+								controls = append(controls, "status-at", "status-after", "status-after-absent", "status-earlier", "ocsp-after", "ocsp-after-absent")
+							}
+							for _, control := range controls {
+								kind, status, _ := strings.Cut(control, "-")
+								label := status
+								if kind == "ocsp" {
+									label = control
+								}
+								t.Run(label, func(t *testing.T) {
+									name := control + ".xml"
 									input := dssReadFile(t, directory, name, 16<<20)
 									dssCheckSameSignature(t, item.raw, input)
 									response := dssPostValidation(t, client, base, dssValidationRequest{SignedDocument: dssRemoteDocument{Bytes: input, Name: name}, ValidationTime: manifest.ValidationTime})
@@ -123,13 +138,13 @@ func TestDSSHistoricalValidation(t *testing.T) {
 										t.Fatal(err)
 									}
 									want := item.want
-									if status == "excluded" || status == "absent" {
+									if dssMissingRetention(status) {
 										want.SubIndication = "CERTIFICATE_CHAIN_GENERAL_FAILURE"
 									}
 									if err := r.check(manifest.ValidationTime, want, anchorID); err != nil {
 										t.Fatal(err)
 									}
-									dssStatusComparison(t, directory, input, manifest, status, &report, &r)
+									dssStatusComparison(t, directory, input, manifest, status, &report, &r, kind == "ocsp")
 								})
 							}
 						}
@@ -296,6 +311,8 @@ type dssHistoricalManifest struct {
 }
 
 type dssHistoricalPair struct {
+	ExpiryControls   bool           `json:"expiry_controls,omitempty"`
+	OCSPControls     bool           `json:"ocsp_controls,omitempty"`
 	StatusControls   bool           `json:"status_controls,omitempty"`
 	Name             string         `json:"name"`
 	Sufficient       string         `json:"sufficient"`

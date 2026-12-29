@@ -30,11 +30,22 @@ type HistoricalConfig struct {
 	// SignerPKI supplies explicit signer trust, revocation checks and historical
 	// constraints.
 	SignerPKI pki.HistoricalConfig
+	// RecheckSignerFreshness enables the §5.5.4(6) retry before past
+	// validation. An otherwise currently valid signer path can pass when
+	// all its status assertions are fresh at the earliest verified proof.
+	// This does not require archival proof at every past control time.
+	RecheckSignerFreshness bool
 	// TSA is the required immutable timestamp verifier with revocation checks enabled.
 	TSA *timestamp.Verifier
 	// TSAHistory selects separate historical certificate and algorithm constraints for
 	// timestamp authorities.
 	TSAHistory pki.HistoricalOptions
+	// TSAIssuerAssurances maps the SHA-256 digest of a timestamp token to
+	// the SHA-256 digest of its signing certificate (both DER). Add an entry
+	// only after independently authenticating the issuing CA's assurance
+	// of non-revocation at signing for that exact token (§5.2.6.4 note 8).
+	// This refines expiry diagnostics and supplies no proof of existence.
+	TSAIssuerAssurances map[[sha256.Size]byte][sha256.Size]byte
 	// Baseline sets signature coverage, external resources and baseline property checks.
 	Baseline BaselineVerifyOptions
 	// Claims optionally constrains the authenticated signing time, data format and country.
@@ -103,10 +114,11 @@ func NewHistoricalValidator(config HistoricalConfig) (*HistoricalValidator, erro
 
 	workflow, err := historical.Normalize(historical.Config{
 		Signer: signer, SignerHistory: config.SignerPKI.HistoricalOptions,
-		TSA: config.TSA, TSAHistory: config.TSAHistory,
+		TSA: config.TSA, TSAHistory: config.TSAHistory, TSAIssuerAssurances: config.TSAIssuerAssurances,
 		MissingAccuracy: config.MissingTSAAccuracy, TimestampDelay: config.TimestampDelay,
-		RequireAllTimestamps: config.RequireAllTimestamps,
-		MaxObjects:           config.MaxObjects, MaxEdges: config.MaxEdges, MaxBytes: config.MaxBytes, MaxTimestamps: config.MaxTimestamps,
+		RequireAllTimestamps:   config.RequireAllTimestamps,
+		RecheckSignerFreshness: config.RecheckSignerFreshness,
+		MaxObjects:             config.MaxObjects, MaxEdges: config.MaxEdges, MaxBytes: config.MaxBytes, MaxTimestamps: config.MaxTimestamps,
 	})
 	if err != nil {
 		return nil, err
@@ -383,7 +395,7 @@ func (r *HistoricalReport) Timestamps() []HistoricalTimestamp {
 			hash, digest = stamp.ImprintHash, stamp.ImprintHex
 		}
 
-		out = append(out, HistoricalTimestamp{ImprintHash: hash, ImprintHex: digest, TokenSHA256: hex.EncodeToString(stamp.Token[:]), CertificateSHA256: hex.EncodeToString(stamp.Certificate[:]), SubIndication: stamp.SubIndication, Generation: stamp.Generation, Upper: stamp.Upper, BestSignatureTime: stamp.Best, ValidationTime: stamp.Validation, Indication: Indication(stamp.Indication), Archive: stamp.Archive, Content: stamp.Content, Ordering: stamp.Ordering})
+		out = append(out, HistoricalTimestamp{IssuerAssured: stamp.IssuerAssured, ImprintHash: hash, ImprintHex: digest, TokenSHA256: hex.EncodeToString(stamp.Token[:]), CertificateSHA256: hex.EncodeToString(stamp.Certificate[:]), SubIndication: stamp.SubIndication, Generation: stamp.Generation, Upper: stamp.Upper, BestSignatureTime: stamp.Best, ValidationTime: stamp.Validation, Indication: Indication(stamp.Indication), Archive: stamp.Archive, Content: stamp.Content, Ordering: stamp.Ordering})
 	}
 
 	return out
@@ -427,17 +439,6 @@ type HistoricalStep struct {
 // HistoricalTimestamp records a timestamp token's exact identity, time bounds and
 // validation outcome.
 type HistoricalTimestamp struct {
-	// ImprintHash identifies the accepted RFC 3161 message imprint algorithm.
-	ImprintHash crypto.Hash
-	// ImprintHex is the verified message imprint in hexadecimal. No value
-	// is returned for rejected or indeterminate timestamps.
-	ImprintHex string
-	// TokenSHA256 identifies the exact timestamp token by its hexadecimal SHA-256 digest.
-	TokenSHA256 string
-	// CertificateSHA256 identifies the timestamp signing certificate, when available.
-	CertificateSHA256 string
-	// SubIndication records the timestamp's detailed validation outcome.
-	SubIndication string
 	// Generation is the token's asserted generation time.
 	Generation time.Time
 	// Upper is the upper time bound used for proof extraction after accounting for
@@ -447,6 +448,19 @@ type HistoricalTimestamp struct {
 	BestSignatureTime time.Time
 	// ValidationTime is the time used for the timestamp's certificate validation.
 	ValidationTime time.Time
+	// ImprintHex is the verified message imprint in hexadecimal. No value
+	// is returned for rejected or indeterminate timestamps.
+	ImprintHex string
+	// TokenSHA256 identifies the exact timestamp token by its hexadecimal SHA-256 digest.
+	TokenSHA256 string
+	// CertificateSHA256 identifies the timestamp signing certificate, when available.
+	CertificateSHA256 string
+	// SubIndication records the timestamp's detailed validation outcome.
+	SubIndication string
+	// ImprintHash identifies the accepted RFC 3161 message imprint algorithm.
+	ImprintHash crypto.Hash
+	// IssuerAssured reports use of a separately authenticated CA assurance.
+	IssuerAssured bool
 	// Indication records the timestamp validation outcome.
 	Indication Indication
 	// Archive reports whether this is an archive timestamp.
