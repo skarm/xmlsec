@@ -69,7 +69,7 @@ func (ec *execContext) planStreamMerge(inst *mergeInst) []streamMergeSource {
 		streamed = append(streamed, source)
 	}
 
-	if len(streamed) == 0 || !compatibleStreamMergeKeys(streamed) {
+	if len(streamed) == 0 || !ec.compatibleStreamMergeKeys(streamed) {
 		return nil
 	}
 

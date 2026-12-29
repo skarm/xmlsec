@@ -192,7 +192,7 @@ func (ec *execContext) streamRecordCopyApply(inst *applyTemplatesInst, p *stream
 	}
 
 	binding, ok := selection.Filter.(xpath.VariableExpr)
-	if !ok || binding.Prefix != "" || binding.Name != p.record.Name {
+	if !ok || inst.Select.StreamingVariableKey(binding) != p.record.Name {
 		return false
 	}
 

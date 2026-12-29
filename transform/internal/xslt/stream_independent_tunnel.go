@@ -232,7 +232,7 @@ func streamTunnelVariable(expr *xpath.Expression, name string) bool {
 
 	binding, ok := expr.AST().(xpath.VariableExpr)
 
-	return ok && binding.Name == name && binding.Prefix == ""
+	return ok && expr.StreamingVariableKey(binding) == name
 }
 
 func (ec *execContext) checkIndependentStreamSourceURI(uri string) error {

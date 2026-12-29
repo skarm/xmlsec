@@ -1153,7 +1153,18 @@ func parseSerializeOptionsNode(opts serializeOptions, n xdm.Node) (serializeOpti
 		return opts, err
 	}
 
-	seen := make(map[string]struct{})
+	// Serialization §3.1 tests the expanded names of all immediate children
+	// independently of schema validation, including extension parameters.
+	seen := make(map[QualifiedName]struct{})
+
+	for param := range xdm.ChildElements(elem) {
+		key := QualifiedName{URI: param.URI(), Name: param.LocalName()}
+		if _, exists := seen[key]; exists {
+			return opts, &xdm.Error{Code: errCodeSEPM0019, Message: "serialize options parameter must not appear more than once"}
+		}
+
+		seen[key] = struct{}{}
+	}
 
 	for child := range xdm.Children(elem) {
 		param, err := readSerializeOptionsChild(child, opts.edition)
@@ -1164,13 +1175,6 @@ func parseSerializeOptionsNode(opts serializeOptions, n xdm.Node) (serializeOpti
 		if param == nil {
 			continue
 		}
-
-		key := param.URI() + "|" + param.LocalName()
-		if _, exists := seen[key]; exists {
-			return opts, &xdm.Error{Code: errCodeSEPM0019, Message: "serialize options parameter must not appear more than once"}
-		}
-
-		seen[key] = struct{}{}
 
 		if param.URI() != lexicon.NamespaceSerialization {
 			if opts.edition == serializationEdition30 {

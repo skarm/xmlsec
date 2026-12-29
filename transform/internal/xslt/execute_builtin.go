@@ -253,7 +253,7 @@ func (ec *execContext) shouldStripWhitespace(node xdm.Node) bool {
 // without the memo, each check re-walks the full ancestor chain.
 //
 // The walk stops at the first memoized ancestor or the first element with its
-// own xml:space attribute, then backfills every element it passed with that
+// own recognized xml:space attribute, then backfills every element it passed with that
 // same verdict (correct because xml:space is inherited unchanged down to the
 // first override, so all of them share it).
 func (ec *execContext) xmlSpacePreserve(elem *xdm.Element) bool {
@@ -276,7 +276,7 @@ func (ec *execContext) xmlSpacePreserve(elem *xdm.Element) bool {
 			break
 		}
 
-		if v, ok := e.GetAttribute(lexicon.QNameXMLSpace); ok {
+		if v, ok := explicitXMLSpace(e); ok {
 			preserve = v == lexicon.SpacePreserve
 
 			chain = append(chain, e)
@@ -299,7 +299,7 @@ func (ec *execContext) xmlSpacePreserve(elem *xdm.Element) bool {
 }
 
 // isElementStripped checks if an element matches strip-space rules.
-// preserve-space overrides strip-space for the same element.
+// Declaration order resolves ties between equally ranked rules.
 // Uses the effective (package-scoped) strip/preserve rules.
 func (ec *execContext) isElementStripped(elem *xdm.Element) bool {
 	return ec.isExpandedNameStripped(elem.LocalName(), elem.URI())
@@ -333,8 +333,7 @@ func (ec *execContext) isExpandedNameStripped(local, space string) bool {
 		return false
 	}
 
-	// A matching preserve rule overrides strip when it is at least as
-	// authoritative (import precedence, then specificity).
+	// Compare import precedence, specificity and finally declaration order.
 	stripRank := packSpaceRank(stripPrec, stripPriority)
 	for _, nt := range ec.effectivePreserveSpace() {
 		if matchSpaceExpandedName(nt, local, space) && (rankSpaceRule(nt) > stripRank || rankSpaceRule(nt) == stripRank && nt.SpaceOrder >= stripOrder) {
@@ -598,8 +597,15 @@ func whitespaceStripParent(node xdm.Node) (*xdm.Element, bool) {
 	return elem, true
 }
 
+// XML 1.0 §2.10 allows applications to ignore unrecognized xml:space
+// values. Under XSLT §4.4.2 only "default" cancels inherited "preserve".
+func explicitXMLSpace(elem *xdm.Element) (string, bool) {
+	value, _ := elem.GetAttribute(lexicon.QNameXMLSpace)
+	return value, value == lexicon.SpaceDefault || value == lexicon.SpacePreserve
+}
+
 // inheritedXMLSpace walks up the ancestor chain, starting at node itself, to
-// find the nearest xml:space attribute and returns its value ("preserve" or
+// find the nearest recognized xml:space attribute and returns its value ("preserve" or
 // "default"). Returns "" if no xml:space is declared on node or any ancestor.
 // node need not be an *xdm.Element (e.g. the strip pre-pass seeds from a
 // *xdm.Document root); non-element nodes are simply skipped while walking.
@@ -610,7 +616,7 @@ func inheritedXMLSpace(node xdm.Node) string {
 			continue
 		}
 
-		if v, ok := e.GetAttribute(lexicon.QNameXMLSpace); ok {
+		if v, ok := explicitXMLSpace(e); ok {
 			return v
 		}
 	}
@@ -627,7 +633,7 @@ func childXMLSpacePreserve(node xdm.Node, inherited bool) bool {
 		return inherited
 	}
 
-	if v, ok := elem.GetAttribute(lexicon.QNameXMLSpace); ok {
+	if v, ok := explicitXMLSpace(elem); ok {
 		return v == lexicon.SpacePreserve
 	}
 

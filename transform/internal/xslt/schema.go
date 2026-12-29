@@ -127,10 +127,148 @@ func (ec *execContext) validateSchemaDocument(ctx context.Context, doc *xdm.Docu
 	}
 
 	if err := ec.validateSchemaElement(ctx, doc.DocumentElement(), validation, typeName); err != nil {
+		if detail, ok := errors.AsType[*XSLTError](err); ok && (detail.Code == errCodeXTTE1512 || detail.Code == errCodeXTTE1510) {
+			if idErr := checkIntrinsicDocumentIDs(ctx, doc); idErr != nil {
+				return idErr
+			}
+
+			if detail.Code == errCodeXTTE1512 && validation == validationStrict && typeName == "" {
+				if idErr := ec.checkUndeclaredDocumentReferences(ctx, doc); idErr != nil {
+					return idErr
+				}
+			}
+		}
+
 		return err
 	}
 
 	return ec.checkSchemaDocumentIDs(ctx, doc.DocumentElement(), typeName)
+}
+
+func localInstanceType(element *xdm.Element) string {
+	value, found := element.GetAttributeNS(lexicon.AttrType, lexicon.NamespaceXSI)
+	if !found {
+		return ""
+	}
+
+	prefix, local, qualified, valid := xdm.SplitLexicalQName(xmlchar.CollapseSpace(value))
+	if !valid || qualified && prefix == "" {
+		return ""
+	}
+
+	uri := inScopeNamespaces(element)[prefix]
+	if qualified && uri == "" {
+		return ""
+	}
+
+	typeName := schematypes.AnnotationName(document.Name{Space: uri, Local: local})
+	if typeName == lexicon.XSUntyped || typeName == lexicon.XSUntypedAtomic {
+		return ""
+	}
+
+	return typeName
+}
+
+// A root xsi:type cannot supply the missing declaration required by strict
+// validation. It can still establish a separate document-level IDREF error.
+// Assess the type on a copy so defaults and annotations never reach the caller.
+func (ec *execContext) checkUndeclaredDocumentReferences(ctx context.Context, doc *xdm.Document) error {
+	element := doc.DocumentElement()
+
+	typeName := localInstanceType(element)
+	if typeName == "" {
+		return nil
+	}
+
+	probe, err := ec.copyDocumentNode(doc)
+	if err != nil {
+		return err
+	}
+
+	defer ec.stripAnnotations(probe)
+
+	root := probe.DocumentElement()
+	if err := ec.validateSchemaElement(ctx, root, "", typeName); err != nil {
+		if detail, ok := errors.AsType[*XSLTError](err); ok && (detail.Code == errCodeXTTE1540 || detail.Code == errCodeXTTE1512) {
+			return nil
+		}
+
+		return err
+	}
+
+	return ec.checkSchemaDocumentIDs(ctx, root, typeName)
+}
+
+// XSLT §25.4.2–3. Duplicate xml:id values are a document constraint
+// independent of the root declaration. When element validation fails,
+// check only these intrinsic IDs, without relying on partial annotations.
+func checkIntrinsicDocumentIDs(ctx context.Context, doc *xdm.Document) error {
+	ids := make(map[string]struct{})
+
+	return xdm.Walk(doc, xdm.NodeWalkerFunc(func(node xdm.Node) error {
+		if err := xpath.Charge(ctx, 1); err != nil {
+			return err
+		}
+
+		elem, ok := node.(*xdm.Element)
+		if !ok {
+			return nil
+		}
+
+		value, found := elem.GetAttributeNS("id", lexicon.NamespaceXML)
+		if !found {
+			return nil
+		}
+
+		id := xmlchar.CollapseSpace(value)
+		if !xmlchar.IsValidNCName(id) {
+			return nil
+		}
+
+		if _, exists := ids[id]; exists {
+			return dynamicError(errCodeXTTE1555, "duplicate document ID %q", id)
+		}
+
+		ids[id] = struct{}{}
+
+		return nil
+	}))
+}
+
+// elementAssessment resolves a declaration or a governing type. A nil
+// schema without an error means lax assessment should continue on children.
+func (ec *execContext) elementAssessment(element *xdm.Element, validation, typeName string) (*xsd.Schema, string, error) {
+	validationType := typeName
+	if typeName == lexicon.XSUntypedAtomic {
+		validationType = xdm.TypeString
+	}
+
+	sheet := ec.effectiveStylesheet()
+	name := document.Name{Space: element.URI(), Local: element.LocalName()}
+
+	schema := sheet.elementValidationSchema(name, validationType)
+	if validationType != "" {
+		if schema == nil {
+			return nil, "", dynamicError(errCodeXTTE1512, "no imported schema for element %s", element.Name())
+		}
+
+		return schema, validationType, nil
+	}
+
+	if _, known := schema.LookupElement(name); known {
+		return schema, "", nil
+	}
+
+	if validation != validationLax || !sheet.schemaAware {
+		return nil, "", dynamicError(errCodeXTTE1512, "no global element declaration for %s", element.Name())
+	}
+
+	// XSD 1.0 §3.3.4 allows a local type without a declaration.
+	if local := localInstanceType(element); local != "" {
+		return ec.importedTypeSchema(local), local, nil
+	}
+
+	return nil, "", nil
 }
 
 func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.Element, validation, typeName string) error {
@@ -139,31 +277,13 @@ func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.E
 		return nil
 	}
 
-	validationType := typeName
-	if typeName == lexicon.XSUntypedAtomic {
-		validationType = xdm.TypeString
+	schema, validationType, err := ec.elementAssessment(element, validation, typeName)
+	if err != nil {
+		return err
 	}
 
-	sheet := ec.effectiveStylesheet()
-	elementName := document.Name{Space: element.URI(), Local: element.LocalName()}
-
-	schema := sheet.elementValidationSchema(elementName, validationType)
 	if schema == nil {
-		if validation == validationLax && sheet.schemaAware {
-			return ec.laxUnknownElement(ctx, element)
-		}
-
-		return dynamicError(errCodeXTTE1512, "no imported schema for element %s", element.Name())
-	}
-
-	if typeName == "" {
-		if _, known := schema.LookupElement(elementName); !known {
-			if validation == validationLax {
-				return ec.laxUnknownElement(ctx, element)
-			}
-
-			return dynamicError(errCodeXTTE1512, "no global element declaration for %s", element.Name())
-		}
+		return ec.laxUnknownElement(ctx, element)
 	}
 
 	if err := xpath.ChargeTree(ctx, element); err != nil {
@@ -191,21 +311,14 @@ func (ec *execContext) validateSchemaElement(ctx context.Context, element *xdm.E
 
 	var result *xsd.Result
 
-	errorCode := errCodeXTTE1510
-
-	if typeName == "" {
-		if validation == validationLax {
-			errorCode = errCodeXTTE1515
-		}
-
+	if validationType == "" {
 		result, err = schema.ValidateElement(ctx, snapshot)
 	} else {
-		errorCode = errCodeXTTE1540
 		result, err = schema.ValidateType(ctx, snapshot, schematypes.ExpandedName(validationType))
 	}
 
 	if err != nil {
-		return schemaValidationError(errorCode, err)
+		return schemaValidationError(constructedValidationCode(validation, typeName), err)
 	}
 
 	ec.stripAnnotations(element)
@@ -341,6 +454,17 @@ func recordSchemaID(annotation, value string, node xdm.Node, parent *xdm.Element
 	}
 
 	return nil
+}
+
+func constructedValidationCode(validation, typeName string) string {
+	switch {
+	case typeName != "":
+		return errCodeXTTE1540
+	case validation == validationLax:
+		return errCodeXTTE1515
+	default:
+		return errCodeXTTE1510
+	}
 }
 
 func schemaValidationError(code string, err error) error {
@@ -564,8 +688,6 @@ func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name docum
 
 	ns := ec.effectiveXPathNamespaces()
 
-	code := errCodeXTTE1540
-
 	var annotation xsd.Annotation
 
 	var err error
@@ -574,14 +696,8 @@ func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name docum
 	case typeName != "":
 		annotation, err = schema.ValidateAttributeType(ctx, schematypes.ExpandedName(validationType), value, ns)
 	case name == (document.Name{Space: lexicon.NamespaceXML, Local: "id"}):
-		code = errCodeXTTE1510
 		annotation, err = schema.ValidateAttributeType(ctx, document.Name{Space: lexicon.NamespaceXSD, Local: "ID"}, value, ns)
 	default:
-		code = errCodeXTTE1510
-		if validation == validationLax {
-			code = errCodeXTTE1515
-		}
-
 		if _, known := schema.LookupAttribute(name); !known {
 			if validation == validationLax {
 				return xsd.Annotation{}, nil
@@ -594,7 +710,7 @@ func (ec *execContext) schemaAttributeAnnotation(ctx context.Context, name docum
 	}
 
 	if err != nil {
-		return xsd.Annotation{}, schemaValidationError(code, err)
+		return xsd.Annotation{}, schemaValidationError(constructedValidationCode(validation, typeName), err)
 	}
 
 	if typeName == lexicon.XSUntypedAtomic {

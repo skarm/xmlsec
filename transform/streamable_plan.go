@@ -1,8 +1,10 @@
 package transform
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 
@@ -55,7 +57,7 @@ func planStreamableStylesheet(ctx context.Context, root document.Element) (*Stre
 	}
 
 	pattern, err := streamQName(renderTemplate, streamAttr(renderTemplate, "match"))
-	if err != nil || pattern != plan.path[len(plan.path)-1] || !sameStreamQName(renderTemplate, "mode", render) {
+	if err != nil || pattern != plan.path[len(plan.path)-1].name || !sameStreamQName(renderTemplate, "mode", render) {
 		return nil, streamPlanError("rendering template must match the selected element names in the rendering mode")
 	}
 
@@ -86,19 +88,28 @@ func (s *StreamableStylesheet) streamSelection(ctx context.Context, template doc
 			return streamPlanError("expected one forward child selection")
 		}
 
-		body := inst.Children()
-		if len(body) != 1 || !streamElement(body[0], "apply-templates", "select", "mode") ||
-			!sameStreamQName(body[0], "mode", render) || !selectsGroundedCopy(body[0]) || len(body[0].Children()) != 0 {
-			return streamPlanError("each streamed node must be copied once into the rendering mode")
-		}
-
-		path, filter, err := s.streamChildPath(ctx, inst)
+		expr, err := xpath.Parse(streamAttr(inst, "select"))
 		if err != nil {
 			return err
 		}
 
-		s.path = path
-		s.filter = filter
+		selection, copies, err := streamTerminalSelection(ctx, inst, expr)
+		if err != nil {
+			return err
+		}
+
+		body := inst.Children()
+		if len(body) != 1 || !streamElement(body[0], "apply-templates", "select", "mode") ||
+			!sameStreamQName(body[0], "mode", render) || !selectsGroundedCopy(body[0], copies != nil) || len(body[0].Children()) != 0 {
+			return streamPlanError("each streamed node must be copied once into the rendering mode")
+		}
+
+		path, err := streamChildPath(ctx, inst, selection)
+		if err != nil {
+			return err
+		}
+
+		s.path, s.copies = path, copies
 	}
 
 	if len(s.path) == 0 {
@@ -108,82 +119,292 @@ func (s *StreamableStylesheet) streamSelection(ctx context.Context, template doc
 	return nil
 }
 
-// These predicates depend only on attributes of the candidate. Their
-// effective boolean value is independent of sequence position and size.
-type streamAttributePredicate func(document.Element) bool
+// Evaluate ancestor predicates once at the start tag, including siblings
+// without selected descendants. Each positional chain has its own counters.
+type streamSelectionStep struct {
+	name       document.Name
+	filters    []streamPredicate
+	work       int
+	positional bool
+}
 
-func (s *StreamableStylesheet) streamChildPath(ctx context.Context, inst document.Element) ([]document.Name, []streamAttributePredicate, error) {
-	expr, err := xpath.Parse(streamAttr(inst, "select"))
-	if err != nil {
-		return nil, nil, err
+type streamCandidate struct {
+	attrs    []document.Attribute
+	position int
+	distance int
+}
+
+func (c streamCandidate) attribute(name document.Name) (string, bool) {
+	for _, a := range c.attrs {
+		if a.Name == name {
+			return a.Value, true
+		}
 	}
 
-	path, ok := parsedStreamPath(expr)
-	if !ok || !path.Absolute || len(path.Steps) == 0 {
-		return nil, nil, streamPlanError("selection must be an absolute path of child names")
+	return "", false
+}
+
+type streamPredicate func(streamCandidate) bool
+
+// A copied sequence has a single focus across all accepted parent groups.
+// Each size-dependent filter ends a stage and creates a new focus.
+type streamCopyStep struct {
+	before streamSelectionStep
+	window int
+	work   int
+	keep   streamPredicate
+}
+
+const maxStreamWindow = 8
+
+func streamTerminalSelection(ctx context.Context, inst document.Element, expr xpath.Expr) (xpath.Expr, []streamCopyStep, error) {
+	var predicates []xpath.Expr
+	if filter, ok := expr.(xpath.FilterExpr); ok {
+		predicates = filter.Predicates
+		expr = filter.Expr
 	}
 
-	names := make([]document.Name, 0, len(path.Steps))
-
-	var predicates []streamAttributePredicate
-
-	for i, step := range path.Steps {
-		test, isName := step.NodeTest.(xdm.NameTest)
-		if step.Axis != xpath.AxisChild || !isName || !xmlchar.IsValidNCName(test.Local) || (i != len(path.Steps)-1 && len(step.Predicates) != 0) {
-			return nil, nil, streamPlanError("selection must be an absolute path of child names with predicates only on the final step")
+	call, ok := expr.(xpath.FunctionCall)
+	if !ok || call.Prefix != "" || call.Name != "copy-of" || len(call.Args) != 1 {
+		if len(predicates) != 0 {
+			return nil, nil, streamPlanError("expected filters on a copied sequence")
 		}
 
-		name := document.Name{Local: test.Local, Space: test.URI}
+		return expr, nil, nil
+	}
+
+	copies := []streamCopyStep{{}}
+	remaining := maxStreamWindow
+
+	for _, pred := range predicates {
+		current := &copies[len(copies)-1]
+
+		compiler := streamPredicateCompiler{copied: true}
+
+		filter, err := compiler.streamSelectionPredicate(inst, pred, xpath.DepthLimit(ctx, maximumDepth), true)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if compiler.window == 0 {
+			current.before.filters = append(current.before.filters, filter)
+			current.before.work += compiler.work
+
+			continue
+		}
+
+		if compiler.window > remaining {
+			return nil, nil, streamPlanError("combined copy window exceeds eight records")
+		}
+
+		remaining -= compiler.window
+		current.window, current.keep, current.work = compiler.window, filter, compiler.work
+
+		copies = append(copies, streamCopyStep{})
+	}
+
+	return call.Args[0], copies, nil
+}
+
+func streamFocusCall(inst document.Element, expr xpath.Expr, name string) bool {
+	call, ok := expr.(xpath.FunctionCall)
+
+	return ok && call.Name == name && len(call.Args) == 0 && streamPureFunction(inst, call)
+}
+
+// Rewrite the comparison in terms of the number of successors. Once
+// distance exceeds every literal bound the result cannot change.
+func streamTailFilter(inst document.Element, pred xpath.Expr, top bool) (int, streamPredicate) {
+	if cmp, ok := pred.(xpath.BinaryExpr); ok {
+		if streamFocusCall(inst, cmp.Left, "position") {
+			return streamTailBounds(inst, cmp.Right, cmp.Op, true, true)
+		}
+
+		if streamFocusCall(inst, cmp.Right, "position") {
+			return streamTailBounds(inst, cmp.Left, cmp.Op, false, true)
+		}
+
+		if streamDistance(inst, cmp.Left) {
+			return streamTailBounds(inst, cmp.Right, cmp.Op, false, false)
+		}
+
+		if streamDistance(inst, cmp.Right) {
+			return streamTailBounds(inst, cmp.Left, cmp.Op, true, false)
+		}
+	}
+
+	// Bare numeric predicates select positions only at the top level.
+	if top {
+		if offset, ok := streamLastOffset(inst, pred); ok {
+			return int(offset) + 1, streamComparePosition(xpath.TokenEq, false, offset, 0)
+		}
+	}
+
+	return 0, nil
+}
+
+func streamDistance(inst document.Element, expr xpath.Expr) bool {
+	minus, ok := expr.(xpath.BinaryExpr)
+
+	return ok && minus.Op == xpath.TokenMinus && streamFocusCall(inst, minus.Left, "last") && streamFocusCall(inst, minus.Right, "position")
+}
+
+func streamLastOffset(inst document.Element, expr xpath.Expr) (int64, bool) {
+	var offset int64
+	if minus, ok := expr.(xpath.BinaryExpr); ok && minus.Op == xpath.TokenMinus {
+		offset, ok = streamInteger(minus.Right)
+		if !ok || offset < 0 || offset >= maxStreamWindow {
+			return 0, false
+		}
+
+		expr = minus.Left
+	}
+
+	return offset, streamFocusCall(inst, expr, "last")
+}
+
+// position() op last()-N becomes N op distance. A range of end-relative
+// positions therefore reverses both the comparison and the endpoints.
+func streamTailBounds(inst document.Element, expr xpath.Expr, op xpath.TokenType, reverse, relative bool) (int, streamPredicate) {
+	bound := func(e xpath.Expr) (int64, bool) {
+		if relative {
+			return streamLastOffset(inst, e)
+		}
+
+		n, ok := streamInteger(e)
+
+		return n, ok && n >= 0 && n < maxStreamWindow
+	}
+
+	if interval, ok := expr.(xpath.RangeExpr); ok {
+		start, first := bound(interval.Start)
+
+		end, last := bound(interval.End)
+		if !first || !last {
+			return 0, nil
+		}
+
+		if relative {
+			start, end = end, start
+		}
+
+		return int(max(start, end)) + 1, streamRangeComparison(op, reverse, start, end, 0)
+	}
+
+	target, ok := bound(expr)
+	if !ok {
+		return 0, nil
+	}
+
+	return int(target) + 1, streamComparePosition(op, reverse, target, 0)
+}
+
+func streamChildPath(ctx context.Context, inst document.Element, expr xpath.Expr) ([]streamSelectionStep, error) {
+	path, ok := parsedStreamPath(expr)
+	if !ok || !path.Absolute || len(path.Steps) == 0 {
+		return nil, streamPlanError("selection must be an absolute path of child names")
+	}
+
+	steps := make([]streamSelectionStep, len(path.Steps))
+	for i, step := range path.Steps {
+		test, isName := step.NodeTest.(xdm.NameTest)
+		if step.Axis != xpath.AxisChild || !isName || !xmlchar.IsValidNCName(test.Local) || test.Prefix == "*" {
+			return nil, streamPlanError("selection must be an absolute path of child names")
+		}
+
+		selected := &steps[i]
+
+		selected.name = document.Name{Local: test.Local, Space: test.URI}
 		if test.Prefix != "" {
 			uri, exists := inst.Namespace(test.Prefix)
 			if !exists {
-				return nil, nil, streamPlanError("undefined prefix in child path")
+				return nil, streamPlanError("undefined prefix in child path")
 			}
 
-			name.Space = uri
+			selected.name.Space = uri
 		}
-
-		names = append(names, name)
 
 		for _, expression := range step.Predicates {
-			predicate, err := s.streamSelectionPredicate(inst, expression, xpath.DepthLimit(ctx, maximumDepth))
-			if err != nil {
-				return nil, nil, err
-			}
+			var compiler streamPredicateCompiler
 
-			predicates = append(predicates, predicate)
-		}
-	}
-
-	return names, predicates, nil
-}
-
-func (s *StreamableStylesheet) streamSelectionPredicate(inst document.Element, expression xpath.Expr, depth int) (streamAttributePredicate, error) {
-	if depth <= 0 {
-		return nil, ErrLimit
-	}
-
-	s.filterWork++
-
-	switch expr := expression.(type) {
-	case xpath.BinaryExpr:
-		switch expr.Op {
-		case xpath.TokenAnd, xpath.TokenOr:
-			left, err := s.streamSelectionPredicate(inst, expr.Left, depth-1)
+			predicate, err := compiler.streamSelectionPredicate(inst, expression, xpath.DepthLimit(ctx, maximumDepth), true)
 			if err != nil {
 				return nil, err
 			}
 
-			right, err := s.streamSelectionPredicate(inst, expr.Right, depth-1)
+			selected.filters = append(selected.filters, predicate)
+			selected.work += compiler.work
+			selected.positional = selected.positional || compiler.positional
+		}
+	}
+
+	return steps, nil
+}
+
+// All branches of one predicate share a focus and a single lookahead
+// window. A subsequent predicate starts a new focus.
+type streamPredicateCompiler struct {
+	copied     bool
+	positional bool
+	work       int
+	window     int
+}
+
+func (s *streamPredicateCompiler) tailPredicate(inst document.Element, expression xpath.Expr, top bool) streamPredicate {
+	if !s.copied {
+		return nil
+	}
+
+	width, keep := streamTailFilter(inst, expression, top)
+	if keep == nil {
+		return nil
+	}
+
+	s.window = max(s.window, width)
+
+	return func(e streamCandidate) bool { return keep(streamCandidate{position: e.distance}) }
+}
+
+func (s *streamPredicateCompiler) streamSelectionPredicate(inst document.Element, expression xpath.Expr, depth int, top bool) (streamPredicate, error) {
+	if depth <= 0 {
+		return nil, ErrLimit
+	}
+
+	s.work++
+
+	if keep := s.tailPredicate(inst, expression, top); keep != nil {
+		return keep, nil
+	}
+
+	switch expr := expression.(type) {
+	case xpath.LiteralExpr:
+		if n, ok := streamInteger(expr); top && ok {
+			s.positional = true
+			return func(e streamCandidate) bool { return int64(e.position) == n }, nil
+		}
+	case xpath.BinaryExpr:
+		if predicate := streamPositionComparison(inst, expr); predicate != nil {
+			s.positional = true
+			return predicate, nil
+		}
+
+		switch expr.Op {
+		case xpath.TokenAnd, xpath.TokenOr:
+			left, err := s.streamSelectionPredicate(inst, expr.Left, depth-1, false)
+			if err != nil {
+				return nil, err
+			}
+
+			right, err := s.streamSelectionPredicate(inst, expr.Right, depth-1, false)
 			if err != nil {
 				return nil, err
 			}
 
 			if expr.Op == xpath.TokenAnd {
-				return func(e document.Element) bool { return left(e) && right(e) }, nil
+				return func(e streamCandidate) bool { return left(e) && right(e) }, nil
 			}
 
-			return func(e document.Element) bool { return left(e) || right(e) }, nil
+			return func(e streamCandidate) bool { return left(e) || right(e) }, nil
 		case xpath.TokenEq, xpath.TokenEquals, xpath.TokenNe, xpath.TokenNotEquals:
 			return streamAttributeComparison(inst, expr)
 		}
@@ -193,13 +414,15 @@ func (s *StreamableStylesheet) streamSelectionPredicate(inst document.Element, e
 		}
 
 		switch expr.Name {
+		case "boolean":
+			return s.streamSelectionPredicate(inst, expr.Args[0], depth-1, false)
 		case "not":
-			match, err := s.streamSelectionPredicate(inst, expr.Args[0], depth-1)
+			match, err := s.streamSelectionPredicate(inst, expr.Args[0], depth-1, false)
 			if err != nil {
 				return nil, err
 			}
 
-			return func(e document.Element) bool { return !match(e) }, nil
+			return func(e streamCandidate) bool { return !match(e) }, nil
 		// empty(false()) is false. Restrict these calls to node selections.
 		case "empty":
 			return streamAttributePresence(inst, expr.Args[0], false)
@@ -211,20 +434,142 @@ func (s *StreamableStylesheet) streamSelectionPredicate(inst document.Element, e
 	return streamAttributePresence(inst, expression, true)
 }
 
-func streamAttributePresence(inst document.Element, expression xpath.Expr, want bool) (streamAttributePredicate, error) {
+func streamInteger(expr xpath.Expr) (int64, bool) {
+	lit, _ := expr.(xpath.LiteralExpr)
+
+	value, ok := lit.Value.(*big.Int)
+	if !ok || !value.IsInt64() {
+		return 0, false
+	}
+
+	return value.Int64(), true
+}
+
+func streamPositionComparison(inst document.Element, expr xpath.BinaryExpr) streamPredicate {
+	position, literal := expr.Left, expr.Right
+
+	switch position.(type) {
+	case xpath.LiteralExpr, xpath.RangeExpr:
+		position, literal = literal, position
+		return streamPositionTest(inst, position, literal, expr.Op, true)
+	}
+
+	return streamPositionTest(inst, position, literal, expr.Op, false)
+}
+
+func streamPositionTest(inst document.Element, position, literal xpath.Expr, op xpath.TokenType, reverse bool) streamPredicate {
+	var divisor int64
+	if mod, ok := position.(xpath.BinaryExpr); ok && mod.Op == xpath.TokenMod {
+		divisor, ok = streamInteger(mod.Right)
+		if !ok || divisor <= 0 {
+			return nil
+		}
+
+		position = mod.Left
+	}
+
+	if !streamFocusCall(inst, position, "position") {
+		return nil
+	}
+
+	if interval, ok := literal.(xpath.RangeExpr); ok {
+		start, first := streamInteger(interval.Start)
+
+		end, last := streamInteger(interval.End)
+		if !first || !last {
+			return nil
+		}
+
+		return streamRangeComparison(op, reverse, start, end, divisor)
+	}
+
+	target, ok := streamInteger(literal)
+	if !ok {
+		return nil
+	}
+
+	return streamComparePosition(op, reverse, target, divisor)
+}
+
+// A general comparison is existential, including !=. For an ordered
+// comparison it suffices to check the extreme value at either endpoint.
+func streamRangeComparison(op xpath.TokenType, reverse bool, start, end, divisor int64) streamPredicate {
+	switch op {
+	case xpath.TokenEquals, xpath.TokenNotEquals, xpath.TokenLess, xpath.TokenLessEq, xpath.TokenGreater, xpath.TokenGreaterEq:
+	default:
+		return nil
+	}
+
+	if start > end {
+		return func(streamCandidate) bool { return false }
+	}
+
+	if op == xpath.TokenEquals {
+		return func(e streamCandidate) bool {
+			value := int64(e.position)
+			if divisor != 0 {
+				value %= divisor
+			}
+
+			return value >= start && value <= end
+		}
+	}
+
+	low := streamComparePosition(op, reverse, start, divisor)
+	high := streamComparePosition(op, reverse, end, divisor)
+
+	return func(e streamCandidate) bool { return low(e) || high(e) }
+}
+
+func streamComparePosition(op xpath.TokenType, reverse bool, target, divisor int64) streamPredicate {
+	var test func(int) bool
+
+	switch op {
+	case xpath.TokenEq, xpath.TokenEquals:
+		test = func(n int) bool { return n == 0 }
+	case xpath.TokenNe, xpath.TokenNotEquals:
+		test = func(n int) bool { return n != 0 }
+	case xpath.TokenLt, xpath.TokenLess:
+		test = func(n int) bool { return n < 0 }
+	case xpath.TokenLe, xpath.TokenLessEq:
+		test = func(n int) bool { return n <= 0 }
+	case xpath.TokenGt, xpath.TokenGreater:
+		test = func(n int) bool { return n > 0 }
+	case xpath.TokenGe, xpath.TokenGreaterEq:
+		test = func(n int) bool { return n >= 0 }
+	default:
+		return nil
+	}
+
+	return func(e streamCandidate) bool {
+		actual := int64(e.position)
+		if divisor != 0 {
+			actual %= divisor
+		}
+
+		order := cmp.Compare(actual, target)
+		if reverse {
+			order = -order
+		}
+
+		return test(order)
+	}
+}
+
+func streamAttributePresence(inst document.Element, expression xpath.Expr, want bool) (streamPredicate, error) {
 	name, err := streamPredicateAttribute(inst, expression)
 	if err != nil {
 		return nil, err
 	}
 
-	return func(e document.Element) bool {
-		_, present := e.Attribute(name)
+	return func(e streamCandidate) bool {
+		_, present := e.attribute(name)
 
 		return present == want
 	}, nil
 }
 
-func streamAttributeComparison(inst document.Element, expr xpath.BinaryExpr) (streamAttributePredicate, error) {
+func streamAttributeComparison(inst document.Element, expr xpath.BinaryExpr) (streamPredicate, error) {
 	attr, literal := expr.Left, expr.Right
 	if _, ok := attr.(xpath.LiteralExpr); ok {
 		attr, literal = literal, attr
@@ -244,8 +589,8 @@ func streamAttributeComparison(inst document.Element, expr xpath.BinaryExpr) (st
 
 	equal := expr.Op == xpath.TokenEq || expr.Op == xpath.TokenEquals
 
-	return func(e document.Element) bool {
-		got, present := e.Attribute(name)
+	return func(e streamCandidate) bool {
+		got, present := e.attribute(name)
 		// Neither general nor value inequality selects an absent attribute.
 		return present && (got == value) == equal
 	}, nil
@@ -284,7 +629,7 @@ func parsedStreamPath(expr xpath.Expr) (xpath.LocationPath, bool) {
 	}
 }
 
-func selectsGroundedCopy(inst document.Element) bool {
+func selectsGroundedCopy(inst document.Element, copied bool) bool {
 	expr, err := xpath.Parse(streamAttr(inst, "select"))
 	if err != nil {
 		return false
@@ -293,6 +638,10 @@ func selectsGroundedCopy(inst document.Element) bool {
 	var eligible bool
 
 	xpath.WalkExpr(expr, func(item xpath.Expr) bool {
+		if _, ok := item.(xpath.ContextItemExpr); ok && copied {
+			eligible = true
+		}
+
 		if call, ok := item.(xpath.FunctionCall); ok && call.Prefix == "" && call.Name == "copy-of" && len(call.Args) == 1 {
 			switch call.Args[0].(type) {
 			case xpath.ContextItemExpr, *xpath.ContextItemExpr:
@@ -399,9 +748,8 @@ func streamPureFunction(node document.Element, fn xpath.FunctionCall) bool {
 	}
 }
 
-// A record preserves ambient xml:* context by supplying those attributes on
-// its synthetic root. Tests that could observe those synthesized attributes
-// are outside the grounded rendering profile.
+// Keep the same explicit attribute-name subset for selection and rendering.
+// XML context attributes and wildcard tests are outside this profile.
 func streamSafeAttributes(node document.Element, steps []xpath.Step) bool {
 	for _, step := range steps {
 		if step.Axis != xpath.AxisAttribute {

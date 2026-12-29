@@ -393,7 +393,7 @@ func suiteRequiresStaticError(assertion *suiteNode) bool {
 		}
 
 		return len(codes) != 0
-	case "any-of":
+	case suiteAnyOf:
 		if len(assertion.Children) == 0 {
 			return false
 		}
@@ -405,7 +405,7 @@ func suiteRequiresStaticError(assertion *suiteNode) bool {
 		}
 
 		return true
-	case suiteResultVariable, "all-of":
+	case suiteResultVariable, suiteAllOf:
 		if slices.ContainsFunc(assertion.Children, suiteRequiresStaticError) {
 			return true
 		}

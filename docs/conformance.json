@@ -17693,6 +17693,22 @@
           {
             "file": "transform/streamable_test.go",
             "name": "TestGuaranteedStreamableBooleanPredicates"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableSiblingFocus"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableIndexedPrefix"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamablePrefixChains"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableCopyWindow"
           }
         ],
         "negative": [
@@ -17731,6 +17747,22 @@
           {
             "file": "transform/streamable_test.go",
             "name": "TestGuaranteedStreamablePredicateLimits"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableAncestorLimits"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableAncestorWork"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableTerminalLimits"
+          },
+          {
+            "file": "transform/streamable_focus_test.go",
+            "name": "TestGuaranteedStreamableCopyWindow"
           }
         ]
       },
@@ -17748,6 +17780,14 @@
           {
             "file": "transform/streamable_interop_test.go",
             "name": "TestCompareSaxonStreamableBooleanPredicates"
+          },
+          {
+            "file": "transform/streamable_interop_test.go",
+            "name": "TestCompareSaxonStreamableSiblingFocus"
+          },
+          {
+            "file": "transform/streamable_interop_test.go",
+            "name": "TestCompareSaxonStreamablePrefixChains"
           }
         ],
         "fixtures": [

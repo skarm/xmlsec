@@ -68,9 +68,22 @@ type acceptRule struct {
 func parseAcceptRules(ctx context.Context, usePackageElem *xdm.Element) ([]acceptRule, error) {
 	var rules []acceptRule
 
-	for elem := range xdm.ChildElements(usePackageElem) {
-		if elem.URI() != lexicon.NamespaceXSLT || elem.LocalName() != xslElemAccept {
+	for child := range xdm.Children(usePackageElem) {
+		if err := validateStructuralText(child, usePackageElem); err != nil {
+			return nil, err
+		}
+
+		elem, ok := child.(*xdm.Element)
+		if !ok {
 			continue
+		}
+
+		if elem.URI() == lexicon.NamespaceXSLT && elem.LocalName() == xslElemOverride {
+			continue // Compiled separately by processOverrides.
+		}
+
+		if elem.URI() != lexicon.NamespaceXSLT || elem.LocalName() != xslElemAccept {
+			return nil, staticError(errCodeXTSE0010, "%s is not allowed inside xsl:use-package", elem.Name())
 		}
 
 		parsed, err := parseComponentRules(ctx, elem, true)
@@ -86,6 +99,10 @@ func parseAcceptRules(ctx context.Context, usePackageElem *xdm.Element) ([]accep
 
 func parseComponentRules(ctx context.Context, elem *xdm.Element, accept bool) ([]acceptRule, error) {
 	kind := elem.LocalName()
+	if hasNonEmptyContent(elem) {
+		return nil, staticError(errCodeXTSE0260, "xsl:%s must be empty", kind)
+	}
+
 	for _, name := range []string{xslAttrComponent, xslAttrNames, xslAttrVisibility} {
 		if _, present := elem.GetAttribute(name); !present {
 			return nil, staticError(errCodeXTSE0010, "xsl:%s requires %s", kind, name)

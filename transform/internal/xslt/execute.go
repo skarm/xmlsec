@@ -1615,7 +1615,7 @@ func (ec *execContext) baseXPathEvaluator() (xpath.Evaluator, uint64) {
 // Variables and functions are NOT included — they change per-scope
 // and are applied in xpathEvaluator() as per-call overlays.
 func (ec *execContext) buildBaseXPathEvaluator(baseURI string) xpath.Evaluator {
-	eval := xpath.NewEvaluator(xpath.EvalBorrowing).
+	eval := xpath.NewEvaluator(xpath.EvalBorrowing | xpath.EvalXSLTMapConstructor).
 		VariableResolver(ec).
 		FunctionResolver(ec).
 		CurrentTime(ec.currentTime).

@@ -1134,7 +1134,7 @@ func streamUntypedTemporaryInstruction(inst instruction, names []string) bool {
 
 		variable, ok := value.Select.AST().(xpath.VariableExpr)
 
-		return ok && variable.Prefix == "" && slices.Contains(names, variable.Name)
+		return ok && slices.Contains(names, value.Select.StreamingVariableKey(variable))
 	case *textInst, *literalTextInst, *applyTemplatesInst:
 		return true
 	case *ifInst, *chooseInst, *forEachInst:

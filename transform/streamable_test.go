@@ -338,6 +338,7 @@ func TestXSLTStreamedConditionalAggregatesAndLoops(t *testing.T) {
 			<xsl:sequence select="count($nodes)"/>
 		</xsl:function>
 		<xsl:param name="take" select="true()"/>
+		<xsl:variable name="f:fixed" as="element()"><n>8</n></xsl:variable>
 		<xsl:variable name="fixed" as="element()"><n>4</n></xsl:variable>
 		<xsl:variable name="twice" as="element()*" select="($fixed, $fixed)"/>
 		<xsl:mode name="forward" streamable="yes"/>
@@ -407,6 +408,8 @@ func TestXSLTStreamedConditionalAggregatesAndLoops(t *testing.T) {
 		{"every with an empty domain skips its test", `<xsl:value-of select="every $v in //absent/string() satisfies number($v) lt 3"/>`, records, "<out>true</out>", ""},
 		{"some validates XML after a decisive result", `<xsl:value-of select="some $v in //n/string() satisfies $v = '1'"/>`, "<r><n>1</n></wrong>", "", "FODC0002"},
 		{"comma preserves duplicate nodes", `<xsl:value-of select="(/r/g/n, $twice)"/>`, records, "<out>1 2 3 4 4</out>", ""},
+		{"insert namespaced variable", `<xsl:value-of xmlns:v="urn:fn" select="insert-before(/r/g/n, 2, $v:fixed)"/>`, records, "<out>1 8 2 3</out>", ""},
+		{"insert stream into namespaced variable", `<xsl:value-of select="insert-before($f:fixed, 1, /r/g/n)"/>`, records, "<out>1 2 3 8</out>", ""},
 		{"insert between repeated nodes", `<xsl:value-of select="insert-before($twice, 2, /r/g/n)"/>`, records, "<out>4 1 2 3 4</out>", ""},
 		{"insert between ancestor attributes after deduplication", `<xsl:value-of select="insert-before($twice, 2, //n/ancestor::*/data(@a))"/>`, `<r a="root"><g a="x"><n/><n/></g></r>`, "<out>4 root x 4</out>", ""},
 		{"comma keeps stream first", `<xsl:value-of select="(/r/g/n, $fixed)"/>`, records, "<out>1 2 3 4</out>", ""},
@@ -2610,13 +2613,23 @@ func TestGuaranteedStreamableSelectionPreflight(t *testing.T) {
 	for _, test := range []struct{ name, old, change string }{
 		{"descendant-path", "/f:feed/f:row", "//f:row"},
 		{"last-filter", "/f:feed/f:row", "/f:feed/f:row[last()]"},
+		{"zero-modulus", "/f:feed/f:row", "/f:feed/f:row[position() mod 0 = 1]"},
+		{"range-value-comparison", "/f:feed/f:row", "/f:feed/f:row[position() eq 1 to 3]"},
 		{"numeric-filter", "/f:feed/f:row", "/f:feed/f:row[@label=1]"},
 		{"inherited-xml-filter", "/f:feed/f:row", "/f:feed/f:row[@xml:lang]"},
 		{"nested-inherited-attribute", "/f:feed/f:row", "/f:feed/f:row[@label or not(@xml:lang)]"},
 		{"nested-positional-filter", "/f:feed/f:row", "/f:feed/f:row[@label and last()]"},
 		{"empty-boolean", "/f:feed/f:row", "/f:feed/f:row[empty(@label='x')]"},
 		{"foreign-function", "/f:feed/f:row", "/f:feed/f:row[f:not(@label)]"},
-		{"ancestor-filter", "/f:feed/f:row", "/f:feed[@label]/f:row"},
+		{"ancestor-last", "/f:feed/f:row", "/f:feed/f:g[last()]/f:row"},
+		{"foreign-last", "/f:feed/f:row", "copy-of(/f:feed/f:row)[f:last()]"},
+		{"unbounded-offset", "/f:feed/f:row", "copy-of(/f:feed/f:row)[last()-8]"},
+		{"ancestor-element-filter", "/f:feed/f:row", "/f:feed[f:row]/f:row"},
+		{"ancestor-xml-filter", "/f:feed/f:row", "/f:feed[@xml:lang]/f:row"},
+		{"foreign-position", "/f:feed/f:row", "/f:feed/f:row[f:position() eq 1]"},
+		{"wildcard-parent", "/f:feed/f:row", "/*:feed/f:row"},
+		{"position-in-node-function", "/f:feed/f:row", "/f:feed/f:row[empty(position() eq 2)]"},
+		{"position-context-size", "/f:feed/f:row", "/f:feed/f:row[position() eq last()]"},
 		{"second-consumption", "copy-of(.)", "(copy-of(.), copy-of(.))"},
 		{"all-attributes", "@label", "@*"},
 		{"inherited-xml-attribute", "@label", "@xml:lang"},
@@ -3370,7 +3383,16 @@ func TestXSLTStreamedAccumulatorRejectsRetainedSourceNodes(t *testing.T) {
         <xsl:template match="/"><xsl:value-of select="accumulator-after('saved')"/></xsl:template>
     </xsl:stylesheet>`
 	e := engine(t, transform.Config{})
-	sheet, err := e.CompileXSLT(t.Context(), []byte(style), transform.XSLTOptions{CheckStreamability: true})
+	options := transform.XSLTOptions{CheckStreamability: true}
+	_, err := e.CompileXSLT(t.Context(), []byte(style), options)
+	if detail, ok := errors.AsType[*transform.Error](err); !ok || detail.Code != "XTSE3300" {
+		t.Fatalf("explicit non-streamable accumulator: got %v, want XTSE3300", err)
+	}
+
+	// #all permits the grounded declaration. Bounded execution must still
+	// reject retention of the input nodes before consuming any bytes.
+	all := strings.Replace(style, `use-accumulators="saved"`, `use-accumulators="#all"`, 1)
+	sheet, err := e.CompileXSLT(t.Context(), []byte(all), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4039,13 +4061,15 @@ func TestXSLTStreamedRecordDispatchesPrivateCopies(t *testing.T) {
 
 	for _, trial := range []struct {
 		name, source, copy, body, expected string
+		qualified                          bool
 		stream                             bool
 	}{
-		{"preserve type and focus", "strict", "preserve", body, typed, true},
-		{"strip copy types", "strict", "strip", body, untyped, true},
-		{"unvalidated source", "strip", "strip", body, untyped, true},
-		{"raw return from destination", "strict", "preserve", `<xsl:try select="."><xsl:catch/></xsl:try>`, "", false},
-		{"preserving destination constructor", "strict", "preserve", strings.Replace(body, "<v ", `<v xsl:validation="preserve" `, 1), typed, false},
+		{"preserve type and focus", "strict", "preserve", body, typed, false, true},
+		{"qualified record variable", "strict", "preserve", body, typed, true, true},
+		{"strip copy types", "strict", "strip", body, untyped, false, true},
+		{"unvalidated source", "strip", "strip", body, untyped, false, true},
+		{"raw return from destination", "strict", "preserve", `<xsl:try select="."><xsl:catch/></xsl:try>`, "", false, false},
+		{"preserving destination constructor", "strict", "preserve", strings.Replace(body, "<v ", `<v xsl:validation="preserve" `, 1), typed, false, false},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			t.Parallel()
@@ -4056,7 +4080,14 @@ func TestXSLTStreamedRecordDispatchesPrivateCopies(t *testing.T) {
 					return io.NopCloser(strings.NewReader(input)), nil
 				}),
 			})
-			sheet, err := e.CompileXSLT(t.Context(), []byte(fmt.Sprintf(style, trial.source, trial.copy, trial.body)), transform.XSLTOptions{
+			source := fmt.Sprintf(style, trial.source, trial.copy, trial.body)
+			if trial.qualified {
+				source = strings.NewReplacer(
+					`name="saved"`, `xmlns:p="urn:record" name="p:saved"`,
+					`select="$saved/`, `xmlns:q="urn:record" select="$q:saved/`,
+				).Replace(source)
+			}
+			sheet, err := e.CompileXSLT(t.Context(), []byte(source), transform.XSLTOptions{
 				BaseURI: "https://example.test/stylesheet.xsl", CheckStreamability: true,
 			})
 			if err != nil {
@@ -4294,6 +4325,12 @@ func TestXSLTStreamedTunnelsCarryIndependentSourceElements(t *testing.T) {
 			<item p="{$p}" value="{.}"><xsl:sequence select="$q"/></item>
 		</xsl:template>
 	</xsl:stylesheet>`
+
+	testStreamBindings(t, style, checkStreamedTunnelElements, "titles", "q")
+}
+
+func checkStreamedTunnelElements(t *testing.T, style string) {
+	t.Helper()
 
 	const nested = `<xsl:source-document href="sections.xml" streamable="yes">
 		<xsl:apply-templates select="." mode="secondary"/>

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"slices"
 
 	"github.com/skarm/xmlsec/internal/lexicon"
 	"github.com/skarm/xmlsec/internal/transform/uripath"
@@ -828,13 +829,10 @@ func transformStaticParameters(nestedCompiler Compiler, staticParamsSeq xdm.Sequ
 		if sm, ok := staticParamsSeq.Get(0).(xdm.MapItem); ok {
 			staticParamValues = make(map[string]xdm.Sequence, sm.Size())
 			_ = sm.ForEach(func(key xdm.AtomicValue, value xdm.Sequence) error {
-				name, sErr := paramKeyToClark(key)
-				if sErr != nil {
-					return nil //nolint:nilerr // skip unparseable static param keys
+				if name, err := paramKeyToClark(key); err == nil {
+					nestedCompiler = nestedCompiler.SetStaticParameter(name, value)
+					staticParamValues[name] = value
 				}
-
-				nestedCompiler = nestedCompiler.SetStaticParameter(name, value)
-				staticParamValues[name] = value
 
 				return nil
 			})
@@ -1312,11 +1310,11 @@ func stylesheetNodeXMLSpace(ctx context.Context, node xdm.Node, source *xdm.Docu
 		return source, nil
 	}
 
-	if _, own := elem.GetAttributeNS(lexicon.AttrSpace, lexicon.NamespaceXML); own {
+	if _, own := explicitXMLSpace(elem); own {
 		return source, nil
 	}
 
-	space := inheritedStylesheetXMLSpace(elem.Parent())
+	space := inheritedXMLSpace(elem.Parent())
 	if space == "" {
 		return source, nil
 	}
@@ -1330,8 +1328,12 @@ func stylesheetNodeXMLSpace(ctx context.Context, node xdm.Node, source *xdm.Docu
 		return nil, err
 	}
 
+	// An unrecognized local value cannot cancel inherited preservation
+	// (XSLT §4.3). Replace it only in the private compilation tree.
 	root := tree.Root(private)
-	root.Attrs = append(root.Attrs, tree.Attribute{Name: tree.Name{Space: lexicon.NamespaceXML, Local: lexicon.AttrSpace}, Prefix: lexicon.PrefixXML, Value: space})
+	name := tree.Name{Space: lexicon.NamespaceXML, Local: lexicon.AttrSpace}
+	root.Attrs = slices.DeleteFunc(root.Attrs, func(a tree.Attribute) bool { return a.Name == name })
+	root.Attrs = append(root.Attrs, tree.Attribute{Name: name, Prefix: lexicon.PrefixXML, Value: space})
 
 	prepared, err := xdm.WrapDocument(ctx, private)
 	if err != nil {
@@ -1507,12 +1509,9 @@ func (request transformRequest) applyParameters(fnTransformCfg *transformConfig,
 
 		params := make(map[string]xdm.Sequence, sm.Size())
 		_ = sm.ForEach(func(key xdm.AtomicValue, value xdm.Sequence) error {
-			name, sErr := paramKeyToClark(key)
-			if sErr != nil {
-				return nil //nolint:nilerr // skip unparseable param keys
+			if name, err := paramKeyToClark(key); err == nil {
+				params[name] = value
 			}
-
-			params[name] = value
 
 			return nil
 		})
@@ -1619,12 +1618,25 @@ func (request transformRequest) deliver(ctx context.Context, resultDoc *xdm.Docu
 		}
 	}
 
-	result := xdm.MapItem{}.Put(key, execution.Primary.Items)
-	for uri, value := range execution.Secondary {
+	var result xdm.MapItem
+
+	for _, uri := range slices.Sorted(maps.Keys(execution.Secondary)) {
+		value := execution.Secondary[uri]
 		result = result.Put(xdm.AtomicValue{TypeName: xdm.TypeString, Value: uri}, value.Items)
 	}
 
-	return result, nil
+	return finishTransformMap(result, key, execution.Primary.Items), nil
+}
+
+// Keep map traversal and post-processing deterministic. Visit secondary
+// documents in URI order before the implicit principal result. An explicit
+// result at the principal URI already supplies that entry.
+func finishTransformMap(result xdm.MapItem, key xdm.AtomicValue, primary xdm.Sequence) xdm.MapItem {
+	if _, found := result.Get(key); found {
+		return result
+	}
+
+	return result.Put(key, primary)
 }
 
 // deliverSerialized uses the same complete value sequences and serializer as
@@ -1646,10 +1658,8 @@ func (request transformRequest) deliverSerialized(ctx context.Context, doc *xdm.
 		return xdm.MapItem{}, err
 	}
 
-	result = result.Put(key, xdm.SingleString(s))
-
-	for uri, value := range cfg.valueResults {
-		s, err := serializeDeliveredValue(ctx, value)
+	for _, uri := range slices.Sorted(maps.Keys(cfg.valueResults)) {
+		s, err := serializeDeliveredValue(ctx, cfg.valueResults[uri])
 		if err != nil {
 			return xdm.MapItem{}, err
 		}
@@ -1657,7 +1667,7 @@ func (request transformRequest) deliverSerialized(ctx context.Context, doc *xdm.
 		result = result.Put(xdm.AtomicValue{TypeName: xdm.TypeString, Value: uri}, xdm.SingleString(s))
 	}
 
-	return result, nil
+	return finishTransformMap(result, key, xdm.SingleString(s)), nil
 }
 
 func transformQNameOption(options xdm.MapItem, key string) string {

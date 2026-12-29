@@ -229,6 +229,8 @@ func TestCompileUsePackageRejectsHomonymousAcceptedAttributeSets(t *testing.T) {
 	const packageRoot = `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:unit" version="3.0" name="urn:`
 	for _, tc := range []struct{ name, firstRule, secondRule, want, code string }{
 		{"both visible", "", "", "", errCodeXTSE3050},
+		{"excluded hide leaves conflict", "", `<xsl:accept use-when="false()" component="attribute-set" names="f:attrs" visibility="hidden"/>`, "", errCodeXTSE3050},
+		{"excluded invalid component", `<xsl:accept use-when="false()" component="function#0" names="f:attrs" visibility="hidden"/>`, `<xsl:accept use-when="true()" component="attribute-set" names="f:attrs" visibility="hidden"/>`, "first", ""},
 		{"second hidden", "", `<xsl:accept component="attribute-set" names="f:attrs" visibility="hidden"/>`, "first", ""},
 		{"first hidden", `<xsl:accept component="attribute-set" names="f:attrs" visibility="hidden"/>`, "", "second", ""},
 		{"first overridden and second hidden", `<xsl:override><xsl:attribute-set name="f:attrs"><xsl:attribute name="origin" select="'override'"/></xsl:attribute-set></xsl:override>`, `<xsl:accept component="attribute-set" names="f:attrs" visibility="hidden"/>`, "override", ""},
@@ -316,6 +318,119 @@ func TestCompileUsePackageMatchesOverridesByExpandedName(t *testing.T) {
 
 			got, err := ss.CallTemplate("start").Serialize(t.Context())
 			requireSerialization(t, got, err, tc.want, "")
+		})
+	}
+}
+
+func TestCompilePackageVisibilityRequiresEmptyDeclarations(t *testing.T) {
+	t.Parallel()
+	const root = `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0" name="urn:`
+	const end = `</xsl:package>`
+	const template = `<xsl:template name="start" visibility="public"/>`
+	resolver := contractPackageResolver(func(context.Context, string, string) (io.ReadCloser, string, error) {
+		return io.NopCloser(strings.NewReader(root + `library">` + template + end)), "https://example.test/library.xsl", nil
+	})
+	for _, kind := range []string{"accept", "expose"} {
+		for _, tc := range []struct{ name, attrs, content, code string }{
+			{"text", "", "unexpected", errCodeXTSE0260},
+			{"element", "", "<xsl:text>unexpected</xsl:text>", errCodeXTSE0260},
+			{"preserved whitespace", ` xml:space="preserve"`, " ", errCodeXTSE0260},
+			{"stripped whitespace and comments", "", " <!--ok--><?pi ok?> ", ""},
+			{"excluded child", "", `<xsl:text use-when="false()">excluded</xsl:text>`, ""},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				rule := `<xsl:` + kind + ` component="template" names="start" visibility="public"` + tc.attrs + `>` + tc.content + `</xsl:` + kind + `>`
+				body := rule + template
+				if kind == "accept" {
+					body = `<xsl:use-package name="urn:library">` + rule + `</xsl:use-package>`
+				}
+				app := root + `app">` + body + end
+				ss, err := NewCompiler().PackageResolver(resolver).Compile(t.Context(), parseTestDocument(t, app))
+				if tc.code == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if detail, ok := errors.AsType[*XSLTError](err); ss != nil || !ok || detail.Code != tc.code {
+					t.Fatalf("Compile returned stylesheet=%t, error=%v, want no stylesheet and %s", ss != nil, err, tc.code)
+				}
+			})
+		}
+	}
+}
+
+func TestCompilePackageUseContentAfterPreprocessing(t *testing.T) {
+	t.Parallel()
+	const root = `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3.0" name="urn:`
+	const end = `</xsl:package>`
+	resolver := contractPackageResolver(func(context.Context, string, string) (io.ReadCloser, string, error) {
+		return io.NopCloser(strings.NewReader(root + `library">` + end)), "https://example.test/library.xsl", nil
+	})
+	for _, tc := range []struct{ name, attrs, content, code string }{
+		{"text", "", "unexpected", errCodeXTSE0010},
+		{"element", "", "<xsl:text>unexpected</xsl:text>", errCodeXTSE0010},
+		{"foreign element", "", `<accept xmlns="urn:other"/>`, errCodeXTSE0010},
+		// XSLT §4.3 strips whitespace in both containers regardless of xml:space.
+		{"forced stripping", ` xml:space="preserve"`, " <xsl:override> </xsl:override> ", ""},
+		{"stripped whitespace and comments", "", " <!--ok--><?pi ok?> <xsl:override> </xsl:override> ", ""},
+		{"excluded child", "", `<xsl:text use-when="false()">excluded</xsl:text>`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			app := root + `app"><xsl:use-package name="urn:library"` + tc.attrs + `>` + tc.content + `</xsl:use-package>` + end
+			ss, err := NewCompiler().PackageResolver(resolver).Compile(t.Context(), parseTestDocument(t, app))
+			if tc.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if detail, ok := errors.AsType[*XSLTError](err); ss != nil || !ok || detail.Code != tc.code {
+				t.Fatalf("Compile returned stylesheet=%t, error=%v, want no stylesheet and %s", ss != nil, err, tc.code)
+			}
+		})
+	}
+}
+
+func TestCompilePackageAcceptBestExplicitRule(t *testing.T) {
+	t.Parallel()
+	const library = `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" name="urn:library" version="3.0">
+		<xsl:function name="f:x" visibility="final"><xsl:sequence select="0"/></xsl:function>
+		<xsl:function name="f:x" visibility="public"><xsl:param name="x"/><xsl:sequence select="$x"/></xsl:function>
+	</xsl:package>`
+	const (
+		allPublic   = `<xsl:accept component="function" names="f:x" visibility="public"/>`
+		zeroPrivate = `<xsl:accept component="function" names="Q{urn:f}x#0" visibility="private"/>`
+		allPrivate  = `<xsl:accept component="function" names="f:x" visibility="private"/>`
+	)
+	for _, tc := range []struct{ name, rules, code string }{
+		{"later arity", allPublic + zeroPrivate, ""},
+		{"later name", allPublic + allPrivate, ""},
+		{"last incompatible", zeroPrivate + allPublic, errCodeXTSE3040},
+		{"different arity", allPublic + `<xsl:accept component="function" names="f:x#1" visibility="private"/>`, errCodeXTSE3040},
+		{"wildcard loses", allPublic + `<xsl:accept component="function" names="f:*" visibility="private"/>`, errCodeXTSE3040},
+		{"unmatched", `<xsl:accept component="function" names="f:x#2" visibility="private"/>` + allPrivate, errCodeXTSE3030},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resolver := contractPackageResolver(func(context.Context, string, string) (io.ReadCloser, string, error) {
+				return io.NopCloser(strings.NewReader(library)), "https://example.test/library.xsl", nil
+			})
+			app := `<xsl:package xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" name="urn:app" version="3.0">
+				<xsl:use-package name="urn:library">` + tc.rules + `</xsl:use-package>
+				<xsl:output method="text"/>
+				<xsl:template name="start" visibility="public"><xsl:sequence select="f:x() + f:x(42)"/></xsl:template>
+			</xsl:package>`
+			ss, err := NewCompiler().PackageResolver(resolver).Compile(t.Context(), parseTestDocument(t, app))
+			if tc.code != "" {
+				if detail, ok := errors.AsType[*XSLTError](err); ss != nil || !ok || detail.Code != tc.code {
+					t.Fatalf("stylesheet=%t, error=%v, want %s", ss != nil, err, tc.code)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ss.CallTemplate("start").Serialize(t.Context())
+			requireSerialization(t, got, err, "42", "")
 		})
 	}
 }

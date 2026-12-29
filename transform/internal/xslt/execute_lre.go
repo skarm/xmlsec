@@ -125,7 +125,7 @@ func (ec *execContext) execLiteralResultElement(ctx context.Context, inst *liter
 	}
 
 	if err := ec.executeSequenceConstructor(ctx, inst.Body); err != nil {
-		return err
+		return ec.elementContentError(elem, inst.Validation, inst.TypeName, err)
 	}
 
 	// Namespace fixup: when the element's prefix was excluded (via

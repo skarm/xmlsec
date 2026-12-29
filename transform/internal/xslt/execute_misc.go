@@ -344,7 +344,7 @@ func (ec *execContext) execMap(ctx context.Context, inst *mapInst) error {
 			}
 
 			if err := builder.Add(key, value); err != nil {
-				return dynamicError(errCodeXTDE3365, "duplicate key in xsl:map")
+				return dynamicError(lexicon.ErrXTDE3365, "duplicate key in xsl:map")
 			}
 
 			if builder.Size() > xpath.NodeLimit(ctx, xdm.DefaultMaxNodeSetLength) {
@@ -477,7 +477,7 @@ func (ec *execContext) execEvaluate(ctx context.Context, inst *evaluateInst) err
 			return failure
 		}
 
-		return dynamicError(errCodeXTDE3160, "xsl:evaluate static context: %s", err)
+		return targetExpressionError(err, "xsl:evaluate static context: %s", err)
 	}
 
 	if inst.BaseURI != nil {
@@ -548,10 +548,19 @@ func compileDynamicXPath(ctx context.Context, source string, namespaces map[stri
 			return nil, failure
 		}
 
-		return nil, dynamicError(errCodeXTDE3160, "xsl:evaluate: cannot compile XPath expression %q: %v", source, compileErr)
+		return nil, targetExpressionError(compileErr, "xsl:evaluate: cannot compile XPath expression %q: %v", source, compileErr)
 	}
 
 	return dynExpr, nil
+}
+
+// XSLT §10.4 keeps XTDE3160 as the catchable error even when the
+// underlying XPath compiler supplies a more specific static error.
+func targetExpressionError(cause error, format string, args ...any) *XSLTError {
+	failure := dynamicErrorCause(errCodeXTDE3160, cause, format, args...)
+	failure.QualifiedCode = failure.CodeQName()
+
+	return failure
 }
 
 func (ec *execContext) evaluateXPathSource(ctx context.Context, inst *evaluateInst) (string, error) {
@@ -568,7 +577,9 @@ func (ec *execContext) evaluateXPathSource(ctx context.Context, inst *evaluateIn
 	xpathStr := value.Get(0).(xdm.AtomicValue).StringVal() //nolint:forcetypeassert // conversion requires one xs:string
 
 	if strings.TrimSpace(xpathStr) == "" {
-		return "", dynamicError(errCodeXTDE3160, "xsl:evaluate: xpath expression is empty")
+		cause := &xdm.Error{Code: lexicon.ErrXPST0003, Message: "empty XPath expression"}
+
+		return "", targetExpressionError(cause, "xsl:evaluate: xpath expression is empty")
 	}
 
 	return xpathStr, nil

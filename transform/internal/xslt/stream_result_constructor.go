@@ -213,7 +213,7 @@ func streamResultTypeTest(inst *valueOfInst, binding string) bool {
 	variable, ok := path.Filter.(xpath.VariableExpr)
 	step := path.Path.Steps[0]
 
-	return ok && variable.Prefix == "" && variable.Name == binding && step.Axis == xpath.AxisChild && len(step.Predicates) == 0
+	return ok && inst.Select.StreamingVariableKey(variable) == binding && step.Axis == xpath.AxisChild && len(step.Predicates) == 0
 }
 
 func (ec *execContext) executeStreamResultConstructor(ctx context.Context, plan *streamResultConstructor, options xdm.ParseOptions, input io.Reader, reader io.Closer, original, resolved string) error {

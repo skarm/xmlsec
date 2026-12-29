@@ -65,24 +65,89 @@ write literal text before and after the loop. The renderer supports
 `xsl:text`, `xsl:value-of`, `xsl:if` and grounded `xsl:for-each` with
 selected pure XPath functions.
 
-The final path step accepts predicates that test the presence of a named
-attribute outside the XML namespace, including `exists(@a)` and `empty(@a)`.
+Any path step accepts predicates that test the presence of a named attribute
+outside the XML namespace, including `boolean(@a)`, `exists(@a)` and `empty(@a)`.
 Comparisons with a string literal support `=`, `eq`, `!=` and `ne` in either
 operand order. Combine these predicates with `and`, `or` and `not()`.
 For example, `/feed/row[@label and not(@state = 'closed')]` includes labelled
 rows with no state. Using `@state != 'closed'` excludes rows with no state.
 
-Compilation checks predicate nesting against `MaxDepth`. Each candidate
-reserves one operation per logical operator and attribute test, including
-short-circuited branches. The record count and record size limits also apply
-to candidates filtered out by those predicates.
+On any step, combine integer predicates such as `[2]` with attribute
+tests and comparisons of `position()` to a nonnegative integer in either
+operand order. The reader also supports a positive integer modulus
+(`[position() mod 2 = 1]`) and general comparisons against literal integer
+ranges (`[position() = 2 to 5]`, `[position() mod 5 = 0 to 2]`). It compares
+the bounds directly. A comparison succeeds if any value in the interval
+matches, so `[position() != 1 to 2]` accepts every item. An empty interval
+always yields false.
+
+Each predicate counts only siblings that passed the previous predicates,
+starting at one for each parent. For example, `/feed/g[@open][2]/row[@id][2]`
+selects the second row with an ID in the second open group. An empty open
+group counts toward the group index. Exchanging the last two predicates
+tests whether the second row has an ID.
+
+To select the last copy across **all** groups, move `copy-of` to the loop
+selection. The rendering mode then receives the grounded context item.
+
+```xml
+<xsl:for-each select="copy-of(/feed/g[@open]/row[@id])[last()]">
+  <xsl:apply-templates select="." mode="render"/>
+</xsl:for-each>
+```
+
+Predicates on `copy-of(...)` use a single position across parent groups.
+For example, `copy-of(/feed/g/row)[@id][2]` selects the second identified
+row in the document. `copy-of(/feed/g/row[@id][2])` selects the second
+identified row of each group.
+
+A chain of copy predicates may contain multiple `[last()]`, `[last()-N]` or
+comparison of either expression with `position()`, in either order. N is
+an integer literal from zero through seven. For example,
+`[position() ge last()-2][2]` keeps the second of the final three copies.
+Filters before the size test determine its input population. Later filters
+restart their own positions at one.
+
+Inside a copy predicate, size comparisons can combine with position and
+attribute tests using `and`, `or` and `not()`. For example,
+`[position() eq 1 or (position() eq last() and @active)]` selects the first
+copy and an active final copy. Both branches use the same positions.
+`[position() = last()-2 to last()-1]` and `[last()-position() = 1 to 2]`
+select the two copies immediately before the final one. Descending ranges
+are empty. Bare `[last()-N]` remains a numeric position test at the top
+level only.
+
+Each size-dependent predicate reserves N+1 copies for its largest offset
+N. Branches of that predicate share the window. Separate predicates
+reserve separate windows with a combined maximum of eight.
+The reader drains these windows in filter order. For example,
+`[position() ne last()][last()-1]` drops the final item and selects the
+penultimate item of what remains. This reserves three copies. For `[position() ne last()]`
+it emits a copy as soon as the next one arrives. It only flushes the
+remaining window after the complete input passes parsing. A child step
+such as `/feed/g/row[last()]` would require a streamed sibling context
+size and is still rejected.
+
+Compilation checks predicate nesting against `MaxDepth`. The reader caches
+each ancestor attribute decision while that element remains open and skips
+grounding rows under rejected ancestors. Every evaluated predicate chain
+reserves operations for all its branches, including short-circuited tests.
+The record count and size limits apply before the final step's predicates.
+All input remains subject to XML checks and the input byte limit.
+
+`TestCompareSaxonStreamableSiblingFocus` and
+`TestCompareSaxonStreamablePrefixChains` compare the output of the forward
+reader with grounded Saxon-HE execution. The test checks selection semantics
+independently of the W3C streaming diagnostics described below.
 
 `StreamableStylesheet.Write` checks the complete incoming XML and can deliver
 each rendered result before reading the rest. Input and output bytes, record
 count, record size and execution remain bounded by the selected options and
 engine limits. Storage includes one grounded subtree and its result, parser
-tokens and ancestor context. Partial output can precede a later input or
-output error. Unsupported stylesheet forms fail at compilation.
+tokens, ancestor context, per-step counters and at most eight deferred
+subtrees for a copy window. Record limits apply to each subtree separately.
+Partial output can precede a later input or output error. Unsupported
+stylesheet forms fail at compilation.
 
 ## Bounded streaming profile
 

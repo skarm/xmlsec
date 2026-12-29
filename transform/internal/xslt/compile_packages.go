@@ -68,10 +68,11 @@ func (c *compiler) compileUsePackage(ctx context.Context, elem *xdm.Element) err
 		isSubPackage:     true,
 		maxResourceBytes: c.maxResourceBytes,
 
-		parseOptions:  c.parseOptions,
-		schema:        c.stylesheet.schema,
-		schemaImports: c.stylesheet.schemaImportsEnabled,
-		streaming:     c.stylesheet.streaming,
+		parseOptions:       c.parseOptions,
+		schema:             c.stylesheet.schema,
+		schemaImports:      c.stylesheet.schemaImportsEnabled,
+		streaming:          c.stylesheet.streaming,
+		checkStreamability: c.checkStreamability,
 	}
 
 	pkgSS, err := compile(ctx, doc, pkgCfg)
@@ -195,10 +196,15 @@ func (c *compiler) validatePackageOverrideConflicts(oset *overrideSet) error {
 func (c *compiler) validatePackageAcceptVisibility(ctx context.Context, pkg *Stylesheet, rules []acceptRule) error {
 	components := packageComponents(pkg)
 
-	for _, rule := range rules {
+	// XSLT 3.0 §3.5.3.2 uses the last matching explicit declaration for
+	// each component. A name without an arity may match several overloads,
+	// each independently superseded by later declarations.
+	selected := make([]bool, len(components))
+
+	for _, rule := range slices.Backward(rules) {
 		wildcard, matched := isWildcard(rule.names), false
 
-		for _, component := range components {
+		for i, component := range components {
 			if err := xpath.Charge(ctx, 1); err != nil {
 				return err
 			}
@@ -208,6 +214,12 @@ func (c *compiler) validatePackageAcceptVisibility(ctx context.Context, pkg *Sty
 			}
 
 			matched = true
+
+			if selected[i] {
+				continue
+			}
+
+			selected[i] = true
 
 			if !isAcceptVisibilityCompatible(component.visibility, rule.visibility) {
 				return staticError(errCodeXTSE3040, "xsl:accept: visibility %q is incompatible with %s %q (declared %s)", rule.visibility, component.kind, component.name, component.visibility)

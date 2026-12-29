@@ -97,7 +97,6 @@ const (
 	errCodeXTDE3340 = "XTDE3340" // unknown accumulator name
 	errCodeXTDE3350 = "XTDE3350" // accumulator-before/after called with no context item
 	errCodeXTDE3362 = "XTDE3362" // accumulator unavailable for this tree
-	errCodeXTDE3365 = "XTDE3365" // duplicate key in xsl:map construction
 	errCodeXTDE3400 = "XTDE3400" // cyclic accumulator dependency
 	errCodeXTDE3480 = "XTDE3480" // current-merge-group unavailable outside merge-action
 	errCodeXTDE3490 = "XTDE3490" // current-merge-group invalid source name

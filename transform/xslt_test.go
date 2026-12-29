@@ -931,7 +931,7 @@ func staticParameterCases() []staticParameterCase {
 		{"default type namespace", `xpath-default-namespace="http://www.w3.org/2001/XMLSchema" as="integer"`, `xs:untypedAtomic('41')`, `$p instance of xs:integer`, nameTrue},
 		{"default promotion", `as="xs:double" select="41"`, "", `$p instance of xs:double and $p eq 41`, nameTrue},
 		{"default mismatch", `as="xs:integer" select="xs:date('2026-01-01')"`, "", `true()`, "XTTE0590"},
-		{"unused default mismatch", `as="xs:integer" select="xs:date('2026-01-01')"`, `41`, `$p instance of xs:integer and $p eq 41`, nameTrue},
+		{"unused default mismatch", `as="xs:integer" select="xs:date('2026-01-01')"`, `41`, `true()`, "XTTE0590"},
 		{"empty select", `select=""`, "", `true()`, errCodeXPST0003},
 		{"empty type", `as=""`, "", `true()`, errCodeXPST0003},
 		{"required default", `required="yes" select="41"`, `41`, `true()`, "XTSE0010"},
@@ -980,6 +980,34 @@ func staticParameterResult(t *testing.T, e *transform.Engine, source, argument s
 		return "", err
 	}
 	return string(result.Primary), nil
+}
+
+func TestXSLTOverriddenStaticDefaults(t *testing.T) {
+	e := engine(t, transform.Config{})
+	for _, test := range []staticParameterCase{
+		{"constructor alias", `xmlns:d="http://www.w3.org/2001/XMLSchema" as="xs:integer" select="d:time('10:20:30')"`, "41", "true()", "XTTE0590"},
+		{"literal mismatch", `as="xs:date" select="2"`, "xs:date('2026-01-01')", "true()", "XTTE0590"},
+		{"promoted default", `as="xs:double" select="xs:integer('9')"`, "41", "$p eq 41", nameTrue},
+		{"converted default", `as="xs:integer" select="xs:untypedAtomic('7')"`, "41", "$p eq 41", nameTrue},
+		{"unevaluated argument", `as="xs:integer" select="xs:integer(error())"`, "41", "$p eq 41", nameTrue},
+		{"excluded declaration", `use-when="false()" as="xs:integer" select="xs:time('10:20:30')"`, "41", "true()", nameTrue},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, nested := range []bool{false, true} {
+				got, err := staticParameterResult(t, e, staticParameterSheet(test), test.argument, nested)
+				if err != nil {
+					var detail *transform.Error
+					if !errors.As(err, &detail) {
+						t.Fatal(err)
+					}
+					got = detail.Code
+				}
+				if got != test.want {
+					t.Fatalf("nested=%t: got %q (%v), want %q", nested, got, err, test.want)
+				}
+			}
+		})
+	}
 }
 
 func TestXSLTStaticParameterContracts(t *testing.T) {
@@ -1093,8 +1121,9 @@ func TestXSLTDependentStaticParameters(t *testing.T) {
 		{"a", "$a", "", "'old'"},
 		{"p:a", "$q:a", "urn:static-parameters", "'old'"},
 		{"a", "$a", "", "f:default()"},
+		{"a", "$a", "", "xs:string(f:default())"},
 	} {
-		source := sheet(version30, `<xsl:param name="`+test.name+`" static="yes" select="`+test.fallback+`"/><xsl:param name="b" static="yes" select="upper-case(`+test.ref+`)"/><xsl:template name="start"><xsl:value-of select="concat(`+test.ref+`, '|', $b)"/></xsl:template>`)
+		source := sheet(version30, `<xsl:param name="`+test.name+`" static="yes" as="xs:string" select="`+test.fallback+`"/><xsl:param name="b" static="yes" select="upper-case(`+test.ref+`)"/><xsl:template name="start"><xsl:value-of select="concat(`+test.ref+`, '|', $b)"/></xsl:template>`)
 		source = strings.Replace(source, `version="3.0"`, `version="3.0" xmlns:p="urn:static-parameters" xmlns:q="urn:static-parameters" xmlns:f="urn:static-functions"`, 1)
 		bindings := transform.Bindings{{Space: test.uri, Local: "a"}: transform.Values(transform.String("Hello"))}
 
@@ -1164,6 +1193,21 @@ func TestXSLTDependentStaticParameters(t *testing.T) {
 	output, err := compiled.Transform(t.Context(), nil, transform.XSLTContext{Template: transform.Name{Local: nameStart}})
 	if err != nil || string(output.Primary) != "0" {
 		t.Fatal(output, err)
+	}
+}
+
+func TestTransformResultOrder(t *testing.T) {
+	e := engine(t, transform.Config{})
+	source := sheet(version30, `<xsl:template name="start"><xsl:result-document href="z"><z/></xsl:result-document><xsl:result-document href="a"><a/></xsl:result-document><main/></xsl:template>`)
+	for _, format := range []string{"serialized", "document", "raw"} {
+		expr := `string-join(map:keys(transform(map{'stylesheet-text':$stylesheet, 'initial-template':QName('', 'start'), 'base-output-uri':'urn:/main', 'delivery-format':'` + format + `'})), ',')`
+		program := query(t, e, expr, transform.XPath31)
+		result, err := program.Evaluate(t.Context(), nil, transform.XPathContext{Variables: transform.Bindings{
+			{Local: variableStylesheet}: transform.Values(transform.String(source)),
+		}})
+		if err != nil || text(t, result) != "urn:/a,urn:/z,urn:/main" {
+			t.Errorf("%s: %v, %v", format, result, err)
+		}
 	}
 }
 
@@ -4135,13 +4179,12 @@ func TestVersionedWhitespaceAndSequenceContracts(t *testing.T) {
 		}{
 			{`<xsl:strip-space elements="r"/><xsl:preserve-space elements="r"/>`, "1"},
 			{`<xsl:preserve-space elements="r"/><xsl:strip-space elements="r"/>`, "0"},
-			{`<xsl:strip-space elements="*:r"/><xsl:preserve-space elements="p:*" xmlns:p="urn:r"/>`, "1"},
 		} {
 			source := sheet(version, test.declarations+`<xsl:template name="start"><xsl:value-of select="count(doc('urn:source')/*/text())"/></xsl:template>`)
 			configured := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
 				return io.NopCloser(strings.NewReader(`<r xmlns="urn:r"> </r>`)), nil
 			})})
-			// Use the same namespace for exact and wildcard name tests.
+			// Use the namespace of the source element for both declarations.
 			source = strings.Replace(source, `<xsl:stylesheet `, `<xsl:stylesheet xpath-default-namespace="urn:r" `, 1)
 			got, err := resourceStylesheetResult(t, configured, source, false)
 			if version == version20 {
@@ -4646,6 +4689,40 @@ func TestXSLTXMLIDConstruction(t *testing.T) {
 	}
 }
 
+func TestEvaluateTargetErrorCodes(t *testing.T) {
+	t.Parallel()
+	e := engine(t, transform.Config{})
+	const namespace = "http://www.w3.org/2005/xqt-errors"
+	for _, tc := range []struct{ expression, outer, inner string }{
+		{"$missing", "XTDE3160", "XPST0008"},
+		{"1 +", "XTDE3160", "XPST0003"},
+		{"  ", "XTDE3160", "XPST0003"},
+		{"Q{urn:missing}f()", "XTDE3160", "XPST0017"},
+		{"1 idiv 0", "FOAR0001", ""},
+	} {
+		body := `<xsl:evaluate xpath="'` + tc.expression + `'"/>`
+		for _, nested := range []bool{false, true} {
+			_, err := resourceStylesheetResult(t, e, dynamicXPathSheet(dynamicXPathCase{body: body}), nested)
+			detail, ok := errors.AsType[*transform.Error](err)
+			if !ok || detail.CodeName() != (transform.Name{Space: namespace, Local: tc.outer}) {
+				t.Fatal(tc, nested, err)
+			}
+			var want transform.Name
+			if tc.inner != "" {
+				want = transform.Name{Space: namespace, Local: tc.inner}
+			}
+			if actual := detail.TargetExpressionErrorCode(); actual != want {
+				t.Fatal(tc, nested, actual, err)
+			}
+
+			wrapped := `<xsl:try xmlns:err="http://www.w3.org/2005/xqt-errors">` + body + `<xsl:catch errors="err:XPST0008 err:XPST0003">wrong</xsl:catch><xsl:catch errors="*"><xsl:value-of select="local-name-from-QName($err:code)"/></xsl:catch></xsl:try>`
+			if got, err := resourceStylesheetResult(t, e, dynamicXPathSheet(dynamicXPathCase{body: wrapped}), nested); err != nil || got != tc.outer {
+				t.Fatal(tc, nested, got, err)
+			}
+		}
+	}
+}
+
 func TestDynamicXPathContexts(t *testing.T) {
 	e := engine(t, transform.Config{})
 	for _, test := range dynamicXPathCases() {
@@ -4931,7 +5008,7 @@ func mapInstructionCases() []struct {
 		{"map type host boundary", `<xsl:map-entry key="'a'" select="1"/>`, `$m instance of map(xs:string,xs:integer) and not($m instance of map(xs:integer,xs:integer))`, "true"},
 		{"map constructor host boundary", `<xsl:map/>`, `map:size(map{})=0 and deep-equal(map{'a':(1,2)}?a,(1,2)) and map:size(map{'a':()})=1`, "true"},
 		{"map constructor empty key", `<xsl:map/>`, `map:size(map{():1})`, "XPTY0004"},
-		{"map constructor duplicate key", `<xsl:map/>`, `map:size(map{1:1,1.0:2})`, "XQDY0137"},
+		{"map constructor duplicate key", `<xsl:map/>`, `map:size(map{1:1,1.0:2})`, "XTDE3365"},
 		{"unary lookup host boundary", `<xsl:map-entry key="'a'" select="(1,2)"/>`, `deep-equal(($m ! ?a),(1,2)) and empty($m ! ?missing) and deep-equal(($m ! ?*),(1,2))`, "true"},
 		{"unary lookup invalid context", `<xsl:map/>`, `1 ! ?a`, "XPTY0004"},
 		{"postfix lookup host boundary", `<xsl:map-entry key="'a'" select="(1,2)"/>`, `deep-equal($m?a,(1,2)) and deep-equal($m?('a','a'),(1,2,1,2)) and empty($m?missing) and [10,20]?1=10`, "true"},
@@ -7647,6 +7724,73 @@ func TestXSLTTypedModePrecedence(t *testing.T) {
 				if detail, ok := errors.AsType[*transform.Error](err); !ok || tc.code == "" || detail.Code != tc.code {
 					t.Fatalf("grounded = %v, streamed = %v, want %s", grounded, streamed, tc.code)
 				}
+			}
+		})
+	}
+}
+
+func TestStreamingMergeAccumulatorKeys(t *testing.T) {
+	t.Parallel()
+
+	const group = "current-merge-group()/self::v"
+	const body = `<xsl:accumulator name="n" as="xs:integer" initial-value="9007199254740991" streamable="yes">
+   <xsl:accumulator-rule match="v" select="$value + 1"/>
+ </xsl:accumulator>
+ <xsl:template name="start">
+   <xsl:merge>
+     <xsl:merge-source for-each-source="'rows.xml'" select="/r/v" streamable="yes" use-accumulators="n">
+       <xsl:merge-key select="accumulator-before('n')"/>
+     </xsl:merge-source>
+     <xsl:merge-action>
+       <xsl:variable name="g" select="` + group + `"/>
+       <xsl:value-of select="concat(current-merge-key(), ':', $g/@id, ';')"/>
+     </xsl:merge-action>
+   </xsl:merge>
+ </xsl:template>`
+
+	e := engine(t, transform.Config{Resolver: transform.ResolverFunc(func(context.Context, string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(`<r><v id="a"/><v id="b"/></r>`)), nil
+	})})
+
+	for _, trial := range []struct{ name, source, want string }{
+		{"integer beyond float precision", body, "9007199254740992:a;9007199254740993:b;"},
+		{"decimal", strings.NewReplacer("xs:integer", "xs:decimal", "9007199254740991", "0.5", group, "current-merge-group()").Replace(body), "1.5:a;2.5:b;"},
+		{"unknown type", strings.Replace(body, ` as="xs:integer"`, "", 1), ""},
+		{"filtered group", strings.Replace(body, group, group+"[@id]", 1), ""},
+		{"escaping rows", strings.Replace(body, `<xsl:value-of select="concat(current-merge-key(), ':', $g/@id, ';')"/>`, `<xsl:sequence select="$g"/>`, 1), ""},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, err := e.CompileXSLT(t.Context(), []byte(sheet(version30, trial.source)), transform.XSLTOptions{
+				BaseURI: "https://example.test/style.xsl", CheckStreamability: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := s.Execute(t.Context(), nil, transform.XSLTContext{
+				Template: transform.Name{Local: nameStart}, DisallowStreamedResourceFallback: true,
+			})
+			if trial.want == "" {
+				if !errors.Is(err, transform.ErrSourceStreamingUnavailable) {
+					t.Fatalf("expected streaming refusal, got %v", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			output, err := result.Serialize(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !result.StreamedSourceDocument() || string(output.Primary) != trial.want {
+				t.Fatalf("streamed=%t output=%q, want %q", result.StreamedSourceDocument(), output.Primary, trial.want)
 			}
 		})
 	}

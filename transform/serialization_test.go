@@ -1226,6 +1226,33 @@ func serializeEditionOutputCases() []struct {
 	}
 }
 
+func TestSerializeParameterNamePrecedence(t *testing.T) {
+	e := engine(t, transform.Config{})
+	for _, tc := range []struct{ name, parameters, want30, want31 string }{
+		{"duplicate expanded extension names", `<a:x xmlns:a="urn:one"/><b:x xmlns:b="urn:one"/>`, errCodeSEPM0019, errCodeSEPM0019},
+		{"distinct extension namespaces", `<method value="text"/><a:x xmlns:a="urn:one"/><a:x xmlns:a="urn:two"/>`, "SEPM0017", "x"},
+		{"duplicate invalid standard parameter", `<indent value="bad"/><indent value="yes"/>`, errCodeSEPM0019, errCodeSEPM0019},
+	} {
+		for _, version := range []transform.XPathVersion{transform.XPath30, transform.XPath31} {
+			t.Run(tc.name+strconv.Itoa(int(version)), func(t *testing.T) {
+				want := tc.want31
+				if version == transform.XPath30 {
+					want = tc.want30
+				}
+				code := ""
+				if comparisonErrorCode(want) {
+					code, want = want, ""
+				}
+				params := serializeParameterDocument(tc.parameters)
+				bindings := transform.XPathContext{Variables: transform.Bindings{{Local: "params"}: transform.Values(transform.String(params))}}
+				const call = `serialize('x',parse-xml($params)/*)`
+				got, err := query(t, e, call, version).Evaluate(t.Context(), nil, bindings)
+				assertSerializationSequence(t, call, got, err, want, code)
+			})
+		}
+	}
+}
+
 func TestSerializeEditionContracts(t *testing.T) {
 	e := engine(t, transform.Config{})
 	for _, tc := range serializeEditionCases() {

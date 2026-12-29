@@ -222,7 +222,7 @@ func decodeSuiteExpectation(entry suiteExpectation, file string) (*suiteNode, er
 }
 
 func validateCorrectedErrors(node *suiteNode) error {
-	if node.XMLName.Local == suiteErrorElement || node.XMLName.Local == "assert-serialization-error" {
+	if node.XMLName.Local == suiteErrorElement || node.XMLName.Local == suiteSerializationError {
 		codes := strings.Fields(node.attr("code"))
 		if len(codes) == 0 {
 			return errors.New("corrected error assertion requires a named error code")

@@ -132,61 +132,51 @@ func runXSLTParameterControls(t *testing.T, directory string) {
 	const errorFile = "tests/misc/error/_error-test-set.xml"
 	options := schemaResidualOptions(directory)
 
-	// The catalog uses the same XPath literal for the integer, untypedAtomic
-	// and string annotations. Only the first two permit a successful result.
-	for _, name := range []string{"static-013a", "static-013b"} {
+	// All three invocations supply the same integer literal. The catalog's
+	// descriptive as attribute does not cast the value. The unused default
+	// has a statically detectable type error in every variant.
+	const date = `select="xs:date('2014-03-03')"`
+	const valid = `select="0"`
+	for _, name := range []string{"static-013a", "static-013b", "static-013c"} {
 		t.Run(name+"/binding", func(t *testing.T) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, name)
 			result := evaluateResidualCase(t, options, item)
-			if result.AssertionError != nil {
-				t.Fatal(result.AssertionError)
+			if result.AssertionError != nil || residualErrorCode(result.executionError()) != "XTTE0590" {
+				t.Fatal("incompatible constant default", result.executionError(), result.AssertionError)
 			}
-			checkParameterText(t, result, "110889")
+			checkParameterText(t, evaluateXSLTResidualSourceVariant(t, options, item, date, valid), "110889")
+			control := item
+			control.node = cloneResidualNode(item.node)
+			parameter := control.node.child("test").child(suiteParam)
+			setXSLTResidualAttribute(parameter, "select", "xs:string(111)")
+			bad := evaluateXSLTResidualSourceVariant(t, options, control, date, valid)
+			if residualErrorCode(bad.executionError()) != "XTTE0590" {
+				t.Fatal("an explicit string must fail integer conversion", bad.executionError())
+			}
 		})
 	}
 
-	// Supply the same catalog expression to both declarations. The catalog
-	// annotation is descriptive, so changing only the expression changes its type.
-	for _, test := range []struct{ name, code, want string }{
-		{"static-012", "XTDE0050", "1110"},
-		{"static-013", "XTTE0590", "110889"},
-		{"static-013c", "", "110889"},
-	} {
-		t.Run(test.name+"/binding", func(t *testing.T) {
-			item := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, test.name)
-			original := evaluateResidualCase(t, options, item)
-			if original.AssertionError == nil || residualErrorCode(original.executionError()) != test.code {
-				t.Fatal("original parameter outcome", original.executionError(), original.AssertionError)
-			}
-			control := item
-			control.node = cloneResidualNode(item.node)
-			invocation := control.node.child("test")
-			parameter := invocation.child(suiteParam)
-			suppliedResult := original
-			if parameter == nil {
-				supplied := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, "static-013c")
-				parameter = cloneResidualNode(supplied.node.child("test").child(suiteParam))
-				invocation.Children = append(invocation.Children, parameter)
-				suppliedResult = evaluateResidualCase(t, options, control)
-			}
-			checkParameterText(t, suppliedResult, test.want)
-			setXSLTResidualAttribute(parameter, "select", "xs:string(111)")
-			typed := evaluateResidualCase(t, options, control)
-			if residualErrorCode(typed.executionError()) != "XTTE0590" {
-				t.Fatal("an explicit string must fail integer conversion", typed.executionError())
-			}
-			if test.name == "static-013c" {
-				// Isolate the caller's type from optional checking of the unused date.
-				const date = `select="xs:date('2014-03-03')"`
-				const valid = `select="0"`
-				checkParameterText(t, evaluateXSLTResidualSourceVariant(t, options, item, date, valid), test.want)
-				bad := evaluateXSLTResidualSourceVariant(t, options, control, date, valid)
-				if bad.executionError() == nil || bad.AssertionError != nil {
-					t.Fatal("the explicit string alone must trigger the catalog error", bad.executionError(), bad.AssertionError)
-				}
-			}
-		})
-	}
+	t.Run("static-013/binding", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, "static-013")
+		requireOriginalError(t, options, item, "XTTE0590")
+		checkParameterText(t, evaluateXSLTResidualSourceVariant(t, options, item, date, valid), "0")
+	})
+
+	t.Run("static-012/binding", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, "static-012")
+		requireOriginalError(t, options, item, "XTDE0050")
+		control := item
+		control.node = cloneResidualNode(item.node)
+		invocation := control.node.child("test")
+		supplied := loadPinnedResidualCase(t, directory, suiteXSLT, staticFile, "static-013c")
+		parameter := cloneResidualNode(supplied.node.child("test").child(suiteParam))
+		invocation.Children = append(invocation.Children, parameter)
+		checkParameterText(t, evaluateResidualCase(t, options, control), "1110")
+		setXSLTResidualAttribute(parameter, "select", "xs:string(111)")
+		if bad := evaluateResidualCase(t, options, control); residualErrorCode(bad.executionError()) != "XTTE0590" {
+			t.Fatal("an explicit string must fail integer conversion", bad.executionError())
+		}
+	})
 
 	t.Run("error-0600a/binding", func(t *testing.T) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, errorFile, "error-0600a")
@@ -228,14 +218,33 @@ func runXSLTAdditionalSchemaControls(t *testing.T, directory string) {
 	options := schemaResidualOptions(directory)
 	const importXML = `<xsl:import-schema namespace="http://www.w3.org/XML/1998/namespace"/>`
 	const declareDoc = importXML + `<xsl:import-schema><xs:schema><xs:element name="doc" type="xs:anyType"/></xs:schema></xsl:import-schema>`
+	for _, name := range []string{"attribute-1506", "attribute-1507"} {
+		t.Run(name+"/schema-control", func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/insn/attribute/_attribute-test-set.xml", name)
+			for _, result := range []residualCaseResult{evaluateResidualCase(t, options, item), evaluateXSLTResidualSourceVariant(t, options, item, importXML, declareDoc)} {
+				if result.AssertionError != nil || residualErrorCode(result.executionError()) != "XTTE1555" {
+					t.Fatal("document ID constraint", result.executionError(), result.AssertionError)
+				}
+			}
+		})
+	}
+	t.Run("import-schema-137/schema-control", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/import-schema/_import-schema-test-set.xml", "import-schema-137")
+		for _, result := range []residualCaseResult{
+			evaluateResidualCase(t, options, item),
+			evaluateXSLTResidualSourceVariant(t, options, item, `<z:familyname xsl:validation="strict">`, `<z:familyname>`),
+		} {
+			if result.AssertionError != nil || residualErrorCode(result.executionError()) != "XTTE1510" {
+				t.Fatal("invalid first child of person", result.executionError(), result.AssertionError)
+			}
+		}
+	})
 	for _, test := range []struct {
 		name, file, code, before, after, controlCode, assertion string
 	}{
-		{"attribute-1506", "tests/insn/attribute/_attribute-test-set.xml", "XTTE1512", importXML, declareDoc, "XTTE1555", ""},
-		{"attribute-1507", "tests/insn/attribute/_attribute-test-set.xml", "XTTE1512", importXML, declareDoc, "XTTE1555", ""},
 		{
 			"accumulator-073", "tests/decl/accumulator/_accumulator-test-set.xml", "XTDE3362",
-			`<xsl:mode `, `<xsl:mode use-accumulators="f:total-price" `, "", "",
+			`<xsl:mode `, `<xsl:mode use-accumulators="#all" `, "", "",
 		},
 		{
 			"validation-0006", "tests/attr/validation/_validation-test-set.xml", "XTTE1540",
@@ -244,10 +253,6 @@ func runXSLTAdditionalSchemaControls(t *testing.T, directory string) {
 		{
 			"validation-1702", "tests/attr/validation/_validation-test-set.xml", "XTTE1515",
 			` xsi:type="xs:elastic"`, "", "", `exists(/*/*[@id='ABC'])`,
-		},
-		{
-			"import-schema-137", "tests/decl/import-schema/_import-schema-test-set.xml", "XTTE1512",
-			`<z:familyname xsl:validation="strict">`, `<z:familyname>`, "XTTE1510", "",
 		},
 		{
 			"import-schema-203", "tests/decl/import-schema/_import-schema-test-set.xml", "XTSE0220",

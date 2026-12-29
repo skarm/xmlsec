@@ -75,6 +75,11 @@ applicable case also means failure. Outcomes are:
 - `skipped`: excluded by explicit filters or case-count limits.
 - `not-applicable`: a known dependency excludes the selected profile.
 
+For original XSLT assertions, `wrong_error: true` marks a strict
+failure where the [W3C runner](xslt-open-cases.md#independent-assertion-check)
+would report a different error code. This flag does not change totals,
+exit status or corrected expectations.
+
 Missing mandatory implementation and unknown dependencies remain failures.
 The standard profiles exclude W3C streaming and XQuery. The XSLT-only
 `-streaming-source-documents` option additionally checks the publisher's
@@ -173,6 +178,13 @@ go run ./tests/cmd/dev suites -suite=xslt30 -dir=/path/to/xslt30-test \
   -version=3.0 -assertions -corrected-expectations \
   -resource-snapshots=/path/to/manifest.json -report=/tmp/xslt-corrected.json
 ```
+
+In the original XPath 3.0 catalog, `serialize-xml-025b` now passes.
+[Serialization §3.1](https://www.w3.org/TR/2014/REC-xslt-xquery-serialization-30-20140408/#serparams-in-xdm-instance)
+checks for duplicate expanded names across all parameter elements.
+The processor reports SEPM0019 before checking the individual elements
+against the parameter schema. A single foreign parameter still produces
+SEPM0017 under 3.0. The full run passed 19,286 of 19,299 applicable cases.
 
 The thirteen required baseline reports continue to use original assertions.
 For a complete QT3 XML 1.1 run, add `-xml-version=1.1` to the QT3 command.

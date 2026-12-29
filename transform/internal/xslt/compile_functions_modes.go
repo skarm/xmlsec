@@ -340,7 +340,7 @@ func (c *compiler) modeDefinition(ctx context.Context, elem *xdm.Element) (*mode
 		return nil, "", err
 	}
 
-	streamable, streamableStr, err := parseModeStreamable(elem)
+	streamable, streamableStr, err := parseStreamable(elem)
 	if err != nil {
 		return nil, "", err
 	}
@@ -350,7 +350,18 @@ func (c *compiler) modeDefinition(ctx context.Context, elem *xdm.Element) (*mode
 		return nil, "", err
 	}
 
-	md.UseAccumulators = c.modeAccumulatorNames(elem)
+	if _, present := elem.GetAttribute(nameUseAccumulators); present {
+		saved := c.pushElementNamespaces(ctx, elem)
+		names, err := c.accumulatorNames(elem)
+		c.nsBindings = saved
+
+		if err != nil {
+			return nil, "", err
+		}
+
+		list := strings.Join(names, " ")
+		md.UseAccumulators = &list
+	}
 
 	return md, streamableStr, nil
 }
@@ -408,32 +419,6 @@ func (c *compiler) modeDeclarationName(_ context.Context, elem *xdm.Element) (st
 	}
 
 	return modeQName(strings.Trim(raw, lexicon.XMLWhitespace), elem, errCodeXTSE0020)
-}
-
-func (c *compiler) modeAccumulatorNames(elem *xdm.Element) *string {
-	// Resolve accumulator QNames to expanded names for proper comparison
-	// across modules with different namespace prefixes.
-	rawUA := getAttr(elem, nameUseAccumulators)
-	_, hasUseAccumulators := elem.GetAttribute(nameUseAccumulators)
-
-	var useAccumulators *string
-
-	if hasUseAccumulators {
-		var resolvedParts []string
-
-		for tok := range strings.FieldsSeq(rawUA) {
-			if tok == lexicon.ModeAll {
-				resolvedParts = append(resolvedParts, tok)
-			} else {
-				resolvedParts = append(resolvedParts, resolveQName(tok, c.nsBindings))
-			}
-		}
-
-		s := strings.Join(resolvedParts, " ")
-		useAccumulators = &s
-	}
-
-	return useAccumulators
 }
 
 // mergeModeImportPrecedence inherits unspecified mode attributes while retaining
@@ -602,20 +587,18 @@ func compileFunctionChildren(childElem *xdm.Element) error {
 	return nil
 }
 
-func parseModeStreamable(elem *xdm.Element) (bool, string, error) {
-	streamableStr := strings.TrimSpace(getAttr(elem, nameStreamable))
-	streamable := false
-
-	if streamableStr != "" {
-		v, ok := parseXSDBool(streamableStr)
-		if !ok {
-			return false, streamableStr, staticError(errCodeXTSE0020, "invalid value %q for streamable on xsl:mode", streamableStr)
-		}
-
-		streamable = v
+func parseStreamable(elem *xdm.Element) (bool, string, error) {
+	raw, present := elem.GetAttribute(nameStreamable)
+	if !present {
+		return false, "", nil
 	}
 
-	return streamable, streamableStr, nil
+	streamable, ok := parseXSDBool(raw)
+	if !ok {
+		return false, "", staticError(errCodeXTSE0020, "invalid value %q for streamable on xsl:%s", raw, elem.LocalName())
+	}
+
+	return streamable, strings.Trim(raw, lexicon.XMLWhitespace), nil
 }
 
 func readModePolicies(elem *xdm.Element, md *modeDef) error {

@@ -169,7 +169,7 @@ func (ec *execContext) executeComputedElementContent(ctx context.Context, elem *
 	}
 
 	if err := ec.executeSequenceConstructor(ctx, inst.Body); err != nil {
-		return err
+		return ec.elementContentError(elem, inst.Validation, inst.TypeName, err)
 	}
 
 	if err := finishConstructedNamespaces(ctx, elem, inst.InheritNamespaces); err != nil {

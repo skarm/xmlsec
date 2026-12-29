@@ -57,3 +57,44 @@ func compareSaxonForwardSelection(t *testing.T, stylesheet, input string) {
 		t.Fatalf("streamed = %q, %v; Saxon grounded = %q", out.Bytes(), err, expected)
 	}
 }
+
+func TestCompareSaxonStreamableSiblingFocus(t *testing.T) {
+	compareSaxonForwardSelection(t, indexedStylesheet(), groupedStreamInput)
+	compareSaxonForwardSelection(t, groupedStylesheet("[@label][position() ge 2][1]"), groupedStreamInput)
+}
+
+func TestCompareSaxonStreamablePrefixChains(t *testing.T) {
+	for _, selection := range []string{
+		selectedPrefix + "[2]",
+		"/f:feed/f:batch[position() = 2 to 3]/f:g[@open='1'][position() mod 2 = 0]/f:row[1]",
+		"copy-of(" + selectedPrefix + ")[last()]",
+		"copy-of(" + selectedPrefix + ")[position() = last()-2 to last()-1]",
+		"copy-of(" + selectedPrefix + ")[last()-2 to last() = position()]",
+		"copy-of(" + selectedPrefix + ")[position() = last() to last()-1]",
+		"copy-of(" + selectedPrefix + ")[position() != last()-1 to last()]",
+		"copy-of(" + selectedPrefix + ")[position() > last()-2 to last()-1]",
+		"copy-of(" + selectedPrefix + ")[last()-position() le 1]",
+		"copy-of(" + selectedPrefix + ")[1 lt last()-position()]",
+		"copy-of(" + selectedPrefix + ")[last()-position() = 1 to 2]",
+		"copy-of(" + selectedPrefix + ")[last()-position() eq 0 or position() eq 1]",
+		"copy-of(" + selectedPrefix + ")[last()-position() eq 1][last()]",
+		"copy-of(" + selectedPrefix + ")[position() eq 1 or position() eq last()]",
+		"copy-of(" + selectedPrefix + ")[position() ne last() and @label!='b']",
+		"copy-of(" + selectedPrefix + ")[position() ge last()-2 and position() mod 2 = 0]",
+		"copy-of(" + selectedPrefix + ")[not(position() eq last() or last()-2 eq position())]",
+		"copy-of(" + selectedPrefix + ")[position() ge last()-7 and position() lt last()-1]",
+		"copy-of(" + selectedPrefix + ")[position() eq last() or @label='a'][last()-1]",
+		"copy-of(" + selectedPrefix + ")[position() eq last() or @label='a'][position() eq 2 and position() eq last()]",
+		"copy-of(" + selectedPrefix + ")[@label!='b'][position() eq 2 or position() eq last()]",
+		"copy-of(" + selectedPrefix + ")[last()-2]",
+		"copy-of(" + selectedPrefix + ")[position() ge last()-4][position() le last()-1][last()]",
+		"copy-of(" + selectedPrefix + ")[position() ge last()-2][position() ne 2][last()]",
+		"copy-of(" + selectedPrefix + ")[position() mod 2 = 0 to 0][last()-1]",
+		"copy-of(" + selectedPrefix + ")[position() ne last()-2][position() ge 2][1]",
+		"copy-of(" + selectedPrefix + ")[last()-2 lt position()]",
+		"copy-of(" + selectedPrefix + ")[position() != 1 to 2][2]",
+		"copy-of(" + selectedPrefix + ")[position() ne last()]",
+	} {
+		compareSaxonForwardSelection(t, focusStyle(selection), nestedStreamInput)
+	}
+}

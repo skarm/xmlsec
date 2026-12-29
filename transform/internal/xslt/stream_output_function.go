@@ -341,5 +341,5 @@ func documentRepetition(fn *xslFunction) bool {
 
 	v, ok := result.(xpath.VariableExpr)
 
-	return ok && v.Name == fn.Params[0].Name
+	return ok && seq.Select.StreamingVariableKey(v) == fn.Params[0].Name
 }

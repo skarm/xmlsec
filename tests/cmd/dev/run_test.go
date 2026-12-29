@@ -2013,9 +2013,7 @@ func TestQT3ResidualCauses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	residualRequired(t, "SAXON_CLASSPATH")
-	residualRequired(t, "SAXON20_CLASSPATH")
-	residualRequired(t, "SERIALIZATION_SCHEMA_DIR")
+	// Each independent control requires its own inputs at the point of use.
 	proofs := make([]qtResidualProof, 0, len(qtResidualCases()))
 	t.Cleanup(func() {
 		if file := os.Getenv("XMLSEC_QT3_PROOF_REPORT"); file != "" {
@@ -2264,14 +2262,14 @@ func qtResidualFormatControls(t *testing.T, options suiteOptions, item suiteCase
 
 func qtResidualTransform43Controls(t *testing.T, original residualCaseResult, proof *qtResidualProof) {
 	t.Helper()
-	if original.executionError() != nil || !strings.Contains(fmt.Sprint(original.AssertionError), "FODC0006") {
-		t.Fatal("expected assertion's document parse error", original.executionError(), original.AssertionError)
+	if original.executionError() != nil || original.AssertionError != nil {
+		t.Fatal("expected unchanged result map assertion to pass", original.executionError(), original.AssertionError)
 	}
 	assertions := requiredSuiteChild(t, original.Evaluation.item.node.child(suiteResultVariable), "all-of").Children
 	if len(assertions) != 4 {
 		t.Fatal("publisher assertion inventory changed")
 	}
-	for index := range 3 {
+	for index := range assertions {
 		if err := checkSuiteAssertion(t.Context(), original.Evaluation, assertions[index]); err != nil {
 			t.Fatal(index, err)
 		}
@@ -2311,22 +2309,23 @@ func qtResidualTransform43Controls(t *testing.T, original residualCaseResult, pr
 	if err != nil || residualSequenceText(t, filtered) != "true" {
 		t.Fatal("secondary map entry was lost", filtered, err)
 	}
-	proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "unchanged result map contains the required secondary document", Native: "true; first three exact catalog assertions also pass", Obligation: "FO31 16.3.2 serialized result map preserves secondary results; no reordering or publisher assertion rewrite"})
+	proof.Controls = append(proof.Controls, qtResidualProofControl{Name: "unchanged result map contains the required secondary document", Native: "true; all four catalog assertions pass", Obligation: "FO31 16.3.2 serialized result map preserves secondary results; secondary URIs precede the implicit principal"})
 }
 
 func qtResidualSerializationControls(t *testing.T, options suiteOptions, item suiteCase, original residualCaseResult, proof *qtResidualProof) {
 	t.Helper()
-	if original.AssertionError == nil {
-		t.Fatal("the original catalog assertion unexpectedly passed")
+	duplicate := proof.Name == "serialize-xml-025b"
+	if duplicate != (original.AssertionError == nil) {
+		t.Fatal("unexpected publisher assertion outcome", original.AssertionError)
 	}
 	for _, version := range []string{suiteVersion30, suiteVersion31} {
 		options.version = version
 		value := evaluateResidualCase(t, options, item)
 		want := ""
-		if version == suiteVersion30 {
-			want = "SEPM0017"
-		} else if proof.Name == "serialize-xml-025b" {
+		if duplicate {
 			want = "SEPM0019"
+		} else if version == suiteVersion30 {
+			want = "SEPM0017"
 		}
 		code := residualErrorCode(value.executionError())
 		if code != want || want == "" && value.executionError() != nil {
@@ -3328,46 +3327,34 @@ func runXSLTResidualCompetingErrors(t *testing.T, directory string) {
 			}
 		})
 	}
-	for _, test := range []struct {
-		name   string
-		file   string
-		code   string
-		before string
-		after  string
-	}{
-		{"accumulator-038", "tests/decl/accumulator/_accumulator-test-set.xml", "XTDE0040", `name="main"`, `name="main" visibility="public"`},
-		{"package-200", "tests/decl/package/_package-test-set.xml", "XTSE0020", `package-version="'1.0.0'"`, `package-version="1.0.0"`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			item := loadPinnedResidualCase(t, directory, suiteXSLT, test.file, test.name)
-			options := suiteOptions{
-				kind: suiteXSLT, directory: directory, version: suiteVersion30,
-				schemaAware: true, xsdVersion: suiteVersion10, timeout: time.Second, limitsProfile: "default",
+	options := schemaResidualOptions(directory)
+	t.Run("accumulator-038", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/accumulator/_accumulator-test-set.xml", "accumulator-038")
+		for _, result := range []residualCaseResult{
+			evaluateResidualCase(t, options, item),
+			evaluateXSLTResidualSourceVariant(t, options, item, `name="main"`, `name="main" visibility="public"`),
+		} {
+			if result.AssertionError != nil || residualErrorCode(result.executionError()) != "XPTY0004" {
+				t.Fatal("incompatible accumulator rule", result.executionError(), result.AssertionError)
 			}
-			t.Run("original", func(t *testing.T) {
-				original := evaluateResidualCase(t, options, item)
-				if original.AssertionError == nil || residualErrorCode(original.executionError()) != test.code {
-					t.Fatal("original independently forbidden construct", original.executionError(), original.AssertionError, test.code)
-				}
-			})
-			t.Run("remove-first-error", func(t *testing.T) {
-				controlled := evaluateXSLTResidualSourceVariant(t, options, item, test.before, test.after)
-				if test.name == "package-200" {
-					if controlled.executionError() != nil {
-						t.Fatal("the supplied package matches the corrected range", controlled.executionError())
-					}
-					value, err := controlled.Evaluation.assertionValue(t.Context(), `exists(/ok)`, nil)
-					if err != nil || residualSequenceText(t, value) != suiteTrue {
-						t.Fatal("the corrected version selects the supplied package", value, err)
-					}
-					return
-				}
-				if controlled.PrepareError != nil || controlled.AssertionError != nil {
-					t.Fatal("removing the first forbidden construct must expose the unchanged expected error", controlled.executionError(), controlled.AssertionError)
-				}
-			})
-		})
-	}
+		}
+		controlled := evaluateXSLTResidualSourceVariant(t, options, item, `$value, name(.)`, `$value, string-length(name(.))`)
+		if residualErrorCode(controlled.executionError()) != "XTDE0040" {
+			t.Fatal("a well-typed accumulator leaves the private template inaccessible", controlled.executionError())
+		}
+	})
+	t.Run("package-200", func(t *testing.T) {
+		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/package/_package-test-set.xml", "package-200")
+		requireOriginalError(t, options, item, "XTSE0020")
+		controlled := evaluateXSLTResidualSourceVariant(t, options, item, `package-version="'1.0.0'"`, `package-version="1.0.0"`)
+		if controlled.executionError() != nil {
+			t.Fatal("the supplied package matches the corrected range", controlled.executionError())
+		}
+		value, err := controlled.Evaluation.assertionValue(t.Context(), `exists(/ok)`, nil)
+		if err != nil || residualSequenceText(t, value) != suiteTrue {
+			t.Fatal("the corrected version selects the supplied package", value, err)
+		}
+	})
 }
 
 func runXSLTBasicMergeErrorPrecedence(t *testing.T, directory string) {
@@ -3861,7 +3848,6 @@ func runXSLTResidualMetadataControls(t *testing.T, directory string) {
 		code    string
 	}{
 		{"analyze-string-097a", "tests/insn/analyze-string/_analyze-string-test-set.xml", suiteVersion30, ""},
-		{"static-013c", "tests/attr/static/_static-test-set.xml", suiteVersion30, ""},
 		{"format-number-070", "tests/fn/format-number/_format-number-test-set.xml", suiteVersion20, "XTDE0040"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -3890,12 +3876,6 @@ func runXSLTResidualMetadataControls(t *testing.T, directory string) {
 					t.Fatal("prefix-independent comparison must still reject the wrong expanded namespace")
 				}
 				return
-			case "static-013c":
-				parameter := controlled.node.child("test").child(suiteParam)
-				if parameter.attr("as") != "xs:string" || parameter.attr("select") != "111" {
-					t.Fatal("the pinned documentation-only type must remain unchanged")
-				}
-				setXSLTResidualAttribute(parameter, "select", "xs:string(111)")
 			case "format-number-070":
 				invocation := controlled.node.child("test")
 				var entries []*suiteNode
@@ -3942,6 +3922,13 @@ func runXSLTResidualSingleCorrections(t *testing.T, directory string) {
 			original := evaluateResidualCase(t, options, item)
 			if (original.AssertionError == nil) != (test.name == "override-f-020" || test.name == "context-item-903") || residualErrorCode(original.executionError()) != test.code {
 				t.Fatal("original selected REC outcome", original.executionError(), original.AssertionError, test.code)
+			}
+			if test.name == "evaluate-042" {
+				outcome := suiteOutcome{Status: suiteFailed}
+				recordSuiteFailure(&outcome, original.executionError(), original.AssertionError)
+				if outcome.ErrorCode != "XTDE3160" || outcome.TargetExpressionErrorCode != "XPST0008" {
+					t.Fatal("wrong error hierarchy", outcome)
+				}
 			}
 			before, after := test.before, test.after
 			if test.name == "override-f-020" {
@@ -4274,6 +4261,20 @@ func xsltResidualXMLTokens(t *testing.T, raw []byte, dropWhitespace, expanded bo
 	return tokens
 }
 
+func checkExpectedLayout(t *testing.T, raw []byte, want int) {
+	t.Helper()
+	tokens := xsltResidualXMLTokens(t, bytes.Trim(raw, " \t\n\r"), false, true)
+	count := 0
+	for i, token := range tokens {
+		if i > 0 && i < len(tokens)-1 && strings.HasPrefix(token, "T") && strings.Trim(token[1:], " \t\n\r") == "" {
+			count++
+		}
+	}
+	if count != want {
+		t.Fatalf("expected XML has %d layout nodes, want %d", count, want)
+	}
+}
+
 func runXSLTResidualWhitespace(t *testing.T, directory string) {
 	t.Helper()
 	const ignorableDTD = -1
@@ -4335,6 +4336,10 @@ func runXSLTResidualWhitespace(t *testing.T, directory string) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				checkExpectedLayout(t, expected, map[string]int{
+					"type-0114": 10, "as-1303": 7, "as-1304": 9,
+					"attribute-set-1508": 2, "attribute-set-1509": 2, "function-1701": 16,
+				}[test.name])
 				for _, expanded := range []bool{false, true} {
 					if !slices.Equal(xsltResidualXMLTokens(t, actualXML, false, expanded), xsltResidualXMLTokens(t, expected, true, expanded)) {
 						t.Fatal("the publisher/native difference must consist only of whitespace text nodes", string(actualXML), string(expected))

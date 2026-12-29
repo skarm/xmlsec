@@ -239,6 +239,11 @@ Cancellation and resource failures propagate through `xsl:try`, callbacks and
 nested transformations. Use `errors.Is` for `ErrInput`, `ErrUnsupported`,
 `ErrLimit` and context errors. `*transform.Error` provides `Operation`, local
 `Code`, expanded `CodeName()` and messages emitted before failure.
+For an invalid XPath target in `xsl:evaluate`, `CodeName()` and
+`xsl:catch` use XTDE3160. `TargetExpressionErrorCode()` returns the
+underlying XPath diagnostic, such as XPST0008 for an unbound variable.
+It returns a zero `Name` for unrelated failures, including dynamic errors
+raised while running a successfully compiled expression.
 
 Ordinary XSLT uses materialized trees. The separate
 `CompileStreamableXSLT` entry point admits the documented forward-selection

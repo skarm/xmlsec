@@ -26,6 +26,21 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 	}
 	// Only compare results. Never apply source corrections to an original run.
 	options.expectations.cases = reviewed.cases
+	for _, tc := range []struct{ name, names string }{
+		{"accumulator-033s", " a "},
+		{"accumulator-042", "section-nr"},
+		{"accumulator-043", "histogram"},
+		{"accumulator-069", "item1-count subitem groups"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/decl/accumulator/_accumulator-test-set.xml", tc.name)
+			streamingOriginal(t, options, item, "XTSE3300")
+			control := evaluateXSLTResidualSourceVariant(t, options, item, `use-accumulators="`+tc.names+`"`, `use-accumulators="#all"`)
+			if control.executionError() != nil || control.AssertionError != nil {
+				t.Fatal(control.executionError(), control.AssertionError)
+			}
+		})
+	}
 	t.Run("si-copy-of-801", func(t *testing.T) {
 		item := loadPinnedResidualCase(t, directory, suiteXSLT, "tests/strm/si-copy-of/_si-copy-of-test-set.xml", "si-copy-of-801")
 		original := streamingOriginal(t, options, item, "")
@@ -43,6 +58,19 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 		control := evaluateXSLTResidualSourceVariant(t, options, item, `use-accumulators="cities-counter"`, "")
 		if residualErrorCode(control.executionError()) != "XTSE3195" {
 			t.Fatal(control.executionError())
+		}
+		// Keep both counters and the original key expressions. Give both
+		// accumulators streamable declarations and supply the second source
+		// by URI so it may name its accumulator (XTSE3300 and XTSE3195).
+		fixed := evaluateXSLTResidualSourceEdit(t, options, item, func(raw []byte) []byte {
+			raw = bytes.ReplaceAll(raw, []byte(`as="xs:integer" initial-value="0"`), []byte(`as="xs:integer" initial-value="0" streamable="yes"`))
+			return bytes.Replace(raw, []byte(`for-each-item="doc('weather-SE.xml')"`), []byte(`for-each-source="'weather-SE.xml'"`), 1)
+		})
+		if fixed.executionError() != nil || fixed.AssertionError != nil {
+			t.Fatal(fixed.executionError(), fixed.AssertionError)
+		}
+		if !fixed.Evaluation.result.StreamedSourceDocument() {
+			t.Fatal("expected the cities source to be streamed")
 		}
 	})
 	layout := regexp.MustCompile(`>[ \t\r\n]+<`)
@@ -63,6 +91,7 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 			checkLayoutNodes(t, original.Evaluation, 0)
 			assertion := cloneResidualNode(item.node.child(suiteResultVariable))
 			expected := assertion.child("all-of").child("assert-xml")
+			checkExpectedLayout(t, []byte(expected.Text), [...]int{14, 14, 4, 4, 4, 4, 3, 3, 3}[i-1])
 			expected.Text = layout.ReplaceAllString(expected.Text, "><")
 			if err := checkSuiteAssertion(t.Context(), original.Evaluation, assertion); err != nil {
 				t.Fatal(err)
@@ -83,8 +112,8 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 		{"si-copy-117", "strm/si-copy", "XTTE1540", `select="/*/*/@version" type="xs:date"`, `select="/*/*/@version" type="xs:decimal"`, `/out/@version = 2.1`},
 		{"si-copy-of-117", "strm/si-copy-of", "XTTE1540", `select="/*/*/@version" type="xs:date"`, `select="/*/*/@version" type="xs:decimal"`, `/out/@version = 2.1`},
 		{"si-result-document-024", "strm/si-result-document", "", `href="d-024.xml" validation="lax"`, `href="d-024.xml" validation="strip"`, ""},
-		{"si-fork-814", "strm/si-fork", "XQDY0137", `select="'country'"`, `select="'extra'"`, `exists(/out/country[@name][@cities][@pop])`},
-		{"sx-MapExpr-007", "strm/sx-MapExpr", "XQDY0137", `$a : string(PUBLISHER)`, `'publisher' : string(PUBLISHER)`, `exists(/out/book[@publisher != ''])`},
+		{"si-fork-814", "strm/si-fork", "XTDE3365", `select="'country'"`, `select="'extra'"`, `exists(/out/country[@name][@cities][@pop])`},
+		{"sx-MapExpr-007", "strm/sx-MapExpr", "XTDE3365", `$a : string(PUBLISHER)`, `'publisher' : string(PUBLISHER)`, `exists(/out/book[@publisher != ''])`},
 		{"si-fork-953", "strm/si-fork", "", `<xsl:sort select="position()"/>`, "", `deep-equal(/out/in ! count(AUTHOR), (1,4,1))`},
 		{"su-shallow-descent-903", "strm/su-shallow-descent", "", `(1 to 5) ! $n`, `$n`, `count(/out/BOOKLIST) = 1`},
 	} {
@@ -93,6 +122,20 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 			item := loadPinnedResidualCase(t, directory, suiteXSLT, file, test.name)
 			original := streamingOriginal(t, options, item, test.code)
 			switch test.name {
+			case "accumulator-054":
+				checkLayoutNodes(t, original.Evaluation, 7)
+			case "su-absorbing-201":
+				checkLayoutNodes(t, original.Evaluation, 5)
+			case "su-absorbing-204":
+				checkLayoutNodes(t, original.Evaluation, 6)
+			case "si-for-each-807":
+				secondary := *original.Evaluation
+				uri, err := resolveSuiteURI(original.Environment.baseOutputURI, "student001.xml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				secondary.sequence = secondary.result.Secondary()[uri]
+				checkLayoutNodes(t, &secondary, 20)
 			case "sf-reverse-001":
 				requireStreamValue(t, original, `/out = "1 1.1 1.2 1.2.1 1.2.2 1.3"`)
 			case "si-fork-953":
@@ -100,6 +143,13 @@ func runXSLTStreamingControls(t *testing.T, directory string) {
 			case "su-shallow-descent-903":
 				requireStreamValue(t, original, `count(/out/BOOKLIST) = 5 and (every $b in /out/BOOKLIST satisfies deep-equal($b,/out/BOOKLIST[1]))`)
 			case "si-result-document-024":
+				nonSchema := options
+				nonSchema.schemaAware = false
+				untyped := evaluateXSLTResidualSourceEdit(t, nonSchema, item, func(raw []byte) []byte { return raw })
+				if untyped.executionError() != nil || untyped.AssertionError != nil {
+					t.Fatal(untyped.executionError(), untyped.AssertionError)
+				}
+
 				secondary := *original.Evaluation
 				uri, err := resolveSuiteURI(original.Environment.baseOutputURI, "d-024.xml")
 				if err != nil {
@@ -161,20 +211,25 @@ func streamingOriginal(t *testing.T, options suiteOptions, item suiteCase, code 
 	if residualErrorCode(e.err) != code || (e.err != nil && code == "") {
 		t.Fatal("expected code", code, e.err)
 	}
-	if err := checkSuiteAssertion(ctx, e, item.node.child(suiteResultVariable)); err == nil {
-		t.Fatal("original assertion unexpectedly passed")
-	}
+	publisher := item.node.child(suiteResultVariable)
+	publisherErr := checkSuiteAssertion(ctx, e, publisher)
 	key := suiteExpectationKey{file: item.file, name: item.node.attr("name")}
 	correction := options.expectations.cases[key]
-	if correction == nil {
-		t.Fatal("missing reviewed expectation", key)
-	}
-	assertion, err := bindCorrectedExpectation(correction, item.node.child(suiteResultVariable))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := checkSuiteAssertion(ctx, e, assertion); err != nil {
-		t.Fatal("reviewed result", err)
+	if code == "XTDE3365" {
+		if publisherErr != nil || correction != nil {
+			t.Fatal("duplicate key must pass the unmodified publisher assertion", publisherErr, correction)
+		}
+	} else {
+		if publisherErr == nil || correction == nil {
+			t.Fatal("expected a reviewed difference", key, publisherErr)
+		}
+		assertion, err := bindCorrectedExpectation(correction, publisher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSuiteAssertion(ctx, e, assertion); err != nil {
+			t.Fatal("reviewed result", err)
+		}
 	}
 	if strings.HasPrefix(code, "XTSE") {
 		if outcome.Streaming.CompilationErrorCode != code || outcome.Streaming.Execution != suiteStreamNotRun {

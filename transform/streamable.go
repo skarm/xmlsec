@@ -11,19 +11,19 @@ import (
 	"github.com/skarm/xmlsec/internal/streamio"
 	"github.com/skarm/xmlsec/internal/transform/xdm"
 	"github.com/skarm/xmlsec/internal/transform/xpath"
+	"github.com/skarm/xmlsec/internal/tree"
 )
 
 // StreamableStylesheet is a statically admitted XSLT 3.0 stylesheet. Its
-// initial mode reads a forward child path once and grounds each selected
-// element with copy-of() before applying the ordinary rendering mode.
+// initial mode reads a forward child path once and grounds elements
+// with copy-of() before applying the ordinary rendering mode.
 type StreamableStylesheet struct {
-	style      *Stylesheet
-	path       []document.Name
-	filter     []streamAttributePredicate
-	filterWork int
-	render     Name
-	before     string
-	after      string
+	style  *Stylesheet
+	path   []streamSelectionStep
+	render Name
+	before string
+	after  string
+	copies []streamCopyStep
 }
 
 // StreamableOptions bounds one complete streamed invocation. Zero limits use
@@ -53,8 +53,8 @@ func validateStreamSourceURI(sourceURI string) error {
 
 // CompileStreamableXSLT admits the supported guaranteed-streamable stylesheet
 // form. It requires a streamable default mode, an absolute child-name path
-// with optional attribute predicates on its final step, a single consuming
-// copy-of(.) per item, a grounded rendering mode and UTF-8 text output.
+// with restricted attribute and position tests, a single consuming
+// copy-of operation, a grounded rendering mode and UTF-8 text output.
 // Other stylesheet forms return ErrUnsupported.
 func (e *Engine) CompileStreamableXSLT(ctx context.Context, source []byte, options XSLTOptions) (*StreamableStylesheet, error) {
 	ctx, cancel, err := e.invocation(ctx)
@@ -98,8 +98,8 @@ func (e *Engine) CompileStreamableXSLT(ctx context.Context, source []byte, optio
 }
 
 // Write streams from src to dst without materializing the enclosing source or
-// all result items. Individual lexical tokens, ancestor context, one grounded
-// record and its rendering remain bounded. A late error can leave written
+// all result items. A terminal filter on copies may retain up to eight additional
+// bounded records while reading the next. A late error can leave written
 // bytes. The caller owns both streams.
 func (s *StreamableStylesheet) Write(ctx context.Context, dst io.Writer, src io.Reader, options StreamableOptions) (int64, error) {
 	if s == nil || s.style == nil || nilcheck.IsNil(src) || nilcheck.IsNil(dst) ||
@@ -132,27 +132,15 @@ func (s *StreamableStylesheet) Write(ctx context.Context, dst io.Writer, src io.
 		return writer.Written, wrap(opStreamXSLT, err)
 	}
 
-	records := document.RecordOptions{
-		Path: s.path, Limits: s.style.recordLimits(options.RecordLimits),
+	records := tree.RecordOptions{
+		Limits:        s.style.recordLimits(options.RecordLimits),
 		MaxInputBytes: options.MaxInputBytes, MaxRecords: options.MaxRecords,
 	}
+	if len(s.path) > records.Limits.MaxDepth {
+		return writer.Written, wrap(opStreamXSLT, ErrLimit)
+	}
 
-	err = engine.inputParseOptions().ReadRecords(ctx, src, records, func(record *document.Document) error {
-		// Reserve the full predicate cost even when a branch short-circuits
-		// or the candidate produces no rendered output.
-		if err := xpath.Charge(ctx, s.filterWork); err != nil {
-			return err
-		}
-
-		element := record.Root()
-		for _, predicate := range s.filter {
-			if !predicate(element) {
-				return nil
-			}
-		}
-
-		return s.writeGrounded(ctx, &writer, record, options.Dynamic)
-	})
+	err = s.readSelection(ctx, src, records, &writer, options.Dynamic)
 	if err != nil {
 		return writer.Written, wrap(opStreamXSLT, err)
 	}
@@ -160,6 +148,177 @@ func (s *StreamableStylesheet) Write(ctx context.Context, dst io.Writer, src io.
 	_, err = writer.WriteString(s.after)
 
 	return writer.Written, wrap(opStreamXSLT, err)
+}
+
+func (s *StreamableStylesheet) readSelection(ctx context.Context, src io.Reader, records tree.RecordOptions, writer io.Writer, dynamic DynamicContext) error {
+	focus := streamPathFocus{ctx: ctx, path: s.path, counters: make([][]int, len(s.path)), fresh: make([]bool, len(s.path))}
+	for i, step := range s.path {
+		if step.positional {
+			focus.counters[i] = make([]int, len(step.filters))
+		}
+	}
+
+	hooks := tree.NestedRecordHooks{Start: focus.start, End: focus.end, Text: func(bool) error { return nil }}
+
+	render := func(record *document.Document) error {
+		return s.writeGrounded(ctx, writer, record, dynamic)
+	}
+
+	// Wire callbacks backwards, then drain in selection order at EOF.
+	stages := make([]streamCopyPipeline, len(s.copies))
+	for i := len(stages) - 1; i >= 0; i-- {
+		plan := &s.copies[i]
+		stages[i] = streamCopyPipeline{plan: plan, render: render, before: make([]int, len(plan.before.filters))}
+		render = stages[i].push(ctx)
+	}
+
+	err := s.style.engine.inputParseOptions().ReadNestedRecords(ctx, src, records, hooks, func(record *document.Document) error {
+		accepted, err := focus.accept(tree.Root(record).Attrs)
+		if err != nil || !accepted {
+			return err
+		}
+
+		return render(record)
+	})
+	if err != nil {
+		return err
+	}
+
+	for i := range stages {
+		stage := &stages[i]
+		for j, record := range stage.pending {
+			stage.pending[j] = nil
+			if err := stage.emit(record, len(stage.pending)-j-1); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// Mutable state belongs to this invocation, never to the compiled plan.
+type streamCopyPipeline struct {
+	plan     *streamCopyStep
+	position int
+	pending  []*document.Document
+	before   []int
+	render   func(*document.Document) error
+}
+
+func (p *streamCopyPipeline) push(ctx context.Context) func(*document.Document) error {
+	return func(record *document.Document) error {
+		accepted, err := p.plan.before.accepts(ctx, tree.Root(record).Attrs, p.before)
+		if err != nil || !accepted {
+			return err
+		}
+
+		if p.plan.keep == nil {
+			return p.render(record)
+		}
+
+		if err = xpath.Charge(ctx, p.plan.work); err != nil {
+			return err
+		}
+
+		if len(p.pending) == p.plan.window {
+			if err = p.emit(p.pending[0], p.plan.window); err != nil {
+				return err
+			}
+
+			copy(p.pending, p.pending[1:])
+			p.pending = p.pending[:len(p.pending)-1]
+		}
+
+		p.pending = append(p.pending, record)
+
+		return nil
+	}
+}
+
+func (p *streamCopyPipeline) emit(record *document.Document, distance int) error {
+	// Records leave this window in input order, including at EOF.
+	p.position++
+	if !p.plan.keep(streamCandidate{attrs: tree.Root(record).Attrs, position: p.position, distance: distance}) {
+		return nil
+	}
+
+	return p.render(record)
+}
+
+// depth counts open, ungrounded elements. matched is the length of the
+// accepted path prefix. A rejected subtree must not change sibling focus.
+type streamPathFocus struct {
+	ctx      context.Context
+	path     []streamSelectionStep
+	counters [][]int
+	fresh    []bool
+	depth    int
+	matched  int
+}
+
+func (f *streamPathFocus) start(name tree.Name, attrs []tree.Attribute) (bool, error) {
+	if f.depth == f.matched && f.path[f.depth].name == name {
+		if f.depth == len(f.path)-1 {
+			// A grounded record has no End callback. Check final predicates
+			// only after applying record size and count limits.
+			return true, nil
+		}
+
+		accepted, err := f.accept(attrs)
+		if err != nil {
+			return false, err
+		}
+
+		if accepted {
+			f.matched++
+			f.fresh[f.matched] = true
+		}
+	}
+
+	f.depth++
+
+	return false, nil
+}
+
+func (f *streamPathFocus) end() error {
+	f.depth--
+	f.matched = min(f.depth, f.matched)
+
+	return nil
+}
+
+func (f *streamPathFocus) accept(attrs []tree.Attribute) (bool, error) {
+	// Reset only when evaluating a candidate. Empty groups cost no work
+	// proportional to the number of filters on their children.
+	if f.fresh[f.depth] {
+		clear(f.counters[f.depth])
+		f.fresh[f.depth] = false
+	}
+
+	return f.path[f.depth].accepts(f.ctx, attrs, f.counters[f.depth])
+}
+
+func (s streamSelectionStep) accepts(ctx context.Context, attrs []document.Attribute, positions []int) (bool, error) {
+	// Reserve the full predicate cost even when a branch short-circuits.
+	if err := xpath.Charge(ctx, s.work); err != nil {
+		return false, err
+	}
+
+	candidate := streamCandidate{attrs: attrs}
+
+	for i, filter := range s.filters {
+		if positions != nil {
+			positions[i]++
+			candidate.position = positions[i]
+		}
+
+		if !filter(candidate) {
+			return false, nil
+		}
+	}
+
+	return true, nil
 }
 
 func (s *StreamableStylesheet) writeGrounded(ctx context.Context, writer io.Writer, record *document.Document, dynamic DynamicContext) error {

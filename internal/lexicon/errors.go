@@ -34,4 +34,5 @@ const (
 	// operand's type is not appropriate for the operation. Used by xpath
 	// internally and asserted by both xpath and xslt test fixtures.
 	ErrXPTY0004 = "XPTY0004" // type mismatch
+	ErrXTDE3365 = "XTDE3365" // duplicate key in an XSLT map instruction or constructor
 )

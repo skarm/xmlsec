@@ -152,24 +152,27 @@ type suiteOptions struct {
 }
 
 type suiteOutcome struct {
-	Streaming              *suiteStreamingDiagnostic `json:"streaming_diagnostic,omitempty"`
-	Set                    string                    `json:"set"`
-	Name                   string                    `json:"name"`
-	File                   string                    `json:"file"`
-	Status                 string                    `json:"status"`
-	Kind                   string                    `json:"kind,omitempty"`
-	Reason                 string                    `json:"reason,omitempty"`
-	ErrorCode              string                    `json:"error_code,omitempty"`
-	FailureCause           string                    `json:"failure_cause,omitempty"`
-	FailureSignature       string                    `json:"failure_signature,omitempty"`
-	ExecutionVersion       string                    `json:"execution_version,omitempty"`
-	ApplicabilityIssues    []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
-	TimedOut               bool                      `json:"timed_out,omitempty"`
-	CorrectedExpectation   bool                      `json:"corrected_expectation,omitempty"`
-	CorrectedSource        bool                      `json:"corrected_source,omitempty"`
-	CorrectedApplicability bool                      `json:"corrected_applicability,omitempty"`
-	StreamedSourceDocument bool                      `json:"streamed_source_document,omitempty"`
-	StreamedPrincipal      bool                      `json:"streamed_principal_source,omitempty"`
+	Streaming                 *suiteStreamingDiagnostic `json:"streaming_diagnostic,omitempty"`
+	Set                       string                    `json:"set"`
+	Name                      string                    `json:"name"`
+	File                      string                    `json:"file"`
+	Status                    string                    `json:"status"`
+	Kind                      string                    `json:"kind,omitempty"`
+	Reason                    string                    `json:"reason,omitempty"`
+	ErrorCode                 string                    `json:"error_code,omitempty"`
+	TargetExpressionErrorCode string                    `json:"target_expression_error_code,omitempty"`
+	FailureCause              string                    `json:"failure_cause,omitempty"`
+	FailureSignature          string                    `json:"failure_signature,omitempty"`
+	ExecutionVersion          string                    `json:"execution_version,omitempty"`
+	ExpectedErrorCode         string                    `json:"expected_error_code,omitempty"`
+	ApplicabilityIssues       []suiteApplicabilityIssue `json:"applicability_issues,omitempty"`
+	TimedOut                  bool                      `json:"timed_out,omitempty"`
+	WrongError                bool                      `json:"wrong_error,omitempty"`
+	CorrectedExpectation      bool                      `json:"corrected_expectation,omitempty"`
+	CorrectedSource           bool                      `json:"corrected_source,omitempty"`
+	CorrectedApplicability    bool                      `json:"corrected_applicability,omitempty"`
+	StreamedSourceDocument    bool                      `json:"streamed_source_document,omitempty"`
+	StreamedPrincipal         bool                      `json:"streamed_principal_source,omitempty"`
 }
 
 func (options suiteOptions) languageName() string {
@@ -1178,6 +1181,12 @@ func finishSuiteCase(ctx context.Context, options suiteOptions, item suiteCase, 
 			result.Kind = suiteHarnessFailure
 		} else if errors.Is(evaluation.err, transform.ErrUnsupported) {
 			result.Kind = "unsupported-profile"
+		} else if options.kind == suiteXSLT && !result.CorrectedExpectation {
+			if detail, ok := errors.AsType[*transform.Error](evaluation.err); ok && detail.Code != "" {
+				verdict, expected := suiteXSLTErrorVerdict(assertion, detail.Code)
+				result.WrongError = verdict == suiteWrongError
+				result.ExpectedErrorCode = expected
+			}
 		}
 	} else {
 		result.Status = suitePassed
@@ -1229,6 +1238,8 @@ func recordSuiteFailure(result *suiteOutcome, executionErr, assertionErr error) 
 	for _, err := range []error{executionErr, assertionErr} {
 		if detail, ok := errors.AsType[*transform.Error](err); ok && detail.Code != "" {
 			result.ErrorCode = detail.Code
+			result.TargetExpressionErrorCode = detail.TargetExpressionErrorCode().Local
+
 			break
 		}
 	}

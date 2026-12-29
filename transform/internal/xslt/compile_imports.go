@@ -81,19 +81,19 @@ func (c *compiler) moduleResultPrefixExcludes(root *xdm.Element, inScope map[str
 		}
 	}
 
-	if erp == lexicon.ModeAll {
+	if strings.Trim(erp, lexicon.XMLWhitespace) == lexicon.ModeAll {
 		for _, uri := range inScope {
 			if uri != "" {
 				out[uri] = struct{}{}
 			}
 		}
 	} else if erp != "" {
-		for prefix := range strings.FieldsSeq(erp) {
+		for prefix := range namespacePrefixes(erp) {
 			addPrefix(prefix)
 		}
 	}
 
-	for prefix := range strings.FieldsSeq(eep) {
+	for prefix := range namespacePrefixes(eep) {
 		addPrefix(prefix)
 	}
 
@@ -767,7 +767,7 @@ func expandSimplifiedModule(ctx context.Context, doc *xdm.Document, root *xdm.El
 	}
 	// Extraction loses ancestor xml:space. Keep it on the synthetic wrapper so
 	// re-normalization preserves the same text without adding an LRE attribute.
-	if space := inheritedStylesheetXMLSpace(root.Parent()); space != "" {
+	if space := inheritedXMLSpace(root.Parent()); space != "" {
 		wrapper.Attrs = append(wrapper.Attrs, tree.Attribute{Name: tree.Name{Space: lexicon.NamespaceXML, Local: lexicon.AttrSpace}, Prefix: lexicon.PrefixXML, Value: space})
 	}
 
@@ -795,18 +795,6 @@ func expandSimplifiedModule(ctx context.Context, doc *xdm.Document, root *xdm.El
 	prepared.SetURL(doc.URL())
 
 	return prepared, nil
-}
-
-func inheritedStylesheetXMLSpace(node xdm.Node) string {
-	for ; node != nil; node = node.Parent() {
-		if elem, ok := node.(*xdm.Element); ok {
-			if space, present := elem.GetAttributeNS(lexicon.AttrSpace, lexicon.NamespaceXML); present {
-				return space
-			}
-		}
-	}
-
-	return ""
 }
 
 // resolveModuleURI resolves an xsl:include / xsl:import href (with any fragment

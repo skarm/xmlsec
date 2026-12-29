@@ -128,9 +128,28 @@ func (ss *Stylesheet) documentInspection(e *xpath.Expression) bool {
 	return ok
 }
 
+// Inlining the copy bypasses normal argument conversion. Accept only
+// parameter types that always admit the single input document.
+func acceptsAnyDocument(t xdm.SequenceType) bool {
+	switch test := t.ItemTest.(type) {
+	case xdm.AnyItemTest:
+		return true
+	case xdm.TypeTest:
+		return test.Kind == xdm.NodeKindNode
+	case xdm.DocumentTest:
+		return test.Inner == nil
+	}
+
+	return false
+}
+
 func (ss *Stylesheet) documentCopyPath(e *xpath.Expression, call xpath.FunctionCall) *xpath.Expression {
 	fn := ss.functions[funcKey{Name: e.StreamingFunctionName(call), Arity: 1}]
 	if fn == nil || fn.Cache || len(fn.Body) != 1 || fn.As != "" {
+		return nil
+	}
+
+	if len(fn.paramTypes) != 1 || !acceptsAnyDocument(fn.paramTypes[0]) {
 		return nil
 	}
 
@@ -158,7 +177,7 @@ func (ss *Stylesheet) documentCopyPath(e *xpath.Expression, call xpath.FunctionC
 	}
 
 	param, ok := expr.Filter.(xpath.VariableExpr)
-	if !ok || param.Name != fn.Params[0].Name {
+	if !ok || copyInst.Select.StreamingVariableKey(param) != fn.Params[0].Name {
 		return nil
 	}
 
@@ -404,7 +423,7 @@ func (ss *Stylesheet) partitionedFunction(e *xpath.Expression, call xpath.Functi
 	}
 
 	param, ok := path.Filter.(xpath.VariableExpr)
-	if !ok || param.Name != fn.Params[0].Name {
+	if !ok || seq.Select.StreamingVariableKey(param) != fn.Params[0].Name {
 		return false
 	}
 

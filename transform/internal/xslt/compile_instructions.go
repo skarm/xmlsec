@@ -432,7 +432,7 @@ func (c *compiler) setInstructionExtensionURIs(elem *xdm.Element) {
 	newExtURIs := make(map[string]struct{})
 	maps.Copy(newExtURIs, c.extensionURIs)
 
-	for prefix := range strings.FieldsSeq(eep) {
+	for prefix := range namespacePrefixes(eep) {
 		if prefix == lexicon.ModeDefault {
 			prefix = ""
 		}

@@ -19,6 +19,10 @@ func streamMergeAccumulatorAction(body []instruction) bool {
 		var children []instruction
 
 		switch value := inst.(type) {
+		case *variableInst:
+			if !streamMergeGroupBinding(value.Select) {
+				return false
+			}
 		case *literalTextInst, *textInst:
 		case *valueOfInst:
 			children = value.Body
@@ -46,6 +50,38 @@ func streamMergeAccumulatorAction(body []instruction) bool {
 	}
 
 	return true
+}
+
+// A local binding to the current group or a self-axis subset cannot
+// retain anything beyond the group. The action scope is popped before
+// releaseStreamMergeItems. Output instructions are still checked separately.
+func streamMergeGroupBinding(expr *xpath.Expression) bool {
+	if expr == nil {
+		return false
+	}
+
+	syntax := expr.AST()
+	if path, ok := syntax.(xpath.PathExpr); ok {
+		if path.Path == nil || path.Path.Absolute || len(path.Path.Steps) != 1 {
+			return false
+		}
+
+		step := path.Path.Steps[0]
+		if step.Axis != xpath.AxisSelf || len(step.Predicates) != 0 {
+			return false
+		}
+
+		syntax = path.Filter
+	}
+
+	call, ok := forkFunctionCall(syntax)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+
+	name, builtin := expr.StreamingFunction(call)
+
+	return builtin && name == lexicon.FnCurrentMergeGroup
 }
 
 func (ec *execContext) planStreamMergeAccumulators(source *mergeSource, path []tree.RecordStep) (bool, bool) {

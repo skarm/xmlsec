@@ -33,6 +33,53 @@ const (
 	suiteXMLVersionAttribute = "xml-version"
 )
 
+const (
+	suiteWrongError         = "wrong-error"
+	suiteAllOf              = "all-of"
+	suiteAnyOf              = "any-of"
+	suiteSerializationError = "assert-serialization-error"
+)
+
+// Mirror the XSLT catalog runner's assert.xsl mode expects-error for reporting
+// only. Its run-tests.xsl passes the local name of the error code. Our strict
+// assertions still compare expanded names and retain the original failure.
+func suiteXSLTErrorVerdict(assertion *suiteNode, localCode string) (status, expected string) {
+	switch assertion.XMLName.Local {
+	case suiteErrorElement, suiteSerializationError:
+		code := assertion.attr("code")
+		if code == localCode {
+			return suitePassed, ""
+		}
+
+		return suiteWrongError, code
+	case suiteResultVariable, suiteAllOf:
+		for _, child := range assertion.Children {
+			if verdict, code := suiteXSLTErrorVerdict(child, localCode); verdict != suitePassed {
+				return verdict, code
+			}
+		}
+
+		return suitePassed, ""
+	case suiteAnyOf:
+		// The W3C runner keeps the last wrong-error unless a branch passes.
+		status = suiteFailed
+
+		for _, child := range assertion.Children {
+			verdict, code := suiteXSLTErrorVerdict(child, localCode)
+			switch verdict {
+			case suitePassed:
+				return suitePassed, ""
+			case suiteWrongError:
+				status, expected = suiteWrongError, code
+			}
+		}
+
+		return status, expected
+	default:
+		return suiteFailed, ""
+	}
+}
+
 func checkSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, assertion *suiteNode) error {
 	matchedError, err := matchSuiteAssertion(ctx, evaluation, assertion)
 	if err != nil {
@@ -68,7 +115,7 @@ func matchSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, asser
 	evaluation = &scopedEvaluation
 
 	switch assertion.XMLName.Local {
-	case suiteResultVariable, "all-of":
+	case suiteResultVariable, suiteAllOf:
 		if len(assertion.Children) == 0 {
 			return false, suiteHarness("empty result assertion")
 		}
@@ -85,7 +132,7 @@ func matchSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, asser
 		}
 
 		return matchedError, nil
-	case "any-of":
+	case suiteAnyOf:
 		return matchSuiteAnyAssertion(ctx, evaluation, assertion.Children)
 	case "not":
 		if evaluation.err != nil {
@@ -110,7 +157,7 @@ func matchSuiteAssertion(ctx context.Context, evaluation *suiteEvaluation, asser
 		err := suiteErrorAssertion(evaluation.err, assertion.attr("code"), evaluation.environment.namespaces)
 
 		return err == nil, err
-	case "assert-serialization-error":
+	case suiteSerializationError:
 		_, serializationErr := evaluation.serialized(ctx)
 		err := suiteErrorAssertion(serializationErr, assertion.attr("code"), evaluation.environment.namespaces)
 

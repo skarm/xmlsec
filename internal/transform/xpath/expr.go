@@ -50,7 +50,7 @@ func (LiteralExpr) exprNode() {}
 type VariableExpr struct {
 	// Prefix is the lexical variable prefix, or empty for an unprefixed name.
 	Prefix string
-	// Name is the local variable name without the dollar sign.
+	// Name is the lexical QName or EQName without the dollar sign.
 	Name string
 }
 

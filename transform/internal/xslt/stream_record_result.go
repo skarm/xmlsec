@@ -121,7 +121,7 @@ func streamRecordResultTypeTest(inst *valueOfInst, binding string) bool {
 
 	variable, ok := test.Expr.(xpath.VariableExpr)
 
-	return ok && variable.Prefix == "" && variable.Name == binding
+	return ok && inst.Select.StreamingVariableKey(variable) == binding
 }
 
 func streamRecordResultPath(expr *xpath.Expression) []tree.RecordStep {

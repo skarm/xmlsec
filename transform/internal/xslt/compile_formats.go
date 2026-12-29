@@ -439,12 +439,29 @@ func (c *compiler) loadParameterDocument(ctx context.Context, outDef *OutputDef,
 	return loadParameterDocumentFromFile(ctx, c.parseOptions, outDef, baseURI, href, openResource, false, adnExplicit, c.maxResourceBytes)
 }
 
+func (c *compiler) attributeSetReferences(value string) ([]string, error) {
+	var refs []string
+
+	for name := range strings.FieldsFuncSeq(value, xmlchar.IsSpace) {
+		if err := c.checkQName(name, nameUseAttributeSets, errCodeXTSE0710); err != nil {
+			return nil, err
+		}
+
+		refs = append(refs, resolveQName(name, c.nsBindings))
+	}
+
+	return refs, nil
+}
+
 func (c *compiler) compileAttributeSet(ctx context.Context, elem *xdm.Element) error {
 	defer c.pushElementVersion(elem)()
 
 	if err := c.validateXSLTAttrs(ctx, elem, attributeNames(xslAttrName, nameUseAttributeSets, xslAttrVisibility, nameStreamable, xslAttrUseWhen)); err != nil {
 		return err
 	}
+
+	savedNamespaces := c.pushElementNamespaces(ctx, elem)
+	defer func() { c.nsBindings = savedNamespaces }()
 
 	name := getAttr(elem, xslAttrName)
 	if c.stylesheet.processorLanguage() >= processorXSLT20 {
@@ -486,11 +503,12 @@ func (c *compiler) compileAttributeSet(ctx context.Context, elem *xdm.Element) e
 		asd.OwnerPackage = c.stylesheet
 	}
 
-	if uas := getAttr(elem, nameUseAttributeSets); uas != "" {
-		for n := range strings.FieldsSeq(uas) {
-			asd.UseAttrSets = append(asd.UseAttrSets, resolveQName(n, c.nsBindings))
-		}
+	refs, err := c.attributeSetReferences(getAttr(elem, nameUseAttributeSets))
+	if err != nil {
+		return err
 	}
+
+	asd.UseAttrSets = refs
 
 	for child := range xdm.Children(elem) {
 		childElem, ok := child.(*xdm.Element)
@@ -614,6 +632,28 @@ func (c *compiler) decimalFormatName(elem *xdm.Element) (xpath.QualifiedName, er
 	return xpath.QualifiedName{URI: qn.URI, Name: qn.Local}, nil
 }
 
+// The elements attribute accepts XPath NameTests. The namespace part of a
+// wildcard follows the same syntax as the namespace part of a concrete name.
+func validSpaceNameTest(name string) bool {
+	if name == xslWildcard {
+		return true
+	}
+
+	if local, ok := strings.CutPrefix(name, "*:"); ok {
+		return xmlchar.IsValidNCName(local)
+	}
+
+	if prefix, ok := strings.CutSuffix(name, ":*"); ok {
+		return xmlchar.IsValidNCName(prefix)
+	}
+
+	if strings.HasSuffix(name, "}*") {
+		return isValidEQName(name[:len(name)-1] + "x")
+	}
+
+	return xmlchar.IsValidQName(name) || isValidEQName(name)
+}
+
 func (c *compiler) compileSpaceHandling(ctx context.Context, elem *xdm.Element, strip bool) error {
 	if err := c.validateXSLTAttrs(ctx, elem, attributeNames(nameElements)); err != nil {
 		return err
@@ -646,7 +686,11 @@ func (c *compiler) compileSpaceHandling(ctx context.Context, elem *xdm.Element, 
 	// in-scope bindings, and no single flat stylesheet-wide map.
 	declNS := c.spaceDeclNamespaces(elem)
 
-	for name := range strings.FieldsSeq(elements) {
+	for name := range strings.FieldsFuncSeq(elements, xmlchar.IsSpace) {
+		if !validSpaceNameTest(name) {
+			return staticError(errCodeXTSE0020, "invalid NameTest %q in xsl:%s elements attribute", name, kind)
+		}
+
 		nt := nameTest{
 			ImportPrec: c.importPrec,
 			SpaceOrder: len(c.stylesheet.stripSpace) + len(c.stylesheet.preserveSpace),
@@ -722,100 +766,39 @@ func (c *compiler) spaceDeclNamespaces(elem *xdm.Element) map[string]string {
 	return bindings
 }
 
-// checkSpaceConflicts detects NameTests that appear in both xsl:strip-space and
-// xsl:preserve-space. Conflicts are resolved per-name by import precedence and
-// match priority: for a given element name, the rule of highest import precedence
-// (then highest match priority) decides whether it is stripped or preserved.
-//
-// Per the W3C XTSE0270 semantics, a STATIC conflict arises for a strip rule and a
-// preserve rule that match an OVERLAPPING set of names at the SAME import
-// precedence AND the SAME match priority, where neither rule outranks the other
-// for the names they both match. Two cases produce such an unresolvable overlap:
-//
-//   - SAME resolved NameTest (same kind, same name-set): e.g. "item" vs "item",
-//     or "*:item" vs "*:item". Detected via nameTestKey.
-//   - DIFFERENT-shape wildcards of EQUAL priority whose match-sets intersect:
-//     "*:item" (local-name wildcard) vs "Q{urn:A}*" (namespace wildcard) both
-//     match Q{urn:A}item at priority -0.25, and neither is more specific than the
-//     other on that name, so the strip/preserve outcome is undecidable. Detected
-//     via nameTestsOverlapEqualPriority + the derived overlap region.
-//
-// A NameTest of HIGHER priority that intersects the other (e.g. an exact name vs
-// a wildcard) is NOT a static conflict: the more specific rule wins per-name at
-// RUNTIME, so those pairs are deliberately left to runtime resolution.
-//
-// A candidate same-precedence/priority overlap is still NOT a genuine conflict
-// when a rule of STRICTLY HIGHER import precedence (of either kind) covers the
-// entire overlap region: per XSLT's per-name precedence resolution, XTSE0270
-// fires only at the HIGHEST precedence that matches a given name, so a
-// higher-precedence rule resolves the names it matches (see spaceRegionCovered).
-//
-// The check must NOT be filtered by each kind's globally-highest precedence: an
-// unrelated higher-precedence rule (e.g. a higher-precedence strip-space for "b")
-// does not cover the name-set of an "a" vs "a" conflict, so it must not cancel
-// that genuine same-precedence conflict.
+// XSLT 3.0 §4.4.2 forbids identical NameTests at the same import
+// precedence even if another module overrides both. Overlapping *:local
+// and prefix:* tests are distinct and resolve by declaration order.
 func (c *compiler) checkSpaceConflicts(_ context.Context) error {
 	if c.stylesheet.processorLanguage() == processorXSLT20 {
-		// XSLT 2.0 §3.4 permits recovery from XTRE0270 by using the last
-		// declaration. XSLT 3.0 makes the conflict a static error instead.
+		// XSLT 2.0 §3.4 permits recovery from XTRE0270 using declaration order.
 		return nil
 	}
 
 	if len(c.stylesheet.stripSpace) == 0 || len(c.stylesheet.preserveSpace) == 0 {
 		return nil
 	}
-	// Scan every strip/preserve pair. A pair is a candidate conflict when its
-	// rules carry equal import precedence and an unresolvable overlap (same
-	// name-set, or different-shape wildcards of equal priority that intersect). It
-	// is a genuine conflict only if no rule of higher import precedence covers the
-	// overlap region.
-	for _, sNT := range c.stylesheet.stripSpace {
-		sKey := nameTestKey(sNT)
-		for _, pNT := range c.stylesheet.preserveSpace {
-			if sNT.ImportPrec != pNT.ImportPrec {
-				continue
-			}
 
-			region, ok := spaceConflictRegion(sNT, pNT, sKey)
-			if !ok {
-				continue
-			}
+	type ruleKey struct {
+		precedence int
+		test       string
+	}
 
-			if c.spaceRegionCovered(region, sNT.ImportPrec) {
-				continue
-			}
+	stripped := make(map[ruleKey]struct{}, len(c.stylesheet.stripSpace))
+	for _, nt := range c.stylesheet.stripSpace {
+		stripped[ruleKey{nt.ImportPrec, nameTestKey(nt)}] = struct{}{}
+	}
 
+	for _, nt := range c.stylesheet.preserveSpace {
+		key := ruleKey{nt.ImportPrec, nameTestKey(nt)}
+		if _, conflict := stripped[key]; conflict {
 			return staticError(errCodeXTSE0270,
 				"conflicting xsl:strip-space and xsl:preserve-space for %q at the same import precedence",
-				nameTestKey(region))
+				key.test)
 		}
 	}
 
 	return nil
-}
-
-// spaceRegionCovered reports whether the entire overlap region of a conflicting
-// strip/preserve pair (declared at import precedence prec) is matched by some
-// rule of STRICTLY HIGHER import precedence — strip OR preserve, either kind.
-// Such a rule resolves every name in the region per XSLT's per-name precedence
-// rule, so no XTSE0270 conflict survives. Coverage of a (possibly wildcard)
-// region is decided one rule at a time: a wildcard region is only ever covered by
-// a single rule at least as general as it, so a union of narrower higher rules
-// can never spuriously "cover" it (see ruleCoversRegion).
-func (c *compiler) spaceRegionCovered(region nameTest, prec int) bool {
-	for _, h := range c.stylesheet.stripSpace {
-		if h.ImportPrec > prec && ruleCoversRegion(h, region) {
-			return true
-		}
-	}
-
-	for _, h := range c.stylesheet.preserveSpace {
-		if h.ImportPrec > prec && ruleCoversRegion(h, region) {
-			return true
-		}
-	}
-
-	return false
 }
 
 func validateLegacyKeyUse(expression *xpath.Expression, bindings map[string]string) error {
@@ -1272,111 +1255,6 @@ func nameTestKey(nt nameTest) string {
 	}
 }
 
-// spaceConflictRegion reports whether a strip NameTest s and a preserve NameTest
-// p form an unresolvable static overlap (equal match priority, intersecting
-// match-sets, neither outranking the other) and, if so, returns the NameTest
-// describing the overlap region — the set of names BOTH match. sKey is
-// nameTestKey(s), passed in to avoid recomputation.
-//
-// Only EQUAL-priority pairs can be statically unresolvable: when priorities
-// differ, the higher-priority rule wins per-name at runtime. Among equal-priority
-// pairs the cases are:
-//
-//   - same kind, same name-set (equal nameTestKey): the region is that shared
-//     NameTest itself.
-//   - namespace wildcard "Q{ns}*" vs local-name wildcard "*:local" (both priority
-//     -0.25): they always intersect on the single exact name Q{ns}local, which is
-//     the overlap region.
-//
-// Two namespace wildcards (or two local-name wildcards) of DIFFERENT name never
-// intersect, and equal-name same-kind pairs are caught by the equal-key case, so
-// no other equal-priority cross pairs reach the wildcard branch.
-func spaceConflictRegion(s, p nameTest, sKey string) (nameTest, bool) {
-	if sKey == nameTestKey(p) {
-		// Same resolved NameTest: the overlap region is the shared name-set.
-		return s, true
-	}
-
-	if nameTestPriority(s) != nameTestPriority(p) {
-		// Differing priority: the more specific rule decides per-name at runtime.
-		return nameTest{}, false
-	}
-	// Equal priority, different keys. The only such intersecting pair is a
-	// namespace wildcard vs a local-name wildcard; their overlap is the single
-	// exact name Q{ns}local.
-	ns, ok := nsAndLocalWildcardOverlap(s, p)
-	if !ok {
-		return nameTest{}, false
-	}
-
-	return ns, true
-}
-
-// nsAndLocalWildcardOverlap returns the exact-name overlap region of a namespace
-// wildcard "Q{ns}*" and a local-name wildcard "*:local" — the single name
-// Q{ns}local that both match — in either argument order. ok is false when the
-// pair is not one namespace wildcard and one local-name wildcard.
-func nsAndLocalWildcardOverlap(a, b nameTest) (nameTest, bool) {
-	nsw, lw := a, b
-	if isLocalWildcardNameTest(a) && isNSWildcardNameTest(b) {
-		nsw, lw = b, a
-	}
-
-	if !isNSWildcardNameTest(nsw) || !isLocalWildcardNameTest(lw) {
-		return nameTest{}, false
-	}
-	// Exact name in the namespace of the namespace wildcard with the local name of
-	// the local-name wildcard.
-	return nameTest{
-		Local:  lw.Local,
-		URI:    nameTestURI(nsw),
-		HasURI: nsw.HasURI,
-	}, true
-}
-
-// ruleCoversRegion reports whether NameTest h matches EVERY expanded name in
-// region's match-set (h's set ⊇ region's set). A region is one of the four
-// NameTest kinds. Because a wildcard region has infinitely many names, only a
-// rule at least as general as the region can cover it; finitely many narrower
-// rules never can. This makes single-rule coverage both sound and complete for
-// deciding whether a higher-precedence layer resolves a strip/preserve overlap.
-func ruleCoversRegion(h, region nameTest) bool {
-	switch {
-	case isUniversalNameTest(h):
-		return true // "*" matches every name
-	case isNSWildcardNameTest(h):
-		// Covers a region only if every name in the region lies in uri(h):
-		// the same namespace wildcard, or an exact name in that namespace.
-		switch {
-		case isNSWildcardNameTest(region):
-			return nameTestURI(h) == nameTestURI(region)
-		case !isUniversalNameTest(region) && !isLocalWildcardNameTest(region) && region.Local != "*":
-			// region is exact
-			return nameTestURI(h) == nameTestURI(region)
-		default:
-			return false // universal / local-name-wildcard region spans other namespaces
-		}
-	case isLocalWildcardNameTest(h):
-		// Covers a region only if every name in the region has local name h.Local:
-		// the same local-name wildcard, or an exact name with that local.
-		switch {
-		case isLocalWildcardNameTest(region):
-			return h.Local == region.Local
-		case !isUniversalNameTest(region) && !isNSWildcardNameTest(region):
-			// region is exact
-			return h.Local == region.Local
-		default:
-			return false // universal / namespace-wildcard region spans other local names
-		}
-	default: // h is exact; can only cover a single exact name equal to it
-		if isUniversalNameTest(region) || isNSWildcardNameTest(region) || isLocalWildcardNameTest(region) {
-			return false
-		}
-
-		return nameTestURI(h) == nameTestURI(region) && h.Local == region.Local
-	}
-}
-
 // outputBoolAttr reads a boolean xsl:output attribute. When the attribute is
 // absent (present=false) the value is ignored; when present but not a valid
 // value it returns SEPM0016. The attr name is embedded in the error verbatim,
@@ -1441,31 +1319,6 @@ func firstRune(s string) rune {
 	}
 
 	return 0
-}
-
-// nameTestURI returns the effective namespace URI of a NameTest ("" when unset).
-func nameTestURI(nt nameTest) string {
-	if nt.HasURI {
-		return nt.URI
-	}
-
-	return ""
-}
-
-func isUniversalNameTest(nt nameTest) bool {
-	return nt.Local == "*" && nt.Prefix == "" && !nt.HasURI
-}
-
-// isNSWildcardNameTest reports whether nt is a namespace wildcard "Q{uri}*" /
-// "prefix:*", which matches every local name in a fixed namespace.
-func isNSWildcardNameTest(nt nameTest) bool {
-	return nt.Local == "*" && !isUniversalNameTest(nt)
-}
-
-// isLocalWildcardNameTest reports whether nt is a local-name wildcard "*:local",
-// which matches a fixed local name in any namespace.
-func isLocalWildcardNameTest(nt nameTest) bool {
-	return nt.Prefix == "*"
 }
 
 type parameterDocumentValues struct {

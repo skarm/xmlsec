@@ -114,6 +114,9 @@ type Stylesheet struct {
 	accumulators   map[string]*accumulatorDef                  // accumulator name -> definition
 	sourceDoc      *xdm.Document                               // the parsed stylesheet document (for document(""))
 	moduleDocs     map[string]*xdm.Document                    // module base URI -> parsed stylesheet document
+	// Preserve mode and source-document references for a later ExecuteStream
+	// when the stylesheet was compiled for ordinary evaluation.
+	accumulatorRefs []string
 	// Visibility maps track per-component visibility for package system.
 	// Keys are component names (expanded QNames for templates/variables,
 	// QualifiedName.String() for functions with arity suffix).
@@ -521,7 +524,6 @@ type accumulatorRule struct {
 	Phase   string // "start" or "end"
 	Select  *xpath.Expression
 	Body    []instruction
-	New     bool // new="yes" starts a fresh value
 }
 
 // nameTest is used for xsl:strip-space and xsl:preserve-space element names.
@@ -540,7 +542,7 @@ type nameTest struct {
 	URI        string // resolved namespace URI (set at compile time)
 	HasURI     bool   // true when URI was explicitly resolved (distinguishes "" from unset)
 	ImportPrec int    // import precedence of the declaring module
-	SpaceOrder int    // declaration order for XSLT 2.0 whitespace conflict recovery
+	SpaceOrder int    // declaration order for equally ranked whitespace rules
 }
 
 // OutputDef retains serialization settings for a compiled xsl:output definition. Nil

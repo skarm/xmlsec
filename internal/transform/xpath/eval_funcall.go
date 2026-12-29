@@ -673,10 +673,15 @@ func evalMapConstructorExpr(evalFn exprEvaluator, ctx context.Context, ec *evalC
 		}
 
 		ka := keyAtoms[0]
-		// Per XPath 3.1, duplicate keys in a map constructor raise XQDY0137
+
 		nk := xdm.NormalizeMapKey(ka)
 		if _, dup := seen[nk]; dup {
-			return nil, &xdm.Error{Code: errCodeXQDY0137, Message: fmt.Sprintf("duplicate key in map constructor: %v", ka.Value)}
+			code := errCodeXQDY0137
+			if ec.xsltMapConstructor {
+				code = lexicon.ErrXTDE3365
+			}
+
+			return nil, &xdm.Error{Code: code, Message: fmt.Sprintf("duplicate key in map constructor: %v", ka.Value)}
 		}
 
 		seen[nk] = struct{}{}

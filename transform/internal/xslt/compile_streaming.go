@@ -49,9 +49,14 @@ func (c *compiler) compileSourceDocument(ctx context.Context, elem *xdm.Element)
 		return nil, err
 	}
 
+	streamable, _, err := parseStreamable(elem)
+	if err != nil {
+		return nil, err
+	}
+
 	inst := &sourceDocumentInst{
 		Href:       hrefAVT,
-		Streamable: xsdBoolTrue(getAttr(elem, nameStreamable)),
+		Streamable: streamable,
 		BaseURI:    stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
 		Validation: c.validationMode(getAttr(elem, nameValidation)),
 	}
@@ -59,10 +64,9 @@ func (c *compiler) compileSourceDocument(ctx context.Context, elem *xdm.Element)
 		inst.TypeName = resolveXSDTypeNameNS(typeName, c.nsBindings, c.xpathDefaultNS, c.hasXPathDefaultNS)
 	}
 
-	if useAccumulators := getAttr(elem, nameUseAccumulators); useAccumulators != "" {
-		for name := range strings.FieldsSeq(useAccumulators) {
-			inst.UseAccumulators = append(inst.UseAccumulators, resolveQName(name, c.nsBindings))
-		}
+	inst.UseAccumulators, err = c.accumulatorNames(elem)
+	if err != nil {
+		return nil, err
 	}
 
 	body, err := c.compileChildren(ctx, elem)
@@ -490,18 +494,32 @@ func (c *compiler) compileAccumulator(ctx context.Context, elem *xdm.Element) er
 	savedNamespaces := c.pushElementNamespaces(ctx, elem)
 	defer func() { c.nsBindings = savedNamespaces }()
 
-	name := getAttr(elem, xslAttrName)
-	if name == "" {
+	if err := c.validateXSLTAttrs(ctx, elem, attributeNames(xslAttrName, nameAs, nameStreamable, nameInitialValue)); err != nil {
+		return err
+	}
+
+	name, present := elem.GetAttribute(xslAttrName)
+	if !present {
 		return staticError(errCodeXTSE0010, "xsl:accumulator requires name attribute")
 	}
 
+	name = strings.Trim(name, lexicon.XMLWhitespace)
+	if err := c.checkQName(name, "xsl:accumulator", errCodeXTSE0020); err != nil {
+		return err
+	}
+
 	expandedName := resolveQName(name, c.nsBindings)
+
+	streamable, _, err := parseStreamable(elem)
+	if err != nil {
+		return err
+	}
 
 	acc := &accumulatorDef{
 		BaseURI:    stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
 		Name:       expandedName,
 		As:         getAttr(elem, nameAs),
-		Streamable: xsdBoolTrue(getAttr(elem, nameStreamable)),
+		Streamable: streamable,
 		ImportPrec: c.importPrec,
 	}
 
@@ -521,7 +539,7 @@ func (c *compiler) compileAccumulator(ctx context.Context, elem *xdm.Element) er
 		acc.Type = &bound
 	}
 
-	// Read initial-value attribute (required per XSLT 3.0 §10.4)
+	// XSLT 3.0 §18.2.1 requires initial-value.
 	iv, hasInitial := elem.GetAttribute(nameInitialValue)
 	if !hasInitial {
 		return staticError(errCodeXTSE0010, "xsl:accumulator %q requires initial-value attribute", expandedName)
@@ -590,20 +608,63 @@ func (c *compiler) compileAccumulator(ctx context.Context, elem *xdm.Element) er
 	return nil
 }
 
+// Resolve duplicate declarations before checking types, in declaration order.
+func (ss *Stylesheet) checkAccumulatorDeclarations() error {
+	for _, name := range ss.accumulatorOrder {
+		if ss.accumulators[name].conflictDuplicate {
+			return staticError(errCodeXTSE3350, "duplicate xsl:accumulator %q at the same import precedence", name)
+		}
+	}
+
+	for _, name := range ss.accumulatorOrder {
+		if err := ss.accumulators[name].checkStaticConversion(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// XSLT 3.0 §18.2.1 requires function conversion of initial and rule
+// values. Check the winning declaration only, after import resolution.
+// Other expressions still use the full conversion at evaluation time.
+func (acc *accumulatorDef) checkStaticConversion() error {
+	if acc.Type == nil {
+		return nil
+	}
+
+	if actual := acc.Initial.IncompatibleAtomicResult(*acc.Type); actual != "" {
+		return staticError(lexicon.ErrXPTY0004, "accumulator %q initial value contains %s incompatible with %s", acc.Name, actual, acc.As)
+	}
+
+	for _, rule := range acc.Rules {
+		if actual := rule.Select.IncompatibleAtomicResult(*acc.Type); actual != "" {
+			return staticError(lexicon.ErrXPTY0004, "accumulator %q rule contains %s incompatible with %s", acc.Name, actual, acc.As)
+		}
+	}
+
+	return nil
+}
+
 // compileAccumulatorRule compiles an xsl:accumulator-rule element.
 func (c *compiler) compileAccumulatorRule(ctx context.Context, parent *accumulatorDef, elem *xdm.Element) error {
-	const (
-		nameAccumulatorNewValue = "new-value"
-	)
-
 	defer c.pushElementVersion(elem)()
+
+	savedNamespaces := c.pushElementNamespaces(ctx, elem)
+	defer func() { c.nsBindings = savedNamespaces }()
+
+	if err := c.validateXSLTAttrs(ctx, elem, attributeNames(lexicon.AttrMatch, namePhase, xslAttrSelect)); err != nil {
+		return err
+	}
 
 	matchAttr, hasMatch := elem.GetAttribute(lexicon.AttrMatch)
 	if !hasMatch {
 		return staticError(errCodeXTSE0010, "xsl:accumulator-rule requires match attribute")
 	}
 
-	matchPat, err := c.compilePattern(matchAttr, elem, c.xpathDefaultNS, c.hasXPathDefaultNS)
+	defaultNS, hasDefault := c.declarationDefaultNamespace(elem)
+
+	matchPat, err := c.compilePattern(matchAttr, elem, defaultNS, hasDefault)
 	if err != nil {
 		return err
 	}
@@ -611,13 +672,13 @@ func (c *compiler) compileAccumulatorRule(ctx context.Context, parent *accumulat
 	rule := &accumulatorRule{
 		BaseURI: stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
 		Match:   matchPat,
-		Phase:   getAttr(elem, namePhase),
-		New:     getAttr(elem, nameAccumulatorNewValue) == lexicon.ValueYes,
+		Phase:   accumulatorPhaseStart,
 	}
-
-	// Default phase is "start" per XSLT 3.0 spec §14
-	if rule.Phase == "" {
-		rule.Phase = accumulatorPhaseStart
+	if phase, present := elem.GetAttribute(namePhase); present {
+		rule.Phase = strings.Trim(phase, lexicon.XMLWhitespace)
+		if rule.Phase != accumulatorPhaseStart && rule.Phase != accumulatorPhaseEnd {
+			return staticError(errCodeXTSE0020, "invalid phase %q on xsl:accumulator-rule", phase)
+		}
 	}
 
 	selectAttr, hasSelect := elem.GetAttribute(xslAttrSelect)
@@ -743,7 +804,6 @@ func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*
 	}
 
 	src := &mergeSource{
-		Name:       getAttr(elem, xslAttrName),
 		BaseURI:    stylesheetBaseURI(elem, c.baseURI, c.moduleRoot),
 		Validation: c.validationMode(validation),
 	}
@@ -799,8 +859,7 @@ func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*
 		return nil, staticError(errCodeXTSE3195, "xsl:merge-source must not have both for-each-source and for-each-item attributes")
 	}
 
-	// XTSE3430: sort-before-merge="yes" is incompatible with streamable="yes".
-	// Fall back to non-streaming, raising no fatal error.
+	// Preserve the declaration for the optional XTSE3430 check.
 	src.StreamableDeclared = src.StreamableAttr
 	if src.SortBeforeMerge {
 		src.StreamableAttr = false
@@ -809,15 +868,56 @@ func (c *compiler) compileMergeSource(ctx context.Context, elem *xdm.Element) (*
 	return src, nil
 }
 
-func (c *compiler) compileMergeSourceSelection(elem *xdm.Element, src *mergeSource) error {
-	streamRaw, hasStreamable := elem.GetAttribute(nameStreamable)
-	if hasStreamable {
-		if v, ok := parseXSDBool(streamRaw); ok {
-			src.StreamableAttr = v
-		} else {
-			return staticError(errCodeXTSE0020, "%q is not a valid value for xsl:merge-source/@streamable", streamRaw)
+// XSLT §§15.3 and 18.2.2 require valid attribute combinations and names
+// even in a tree processor. Only streamability analysis is optional (§19.10).
+func (source *mergeSource) validateAccumulators(sheet *Stylesheet, checkStreamability bool) error {
+	if source.invalidSourceAttributes {
+		return staticError(errCodeXTSE3195, "incompatible attributes on xsl:merge-source %q", source.Name)
+	}
+
+	if token := source.invalidAccumulatorToken; token != "" {
+		return staticError(errCodeXTSE3300, "invalid accumulator token %q on xsl:merge-source %q", token, source.Name)
+	}
+
+	return sheet.validateAccumulatorNames(source.UseAccumulators, checkStreamability)
+}
+
+func (ss *Stylesheet) validateAccumulatorNames(names []string, checkStreamability bool) error {
+	for _, name := range names {
+		if name == modeAll {
+			continue
+		}
+
+		def := ss.accumulators[name]
+		if def == nil {
+			return staticError(errCodeXTSE3300, "accumulator %q is not visible", name)
+		}
+
+		if checkStreamability && !def.Streamable {
+			return staticError(errCodeXTSE3300, "accumulator %q is not declared streamable", name)
 		}
 	}
+
+	return nil
+}
+
+func (c *compiler) compileMergeSourceSelection(elem *xdm.Element, src *mergeSource) error {
+	// XSLT 3.0 §§2.2, 15.3: an explicit name is an NCName. Only an
+	// omitted attribute may request an implementation-dependent name.
+	if name, named := elem.GetAttribute(xslAttrName); named {
+		src.Name = strings.TrimFunc(name, xmlchar.IsSpace)
+		if !xmlchar.IsValidNCName(src.Name) {
+			return staticError(errCodeXTSE0020, "xsl:merge-source @name %q is not an NCName", src.Name)
+		}
+	}
+
+	streamable, streamRaw, err := parseStreamable(elem)
+	if err != nil {
+		return err
+	}
+
+	src.StreamableAttr = streamable
+	hasStreamable := streamRaw != ""
 
 	if sortAttr, hasSBM := elem.GetAttribute(nameSortBeforeMerge); hasSBM {
 		if v, ok := parseXSDBool(sortAttr); ok {
@@ -861,12 +961,39 @@ func (c *compiler) compileMergeSourceSelection(elem *xdm.Element, src *mergeSour
 	src.invalidSourceAttributes = src.ForEachSource == nil && hasAccumulators ||
 		src.ForEachItem != nil && hasStreamable
 
-	c.compileMergeAccumulatorNames(src, strings.FieldsFunc(useAccumulators, xmlchar.IsSpace))
+	src.UseAccumulators, src.invalidAccumulatorToken = c.parseAccumulatorNames(useAccumulators)
+
+	// Resolve after linking, in source order, including forward references.
+	if hasAccumulators || src.invalidSourceAttributes {
+		c.pendingMergeSources = append(c.pendingMergeSources, src)
+	}
 
 	return nil
 }
 
-func (c *compiler) compileMergeAccumulatorNames(src *mergeSource, tokens []string) {
+func (c *compiler) accumulatorNames(elem *xdm.Element) ([]string, error) {
+	names, invalid := c.parseAccumulatorNames(getAttr(elem, nameUseAccumulators))
+	if invalid != "" {
+		return nil, staticError(errCodeXTSE3300, "invalid accumulator token %q on xsl:%s", invalid, elem.LocalName())
+	}
+
+	c.pendingAccumulatorNames = append(c.pendingAccumulatorNames, names...)
+
+	return names, nil
+}
+
+// XSLT §18.2.2 uses the same token rules for mode, source-document and
+// merge-source. Merge checks the first invalid token in source order.
+func (c *compiler) parseAccumulatorNames(raw string) ([]string, string) {
+	tokens := strings.FieldsFunc(raw, xmlchar.IsSpace)
+	if len(tokens) == 0 {
+		return nil, ""
+	}
+
+	names := make([]string, 0, len(tokens))
+
+	var invalid string
+
 	seen := make(map[string]bool, len(tokens))
 
 	for _, token := range tokens {
@@ -887,14 +1014,16 @@ func (c *compiler) compileMergeAccumulatorNames(src *mergeSource, tokens []strin
 			}
 		}
 
-		if src.invalidAccumulatorToken == "" && (!valid || seen[token]) {
-			src.invalidAccumulatorToken = token
+		if invalid == "" && (!valid || seen[token]) {
+			invalid = token
 		}
 
 		seen[token] = true
 
-		src.UseAccumulators = append(src.UseAccumulators, name)
+		names = append(names, name)
 	}
+
+	return names, invalid
 }
 
 // compileMergeKey compiles an xsl:merge-key element.
@@ -1135,13 +1264,6 @@ func validateMergeComponents(inst *mergeInst) error {
 			if len(inst.Sources[i].Keys) != keyCount {
 				return staticError(errCodeXTSE2200, "all xsl:merge-source children must have the same number of xsl:merge-key children")
 			}
-		}
-	}
-
-	// XTSE0020: merge-source name must be a valid xs:QName.
-	for _, src := range inst.Sources {
-		if src.Name != "" && !xmlchar.IsValidQName(src.Name) {
-			return staticError(errCodeXTSE0020, "xsl:merge-source @name %q is not a valid xs:QName", src.Name)
 		}
 	}
 

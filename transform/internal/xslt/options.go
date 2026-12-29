@@ -89,17 +89,18 @@ type AnnotationHandler interface {
 // --- Compile configuration (internal) ---
 
 type compileConfig struct {
-	resolver         URIResolver
-	packageResolver  PackageResolver
-	staticParams     map[string]xdm.Sequence // externally supplied static param values
-	parseOptions     *xdm.ParseOptions
-	schema           *xsd.Schema
-	baseURI          string
-	processorVersion int
-	maxResourceBytes int64 // per-resource read cap; 0 = MaxResourceBytes default, <0 = unbounded
-	isSubPackage     bool  // true when compiling a sub-package (via xsl:use-package)
-	schemaImports    bool
-	streaming        bool
+	resolver           URIResolver
+	packageResolver    PackageResolver
+	staticParams       map[string]xdm.Sequence // externally supplied static param values
+	parseOptions       *xdm.ParseOptions
+	schema             *xsd.Schema
+	baseURI            string
+	processorVersion   int
+	maxResourceBytes   int64 // per-resource read cap; 0 = MaxResourceBytes default, <0 = unbounded
+	isSubPackage       bool  // true when compiling a sub-package (via xsl:use-package)
+	schemaImports      bool
+	streaming          bool
+	checkStreamability bool
 }
 
 // --- Transform configuration (internal) ---

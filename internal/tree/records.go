@@ -678,7 +678,13 @@ func preservedRecordSpace(parent *Node) bool {
 	for node := parent; node != nil; node = node.Parent {
 		for _, attr := range node.Attrs {
 			if attr.Name == (Name{Space: XMLNamespace, Local: xmlSpaceName}) {
-				return attr.Value == lexicon.SpacePreserve
+				// Ignore unrecognized values as in the grounded XSLT tree.
+				switch attr.Value {
+				case lexicon.SpacePreserve:
+					return true
+				case lexicon.SpaceDefault:
+					return false
+				}
 			}
 		}
 	}

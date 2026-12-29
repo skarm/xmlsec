@@ -1357,9 +1357,6 @@ func (ec *execContext) evaluateAccumulatorRule(ctx context.Context, node xdm.Nod
 	defer ec.pushDeclarationBaseURI(rule.BaseURI)()
 
 	currentValue := ec.accumulatorState[name]
-	if rule.New {
-		currentValue = xdm.EmptySequence()
-	}
 
 	ec.pushVarScope()
 	ec.setVar(accumulatorVariableValue, currentValue)

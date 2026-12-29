@@ -429,7 +429,7 @@ func (e *Engine) compileStylesheet(ctx context.Context, doc *xdm.Document, optio
 
 	compiler := xslt.NewCompiler().ProcessorVersion(version).ParseOptions(e.languageParseOptions()).BaseURI(options.BaseURI).StaticParameters(parameters).MaxResourceBytes(int64(e.limits.MaxInputBytes)).Schema(e.schema).EnableSchemaImports(e.xsltSchemaImports)
 
-	compiler = compiler.EnableStreaming(options.Streaming)
+	compiler = compiler.EnableStreaming(options.Streaming, options.CheckStreamability)
 	if e.packages != nil {
 		compiler = compiler.PackageResolver(packageAdapter{engine: e})
 	}
@@ -458,6 +458,30 @@ func traceWriter(w io.Writer) io.Writer {
 	}
 
 	return w
+}
+
+// TargetExpressionErrorCode returns the XPath static error underlying an
+// xsl:evaluate XTDE3160 failure. It returns a zero Name for other failures
+// or when the compiler supplied no error code. CodeName remains the QName
+// used for XSLT error handling.
+func (e *Error) TargetExpressionErrorCode() Name {
+	if e == nil || e.Code != "XTDE3160" {
+		return Name{}
+	}
+
+	outer, ok := errors.AsType[*xslt.XSLTError](e.cause)
+	if !ok || outer.Code != e.Code {
+		return Name{}
+	}
+
+	diagnostic, ok := errors.AsType[*xdm.Error](outer.Cause)
+	if !ok {
+		return Name{}
+	}
+
+	name := diagnostic.CodeQName()
+
+	return Name{Space: name.URI, Local: name.Local}
 }
 
 func xsltError(operation string, err error) error {

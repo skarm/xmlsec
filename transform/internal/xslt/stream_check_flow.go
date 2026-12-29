@@ -231,29 +231,10 @@ func (s streamScope) merge(inst *mergeInst) xpath.StreamClass {
 	return xpath.CombineStreamOperands(ops...)
 }
 
+// A stylesheet compiled for tree evaluation can later be used by ExecuteStream.
 func (c *streamCheck) mergeAccumulators(source *mergeSource) {
-	if c.failure() != nil {
-		return
-	}
-
-	if source.invalidSourceAttributes {
-		c.err = staticError(errCodeXTSE3195, "incompatible attributes on xsl:merge-source %q", source.Name)
-
-		return
-	}
-
-	if token := source.invalidAccumulatorToken; token != "" {
-		c.err = staticError(errCodeXTSE3300, "invalid accumulator token %q on xsl:merge-source %q", token, source.Name)
-
-		return
-	}
-
-	for _, name := range source.UseAccumulators {
-		if def := c.sheet.accumulators[name]; name != modeAll && (def == nil || !def.Streamable) {
-			c.err = staticError(errCodeXTSE3300, "accumulator %q on xsl:merge-source %q must be visible and streamable", name, source.Name)
-
-			return
-		}
+	if c.failure() == nil {
+		c.err = source.validateAccumulators(c.sheet, true)
 	}
 }
 

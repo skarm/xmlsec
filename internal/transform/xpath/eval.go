@@ -88,6 +88,7 @@ type evalContext struct {
 	strictPrefixes         bool // skip defaultPrefixNS fallback in prefix validation
 	qnameValueNoDefaultNS  bool // XSD: an unprefixed QName/NOTATION VALUE atomizes to no namespace
 	allowXML11Chars        bool // when true, codepoints-to-string allows XML 1.1 restricted characters (0x01-0x1F)
+	xsltMapConstructor     bool
 	xpath10Compat          bool // XPath 1.0 compatibility mode (XSLT backwards-compatible processing)
 }
 

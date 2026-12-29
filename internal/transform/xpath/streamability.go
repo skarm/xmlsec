@@ -946,6 +946,12 @@ func (e *Expression) StreamingFunction(call FunctionCall) (string, bool) {
 	return name.Name, name.URI == lexicon.NamespaceFn
 }
 
+// StreamingVariableKey resolves a variable against the namespaces in scope
+// at its reference, using the same expanded key as evaluation.
+func (e *Expression) StreamingVariableKey(variable VariableExpr) string {
+	return VariableKey(variable.Name, e.staticNamespaces)
+}
+
 // StreamingFunctionName resolves the static expanded name of a function call.
 func (e *Expression) StreamingFunctionName(call FunctionCall) QualifiedName {
 	return streamClassifier{namespaces: e.staticNamespaces}.qualifiedName(call.Prefix, call.Name, lexicon.NamespaceFn)

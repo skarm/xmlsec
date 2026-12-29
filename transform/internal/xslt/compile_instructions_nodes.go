@@ -191,11 +191,13 @@ func (c *compiler) compileElement(ctx context.Context, elem *xdm.Element) (*elem
 	}
 
 	if uas := getAttr(elem, nameUseAttributeSets); uas != "" {
-		for name := range strings.FieldsSeq(uas) {
-			resolved := resolveQName(name, c.nsBindings)
-			inst.UseAttrSets = append(inst.UseAttrSets, resolved)
-			c.usedAttrSetRefs = append(c.usedAttrSetRefs, resolved)
+		refs, err := c.attributeSetReferences(uas)
+		if err != nil {
+			return nil, err
 		}
+
+		inst.UseAttrSets = refs
+		c.usedAttrSetRefs = append(c.usedAttrSetRefs, refs...)
 	}
 
 	// Capture xml:base for static base URI override during body execution.
@@ -219,6 +221,10 @@ func (c *compiler) compileAttribute(ctx context.Context, elem *xdm.Element) (*at
 	if !hasName {
 		return nil, staticError(errCodeXTSE0010, "xsl:attribute requires name attribute")
 	}
+
+	// Attribute sets and overrides compile children directly. Bind XPath
+	// expressions and AVTs to the attribute, including local redeclarations.
+	defer c.pushVariableScopeNode(elem)()
 
 	nameAVT, err := c.compileAVT(nameAttr, c.nsBindings)
 	if err != nil {
@@ -428,11 +434,13 @@ func (c *compiler) compileCopy(ctx context.Context, elem *xdm.Element) (*copyIns
 	}
 
 	if uas := getAttr(elem, nameUseAttributeSets); uas != "" {
-		for name := range strings.FieldsSeq(uas) {
-			resolved := resolveQName(name, c.nsBindings)
-			inst.UseAttrSets = append(inst.UseAttrSets, resolved)
-			c.usedAttrSetRefs = append(c.usedAttrSetRefs, resolved)
+		refs, err := c.attributeSetReferences(uas)
+		if err != nil {
+			return nil, err
 		}
+
+		inst.UseAttrSets = refs
+		c.usedAttrSetRefs = append(c.usedAttrSetRefs, refs...)
 	}
 
 	body, err := c.compileChildren(ctx, elem)
@@ -856,7 +864,7 @@ func (c *compiler) elementResultExcludes(elem *xdm.Element) (map[string]struct{}
 		}
 	}
 
-	for prefix := range strings.FieldsSeq(eep) {
+	for prefix := range namespacePrefixes(eep) {
 		if prefix == lexicon.ModeDefault {
 			prefix = ""
 		}
@@ -872,7 +880,7 @@ func (c *compiler) elementResultExcludes(elem *xdm.Element) (map[string]struct{}
 }
 
 func (c *compiler) addLiteralResultExclusions(excludes map[string]struct{}, prefixes string) error {
-	if prefixes == lexicon.ModeAll {
+	if strings.Trim(prefixes, lexicon.XMLWhitespace) == lexicon.ModeAll {
 		for _, uri := range c.nsBindings {
 			if uri != "" {
 				excludes[uri] = struct{}{}
@@ -882,7 +890,7 @@ func (c *compiler) addLiteralResultExclusions(excludes map[string]struct{}, pref
 		return nil
 	}
 
-	for prefix := range strings.FieldsSeq(prefixes) {
+	for prefix := range namespacePrefixes(prefixes) {
 		if prefix == lexicon.ModeDefault {
 			if uri, ok := c.nsBindings[""]; ok && uri != "" {
 				excludes[uri] = struct{}{}
@@ -913,7 +921,7 @@ func (c *compiler) addLiteralResultExtensionURIs(elem *xdm.Element) {
 		newExtURIs := make(map[string]struct{})
 		maps.Copy(newExtURIs, c.extensionURIs)
 
-		for prefix := range strings.FieldsSeq(eep) {
+		for prefix := range namespacePrefixes(eep) {
 			if uri, uriOK := c.nsBindings[prefix]; uriOK && uri != "" {
 				newExtURIs[uri] = struct{}{}
 			}
@@ -1091,11 +1099,13 @@ func (c *compiler) compileLiteralResultOptions(ctx context.Context, elem *xdm.El
 	}
 
 	if uas, ok := elem.GetAttributeNS(nameUseAttributeSets, lexicon.NamespaceXSLT); ok {
-		for name := range strings.FieldsSeq(uas) {
-			resolved := resolveQName(name, c.nsBindings)
-			lre.UseAttrSets = append(lre.UseAttrSets, resolved)
-			c.usedAttrSetRefs = append(c.usedAttrSetRefs, resolved)
+		refs, err := c.attributeSetReferences(uas)
+		if err != nil {
+			return err
 		}
+
+		lre.UseAttrSets = refs
+		c.usedAttrSetRefs = append(c.usedAttrSetRefs, refs...)
 	}
 
 	if valAttr, ok := elem.GetAttributeNS(nameValidation, lexicon.NamespaceXSLT); ok {

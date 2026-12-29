@@ -249,6 +249,23 @@ func TestXSLTStreamedRootConstructorPreservesCatchBoundaries(t *testing.T) {
 	}
 }
 
+// Use different prefixes at declaration and reference sites to exercise
+// expanded-name matching in streaming plans.
+func testStreamBindings(t *testing.T, style string, check func(*testing.T, string), names ...string) {
+	t.Helper()
+	check(t, style)
+
+	style = strings.Replace(style, "<xsl:stylesheet ", `<xsl:stylesheet xmlns:decl="urn:bindings" xmlns:ref="urn:bindings" `, 1)
+	for _, name := range names {
+		style = strings.ReplaceAll(style, `name="`+name+`"`, `name="decl:`+name+`"`)
+		style = strings.ReplaceAll(style, "$"+name, "$ref:"+name)
+	}
+	t.Run("qualified", func(t *testing.T) {
+		t.Parallel()
+		check(t, style)
+	})
+}
+
 func TestXSLTStreamedCopiedRecordResultChecksEveryConstructorBeforeCardinality(t *testing.T) {
 	t.Parallel()
 
@@ -263,6 +280,12 @@ func TestXSLTStreamedCopiedRecordResultChecksEveryConstructorBeforeCardinality(t
 			</xsl:source-document>
 		</xsl:template>
 	</xsl:stylesheet>`
+
+	testStreamBindings(t, style, checkStreamedRecordCardinality, "result")
+}
+
+func checkStreamedRecordCardinality(t *testing.T, style string) {
+	t.Helper()
 
 	const shallow = `<xsl:for-each select="copy-of(/*/*)"><xsl:copy validation="strict">
 		<xsl:copy-of select="child::node()"/>
@@ -366,6 +389,12 @@ func TestXSLTStreamedResultElementValidatesCombinedChildren(t *testing.T) {
 			</xsl:source-document>
 		</xsl:template>
 	</xsl:stylesheet>`
+
+	testStreamBindings(t, style, checkStreamedResultChildren, "copy")
+}
+
+func checkStreamedResultChildren(t *testing.T, style string) {
+	t.Helper()
 
 	const content = `<?outside no?><feed>before<?inside yes?><first>7</first><!-- between --><second>valid</second>after</feed>`
 
@@ -731,6 +760,12 @@ func TestXSLTStreamedTypedSourceConstructsUntypedTemporaryTree(t *testing.T) {
 			<Amount decimal="{data(.) instance of xs:decimal}">1.5</Amount>
 		</xsl:template>
 	</xsl:stylesheet>`
+	testStreamBindings(t, style, checkStreamedTemporaryTree, "temp")
+}
+
+func checkStreamedTemporaryTree(t *testing.T, style string) {
+	t.Helper()
+
 	const valid = `<root><record><amount>1.5</amount></record></root>`
 	const invalid = `<root><record><amount>1.5</amount></record><record><amount>bad</amount></record></root>`
 	const expected = `<out><copy><Begin/><Amount decimal="true">1.5</Amount><End/></copy><read>1.5</read></out>`
@@ -1721,6 +1756,15 @@ func TestXSLTSchemaAwareDetachedValidationAndCopies(t *testing.T) {
 		name, body, text, code string
 	}{
 		{"detached IDREF", `<xsl:variable name="v" as="element()"><t:ref xsl:validation="strict">unknown</t:ref></xsl:variable><xsl:value-of select="data($v) instance of xs:IDREF"/>`, "true", ""},
+		{"duplicate intrinsic IDs without root declaration", `<xsl:document validation="strict"><doc><a xml:id="same"/><b xml:id="same"/></doc></xsl:document>`, "", "XTTE1555"},
+		{"distinct intrinsic IDs without root declaration", `<xsl:document validation="strict"><doc><a xml:id="a"/><b xml:id="b"/></doc></xsl:document>`, "", "XTTE1512"},
+		{"invalid lexical IDREFS without root declaration", `<xsl:document validation="strict"><doc xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type="xs:anyType"><a xml:id="a"/><refs i:type="xs:IDREFS">a 1</refs><b xml:id="b"/></doc></xsl:document>`, "", "XTTE1512"},
+		{"resolved IDREFS without root declaration", `<xsl:document validation="strict"><doc xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type="xs:anyType"><a xml:id="a"/><refs i:type="xs:IDREFS">a b</refs><b xml:id="b"/></doc></xsl:document>`, "", "XTTE1512"},
+		{"root IDREF without declaration", `<xsl:document validation="strict"><doc xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type="xs:IDREF">absent</doc></xsl:document>`, "", "XTTE1555"},
+		{"malformed root type without declaration", `<xsl:document validation="strict"><doc xmlns="http://www.w3.org/2001/XMLSchema" xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type=":IDREF">absent</doc></xsl:document>`, "", "XTTE1512"},
+		{"unresolved IDREFS without root declaration", `<xsl:document validation="strict"><doc xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type="xs:anyType"><a xml:id="a"/><refs i:type="xs:IDREFS">a absent</refs><b xml:id="b"/></doc></xsl:document>`, "", "XTTE1555"},
+		{"unknown root type without root declaration", `<xsl:document validation="strict"><doc xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type="t:Missing"><a xml:id="a"/><refs i:type="xs:IDREFS">a absent</refs><b xml:id="b"/></doc></xsl:document>`, "", "XTTE1512"},
+		{"plain text without root declaration", `<xsl:document validation="strict"><doc xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:type="xs:anyType"><a xml:id="a"/><refs i:type="xs:string">a absent</refs><b xml:id="b"/></doc></xsl:document>`, "", "XTTE1512"},
 		{"document IDREF", `<xsl:document validation="strict"><t:ref>unknown</t:ref></xsl:document>`, "", "XTTE1555"},
 		{"unknown type", `<xsl:attribute name="v" type="t:Unknown" select="'ok'"/>`, "", "XTSE1520"},
 		{"complex attribute type", `<xsl:attribute name="v" type="t:Empty" select="'ok'"/>`, "", "XTSE1530"},

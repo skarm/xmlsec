@@ -26,16 +26,6 @@
     },
     {
       "suite": "xslt30",
-      "file": "tests/strm/sx-MapExpr/_sx-MapExpr-test-set.xml",
-      "name": "sx-MapExpr-007",
-      "version": "3.0",
-      "streaming_diagnostics": true,
-      "result": "<error code=\"XQDY0137\"/>",
-      "reference": "https://www.w3.org/TR/xpath-31/#id-map-constructors",
-      "reason": "Duplicate keys in an XPath 3.1 map constructor raise XQDY0137. XTDE3365 applies to the XSLT map instruction."
-    },
-    {
-      "suite": "xslt30",
       "file": "tests/strm/sf-reverse/_sf-reverse-test-set.xml",
       "name": "sf-reverse-001",
       "version": "3.0",
@@ -47,11 +37,55 @@
     {
       "suite": "xslt30",
       "file": "tests/decl/accumulator/_accumulator-test-set.xml",
+      "name": "accumulator-033s",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3300\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#err-XTSE3300",
+      "reason": "The initial mode explicitly names a without a streamable declaration. Section 18.2.2 requires declared-streamable accumulators for explicit tokens even on a grounded mode. The #all control satisfies the original assertion."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
+      "name": "accumulator-042",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3300\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#err-XTSE3300",
+      "reason": "The initial mode explicitly names section-nr without a streamable declaration. Section 18.2.2 requires declared-streamable accumulators for explicit tokens even on a grounded mode. The #all control satisfies the original assertion."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
+      "name": "accumulator-043",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3300\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#err-XTSE3300",
+      "reason": "The initial mode explicitly names histogram without a streamable declaration. Section 18.2.2 requires declared-streamable accumulators for explicit tokens even on a grounded mode. The #all control satisfies the original assertion."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
+      "name": "accumulator-069",
+      "version": "3.0",
+      "xsd_version": "both",
+      "streaming_diagnostics": true,
+      "result": "<error code=\"XTSE3300\"/>",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#err-XTSE3300",
+      "reason": "The initial mode explicitly names item1-count, subitem and groups without a streamable declaration. Section 18.2.2 requires declared-streamable accumulators for explicit tokens even on a grounded mode. The #all control satisfies the original assertion."
+    },
+    {
+      "suite": "xslt30",
+      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
       "name": "accumulator-054",
       "version": "3.0",
       "streaming_diagnostics": true,
       "result": "<assert-xml><![CDATA[<root>\n    <item group-head=\"class1\" class=\"class1\">item 1</item>\n    <item group-head=\"class2\" class=\"class2\">item 2</item>\n    <item class=\"class1\">item 3</item>\n    <item class=\"class1\">item 4</item>\n    <item group-head=\"class3\" class=\"class3\">item 5</item>\n    <item class=\"class2\">item 6</item>\n</root>]]></assert-xml>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#built-in-rule-shallow-copy",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#built-in-templates-shallow-copy",
       "reason": "The stylesheet has no strip-space declaration. The shallow-copy built-in rules in section 6.7.3 preserve the source indentation text nodes. Retain them alongside the exact group-head attributes and item text."
     },
     {
@@ -73,7 +107,7 @@
       "xsd_version": "both",
       "streaming_diagnostics": true,
       "result": "<error code=\"XTSE3195\"/>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#element-merge-source",
       "reason": "Both merge sources declare for-each-item and explicitly set streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
     },
     {
@@ -84,7 +118,7 @@
       "xsd_version": "both",
       "streaming_diagnostics": true,
       "result": "<error code=\"XTSE3195\"/>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#element-merge-source",
       "reason": "The weather source declares for-each-item and explicitly sets streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
     },
     {
@@ -104,7 +138,7 @@
       "name": "merge-084",
       "version": "3.0",
       "result": "<error code=\"XPDY0002\"/>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-action",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#merge-action",
       "reason": "XSLT 3.0 §15.7 leaves the merge-action context size absent if any source is streamable. The result element evaluates last() in that focus."
     },
     {
@@ -115,7 +149,7 @@
       "xsd_version": "both",
       "streaming_diagnostics": true,
       "result": "<error code=\"XTSE3195\"/>",
-      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#xsl-merge-source",
+      "reference": "https://www.w3.org/TR/2017/REC-xslt-30-20170608/#element-merge-source",
       "reason": "The merge source declares for-each-item and explicitly sets streamable to no. Section 15.3 requires the streamable attribute to be absent on a source with for-each-item."
     },
     {
@@ -161,15 +195,6 @@
       "result": "<all-of><assert>/out</assert><assert-xml><![CDATA[<out><emp name=\"Jane Doe 1\" gender=\"female\" dept=\"sales\"/><emp name=\"John Doe 2\" gender=\"male\" dept=\"sales\"/><emp name=\"Jane Doe 3\" gender=\"female\" dept=\"sales\"/></out>]]></assert-xml></all-of>",
       "reference": "https://www.w3.org/TR/xml-c14n11/#Example-WhitespaceInContent",
       "reason": "The catalog defines assert-xml using XML serialization with indent=no followed by canonicalization or deep equality. The sequence constructor produces three adjacent emp elements. The expected XML adds formatting whitespace between them."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/strm/si-fork/_si-fork-test-set.xml",
-      "name": "si-fork-814",
-      "version": "3.0",
-      "result": "<error code=\"XQDY0137\"/>",
-      "reference": "https://www.w3.org/TR/xpath-31/#id-map-constructors",
-      "reason": "The processor's XSLT 3.0 profile uses XPath 3.1. XPath 3.1 section 3.11.1 assigns XQDY0137 to duplicate keys in the map constructor used here. The xsl:map instruction in si-fork-813 still uses XTDE3365."
     },
     {
       "suite": "xslt30",
@@ -244,15 +269,6 @@
       "reason": "F&O 3.1 §16.3.2 makes cache an efficiency hint and permits different transformation execution scopes. The catalog host shares its fixed clock with both transformations here, so both results should use the same time."
     },
     {
-      "suite": "qt3",
-      "file": "fn/transform.xml",
-      "name": "fn-transform-43",
-      "version": "3.1",
-      "result": "<all-of>\n                <assert>map:size($result) = 3 to 4</assert>\n                <assert>contains(string-join(map:keys($result)), 'section1.html')</assert>\n                <assert>some $key in map:keys($result) satisfies ends-with($key,\n                    'transform/sandbox/fn-transform-43/section3.html')</assert>\n                <assert><![CDATA[some $key in map:keys($result)[ends-with(., 'transform/sandbox/fn-transform-43/section2.html')] satisfies parse-xml($result?($key))//h1 = 'Header for section 2']]></assert>\n            </all-of>",
-      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#func-transform",
-      "reason": "F&O 3.1 §16.3.2 distinguishes secondary result documents from the principal result. Select section2 by its output URI before parsing, since the empty principal serialization need not have a document element and map key order is implementation-dependent."
-    },
-    {
       "suite": "xslt30",
       "file": "tests/attr/as/_as-test-set.xml",
       "name": "as-1303",
@@ -297,24 +313,6 @@
       "result": "<error code=\"XTTE0590\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE0590",
       "reason": "The static parameter has a supplied default xs:date that cannot undergo function conversion to xs:integer. This is a type error for the specified value rather than a missing mandatory parameter."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/attr/static/_static-test-set.xml",
-      "name": "static-013c",
-      "version": "3.0",
-      "result": "<assert-string-value>110889</assert-string-value>",
-      "reference": "https://www.w3.org/TR/xslt-30/#stylesheet-parameters",
-      "reason": "The catalog parameter supplies the XPath integer literal 111. Its catalog as annotation is descriptive; the stylesheet accepts the integer and its text value template emits 999 multiplied by 111. The separate explicit xs:string control must still fail XTTE0590."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/accumulator/_accumulator-test-set.xml",
-      "name": "accumulator-038",
-      "version": "3.0",
-      "result": "<error code=\"XTDE0040\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTDE0040",
-      "reason": "The named initial template main is private in the explicit package. The entry point is ineligible; the existing public-entry control still checks the accumulator type error."
     },
     {
       "suite": "xslt30",
@@ -448,7 +446,7 @@
       "name": "format-date-011",
       "version": "3.0",
       "result": "<assert-xml><![CDATA[<?xml version=\"1.0\" encoding=\"UTF-8\"?><out>;\n<t date=\"2005-12-04\">1</t>;\n<t date=\"2005-12-07\">2</t>;\n<t date=\"2005-12-10\">2</t>;\n<t date=\"2005-12-13\">3</t>;\n<t date=\"2005-12-16\">3</t>;\n<t date=\"2005-12-19\">4</t>;\n<t date=\"2005-12-22\">4</t>;\n<t date=\"2005-12-25\">4</t>;\n<t date=\"2005-12-28\">5</t>;\n<t date=\"2005-12-31\">5</t>;\n<t date=\"2006-01-03\">1</t>;\n<t date=\"2006-01-06\">1</t>;\n<t date=\"2006-01-09\">2</t>;\n<t date=\"2006-01-12\">2</t>;\n<t date=\"2006-01-15\">2</t>;\n<t date=\"2006-01-18\">3</t>;\n<t date=\"2006-01-21\">3</t>;\n<t date=\"2006-01-24\">4</t>;\n<t date=\"2006-01-27\">4</t>;\n<t date=\"2006-01-30\">1</t>;\n<t date=\"2006-02-02\">1</t>;\n<t date=\"2006-02-05\">1</t>;\n<t date=\"2006-02-08\">2</t>;\n<t date=\"2006-02-11\">2</t>;\n<t date=\"2006-02-14\">3</t>;\n<t date=\"2006-02-17\">3</t>;\n<t date=\"2006-02-20\">4</t>;\n<t date=\"2006-02-23\">4</t>;\n<t date=\"2006-02-26\">4</t>;\n<t date=\"2006-03-01\">1</t>;\n<t date=\"2006-03-04\">1</t>;\n<t date=\"2006-03-07\">2</t>;\n<t date=\"2006-03-10\">2</t>;\n<t date=\"2006-03-13\">3</t>;\n<t date=\"2006-03-16\">3</t>;\n<t date=\"2006-03-19\">3</t>;\n<t date=\"2006-03-22\">4</t>;\n<t date=\"2006-03-25\">4</t>;\n<t date=\"2006-03-28\">5</t>;\n<t date=\"2006-03-31\">5</t>;\n<t date=\"2006-04-03\">1</t>;\n<t date=\"2006-04-06\">1</t>;\n<t date=\"2006-04-09\">1</t>;\n<t date=\"2006-04-12\">2</t>;\n<t date=\"2006-04-15\">2</t>;\n<t date=\"2006-04-18\">3</t>;\n<t date=\"2006-04-21\">3</t>;\n<t date=\"2006-04-24\">4</t>;\n</out>]]></assert-xml>",
-      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#date-picture-string",
+      "reference": "https://www.w3.org/TR/2017/REC-xpath-functions-31-20170321/#lang-cal-place",
       "reason": "The ISO week containing 2006-01-30 is assigned to February by its Thursday. Change its week number to 1 and retain the other 47 dates, values, and XML content."
     },
     {
@@ -466,7 +464,7 @@
       "name": "type-available-0151",
       "version": "3.0",
       "result": "<assert>count(/out/*) eq 1 and /out/a = 'true'</assert>",
-      "reference": "https://www.w3.org/TR/xslt-30/#testing-type-availability",
+      "reference": "https://www.w3.org/TR/xslt-30/#func-type-available",
       "reason": "In this profile the builtin schema inventory includes the optional dateTimeStamp type even when XSD 1.0 is selected for validation rules. Minimal Basic inventories are also conforming; separate exact-provider and unknown-namespace controls secure this profile expectation."
     },
     {
@@ -592,7 +590,7 @@
       "name": "error-1370a",
       "version": "3.0",
       "result": "<error code=\"XPDY0002\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#unparsed-entity-uri",
+      "reference": "https://www.w3.org/TR/xslt-30/#func-unparsed-entity-uri",
       "reason": "The one-argument unparsed-entity-uri call has absent context, which invokes XPDY0002 under XSLT 3.0. XTDE1370 applies when a node is supplied but its root is not a document node."
     },
     {
@@ -601,7 +599,7 @@
       "name": "error-1380a",
       "version": "3.0",
       "result": "<error code=\"XPDY0002\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#unparsed-entity-public-id",
+      "reference": "https://www.w3.org/TR/xslt-30/#func-unparsed-entity-public-id",
       "reason": "The one-argument unparsed-entity-public-id call has absent context, which invokes XPDY0002 under XSLT 3.0. XTDE1380 applies when a node is supplied but its root is not a document node."
     },
     {
@@ -626,16 +624,6 @@
     {
       "suite": "xslt30",
       "file": "tests/decl/import-schema/_import-schema-test-set.xml",
-      "name": "import-schema-137",
-      "version": "3.0",
-      "xsd_version": "both",
-      "result": "<error code=\"XTTE1512\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1512",
-      "reason": "The imported schema061.xsd has no top-level declaration for the independently constructed z:familyname element, so its strict validation raises the specific missing-declaration error."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/decl/import-schema/_import-schema-test-set.xml",
       "name": "import-schema-203",
       "version": "3.0",
       "xsd_version": "both",
@@ -652,24 +640,6 @@
       "result": "<error code=\"XTTE1515\"/>",
       "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1515",
       "reason": "The invalid xsi:type fails schema validity assessment under the case's explicit lax validation mode. XTTE1510 applies to a strict assessment."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/insn/attribute/_attribute-test-set.xml",
-      "name": "attribute-1506",
-      "version": "3.0",
-      "result": "<error code=\"XTTE1512\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1512",
-      "reason": "Strict document validation first requires a global element declaration for doc. Its xsi:type attribute alone cannot supply that declaration, so the duplicate ID check does not occur."
-    },
-    {
-      "suite": "xslt30",
-      "file": "tests/insn/attribute/_attribute-test-set.xml",
-      "name": "attribute-1507",
-      "version": "3.0",
-      "result": "<error code=\"XTTE1512\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#err-XTTE1512",
-      "reason": "Strict document validation first requires a global element declaration for doc. Its xsi:type attribute alone cannot supply that declaration, so the unresolved IDREF check does not occur."
     },
     {
       "suite": "xslt30",
@@ -734,7 +704,7 @@
       "name": "accumulator-073",
       "version": "3.0",
       "result": "<error code=\"XTDE3362\"/>",
-      "reference": "https://www.w3.org/TR/xslt-30/#accumulator-applicability",
+      "reference": "https://www.w3.org/TR/xslt-30/#applicability-of-accumulators",
       "reason": "The initial mode has no use-accumulators declaration. Its initial source has no applicable accumulators, and copy-accumulators preserves that applicability. Calling accumulator-before on the copied tree raises XTDE3362."
     },
     {

@@ -1127,27 +1127,18 @@ func formatTimezone(t time.Time, comp byte, p dtPresentation, w dtWidth) string 
 }
 
 func isoWeekOfMonth(t time.Time) int {
-	loc := t.Location()
-	dayStart := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
-	weekStart := isoWeekStart(dayStart)
+	// F&O §9.8 assigns each Monday–Sunday week to its Thursday's month.
+	// Use the local civil date in UTC because local midnight may not exist.
+	civil := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 
-	monthWeek1 := isoMonthWeekOneStart(dayStart)
-	if weekStart.Before(monthWeek1) {
-		prevMonth := time.Date(t.Year(), t.Month(), 0, 0, 0, 0, 0, loc)
-		return isoWeekOfMonth(prevMonth)
+	weekday := int(civil.Weekday())
+	if weekday == int(time.Sunday) {
+		weekday = dateDaysPerWeek
 	}
 
-	// The week belongs to its Thursday's month. Construct that civil date in
-	// UTC so local clock transitions cannot change its day or month ordinal.
-	const (
-		calendarWeekDays = dateDaysPerWeek // calendar days per week
-		monthDayOrigin   = 1               // first day number in a month
-		monthWeekOrigin  = 1               // first week number within Thursday's month
-	)
+	thursday := civil.AddDate(0, 0, int(time.Thursday)-weekday)
 
-	thursday := time.Date(weekStart.Year(), weekStart.Month(), weekStart.Day()+int(time.Thursday-time.Monday), 0, 0, 0, 0, time.UTC)
-
-	return (thursday.Day()-monthDayOrigin)/calendarWeekDays + monthWeekOrigin
+	return (thursday.Day()-dateMonthDayOrigin)/dateDaysPerWeek + dateWeekOrigin
 }
 
 func formatEra(year int, p dtPresentation) string {
@@ -1382,30 +1373,6 @@ func resolveCalendarName(ctx context.Context, calendar string) (string, error) {
 
 func invalidCalendarName(calendar string) error {
 	return &xdm.Error{Code: errCodeFOFD1340, Message: "format-dateTime: invalid calendar: " + calendar}
-}
-
-func isoWeekStart(t time.Time) time.Time {
-	weekday := int(t.Weekday())
-	if weekday == 0 {
-		weekday = dateDaysPerWeek
-	}
-
-	return t.AddDate(0, 0, -(weekday - 1))
-}
-
-func isoMonthWeekOneStart(t time.Time) time.Time {
-	loc := t.Location()
-	first := time.Date(t.Year(), t.Month(), dateMonthDayOrigin, 0, 0, 0, 0, loc)
-
-	firstWeekday := int(first.Weekday())
-	if firstWeekday == 0 {
-		firstWeekday = dateDaysPerWeek
-	}
-
-	offsetToThursday := (int(time.Thursday) - firstWeekday + dateDaysPerWeek) % dateDaysPerWeek
-	firstThursday := first.AddDate(0, 0, offsetToThursday)
-
-	return isoWeekStart(firstThursday)
 }
 
 func isKnownCalendarName(calendar string) bool {

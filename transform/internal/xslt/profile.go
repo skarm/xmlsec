@@ -4,6 +4,7 @@ package xslt
 
 import (
 	"errors"
+	"iter"
 	"math/big"
 	"slices"
 	"strings"
@@ -194,18 +195,24 @@ func checkFutureInstructionFallbacks(elem *xdm.Element, effective string, select
 	return nil
 }
 
+// Namespace prefix lists use XML whitespace. A non-breaking space, for
+// example, must not split an unbound token into two valid prefixes.
+func namespacePrefixes(value string) iter.Seq[string] {
+	return strings.FieldsFuncSeq(value, xmlchar.IsSpace)
+}
+
 func checkExclusionNamespaceAttribute(elem *xdm.Element) error {
 	value := getAttr(elem, nameExcludeResultPrefixes)
 	if elem.URI() != lexicon.NamespaceXSLT {
 		value, _ = elem.GetAttributeNS(nameExcludeResultPrefixes, lexicon.NamespaceXSLT)
 	}
 
-	if value == "" || value == lexicon.ModeAll {
+	if value == "" || strings.Trim(value, lexicon.XMLWhitespace) == lexicon.ModeAll {
 		return nil
 	}
 
 	namespaces := inScopeNamespaces(elem)
-	for prefix := range strings.FieldsSeq(value) {
+	for prefix := range namespacePrefixes(value) {
 		if prefix == lexicon.ModeDefault {
 			if namespaces[""] == "" {
 				return staticError(errCodeXTSE0809, "#default in exclude-result-prefixes but no default namespace is declared")
@@ -235,7 +242,7 @@ func checkExtensionNamespaceAttribute(elem *xdm.Element, selected int) error {
 
 	namespaces := inScopeNamespaces(elem)
 
-	for prefix := range strings.FieldsSeq(value) {
+	for prefix := range namespacePrefixes(value) {
 		lookup := prefix
 		if prefix == lexicon.ModeDefault {
 			lookup = ""

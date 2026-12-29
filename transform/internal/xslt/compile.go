@@ -56,10 +56,11 @@ type xsltCompilerCfg struct {
 	maxResourceBytes int64
 
 	// parseOptions selects XML parsing limits, byte encodings and DTD policy for modules.
-	parseOptions  *xdm.ParseOptions
-	schema        *xsd.Schema
-	schemaImports bool
-	streaming     bool
+	parseOptions       *xdm.ParseOptions
+	schema             *xsd.Schema
+	schemaImports      bool
+	streaming          bool
+	checkStreamability bool
 }
 
 // NewCompiler creates a new Compiler with default settings.
@@ -177,10 +178,11 @@ func (c Compiler) EnableSchemaImports(enabled bool) Compiler {
 	return out
 }
 
-// EnableStreaming selects the bounded streaming processor profile.
-func (c Compiler) EnableStreaming(enabled bool) Compiler {
+// EnableStreaming configures bounded execution and optional static checks.
+func (c Compiler) EnableStreaming(enabled, check bool) Compiler {
 	out := c.clone()
 	out.cfg.streaming = enabled
+	out.cfg.checkStreamability = enabled || check
 
 	return out
 }
@@ -237,10 +239,11 @@ func (c Compiler) toCompileConfig() *compileConfig {
 
 		maxResourceBytes: c.cfg.maxResourceBytes,
 
-		parseOptions:  c.cfg.parseOptions,
-		schema:        c.cfg.schema,
-		schemaImports: c.cfg.schemaImports,
-		streaming:     c.cfg.streaming,
+		parseOptions:       c.cfg.parseOptions,
+		schema:             c.cfg.schema,
+		schemaImports:      c.cfg.schemaImports,
+		streaming:          c.cfg.streaming,
+		checkStreamability: c.cfg.checkStreamability,
 	}
 	if c.cfg.staticParams != nil {
 		cfg.staticParams = maps.Clone(c.cfg.staticParams.toMap())
@@ -416,41 +419,37 @@ type pendingPatternValidation struct {
 }
 
 type compiler struct {
-	invocation                 context.Context
-	resolver                   URIResolver
-	packageResolver            PackageResolver
-	stylesheet                 *Stylesheet
-	nsBindings                 map[string]string
-	originalVariableVisibility string
-	importStack                map[string]int          // module URI -> active module-path position
-	parseOptions               *xdm.ParseOptions       // injected base parseOptions governing parse policy (nil = hardened default)
-	moduleRoot                 *xdm.Element            // embedded (fragment-selected) module root; descendant xml:base walks stop here. nil = stop before the document element
-	localExcludes              map[string]struct{}     // accumulated LRE-level exclude-result-prefixes (stores URIs, not prefixes)
-	extensionURIs              map[string]struct{}     // namespace URIs declared as extension-element-prefixes
-	includeRoots               map[string]*xdm.Element // cached parsed roots from collectIncludeImports for reuse in compileIncludeTemplates
-	moduleAliases              *[]*xdm.Element
-	modulePackageUses          *[]pendingPackageUse
-	includedDeclarationRoots   map[*xdm.Element]*xdm.Element
-	importedDeclarations       []func(context.Context) error
-	schemaImportDeclarations   []schemaImportDeclaration
-	deferredLanguageChecks     map[*xdm.Element]struct{}
-	pendingLiteralResults      []pendingLiteralResult
-	staticImportScope          *staticImportScope
-	staticValueScopes          map[string]*staticImportScope
-	staticDeclarations         map[string][]staticDeclarationBinding
-	staticVars                 map[string]xdm.Sequence // static="yes" params evaluated at compile time
-	externalStaticParams       map[string]xdm.Sequence // externally supplied static param overrides
-	characterMapDeclarations   map[string]characterMapDeclaration
-	shadowedCharacterMaps      []characterMapDependencies
-	decimalFormatProperties    map[xpath.QualifiedName]map[string]decimalFormatProperty
-	moduleSources              map[*xdm.Document]*xdm.Document // original source of privately prepared modules
-	usedModes                  map[string]struct{}             // all mode names referenced (for XTSE3085)
-	outputDeclarations         map[string]*outputDeclarations  // direct values and scalar precedence by output definition
-	localTemplateNames         map[string]struct{}             // pre-scanned named templates in this module (for XTSE3055)
-	overrideDecls              map[string]struct{}             // "kind:name" of every xsl:override declaration so far (for XTSE3055)
-	localVarNames              map[string]struct{}             // pre-scanned variable names in this module (for XTSE3050)
-	localFunctionNames         map[funcKey]struct{}
-	localModeNames             map[string]struct{} // pre-scanned mode names in this module (for XTSE3050)
+	invocation               context.Context
+	resolver                 URIResolver
+	packageResolver          PackageResolver
+	variableScopeNode        xdm.Node
+	stylesheet               *Stylesheet
+	nsBindings               map[string]string
+	importStack              map[string]int          // module URI -> active module-path position
+	parseOptions             *xdm.ParseOptions       // injected base parseOptions governing parse policy (nil = hardened default)
+	moduleRoot               *xdm.Element            // embedded (fragment-selected) module root; descendant xml:base walks stop here. nil = stop before the document element
+	localExcludes            map[string]struct{}     // accumulated LRE-level exclude-result-prefixes (stores URIs, not prefixes)
+	extensionURIs            map[string]struct{}     // namespace URIs declared as extension-element-prefixes
+	includeRoots             map[string]*xdm.Element // cached parsed roots from collectIncludeImports for reuse in compileIncludeTemplates
+	moduleAliases            *[]*xdm.Element
+	modulePackageUses        *[]pendingPackageUse
+	includedDeclarationRoots map[*xdm.Element]*xdm.Element
+	deferredLanguageChecks   map[*xdm.Element]struct{}
+	staticImportScope        *staticImportScope
+	staticValueScopes        map[string]*staticImportScope
+	staticDeclarations       map[string][]staticDeclarationBinding
+	staticVars               map[string]xdm.Sequence // static="yes" params evaluated at compile time
+	externalStaticParams     map[string]xdm.Sequence // externally supplied static param overrides
+	characterMapDeclarations map[string]characterMapDeclaration
+	decimalFormatProperties  map[xpath.QualifiedName]map[string]decimalFormatProperty
+	moduleSources            map[*xdm.Document]*xdm.Document // original source of privately prepared modules
+	usedModes                map[string]struct{}             // all mode names referenced (for XTSE3085)
+	outputDeclarations       map[string]*outputDeclarations  // direct values and scalar precedence by output definition
+	localTemplateNames       map[string]struct{}             // pre-scanned named templates in this module (for XTSE3055)
+	overrideDecls            map[string]struct{}             // "kind:name" of every xsl:override declaration so far (for XTSE3055)
+	localVarNames            map[string]struct{}             // pre-scanned variable names in this module (for XTSE3050)
+	localFunctionNames       map[funcKey]struct{}
+	localModeNames           map[string]struct{} // pre-scanned mode names in this module (for XTSE3050)
 	// Declared visibility snapshots (before xsl:expose modification)
 	declaredTemplateVis map[string]string
 	declaredFunctionVis map[string]string
@@ -460,30 +459,37 @@ type compiler struct {
 	// patternNamespaceMaps holds the shared in-scope namespace maps of the
 	// patterns compiled so far, keyed by their sorted bindings; see
 	// internPatternNamespaces. Lazily allocated.
-	patternNamespaceMaps      map[string]map[string]string
-	xpathDefaultNS            string // current xpath-default-namespace value
-	baseURI                   string
-	moduleKey                 string
-	defaultCollationByNode    map[xdm.Node]string
-	defaultCollation          string                     // current default-collation URI (resolved from space-separated list)
-	effectiveVersion          string                     // effective XSLT version for forwards-compat processing
-	modulePath                []moduleLoad               // distinguishes include-only and import cycles
-	pendingPatternValidations []pendingPatternValidation // deferred pattern function validations
-	pendingFunctionCalls      []xpath.FunctionNameRef
-	pendingTemplateCalls      []templateCallReference
-	variableScopeNode         xdm.Node
-	pendingVariableReferences []pendingVariableReference
-	globalVariableSources     map[*xdm.Element]globalBinding
-	usedAttrSetRefs           []string // all use-attribute-sets names referenced (for XTSE0710)
-	importPrec                int
-	minImportPrec             int   // importPrec value before processing this module's xsl:import elements
-	maxResourceBytes          int64 // per-resource read cap; 0 = MaxResourceBytes default, <0 = unbounded
-	iterateDepth              int   // nesting depth of xsl:iterate (for xsl:break/next-iteration validation)
-	inOverrideRule            bool  // lexical restriction on xsl:apply-imports (XTSE3460)
-	hasXPathDefaultNS         bool  // whether an xpath-default-namespace is in effect (distinguishes explicit "" reset from absent)
-	expandText                bool  // expand-text="yes" — text value templates enabled
-	breakAllowed              bool  // true when xsl:break/xsl:next-iteration are allowed at this position
-	insideImport              bool  // true when compiling an imported module (for XTSE3008)
+	patternNamespaceMaps       map[string]map[string]string
+	defaultCollationByNode     map[xdm.Node]string
+	globalVariableSources      map[*xdm.Element]globalBinding
+	originalVariableVisibility string
+	xpathDefaultNS             string // current xpath-default-namespace value
+	baseURI                    string
+	moduleKey                  string
+	defaultCollation           string // current default-collation URI (resolved from space-separated list)
+	effectiveVersion           string // effective XSLT version for forwards-compat processing
+	importedDeclarations       []func(context.Context) error
+	schemaImportDeclarations   []schemaImportDeclaration
+	pendingLiteralResults      []pendingLiteralResult
+	shadowedCharacterMaps      []characterMapDependencies
+	modulePath                 []moduleLoad               // distinguishes include-only and import cycles
+	pendingPatternValidations  []pendingPatternValidation // deferred pattern function validations
+	pendingFunctionCalls       []xpath.FunctionNameRef
+	pendingTemplateCalls       []templateCallReference
+	pendingMergeSources        []*mergeSource
+	pendingAccumulatorNames    []string
+	pendingVariableReferences  []pendingVariableReference
+	usedAttrSetRefs            []string // all use-attribute-sets names referenced (for XTSE0710)
+	importPrec                 int
+	minImportPrec              int   // importPrec value before processing this module's xsl:import elements
+	maxResourceBytes           int64 // per-resource read cap; 0 = MaxResourceBytes default, <0 = unbounded
+	iterateDepth               int   // nesting depth of xsl:iterate (for xsl:break/next-iteration validation)
+	checkStreamability         bool
+	inOverrideRule             bool // lexical restriction on xsl:apply-imports (XTSE3460)
+	hasXPathDefaultNS          bool // whether an xpath-default-namespace is in effect (distinguishes explicit "" reset from absent)
+	expandText                 bool // expand-text="yes" — text value templates enabled
+	breakAllowed               bool // true when xsl:break/xsl:next-iteration are allowed at this position
+	insideImport               bool // true when compiling an imported module (for XTSE3008)
 }
 
 type templateCallReference struct {
@@ -695,8 +701,12 @@ func (c *compiler) setStaticVarWithKind(ctx context.Context, name, kind string, 
 // checkQNamePrefix validates a QName/EQName and any required prefix binding.
 // Returns XTSE0020 for invalid names or XTSE0280 for undeclared prefixes.
 func (c *compiler) checkQNamePrefix(_ context.Context, name, context string) error {
+	return c.checkQName(name, context, errCodeXTSE0020)
+}
+
+func (c *compiler) checkQName(name, context, invalidNameCode string) error {
 	if !xmlchar.IsValidQName(name) && !isValidEQName(name) {
-		return staticError(errCodeXTSE0020, "invalid name %q on %s", name, context)
+		return staticError(invalidNameCode, "invalid name %q on %s", name, context)
 	}
 
 	if strings.HasPrefix(name, lexicon.EQNamePrefix) {
@@ -863,7 +873,7 @@ func (c *compiler) useWhenFunctions() map[string]xpath.Function {
 func (c *compiler) useWhenEvaluator(ctx context.Context) xpath.Evaluator {
 	fns := c.useWhenFunctions()
 
-	eval := xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).TraceWriter(io.Discard).Functions(fns, c.staticFunctionsNS(ctx, fns))
+	eval := xpath.NewEvaluator(xpath.EvalXSLTMapConstructor).TraceWriter(io.Discard).Functions(fns, c.staticFunctionsNS(ctx, fns))
 	if c.parseOptions != nil {
 		eval = eval.ParseOptions(*c.parseOptions)
 	}
@@ -1066,6 +1076,7 @@ func (c *compiler) readPackageMetadata(root *xdm.Element, localName string) erro
 func (c *compiler) applyPreparedConfig(cfg *compileConfig) {
 	if cfg != nil {
 		c.stylesheet.processorVersion = cfg.processorVersion
+		c.checkStreamability = cfg.checkStreamability
 
 		c.stylesheet.streaming = cfg.streaming && cfg.processorVersion == processorXSLT30
 		if cfg.processorVersion >= processorXSLT20 {
@@ -1279,12 +1290,8 @@ func (c *compiler) completeTopLevelDeclarations(ctx context.Context, root *xdm.E
 		return err
 	}
 
-	// XTSE3350: check deferred accumulator duplicate conflicts
-	for name, acc := range c.stylesheet.accumulators {
-		if acc.conflictDuplicate {
-			return staticError(errCodeXTSE3350,
-				"duplicate xsl:accumulator %q at the same import precedence", name)
-		}
+	if err := c.stylesheet.checkAccumulatorDeclarations(); err != nil {
+		return err
 	}
 
 	// XTSE3080: check that no abstract components remain unimplemented.
@@ -1337,6 +1344,20 @@ func (c *compiler) validateDeferredReferences(ctx context.Context) error {
 
 	if err := c.validateTemplateReferences(); err != nil {
 		return err
+	}
+
+	if err := c.stylesheet.validateAccumulatorNames(c.pendingAccumulatorNames, c.checkStreamability); err != nil {
+		return err
+	}
+
+	if !c.checkStreamability {
+		c.stylesheet.accumulatorRefs = c.pendingAccumulatorNames
+	}
+
+	for _, source := range c.pendingMergeSources {
+		if err := source.validateAccumulators(c.stylesheet, c.checkStreamability); err != nil {
+			return err
+		}
 	}
 
 	for _, call := range c.pendingFunctionCalls {

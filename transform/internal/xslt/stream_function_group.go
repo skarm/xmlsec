@@ -99,7 +99,12 @@ func streamFunctionUsesPopulationOnly(sheet *Stylesheet, group *forEachGroupInst
 
 	referenced := false
 	scope.xpath.Variable = func(name xpath.QualifiedName) (xpath.StreamClass, bool) {
-		referenced = referenced || (name.URI == "" && name.Name == parameter)
+		key := name.Name
+		if name.URI != "" {
+			key = xdm.ClarkName(name.URI, name.Name)
+		}
+
+		referenced = referenced || key == parameter
 
 		return xpath.StreamClass{}, true
 	}
@@ -123,7 +128,7 @@ func streamFunctionGroupPath(call *xpath.Expression, arg xpath.Expr, selectExpr 
 		element, typed := typ.ItemTest.(xdm.ElementTest)
 
 		_, anyItem := typ.ItemTest.(xdm.AnyItemTest)
-		if selection.Prefix != "" || selection.Name != parameter || typ.Occurrence != xdm.OccurrenceZeroOrMore ||
+		if selectExpr.StreamingVariableKey(selection) != parameter || typ.Occurrence != xdm.OccurrenceZeroOrMore ||
 			!(isNode && kind.Kind == xdm.NodeKindNode || typed && element.TypeName == "" || anyItem) {
 			return nil, false
 		}
@@ -149,7 +154,7 @@ func streamFunctionGroupPath(call *xpath.Expression, arg xpath.Expr, selectExpr 
 		variable, ok := selection.Filter.(xpath.VariableExpr)
 
 		element, typedElement := typ.ItemTest.(xdm.ElementTest)
-		if !ok || variable.Prefix != "" || variable.Name != parameter ||
+		if !ok || selectExpr.StreamingVariableKey(variable) != parameter ||
 			!typedElement || element.Name != "" || element.TypeName != "" || typ.Occurrence != xdm.OccurrenceExactlyOne {
 			return nil, false
 		}

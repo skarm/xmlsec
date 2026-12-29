@@ -130,7 +130,13 @@ The `preceding` axis filters during reverse traversal. Its visit budget
 includes discarded nodes. The suite resolver opens resources relative
 to the checkout root and retains the size and path checks.
 Compatibility-mode number and string construction use the first value
-after atomization. Bounded boolean predicates extend forward streaming.
+after atomization. Forward streaming supports mixed attribute and position
+filters on every step, including modulus and integer ranges. Filters
+on the copied sequence count across parent groups. Chained last()-N
+filters share a combined eight-copy window. Each stage counts only
+copies that passed the preceding stages. Each step position
+counts siblings that passed the earlier filters for that parent. Saxon-HE
+12.10 checked selected results. See [streaming limits](streaming.md).
 
 Basic XSLT resolves annotation names before checking schema capabilities.
 Mode declarations merge explicit typing by precedence and reject
@@ -141,20 +147,25 @@ Nested execution contexts now check the parent cancellation channel
 directly. XPath scans sequence arguments and results by index. The
 [offline catalogs](language-suites.md) ran with original assertions.
 
-- QT3 matched the per-case statuses at `c8c5e2c`. XPath 2.0 passed all
-  15,229 applicable cases. XPath 3.0 passed 19,285 of 19,299 and XPath
-  3.1 passed 22,058 of 22,065. The separate 3.1 profile with reviewed
-  expectations passed all 22,065.
-- Basic XSLT passed 8,053 of 8,091 applicable cases. The full run and
-  three focused runs passed `catalog-007` at the default 20-second
-  deadline. Of the 38 differences, 36 also occur with schema awareness.
-  The two additional cases are `mode-1439` and `json-to-xml-typed-010`.
-- Schema-aware XSLT passed 8,761 of 8,808 applicable cases. Under
-  concurrent load the first run timed out on `catalog-005b`. The repeat
-  passed it at the same 45-second deadline. Streaming passed 2,829 of
-  2,857 selected cases. The remaining differences match the 47 and 28
-  [tracked cases](xslt-open-cases.md). Separate runs passed all 75
-  reviewed expectations without changing the publisher results.
+- XPath 2.0 passed all 15,229 applicable cases in the earlier QT3 run.
+  XPath 3.0 now passes 19,286 of 19,299 after prioritizing duplicate
+  serialization parameter names. XPath 3.1 passes 22,059 of 22,065 with
+  deterministic `fn:transform` map construction. Secondary documents
+  are visited in URI order before the implicit principal result in all
+  three delivery formats. In `fn-transform-43` the quantified expression
+  now finds the matching section before attempting to parse the empty
+  principal result. All four original assertions pass. The separate 3.1
+  profile with six reviewed expectations passed all 22,065.
+- Basic XSLT passed 8,055 of 8,091 applicable cases. Of the 36 differences,
+  34 also occur with schema awareness. The two additional cases are
+  `mode-1439` and `json-to-xml-typed-010`.
+- Schema-aware XSLT passed 8,766 of 8,808 applicable cases. Both Basic
+  and schema-aware XSLT now pass `accumulator-038` with its original
+  assertion. Static analysis detects an incompatible string in an
+  integer accumulator before invocation of a private template.
+- Streaming passed 2,827 of 2,857 selected cases. The schema-aware and
+  streaming profiles have 42 and 30 [tracked cases](xslt-open-cases.md)
+  respectively.
 
 ## 4. XML and XSD
 

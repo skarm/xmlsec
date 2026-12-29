@@ -69,7 +69,7 @@ func (a *avt) evaluate(ctx context.Context, node xdm.Node) (string, error) {
 			if ec != nil {
 				result, err = ec.evalXPath(ctx, p.expr, node)
 			} else {
-				result, err = xpath.NewEvaluator(xpath.DefaultEvaluatorOptions).Evaluate(ctx, p.expr, node)
+				result, err = xpath.NewEvaluator(xpath.EvalXSLTMapConstructor).Evaluate(ctx, p.expr, node)
 			}
 
 			if err != nil {

@@ -695,15 +695,12 @@ func (c *compiler) compileOverrideAttributeSet(ctx context.Context, elem *xdm.El
 
 	asd := &attributeSetDef{Name: resolvedName, OwnerPackage: c.stylesheet, Visibility: getAttr(elem, xslAttrVisibility)}
 
-	var useAttrSets []string
-
-	if uas := getAttr(elem, nameUseAttributeSets); uas != "" {
-		for n := range strings.FieldsSeq(uas) {
-			resolved := resolveQName(n, c.nsBindings)
-			asd.UseAttrSets = append(asd.UseAttrSets, resolved)
-			useAttrSets = append(useAttrSets, resolved)
-		}
+	useAttrSets, err := c.attributeSetReferences(getAttr(elem, nameUseAttributeSets))
+	if err != nil {
+		return nil, err
 	}
+
+	asd.UseAttrSets = useAttrSets
 
 	var attrs []instruction
 

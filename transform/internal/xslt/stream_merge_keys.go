@@ -17,19 +17,19 @@ type streamMergeLevel struct {
 	kind  string
 }
 
-func compatibleStreamMergeKeys(sources []*mergeSource) bool {
+func (ec *execContext) compatibleStreamMergeKeys(sources []*mergeSource) bool {
 	for i, first := range sources[0].Keys {
 		if first.DataType != "" {
 			continue
 		}
 
-		kind := streamMergeKeyType(first.Select)
+		kind := ec.streamMergeKeyType(first.Select)
 		if kind == "" {
 			return false
 		}
 
 		for _, source := range sources[1:] {
-			if streamMergeKeyType(source.Keys[i].Select) != kind {
+			if ec.streamMergeKeyType(source.Keys[i].Select) != kind {
 				return false
 			}
 		}
@@ -41,12 +41,50 @@ func compatibleStreamMergeKeys(sources []*mergeSource) bool {
 // Auto comparison mode is inferred over the entire key column in the
 // ordinary path. Streaming is possible when each definition guarantees
 // the same comparison class for every nonempty key.
-func streamMergeKeyType(expr *xpath.Expression) string {
+func (ec *execContext) streamMergeKeyType(expr *xpath.Expression) string {
 	if expr == nil {
 		return ""
 	}
 
+	if call, ok := forkFunctionCall(expr.AST()); ok && len(call.Args) == 1 {
+		if name, builtin := expr.StreamingFunction(call); builtin && name == lexicon.FnAccumulatorBefore {
+			return ec.streamMergeAccumulatorKeyType(call.Args[0])
+		}
+	}
+
 	return streamMergeKeyExprType(expr, expr.AST())
+}
+
+// Use only the statically bound type of a named accumulator. An initial
+// integer alone cannot guarantee the comparison class of later values.
+func (ec *execContext) streamMergeAccumulatorKeyType(arg xpath.Expr) string {
+	literal, ok := arg.(xpath.LiteralExpr)
+	if !ok {
+		return ""
+	}
+
+	name, ok := literal.Value.(string)
+	if !ok || !xpath.ValidNCName(name) {
+		return ""
+	}
+
+	def := ec.effectiveStylesheet().accumulators[name]
+	if def == nil || !def.Streamable || def.Type == nil || def.Type.Occurrence != xdm.OccurrenceExactlyOne {
+		return ""
+	}
+
+	atomic, ok := def.Type.ItemTest.(xdm.AtomicOrUnionType)
+	if !ok {
+		return ""
+	}
+
+	const schema = lexicon.EQNamePrefix + lexicon.NamespaceXSD + "}"
+	switch atomic.Name {
+	case schema + "integer", schema + "decimal":
+		return xdm.TypeDecimal
+	default:
+		return ""
+	}
 }
 
 func streamMergeKeyExprType(expr *xpath.Expression, syntax xpath.Expr) string {
@@ -155,7 +193,7 @@ func (ec *execContext) streamMergeLevels(ctx context.Context, keys, streamed []*
 		case lexicon.TypeNumber:
 			level.mode, level.level.mode = dataTypeNumber, sortModeNumber
 		case "":
-			kind := streamMergeKeyType(streamed[i].Select)
+			kind := ec.streamMergeKeyType(streamed[i].Select)
 
 			level.kind = kind
 

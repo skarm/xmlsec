@@ -33,7 +33,7 @@ const (
 // at 64 symbols; larger values use the decimal picture.
 const maxUnaryNumberingLength = 64
 
-// Exact xsl:number picture selector; the selected formatting algorithm and fallback behavior remain unchanged.
+// Single-letter xsl:number format tokens.
 const (
 	numberPictureLowerAlpha = "a"
 	numberPictureLowerRoman = "i"
@@ -189,8 +189,13 @@ func (ec *execContext) evaluateNumberValues(ctx context.Context, inst *numberIns
 		}
 
 		// In backwards-compatible mode XTDE0980 becomes the literal NaN.
-		if number, err := atomicToBigInt(atoms[0]); err == nil {
+		number, err := atomicToBigInt(ctx, atoms[0])
+		if err == nil {
 			return []*big.Int{number}, false, nil
+		}
+
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return nil, false, failure
 		}
 
 		return nil, true, nil
@@ -198,7 +203,7 @@ func (ec *execContext) evaluateNumberValues(ctx context.Context, inst *numberIns
 
 	numbers := make([]*big.Int, 0, len(atoms))
 	for _, atom := range atoms {
-		number, err := atomicToBigInt(atom)
+		number, err := atomicToBigInt(ctx, atom)
 		if err != nil {
 			return nil, false, err
 		}
@@ -646,57 +651,48 @@ func isAlphanumeric(r rune) bool {
 	return r > utf8.RuneSelf-1 && (unicode.IsLetter(r) || unicode.IsNumber(r))
 }
 
+// Word and alphabetic tokens have already been handled by formatNumberListToken.
+// A bounded system returns an empty string outside its range. XSLT §12.4
+// then requires token "1", including its grouping and ordinal options.
 func formatSingleNumber(num int, token string, groupSep string, groupSize int, lang string, ordinal string) string {
-	if formatted, ok := formatWordNumber(int64(num), token, lang, ordinal); ok {
-		return formatted
-	}
-
-	switch token {
-	case numberPictureLowerAlpha:
-		return toLowerAlpha(int64(num))
-	case numberPictureUpperAlpha:
-		return toUpperAlpha(int64(num))
-	case numberPictureLowerRoman:
-		return strings.ToLower(toRoman(num))
-	case numberPictureUpperRoman:
-		return toRoman(num)
-	default:
-		runes := []rune(token)
-		firstRune := runes[0]
-
-		// Non-ASCII digit: use as base of a decimal numbering system
-		// (e.g., ٠ = U+0660 for Arabic-Indic digits)
-		if firstRune > utf8.RuneSelf-1 && unicode.IsDigit(firstRune) {
-			s := formatWithDigitSystem(num, digitZeroOf(firstRune), len(runes))
-			if groupSep != "" && groupSize > 0 {
-				s = applyGroupingSeparator(s, groupSep, groupSize)
+	first, _ := utf8.DecodeRuneInString(token)
+	switch {
+	case token == numberPictureLowerRoman || token == numberPictureUpperRoman:
+		if roman := toRoman(num); roman != "" {
+			if token == numberPictureLowerRoman {
+				return strings.ToLower(roman)
 			}
 
-			return s
+			return roman
 		}
-		// Non-ASCII number (not a digit): ordinal numbering from that codepoint
-		// (e.g., ① = U+2460 for circled digits)
-		if firstRune > utf8.RuneSelf-1 && unicode.IsNumber(firstRune) {
-			return formatWithOrdinalSystem(num, firstRune)
+	case first > utf8.RuneSelf-1 && unicode.IsDigit(first):
+		s := formatWithDigitSystem(num, digitZeroOf(first), utf8.RuneCountInString(token))
+		return applyGroupingSeparator(s, groupSep, groupSize)
+	case first > utf8.RuneSelf-1 && unicode.IsNumber(first):
+		if symbol := formatWithOrdinalSystem(num, first); symbol != "" {
+			return symbol
 		}
-		// ASCII numeric format: determine minimum width from token (e.g., "001" = width 3)
-		minWidth := len(token)
-
-		s := strconv.Itoa(num)
-		if padding := minWidth - len(s); padding > 0 {
-			s = strings.Repeat(numberZeroPaddingDigit, padding) + s
-		}
-
-		if groupSep != "" && groupSize > 0 {
-			s = applyGroupingSeparator(s, groupSep, groupSize)
-		}
-
-		if ordinal != "" {
-			s += numericOrdinalSuffix(num, lang)
-		}
-
-		return s
 	}
+
+	s := strconv.Itoa(num)
+	if padding := decimalPictureWidth(token) - len(s); padding > 0 {
+		s = strings.Repeat(numberZeroPaddingDigit, padding) + s
+	}
+
+	s = applyGroupingSeparator(s, groupSep, groupSize)
+	if ordinal != "" {
+		s += numericOrdinalSuffix(num, lang)
+	}
+
+	return s
+}
+
+func decimalPictureWidth(token string) int {
+	if token[0] == '0' {
+		return len(token)
+	}
+
+	return 1
 }
 
 func formatWordNumber(num int64, token string, lang string, ordinal string) (string, bool) {
@@ -720,6 +716,10 @@ func formatWordNumber(num int64, token string, lang string, ordinal string) (str
 }
 
 func formatAlphabeticNumber(num int64, token string) (string, bool) {
+	if num <= 0 {
+		return "", false
+	}
+
 	switch token {
 	case numberPictureLowerAlpha:
 		return toLowerAlpha(num), true
@@ -790,10 +790,6 @@ func numberingAlphabetLength(start rune) int {
 
 // formatWithAlphaSystem formats using a detected alphabet of at least two letters.
 func formatWithAlphaSystem(num int64, start rune, length int) string {
-	if num <= 0 {
-		return strconv.FormatInt(num, numberDecimalRadix)
-	}
-
 	// Convert to base-N alphabetic representation (1-based, like a=1, b=2, ..., z=26, aa=27)
 	var result []rune
 
@@ -859,7 +855,7 @@ func parseNumberListPicture(format string) numberListPicture {
 			break
 		}
 
-		fmtStr := string(runes[start:i])
+		fmtStr := numberFormatToken(runes[start:i])
 
 		sepStart := i
 		for i < len(runes) && !isAlphanumeric(runes[i]) {
@@ -892,9 +888,35 @@ func parseNumberListPicture(format string) numberListPicture {
 	return numberListPicture{prefix: prefix, suffix: suffix, tokens: tokens, defaultSeparator: defaultSep}
 }
 
+// XSLT §12.4 falls back to "1" for unsupported numbering sequences.
+// Only a decimal picture may supply a minimum width. Normalize once
+// before reusing the last token for subsequent numbers.
+func numberFormatToken(token []rune) string {
+	if len(token) == 1 || len(token) == 2 && token[0] == 'W' && token[1] == 'w' {
+		return string(token)
+	}
+
+	zero := token[0]
+	// Retain the existing all-zero picture extension in each digit family.
+	last := token[len(token)-1]
+	if !xpath.DecimalZeroDigit(zero) || last != zero && last != zero+1 {
+		return numberDecimalPicture
+	}
+
+	for _, digit := range token[1 : len(token)-1] {
+		if digit != zero {
+			return numberDecimalPicture
+		}
+	}
+
+	return string(token)
+}
+
 func formatNumberListToken(num *big.Int, token string, options numberFormatOptions) string {
 	first, width := utf8.DecodeRuneInString(token)
-	if first > utf8.RuneSelf-1 && unicode.IsLetter(first) {
+	// Alphabetic sequences start at one. After start-at rebasing, lower
+	// values use the decimal fallback with its grouping and ordinal options.
+	if num.Sign() > 0 && first > utf8.RuneSelf-1 && unicode.IsLetter(first) {
 		if first == 'α' || first == 'Α' {
 			if width == len(token) || num.IsInt64() {
 				return xpath.FormatGreekAlphabetic(num, first == 'Α', options.explicitAlphabetic)
@@ -907,8 +929,6 @@ func formatNumberListToken(num *big.Int, token string, options numberFormatOptio
 				switch {
 				case length > 1:
 					return formatWithAlphaSystem(value, first, length)
-				case value <= 0:
-					return num.String()
 				case value <= maxUnaryNumberingLength:
 					return strings.Repeat(string(first), int(value))
 				}
@@ -935,7 +955,7 @@ func formatNumberListToken(num *big.Int, token string, options numberFormatOptio
 			return formatted
 		}
 
-		if n := int(n64); int64(n) == n64 {
+		if n := int(n64); n >= 0 && int64(n) == n64 {
 			return formatSingleNumber(n, token, groupSep, groupSize, lang, ordinal)
 		}
 	}
@@ -946,55 +966,34 @@ func formatNumberListToken(num *big.Int, token string, options numberFormatOptio
 // formatBigSingleNumber formats a *big.Int using a decimal format token.
 // Supports ASCII digits with grouping and non-ASCII digit systems.
 func formatBigSingleNumber(num *big.Int, token string, groupSep string, groupSize int, lang string, ordinal string) string {
-	runes := []rune(token)
-	firstRune := runes[0]
-	// Roman numbering falls back to plain decimal outside its bounded range.
-	if token == numberPictureLowerRoman || token == numberPictureUpperRoman {
-		return num.String()
+	// A negative start-at can rebase a nonnegative value below zero.
+	// Only digits take part in padding and grouping. Taking the magnitude
+	// here also handles the minimum signed integer without overflow.
+	sign := ""
+	if num.Sign() < 0 {
+		sign = "-"
+		num = new(big.Int).Abs(num)
 	}
-
-	// Non-ASCII digit system (e.g., Arabic-Indic ٠)
-	if firstRune > utf8.RuneSelf-1 && unicode.IsDigit(firstRune) {
-		s := formatBigWithDigitSystem(num, digitZeroOf(firstRune), len(runes))
-		if groupSep != "" && groupSize > 0 {
-			s = applyGroupingSeparator(s, groupSep, groupSize)
-		}
-
-		return s
-	}
-	// Non-ASCII number tokens use a bounded ordinal system. A number beyond
-	// that range falls back to plain decimal without a numeric ordinal suffix.
-	if firstRune > utf8.RuneSelf-1 && unicode.IsNumber(firstRune) {
-		return num.String()
-	}
-
-	// Default: decimal with optional grouping and min-width
-	minWidth := len(token)
 
 	s := num.String()
-	if padding := minWidth - len(s); padding > 0 {
+
+	first, _ := utf8.DecodeRuneInString(token)
+	if first > utf8.RuneSelf-1 && unicode.IsDigit(first) {
+		s = localizeDecimalDigits(s, digitZeroOf(first), utf8.RuneCountInString(token))
+		return sign + applyGroupingSeparator(s, groupSep, groupSize)
+	}
+
+	// Non-decimal systems outside the native range fall back to token "1".
+	if padding := decimalPictureWidth(token) - len(s); padding > 0 {
 		s = strings.Repeat(numberZeroPaddingDigit, padding) + s
 	}
 
-	if groupSep != "" && groupSize > 0 {
-		s = applyGroupingSeparator(s, groupSep, groupSize)
-	}
-
+	s = applyGroupingSeparator(s, groupSep, groupSize)
 	if ordinal != "" {
 		s += numericOrdinalSuffixBig(num, lang)
 	}
 
-	return s
-}
-
-// formatBigWithDigitSystem formats a *big.Int using a non-ASCII decimal digit
-// system (e.g., Arabic-Indic digits starting at U+0660).
-func formatBigWithDigitSystem(num *big.Int, zero rune, minWidth int) string {
-	if num.Sign() < 0 {
-		return "-" + formatBigWithDigitSystem(new(big.Int).Neg(num), zero, minWidth)
-	}
-
-	return localizeDecimalDigits(num.String(), zero, minWidth)
+	return sign + s
 }
 
 // digitZeroOf returns the zero digit for the Unicode digit block containing r.
@@ -1092,10 +1091,10 @@ func lookupOrdinalSystem(key rune) (ordinalSystem, bool) {
 }
 
 // formatWithOrdinalSystem formats using a known ordinal numbering system.
-// Falls back to decimal when the number exceeds the system's range.
+// Returns an empty string when the caller must use decimal formatting.
 func formatWithOrdinalSystem(num int, start rune) string {
 	if num < 0 {
-		return strconv.Itoa(num)
+		return ""
 	}
 
 	sys, ok := lookupOrdinalSystem(start)
@@ -1127,14 +1126,14 @@ func formatWithOrdinalSystem(num int, start rune) string {
 				return string(prev)
 			}
 
-			return strconv.Itoa(0)
+			return ""
 		}
 
 		if num <= rangeLen {
 			return string(start + rune(num-1)) // #nosec G115 -- num is nonnegative and bounded by the detected Unicode numbering range.
 		}
 
-		return strconv.Itoa(num)
+		return ""
 	}
 
 	if num == 0 {
@@ -1142,7 +1141,7 @@ func formatWithOrdinalSystem(num int, start rune) string {
 			return string(sys.zero)
 		}
 
-		return strconv.Itoa(0)
+		return ""
 	}
 
 	// Map num to the correct codepoint across potentially non-contiguous ranges
@@ -1160,8 +1159,8 @@ func formatWithOrdinalSystem(num int, start rune) string {
 		pos -= rangeLen
 	}
 
-	// Number exceeds ordinal system range: fall back to decimal
-	return strconv.Itoa(num)
+	// The number exceeds the ordinal system range.
+	return ""
 }
 
 // ordinalRangeLength returns how many consecutive characters starting at r
@@ -1231,10 +1230,6 @@ func toLowerAlpha(n int64) string {
 		latinAlphabetRunes = 26
 	)
 
-	if n <= 0 {
-		return strconv.FormatInt(n, numberDecimalRadix)
-	}
-
 	var buf []byte
 
 	for n > 0 {
@@ -1256,7 +1251,7 @@ func toRoman(n int) string {
 	)
 
 	if n <= 0 || n >= romanExclusiveUpperBound {
-		return strconv.Itoa(n)
+		return ""
 	}
 
 	vals := []struct {
@@ -1321,13 +1316,17 @@ func execNumberStartAt(ctx context.Context, inst *numberInst, ec *execContext, b
 
 // atomicToBigInt implements xs:integer(round(number($V))) (REC §12.2).
 // Conversion to xs:double precedes rounding, including for integers/decimals.
-func atomicToBigInt(value xdm.AtomicValue) (*big.Int, error) {
+func atomicToBigInt(ctx context.Context, value xdm.AtomicValue) (*big.Int, error) {
 	const (
 		numberNegativeHalfTie = -0.5
 	)
 
-	double, err := xpath.CastAtomic(value, xdm.TypeDouble)
+	double, err := xpath.CastAtomicContext(ctx, value, xdm.TypeDouble)
 	if err != nil {
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
 		return nil, dynamicError(errCodeXTDE0980, "xsl:number value cannot be converted to a number")
 	}
 
@@ -1340,8 +1339,12 @@ func atomicToBigInt(value xdm.AtomicValue) (*big.Int, error) {
 		return nil, dynamicError(errCodeXTDE0980, "xsl:number value is not a non-negative integer: %v", double.DoubleVal())
 	}
 
-	integer, err := xpath.CastAtomic(xdm.AtomicValue{TypeName: xdm.TypeDouble, Value: rounded}, xdm.TypeInteger)
+	integer, err := xpath.CastAtomicContext(ctx, xdm.AtomicValue{TypeName: xdm.TypeDouble, Value: rounded}, xdm.TypeInteger)
 	if err != nil {
+		if failure := preserveControlFailure(ctx, err); failure != nil {
+			return nil, failure
+		}
+
 		return nil, dynamicErrorCause(errCodeXTDE0980, err, "xsl:number value cannot be converted to an integer")
 	}
 

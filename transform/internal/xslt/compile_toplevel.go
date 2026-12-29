@@ -361,7 +361,53 @@ func (c *compiler) bindExternalStaticParam(ctx context.Context, elem *xdm.Elemen
 		return false, err
 	}
 
+	if err := c.checkStaticParamDefault(ctx, elem); err != nil {
+		return false, err
+	}
+
 	return true, c.setStaticVarWithKind(ctx, name, nameParam, value)
+}
+
+// XSLT 3.0 §9.2.2 permits reporting type errors in unused defaults. Fold
+// only literals and built-in schema constructors on literals. In particular,
+// never evaluate an extension, resource lookup or arbitrary argument here.
+func (c *compiler) checkStaticParamDefault(ctx context.Context, elem *xdm.Element) error {
+	if getAttr(elem, nameAs) == "" || getAttr(elem, xslAttrSelect) == "" {
+		return nil
+	}
+
+	restore := c.enterStaticElementContext(elem)
+	defer restore()
+
+	expr, err := c.compileStaticSelect(ctx, elem)
+	if err != nil {
+		return err
+	}
+
+	switch root := expr.AST().(type) {
+	case xpath.LiteralExpr:
+	case xpath.FunctionCall:
+		name := expr.StreamingFunctionName(root)
+		if name.URI != lexicon.NamespaceXSD || !xdm.IsKnownXSDType(lexicon.PrefixXS+":"+name.Name) || len(root.Args) != 1 {
+			return nil
+		}
+
+		if _, literal := root.Args[0].(xpath.LiteralExpr); !literal {
+			return nil
+		}
+	default:
+		return nil
+	}
+
+	result, err := c.staticEvaluator(ctx).Evaluate(ctx, expr, nil)
+	if err != nil {
+		// A failed cast supplies no constant to compare with the declared type.
+		return preserveControlFailure(ctx, err)
+	}
+
+	_, err = c.convertStaticDeclarationValue(ctx, elem, result.Sequence())
+
+	return err
 }
 
 func (c *compiler) evaluateStaticDeclaration(ctx context.Context, elem *xdm.Element) error {

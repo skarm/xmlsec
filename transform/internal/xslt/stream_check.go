@@ -44,6 +44,11 @@ func (c *streamCheck) checkPackage(seen map[*Stylesheet]bool) {
 	}
 
 	seen[c.sheet] = true
+	if err := c.sheet.validateAccumulatorNames(c.sheet.accumulatorRefs, true); err != nil {
+		c.err = err
+		return
+	}
+
 	grounded := c.scope(xpath.StreamClass{Kinds: xpath.StreamAll}, "")
 
 	for _, mode := range slices.Sorted(maps.Keys(c.sheet.modeDefs)) {

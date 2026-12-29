@@ -1592,8 +1592,6 @@ func TestCompareSaxonStaticParameterContracts(t *testing.T) {
 				oracle = "XTDE0700" // Global static parameters require XTDE0050 in XSLT 3.0 section 2.3.2.
 			case "default mismatch":
 				oracle = "XTDE0050" // An explicit incompatible default is not implicitly mandatory under section 9.2.2.
-			case "unused default mismatch":
-				oracle = "XTTE0590" // Reporting an unused default's type error is permitted.
 			case "string mismatch", "empty mismatch", "multiple mismatch":
 				oracle = errCodeXPTY0004 // Saxon exposes the host-side function conversion error.
 			case "untyped lexical error":
@@ -2892,6 +2890,12 @@ func TestCompareSaxonMapInstructions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := mapInstructionSheet(test.body, test.check)
 			expression := `transform(map{'stylesheet-text':'` + strings.ReplaceAll(source, "'", "''") + `','initial-template':QName('', 'start'),'delivery-format':'serialized'})?output`
+			if test.name == "map constructor duplicate key" {
+				// Saxon 12 uses the standalone XPath 3.1 code inside a stylesheet.
+				// XSLT 3.0 §21.4 specifies XTDE3365 for this constructor.
+				compareSaxonExpression(t, t.Context(), e, binary, classpath, expression, test.want, "XQDY0137")
+				return
+			}
 			compareSaxonExpression(t, t.Context(), e, binary, classpath, expression, test.want)
 		})
 	}

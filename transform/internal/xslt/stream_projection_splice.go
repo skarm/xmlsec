@@ -76,7 +76,7 @@ func (s *streamProjectionSet) planSplice(expr *xpath.Expression, selection xpath
 	}
 
 	variable, ok := ground.(xpath.VariableExpr)
-	if !ok || variable.Prefix != "" {
+	if !ok {
 		return false
 	}
 
@@ -95,7 +95,7 @@ func (s *streamProjectionSet) planSplice(expr *xpath.Expression, selection xpath
 	}
 
 	s.left, s.grounded = path, value
-	s.splice = &streamSplice{variable: variable.Name, targetStreamed: !targetGrounded, prefix: prefix}
+	s.splice = &streamSplice{variable: expr.StreamingVariableKey(variable), targetStreamed: !targetGrounded, prefix: prefix}
 
 	return true
 }

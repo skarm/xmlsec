@@ -60,6 +60,9 @@ const (
 	// The caller must not mutate borrowed data for the lifetime of
 	// derived evaluators, contexts, and eval states.
 	EvalBorrowing EvaluatorOption = 1 << iota
+	// EvalXSLTMapConstructor selects the duplicate-key diagnostic of XSLT
+	// 3.0 §21.4 for map constructors embedded in stylesheet expressions.
+	EvalXSLTMapConstructor
 )
 
 // Evaluator configures evaluation of compiled XPath expressions. Fluent methods return
@@ -883,6 +886,7 @@ func (e Evaluator) newEvalCtx(node xdm.Node) *evalContext {
 	ec.strictPrefixes = cfg.strictPrefixes
 	ec.qnameValueNoDefaultNS = cfg.qnameValueNoDefaultNS
 	ec.allowXML11Chars = cfg.allowXML11Chars
+	ec.xsltMapConstructor = cfg.options&EvalXSLTMapConstructor != 0
 	ec.xpath10Compat = cfg.xpath10Compat
 
 	// dynamic focus overrides
